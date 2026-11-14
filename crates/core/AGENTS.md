@@ -133,7 +133,9 @@ actionable.
   write method on `Provider` must be refused there too, and get a test in
   `read_only_refuses_every_write_before_it_is_sent`.
 - Each new schema step must also be undone in
-  `a_step_two_cache_upgrades_and_keeps_its_data`.
+  `a_step_two_cache_upgrades_and_keeps_its_data` (`UNDO_58`), and by
+  an `UNDO_<step>` run first in each test that sets `user_version`
+  below it: re-running an `ADD COLUMN` step fails (NEX-382).
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).
@@ -466,6 +468,13 @@ actionable.
   session's next step. To reproduce the Windows order on macOS, wait
   for the cache inline (a `std::thread` joined in `Cache::run`) without
   that yield.
+- A PR's commit list is for a head and a base (NEX-382): a retarget
+  with no push changes it (j178/prek#3014). Ask `CommitList::against`
+  with the row's head and the detail's `seen_base()`, never compare
+  heads alone. Of two bases the later read wins: a list read after the
+  detail is not older (review of #565). Both bases are GitHub's
+  `baseRefOid` (the base at the PR's last update, NEX-387), so they
+  compare; neither is the branch tip now.
 - `:xray pr` (NEX-33): a thread's first comment's `originalCommit` can
   name a commit a force push removed (3 of 12 threads on
   ratatui/ratatui#1997). Call it "no longer in the PR" only when the

@@ -2739,6 +2739,7 @@ pub fn xray_records(
         Some(list),
         &stored.files,
         head.map(String::as_str),
+        detail.and_then(|d| d.seen_base()),
     );
     let mut out = vec![X::Meta(r::XrayMeta {
         schema: SCHEMA,
@@ -2751,7 +2752,8 @@ pub fn xray_records(
         commits_read_at_ms: list.fetched_at_ms,
         commits_head: list.head_oid.clone(),
         commits_current: head.map_or(OrUnknown::UNKNOWN, |h| {
-            OrUnknown::Known(*h == list.head_oid)
+            let base = detail.and_then(|d| d.seen_base());
+            OrUnknown::Known(!list.older(Some(h), base))
         }),
         commits_total: list.total,
         commits_listed: list.commits.len(),
@@ -5066,6 +5068,7 @@ mod golden {
             };
             let mut with = view.clone();
             with.detail = Some(PrDetailView {
+                base_oid: None,
                 ci_state: None,
                 fetched_at_ms: 9,
                 pr_updated_at_ms: None,
@@ -5135,6 +5138,41 @@ mod golden {
             let newer =
                 xray_records("me@github.com", &at_head('c'), &stored, all, 10, &vis).unwrap();
             out.extend(newer.into_iter().filter(|r| r["type"] != "commit"));
+            // NEX-382: the same head and a new base (a retarget with no
+            // push): the list is not current, and the commit 9 is not
+            // known, never gone. With the list's own base, it is current;
+            // also a list read after the detail (at 10, the detail at 9),
+            // which names the newer base.
+            for (detail_base, list_at, current) in
+                [('e', 8, false), ('f', 8, true), ('e', 10, true)]
+            {
+                let mut v = at_head('b');
+                v.detail.as_mut().unwrap().base_oid = Some(detail_base.to_string().repeat(40));
+                let mut read = stored.clone();
+                read.commits.as_mut().unwrap().fetched_at_ms = list_at;
+                read.commits.as_mut().unwrap().versions = Some(crate::xray::versions::Facts {
+                    base_oid: "f".repeat(40),
+                    opened_at_ms: 1,
+                    events: Vec::new(),
+                    events_listed: 0,
+                    events_total: 0,
+                    reviews: Vec::new(),
+                    reviews_listed: 0,
+                    reviews_total: 0,
+                });
+                let records = xray_records("me@github.com", &v, &read, all, 10, &vis).unwrap();
+                assert_eq!(
+                    records[0]["commits_current"], current,
+                    "{detail_base} {list_at}"
+                );
+                let kinds: Vec<_> = records
+                    .iter()
+                    .filter(|r| r["type"] == "gone" || r["why"] == "old_list")
+                    .map(|r| r["type"].as_str().unwrap().to_owned())
+                    .collect();
+                let want = if current { "gone" } else { "not_known" };
+                assert_eq!(kinds, [want], "{detail_base} {list_at}");
+            }
             // A page of one commit, then the rest with `gone` and
             // `not_known` (NEX-228).
             let first = xray_records(

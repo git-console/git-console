@@ -155,6 +155,8 @@ impl From<ByNumberData> for DetailData {
 #[serde(rename_all = "camelCase")]
 struct Extra {
     head_ref_oid: Option<String>,
+    /// NEX-382. Missing: not asked (an answer shape from before).
+    base_ref_oid: Option<String>,
     merge_commit: Option<MergeCommit>,
     merge_state_status: Option<String>,
     mergeable: Option<String>,
@@ -677,6 +679,13 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
     {
         return Err(bad("merge commit"));
     }
+    let base_oid = extra.base_ref_oid;
+    if base_oid
+        .as_deref()
+        .is_some_and(|o| !crate::since::is_oid(o))
+    {
+        return Err(bad("base commit"));
+    }
     // Layers only for a stack the PR is in; a layer ngt cannot read is
     // left out, so the layers below it count as unknown.
     let in_stack = pr.details.as_ref().and_then(|d| d.stack.clone()).flatten();
@@ -733,6 +742,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
     };
     let record = PrDetailRecord {
         pr,
+        base_oid,
         stack_layers,
         conversation,
         life,
@@ -2368,6 +2378,7 @@ mod conversation_tests {
             Some(&list),
             &Default::default(),
             Some(&list.head_oid),
+            None,
         );
         let gone: Vec<(&Kind, usize, usize)> = tree
             .groups
@@ -2399,6 +2410,7 @@ mod conversation_tests {
             Some(&list),
             &Default::default(),
             Some(&list.head_oid),
+            None,
         );
         assert!(
             tree.groups

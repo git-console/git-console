@@ -466,6 +466,9 @@ pub struct PrDetailView {
     /// The head commit this snapshot (its checks) belongs to; `None` for
     /// snapshots from before NEX-53.
     pub head_sha: Option<String>,
+    /// The PR's base commit this fetch saw (`baseRefOid`, NEX-382): the
+    /// commit list follows it. `None`: stored before ngt read it.
+    pub base_oid: Option<String>,
     /// The CI state the row showed with these checks: `Some(None)` for no
     /// rollup, `None` for a snapshot stored before ngt kept it.
     pub ci_state: Option<Option<CiState>>,
@@ -507,6 +510,15 @@ pub struct PrDetailView {
 }
 
 impl PrDetailView {
+    /// The PR's base as this read saw it, with the read's start
+    /// (NEX-382). `None`: stored before ngt read it.
+    pub fn seen_base(&self) -> Option<crate::xray::SeenBase<'_>> {
+        self.base_oid.as_deref().map(|oid| crate::xray::SeenBase {
+            oid,
+            at_ms: self.fetched_at_ms,
+        })
+    }
+
     /// The reviews the PR view lists (NEX-294): each reviewer once, their
     /// opinion if they gave one, else their latest review; opinions of
     /// reviewers `latestReviews` did not list come last. The new marks
@@ -3823,14 +3835,14 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
         (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
-        (life_json, ci_state),
+        (life_json, ci_state, base_oid),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
                     pr_updated_at_ms, stack_json, opinions_json, conversation_json, life_json,
-                    ci_state
+                    ci_state, base_oid
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -3860,6 +3872,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                     (
                         r.get::<_, Option<String>>(16)?,
                         r.get::<_, Option<String>>(17)?,
+                        r.get::<_, Option<String>>(18)?,
                     ),
                 ))
             },
@@ -4051,6 +4064,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         .transpose()?;
     Ok(Some(PrDetailView {
         head_sha,
+        base_oid,
         ci_state,
         fetched_at_ms,
         pr_updated_at_ms,

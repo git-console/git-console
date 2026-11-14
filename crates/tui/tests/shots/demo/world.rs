@@ -858,6 +858,7 @@ fn detail(p: &Pr) -> PrDetailView {
         pr_updated_at_ms: Some(NOW - p.upd),
         checks_at_ms: NOW - 25_000,
         head_sha: Some(head(p.number)),
+        base_oid: None,
         ci_state: Some(Some(p.ci)),
         check_medians: checks
             .iter()

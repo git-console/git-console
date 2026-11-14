@@ -120,12 +120,16 @@ pub async fn read<P: crate::provider::Provider>(
         .ok_or_else(|| Error::NotFound {
             what: "the PR in the cache".into(),
         })?;
-    let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
-    let mut stored = cache.xray(id.clone()).await?;
-    let stale = stored
-        .commits
+    let head = pr
+        .summary
+        .details
         .as_ref()
-        .is_none_or(|l| head.as_ref().is_some_and(|h| *h != l.head_oid));
+        .and_then(|d| d.head_sha.as_deref());
+    let base = pr.detail.as_ref().and_then(|d| d.seen_base());
+    let mut stored = cache.xray(id.clone()).await?;
+    // A list for an older head or base (NEX-382) is not the PR's now. A
+    // list read after the detail names the newer base: it stays.
+    let stale = stored.commits.as_ref().is_none_or(|l| l.older(head, base));
     if stale {
         let provider =
             provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;

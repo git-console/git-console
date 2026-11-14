@@ -3493,6 +3493,7 @@ mod tests {
 
     fn pr_view(reviews: Vec<ReviewRecord>) -> ngt_core::cache::PrView {
         let detail = Detail {
+            base_oid: None,
             ci_state: None,
             fetched_at_ms: NOW,
             pr_updated_at_ms: None,

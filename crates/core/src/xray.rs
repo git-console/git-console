@@ -86,6 +86,65 @@ impl CommitList {
     pub fn position(&self, oid: &str) -> Option<usize> {
         self.commits.iter().position(|c| c.oid == oid)
     }
+
+    /// The PR's base when the list was read (`baseRefOid`); `None`: stored
+    /// before ngt read versions (NEX-233).
+    pub fn base_oid(&self) -> Option<&str> {
+        self.versions.as_ref().map(|v| v.base_oid.as_str())
+    }
+
+    /// How the list stands against the PR's `head` as last read and the
+    /// `base` its detail saw (NEX-382). GitHub's list follows the base
+    /// too: a retarget with no push changes it under the same head
+    /// (j178/prek#3014). Of two bases, the one read later is the PR's: a
+    /// list read after the detail names the newer base. A base not known
+    /// on one side (stored before ngt read it) is judged by the head
+    /// alone. `None`: no difference known.
+    pub fn against(&self, head: Option<&str>, base: Option<SeenBase<'_>>) -> Option<Differs> {
+        if head.is_some_and(|h| h != self.head_oid) {
+            return Some(Differs::OlderHead);
+        }
+        let (seen, read) = (base?, self.base_oid()?);
+        if seen.oid == read {
+            None
+        } else if self.fetched_at_ms > seen.at_ms {
+            Some(Differs::NewerBase)
+        } else {
+            Some(Differs::OlderBase)
+        }
+    }
+
+    /// The list is for an older head or base than the PR's: read it
+    /// again (`against`).
+    pub fn older(&self, head: Option<&str>, base: Option<SeenBase<'_>>) -> bool {
+        self.against(head, base).is_some_and(Differs::is_older)
+    }
+}
+
+/// The PR's base commit as a detail read saw it, and the start of that
+/// read (NEX-382).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeenBase<'a> {
+    pub oid: &'a str,
+    pub at_ms: i64,
+}
+
+/// How a commit list differs from the PR as last read (NEX-382).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Differs {
+    /// Read for an older head.
+    OlderHead,
+    /// Read for another base before the detail saw the PR's.
+    OlderBase,
+    /// Read for another base after the detail: the list is the newer
+    /// word, and the detail's next read tells.
+    NewerBase,
+}
+
+impl Differs {
+    pub fn is_older(self) -> bool {
+        self != Self::NewerBase
+    }
 }
 
 /// One file a commit changes.
@@ -256,7 +315,7 @@ impl Unknown {
             Self::NotAsked => "stored before ngt read thread commits; the next read tells",
             Self::NoCommit => "GitHub names no commit",
             Self::BeyondList => "GitHub listed only the first 250 commits",
-            Self::OldList => "the commits were read for an older head",
+            Self::OldList => "the commits were read for an older head or base",
         }
     }
 }
@@ -347,9 +406,14 @@ pub fn is_open(t: &ThreadRecord) -> bool {
 
 /// Where a thread goes: its commit `oid` as the detail stored it
 /// (`None`: not asked; `Some(None)`: GitHub named none). A commit is
-/// gone only when the list is whole and for the PR's `head`: a list read
-/// before a push lacks the new commit, which is not gone.
-fn kind_of(oid: Option<&Option<String>>, list: Option<&CommitList>, head: Option<&str>) -> Kind {
+/// gone only when the list is whole and for the PR's `head` and `base`:
+/// a list read before a push or a retarget (NEX-382) can lack a commit
+/// of the PR, which is not gone.
+fn kind_of(
+    oid: Option<&Option<String>>,
+    list: Option<&CommitList>,
+    (head, base): (Option<&str>, Option<SeenBase<'_>>),
+) -> Kind {
     match oid {
         None => Kind::NotKnown(Unknown::NotAsked),
         Some(None) => Kind::NotKnown(Unknown::NoCommit),
@@ -357,7 +421,7 @@ fn kind_of(oid: Option<&Option<String>>, list: Option<&CommitList>, head: Option
             None => Kind::NotKnown(Unknown::NoList),
             Some(l) => match l.position(oid) {
                 Some(i) => Kind::Commit(i),
-                None if head != Some(l.head_oid.as_str()) => Kind::NotKnown(Unknown::OldList),
+                None if head.is_none() || l.older(head, base) => Kind::NotKnown(Unknown::OldList),
                 None if l.complete() => Kind::Gone(oid.clone()),
                 None => Kind::NotKnown(Unknown::BeyondList),
             },
@@ -368,13 +432,16 @@ fn kind_of(oid: Option<&Option<String>>, list: Option<&CommitList>, head: Option
 impl Tree {
     /// Build the tree. `commits_of`: each thread's commit by its node ID,
     /// as the detail stored it; `head`: the PR's head as last read
-    /// (`None`: not known). Every thread lands in exactly one group.
+    /// (`None`: not known); `base`: its base commit as the detail last
+    /// saw it (NEX-382; `None`: not known). Every thread lands in
+    /// exactly one group.
     pub fn build(
         threads: &[ThreadRecord],
         commits_of: &BTreeMap<String, Option<String>>,
         list: Option<&CommitList>,
         files: &BTreeMap<String, CommitFiles>,
         head: Option<&str>,
+        base: Option<SeenBase<'_>>,
     ) -> Self {
         // Threads per group, by path, in their stored order.
         let mut by_kind: Vec<(Kind, BTreeMap<String, Vec<usize>>)> = Vec::new();
@@ -385,7 +452,7 @@ impl Tree {
         }
         let mut gone: Vec<(String, i64)> = Vec::new();
         for (t, th) in threads.iter().enumerate() {
-            let kind = kind_of(commits_of.get(&th.node_id), list, head);
+            let kind = kind_of(commits_of.get(&th.node_id), list, (head, base));
             let at = match &kind {
                 Kind::Commit(i) => *i,
                 _ => match by_kind.iter().position(|(k, _)| *k == kind) {
@@ -562,7 +629,14 @@ mod tests {
                 patches: false,
             },
         );
-        let tree = Tree::build(&threads, &commits_of, Some(&l), &files, Some(&l.head_oid));
+        let tree = Tree::build(
+            &threads,
+            &commits_of,
+            Some(&l),
+            &files,
+            Some(&l.head_oid),
+            None,
+        );
         let kinds: Vec<&Kind> = tree.groups.iter().map(|g| &g.kind).collect();
         assert_eq!(
             kinds,
@@ -608,12 +682,13 @@ mod tests {
             Some(&cut),
             &BTreeMap::new(),
             Some(&cut.head_oid),
+            None,
         );
         assert_eq!(
             tree.groups.last().unwrap().kind,
             Kind::NotKnown(Unknown::BeyondList)
         );
-        let tree = Tree::build(&threads, &commits_of, None, &BTreeMap::new(), None);
+        let tree = Tree::build(&threads, &commits_of, None, &BTreeMap::new(), None, None);
         assert_eq!(
             tree.groups
                 .iter()
@@ -698,9 +773,50 @@ mod tests {
             Some(&list(&['a'], 1)),
             &BTreeMap::new(),
             Some(&oid('a')),
+            None,
         );
         let gone: Vec<&Kind> = tree.groups[1..].iter().map(|g| &g.kind).collect();
         assert_eq!(gone, [&Kind::Gone(oid('9')), &Kind::Gone(oid('8'))]);
+    }
+
+    /// NEX-382: a list read at 5 for base `f`, against the PR's head and
+    /// the base a detail saw. The later read names the PR's base: a list
+    /// read before the detail is for an older base, one read after it
+    /// for a newer one, which is not read again. A base not known on one
+    /// side is judged by the head alone.
+    #[test]
+    fn a_list_differs_by_head_then_by_the_later_base() {
+        let mut l = list(&['a', 'b'], 2);
+        fn base(oid: &str, at_ms: i64) -> Option<SeenBase<'_>> {
+            Some(SeenBase { oid, at_ms })
+        }
+        let (f, e, b) = (oid('f'), oid('e'), oid('b'));
+        assert_eq!(l.against(Some(&b), base(&e, 9)), None, "no base read");
+        l.versions = Some(versions::Facts {
+            base_oid: f.clone(),
+            opened_at_ms: 1,
+            events: Vec::new(),
+            events_listed: 0,
+            events_total: 0,
+            reviews: Vec::new(),
+            reviews_listed: 0,
+            reviews_total: 0,
+        });
+        let cases = [
+            (Some(oid('c')), base(&f, 9), Some(Differs::OlderHead)),
+            (Some(b.clone()), base(&f, 9), None),
+            (Some(b.clone()), None, None),
+            (Some(b.clone()), base(&e, 5), Some(Differs::OlderBase)),
+            (Some(b.clone()), base(&e, 9), Some(Differs::OlderBase)),
+            (Some(b.clone()), base(&e, 4), Some(Differs::NewerBase)),
+        ];
+        for (head, seen, want) in cases {
+            assert_eq!(l.against(head.as_deref(), seen), want, "{head:?} {seen:?}");
+            assert_eq!(
+                l.older(head.as_deref(), seen),
+                want.is_some_and(Differs::is_older)
+            );
+        }
     }
 
     /// A plain push of commit c and a comment on it, with the commits
@@ -719,6 +835,7 @@ mod tests {
                 Some(&old),
                 &BTreeMap::new(),
                 head.as_deref(),
+                None,
             );
             assert_eq!(
                 tree.groups.last().unwrap().kind,

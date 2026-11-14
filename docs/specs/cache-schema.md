@@ -547,6 +547,9 @@ ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER       -- rule 68: when 
 CREATE UNIQUE INDEX landed_mapped_seq ON landed_commits (mapped_seq);
 CREATE TRIGGER landed_mapped_seq_required ...;  -- rule 68: an insert needs it
 CREATE TRIGGER landed_mapped_seq_stays ...;     -- rule 68: it never changes
+ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT           -- rule 69: `baseRefOid`;
+  CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64)      --   NULL: not read
+         AND base_oid NOT GLOB '*[^0-9a-f]*'));
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1453,8 +1456,9 @@ only when the stored field of its own direction is 0.
       that fails, a push between pages, 403, 429, a timeout, malformed
       JSON) stores nothing.
     - The TUI reads the list when the tree opens and the stored list is
-      not for the PR's head or is older than 30 s, on `r`, and when a
-      fresh detail of the open tree's PR names a new head. User requests
+      not for the PR's head and base (rule 69) or is older than 30 s, on
+      `r`, and when a fresh detail of the open tree's PR names a new head
+      or base. User requests
       use the user lane; a scheduled detail refresh keeps the background
       lane. If a cache read fails during this refresh, the tree shows the
       error and the session logs it. The stored commits stay unchanged.
@@ -1471,10 +1475,10 @@ only when the stored field of its own direction is 0.
     - Reads: the tree is built from the stored list, the files read so
       far, and the detail's threads. Each thread is in exactly one node:
       under its commit and file; under a commit that is no longer in the
-      PR (a force push) when the list is whole and for the PR's head; or
-      under "commit not known" with why (no list yet, not asked, GitHub
-      names none, the commit is not in a cut list, or the list is for an
-      older head).
+      PR (a force push) when the list is whole and for the PR's head and
+      base; or under "commit not known" with why (no list yet, not asked,
+      GitHub names none, the commit is not in a cut list, or the list is
+      for an older head or base).
 43. PR versions (schema step 43, NEX-233).
     - The commit list read asks, per commit, its CI rollup
       (`statusCheckRollup.state`, stored verbatim; NULL: no rollup, "no
@@ -1894,6 +1898,28 @@ only when the stored field of its own direction is 0.
       each repo it showed, never past a new landing that `/`, a tab or
       the Health tab hid. Landed's marks never move activity's, nor the
       other way.
+69. The base a detail saw (schema step 70, NEX-382).
+    - GitHub's commit list of a PR follows its base, not only its head:
+      j178/prek#3014 went from `main` to `hook-impl` with no push, and
+      its list went from 11 commits to 10 under the same head (NEX-239).
+    - `pr_detail_state.base_oid` is the detail's `baseRefOid`, as
+      `head_oid` is its head. It is GitHub's base at the PR's last
+      update, not the base branch's tip now (NEX-387): the commit list
+      read (`pr_version_reads.base_oid`) gives the same field, so the two
+      compare. A detail stored before the step holds NULL: not known.
+    - A commit list whose head or base differs from the PR's
+      (`CommitList::against`) is not the PR's now: the open x-ray reads it
+      again after a detail names a new base, opening the x-ray reads it
+      again, a commit step reads it again first, and the tree takes the
+      list's own age and says "for an older base". `ngt xray pr` gives
+      `commits_current: false`. A base not known on one side (a list
+      stored before NEX-233, a detail stored before the step) is judged
+      by the head alone, as before.
+    - Of two bases, the one read later is the PR's: a list read after the
+      detail (its `fetched_at_ms` after the detail's) names the newer
+      base. It is not read again; the tree says "for a newer base than
+      the PR's detail" and takes the detail's age, the older of the two.
+    - The step changes no data. The next detail read stores the base.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

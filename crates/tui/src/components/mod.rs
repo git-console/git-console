@@ -218,11 +218,17 @@ impl Fact {
     /// The value for an older head (NEX-291): `old head` after its first
     /// part, in warn. A cut drops the parts after it first, so the mark
     /// stays: `5, old head, +40 −12`.
-    pub fn old_head(mut self, old: bool) -> Self {
-        if old {
+    pub fn old_head(self, old: bool) -> Self {
+        self.old(old.then_some("old head"))
+    }
+
+    /// The value for data of an older state (`old head`, `old base`,
+    /// NEX-382): `mark` after its first part, in warn, as `old_head`.
+    pub fn old(mut self, mark: Option<&str>) -> Self {
+        if let Some(mark) = mark {
             self.value = match self.value.split_once(", ") {
-                Some((first, rest)) => format!("{first}, old head, {rest}"),
-                None => format!("{}, old head", self.value),
+                Some((first, rest)) => format!("{first}, {mark}, {rest}"),
+                None => format!("{}, {mark}", self.value),
             };
             self.warn = true;
         }

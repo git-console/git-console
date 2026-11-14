@@ -10226,7 +10226,7 @@
             },
             "commits_current": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "Whether that is the PR's head as last read; `unknown` when the\nstored PR names no head."
+              "description": "Whether the list is for the PR's head and base as last read\n(NEX-382: a retarget changes the list under the same head);\n`unknown` when the stored PR names no head."
             },
             "commits_head": {
               "description": "The PR's head the commit list was read for.",
@@ -10436,7 +10436,7 @@
               "$ref": "#/$defs/Trust"
             },
             "why": {
-              "description": "`not_known` only: `not_read` (stored before ngt read thread\ncommits; `--sync` tells), `no_commit` (GitHub names none),\n`beyond_list` (GitHub cut the list at 250 commits) or `old_list`\n(the commits were read for an older head, or the PR's head is not\nknown). `null` for `gone`.",
+              "description": "`not_known` only: `not_read` (stored before ngt read thread\ncommits; `--sync` tells), `no_commit` (GitHub names none),\n`beyond_list` (GitHub cut the list at 250 commits) or `old_list`\n(the commits were read for an older head or base, or the PR's head\nis not known). `null` for `gone`.",
               "type": [
                 "string",
                 "null"

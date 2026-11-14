@@ -2894,6 +2894,7 @@ async fn opening_an_unknown_pr_says_it_is_missing() {
 
 fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
     PrDetailRecord {
+        base_oid: None,
         stack_layers: None,
         merge: None,
         pr: pr(number),
@@ -17436,6 +17437,333 @@ mod xray {
         assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
         // The open read the detail for the user: the follow-up is theirs.
         assert_eq!(state.lanes_of("pr_commits"), [Lane::User]);
+    }
+
+    /// j178/prek#3014 (NEX-382): its head a730b9c, and the commit list
+    /// GitHub gave before (`main`) and after the retarget to `hook-impl`
+    /// (crates/github's fixtures, NEX-239): 11 commits, then 10. Only the
+    /// oids, the headlines and the base are taken; `at`: when it was
+    /// read.
+    const PREK_HEAD: &str = "a730b9cdddb6cfc0121f784d54e139d969462ee8";
+    const PREK_MAIN: &str = "42eefe828ad131dea050450d56d378deacaad340";
+    const PREK_HOOK_IMPL: &str = "3c855955d2c6718cd8545f4a310a15bde278457a";
+
+    fn prek(on_main: bool, at: i64) -> CommitList {
+        let text = if on_main {
+            include_str!("../../../github/tests/fixtures/pr_commits_prek_3014_main.json")
+        } else {
+            include_str!("../../../github/tests/fixtures/pr_commits_prek_3014.json")
+        };
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let node = &v["data"]["node"];
+        let commits: Vec<Commit> = node["commits"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| Commit {
+                oid: n["commit"]["oid"].as_str().unwrap().into(),
+                headline: n["commit"]["messageHeadline"].as_str().unwrap().into(),
+                author_name: None,
+                author_login: None,
+                authored_at_ms: None,
+                committed_at_ms: 1,
+                additions: 1,
+                deletions: 1,
+                changed_files: Some(1),
+                facts: None,
+            })
+            .collect();
+        CommitList {
+            head_oid: node["headRefOid"].as_str().unwrap().into(),
+            total: node["commits"]["totalCount"].as_u64().unwrap(),
+            commits,
+            fetched_at_ms: at,
+            versions: Some(crate::xray::versions::Facts {
+                base_oid: node["baseRefOid"].as_str().unwrap().into(),
+                opened_at_ms: 1,
+                events: Vec::new(),
+                events_listed: 0,
+                events_total: 0,
+                reviews: Vec::new(),
+                reviews_listed: 0,
+                reviews_total: 0,
+            }),
+        }
+    }
+
+    fn prek_detail(base: &str) -> PrDetailRecord {
+        let mut d = with_head(PREK_HEAD);
+        d.base_oid = Some(base.into());
+        d
+    }
+
+    /// The base and size of the stored list a tree update carries.
+    fn base_of(u: &Update) -> Option<(Option<String>, usize)> {
+        match u {
+            Update::Xray { stored, .. } => Some((
+                stored
+                    .commits
+                    .as_ref()
+                    .and_then(|l| l.base_oid().map(str::to_owned)),
+                stored.commits.as_ref().map_or(0, |l| l.commits.len()),
+            )),
+            _ => None,
+        }
+    }
+
+    /// NEX-382: the tree is open with a fresh list (under 30 s, so the
+    /// open reads no commits), and a fresh detail names the same head but
+    /// a new base (a retarget with no push): the commits are read again.
+    /// The list for `main` held 3c85595, which left the PR.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_base_reads_the_commits_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-new-base").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock() - 60_000, prek_detail(PREK_MAIN))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(true, clock() - 10_000))
+            .await
+            .unwrap();
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek_detail(PREK_HOOK_IMPL)));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek(false, clock())));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| base_of(u).is_some()).await;
+        assert_eq!(base_of(&shown), Some((Some(PREK_MAIN.into()), 11)));
+        let again = run.until(|u| base_of(u).is_some()).await;
+        assert_eq!(base_of(&again), Some((Some(PREK_HOOK_IMPL.into()), 10)));
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+        assert_eq!(state.lanes_of("pr_commits"), [Lane::User]);
+        let stored = cache.xray(pr_id(1)).await.unwrap().commits.unwrap();
+        assert!(stored.position(PREK_HOOK_IMPL).is_none(), "it left the PR");
+    }
+
+    /// NEX-382: a read the new base started that fails says why and keeps
+    /// the stored list, which stays for the old base.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_for_a_new_base_keeps_the_stored_list() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-new-base-failed").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock() - 60_000, prek_detail(PREK_MAIN))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(true, clock() - 10_000))
+            .await
+            .unwrap();
+        let before = cache.xray(pr_id(1)).await.unwrap().commits;
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek_detail(PREK_HOOK_IMPL)));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::XrayFailed { .. })).await;
+        assert!(
+            matches!(&u, Update::XrayFailed { oid: None, message, .. } if message.contains("rate")),
+            "{u:?}"
+        );
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+        let after = cache.xray(pr_id(1)).await.unwrap().commits;
+        assert_eq!(after, before);
+        let detail = cache
+            .get_pr(pr_id(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .detail
+            .unwrap();
+        assert_eq!(
+            after.unwrap().against(Some(PREK_HEAD), detail.seen_base()),
+            Some(crate::xray::Differs::OlderBase)
+        );
+    }
+
+    /// NEX-382: opening the tree on a fresh list (under 30 s) for an older
+    /// base reads it again, as for an older head.
+    #[tokio::test(start_paused = true)]
+    async fn opening_on_a_list_for_an_older_base_reads_it_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-open-old-base").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), prek_detail(PREK_HOOK_IMPL))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(true, clock() - 10_000))
+            .await
+            .unwrap();
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek(false, clock())));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let first = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&first).map(|t| t.1), Some(true), "a read runs");
+        let read = run.until(|u| base_of(u).is_some()).await;
+        assert_eq!(base_of(&read), Some((Some(PREK_HOOK_IMPL.into()), 10)));
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+    }
+
+    /// NEX-382: a commit step on a list for an older base reads the
+    /// commits again first: the steps are the PR's 10, not the 11 of
+    /// `main`.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_step_on_a_list_for_an_older_base_reads_it_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("commit-diff-old-base").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), prek_detail(PREK_HOOK_IMPL))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(true, clock() - 10_000))
+            .await
+            .unwrap();
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek(false, clock())));
+        state
+            .commit_files
+            .lock()
+            .unwrap()
+            .push_back(Ok(files("a.rs")));
+        run.send(Command::CommitDiff {
+            id: pr_id(1),
+            oid: Some(PREK_HEAD.into()),
+        })
+        .await;
+        let u = run
+            .until(|u| {
+                matches!(
+                    u,
+                    Update::CommitDiff { .. } | Update::CommitDiffFailed { .. }
+                )
+            })
+            .await;
+        let Update::CommitDiff { steps, at, .. } = u else {
+            panic!("a commit diff: {u:?}")
+        };
+        assert_eq!((steps.len(), at), (10, 9));
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+    }
+
+    /// NEX-382 review: a fresh detail that names the base the list was
+    /// read for starts no commit read.
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_base_starts_no_commit_read() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-same-base").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock() - 60_000, prek_detail(PREK_HOOK_IMPL))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(false, clock() - 10_000))
+            .await
+            .unwrap();
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(prek_detail(PREK_HOOK_IMPL)));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| base_of(u).is_some()).await;
+        assert_eq!(base_of(&shown), Some((Some(PREK_HOOK_IMPL.into()), 10)));
+        run.until(|u| {
+            matches!(u, Update::Pr(p) if p.detail.as_ref().is_some_and(|d| d.fetched_at_ms > clock() - 60_000))
+        })
+        .await;
+        run.sync_done().await;
+        assert!(
+            state.details.lock().unwrap().is_empty(),
+            "the detail was read"
+        );
+        assert!(state.commit_list_calls.lock().unwrap().is_empty());
+    }
+
+    /// NEX-382 review: a list read after the detail for another base is
+    /// the newer word (the detail's next read tells): a commit step uses
+    /// it and reads no commits again.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_step_keeps_a_list_read_after_the_detail() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("commit-diff-newer-base").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock() - 10_000, prek_detail(PREK_MAIN))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), prek(false, clock()))
+            .await
+            .unwrap();
+        state
+            .commit_files
+            .lock()
+            .unwrap()
+            .push_back(Ok(files("a.rs")));
+        run.send(Command::CommitDiff {
+            id: pr_id(1),
+            oid: Some(PREK_HEAD.into()),
+        })
+        .await;
+        let u = run
+            .until(|u| {
+                matches!(
+                    u,
+                    Update::CommitDiff { .. } | Update::CommitDiffFailed { .. }
+                )
+            })
+            .await;
+        let Update::CommitDiff { steps, at, .. } = u else {
+            panic!("a commit diff: {u:?}")
+        };
+        assert_eq!((steps.len(), at), (10, 9));
+        assert!(state.commit_list_calls.lock().unwrap().is_empty());
     }
 
     /// A cache failure after a fresh detail must reach the open tree.

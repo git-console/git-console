@@ -918,4 +918,73 @@ mod tests {
             "the new base is hook-impl's tip"
         );
     }
+
+    /// NEX-382: the detail of j178/prek#3014 after the retarget names the
+    /// new base (3c85595, `baseRefOid`), and the store keeps it. The list
+    /// read before the retarget (11 commits, base `main`) is then for an
+    /// older base under the same head; the list read after it is the
+    /// PR's. A detail read before the retarget (its base set to `main`'s
+    /// 42eefe8, as the answer before was not recorded) confirms the old
+    /// list, and the list read after that detail names the newer base:
+    /// not older, so it is not read again.
+    #[tokio::test]
+    async fn prek_3014_the_detail_names_the_base_the_list_follows() {
+        use ngt_core::xray::Differs;
+        let detail = include_str!("../tests/fixtures/pr_detail_prek_3014.json");
+        let (main_base, new_base) = (
+            "42eefe828ad131dea050450d56d378deacaad340",
+            "3c855955d2c6718cd8545f4a310a15bde278457a",
+        );
+        let head = "a730b9cdddb6cfc0121f784d54e139d969462ee8";
+        let field = |oid: &str| format!("\"baseRefOid\":\"{oid}\"");
+        assert_eq!(detail.matches(&field(new_base)).count(), 1);
+        let before = detail.replace(&field(new_base), &field(main_base));
+        let now = ngt_core::time::now_ms();
+        let on_main = from_answer(
+            include_str!("../tests/fixtures/pr_commits_prek_3014_main.json"),
+            now - 60_000,
+        )
+        .unwrap();
+        // Read after the detail (stored at the time of `cache_with`).
+        let retargeted = from_answer(
+            include_str!("../tests/fixtures/pr_commits_prek_3014.json"),
+            now + 60_000,
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for (name, answer) in [("base-before", &before[..]), ("base-after", detail)] {
+            let (dir, cache, id, _) = cache_with(name, answer).await;
+            let pr = cache.get_pr(id.clone()).await.unwrap().unwrap();
+            let d = pr.detail.unwrap();
+            assert_eq!(d.head_sha.as_deref(), Some(head));
+            assert!(
+                cache
+                    .record_pr_commits(id.clone(), on_main.clone())
+                    .await
+                    .unwrap()
+            );
+            let old = cache.xray(id.clone()).await.unwrap().commits.unwrap();
+            assert!(
+                cache
+                    .record_pr_commits(id.clone(), retargeted.clone())
+                    .await
+                    .unwrap()
+            );
+            let new = cache.xray(id).await.unwrap().commits.unwrap();
+            drop(cache);
+            let _ = std::fs::remove_dir_all(&dir);
+            seen.push((
+                d.base_oid.clone(),
+                old.against(Some(head), d.seen_base()),
+                new.against(Some(head), d.seen_base()),
+            ));
+        }
+        assert_eq!(
+            seen,
+            [
+                (Some(main_base.to_owned()), None, Some(Differs::NewerBase)),
+                (Some(new_base.to_owned()), Some(Differs::OlderBase), None),
+            ]
+        );
+    }
 }

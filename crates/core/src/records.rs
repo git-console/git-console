@@ -1594,8 +1594,9 @@ pub struct XrayMeta {
     pub commits_read_at_ms: i64,
     /// The PR's head the commit list was read for.
     pub commits_head: String,
-    /// Whether that is the PR's head as last read; `unknown` when the
-    /// stored PR names no head.
+    /// Whether the list is for the PR's head and base as last read
+    /// (NEX-382: a retarget changes the list under the same head);
+    /// `unknown` when the stored PR names no head.
     pub commits_current: OrUnknown<bool>,
     /// The commits GitHub counts, and how many it listed (at most 250).
     pub commits_total: u64,
@@ -1732,8 +1733,8 @@ pub struct XrayThreads {
     /// `not_known` only: `not_read` (stored before ngt read thread
     /// commits; `--sync` tells), `no_commit` (GitHub names none),
     /// `beyond_list` (GitHub cut the list at 250 commits) or `old_list`
-    /// (the commits were read for an older head, or the PR's head is not
-    /// known). `null` for `gone`.
+    /// (the commits were read for an older head or base, or the PR's head
+    /// is not known). `null` for `gone`.
     pub why: Option<&'static str>,
     pub threads: usize,
     pub open_threads: usize,

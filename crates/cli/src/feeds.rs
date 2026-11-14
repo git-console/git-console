@@ -1129,7 +1129,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
             format!("threads read {}", ngt_core::time::ago(now_ms, at))
         });
     let mut head = if meta["commits_current"] == false {
-        " · the PR has a newer head: run with --sync".to_owned()
+        " · the PR has a newer head or base: run with --sync".to_owned()
     } else {
         String::new()
     };
@@ -2230,7 +2230,7 @@ mod tests {
              \x20   9999999  no longer in the PR · 1 thread, 0 open\n\
              \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
              248 more commits: --after x1.2.cc\n\
-             commits read 1h ago · threads read 2h ago · the PR has a newer head: run with --sync · me@github.com"
+             commits read 1h ago · threads read 2h ago · the PR has a newer head or base: run with --sync · me@github.com"
         );
     }
 

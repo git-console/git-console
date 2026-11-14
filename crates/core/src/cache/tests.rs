@@ -25,15 +25,20 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 70 (NEX-382): no base commit with a detail. Run it first
+/// in a test that sets `user_version` below 70.
+const UNDO_70: &str = "ALTER TABLE pr_detail_state DROP COLUMN base_oid;";
+
 /// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
-/// it first in a test that sets `user_version` below 69.
+/// it first in a test that sets `user_version` below 69, after `UNDO_70`.
 const UNDO_69: &str = "
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
 DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 69 to 58, as a cache from an older release holds them:
+/// Undoes steps 70 to 58, as a cache from an older release holds them:
+/// no base commit with a detail (step 70, NEX-382),
 /// no mapping numbers on landed commits (step 69, NEX-380),
 /// no actor kind on events (step 68; step 67 changes data only),
 /// no failed push workflows or missing rollups (step 66), no rollup on
@@ -44,6 +49,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
 DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
@@ -2240,6 +2246,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
 
 fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecord {
     PrDetailRecord {
+        base_oid: None,
         stack_layers: None,
         pr: pr(1, 1, "a", 10),
         merge_oid: None,
@@ -3468,6 +3475,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_70).unwrap();
     conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3526,6 +3534,7 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(UNDO_70).unwrap();
     conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3588,6 +3597,7 @@ async fn pushes_read_with_no_pr_are_read_again_after_the_step() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(UNDO_70).unwrap();
     conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3633,6 +3643,7 @@ async fn events_stored_before_the_step_have_no_actor_kind() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_70).unwrap();
     conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "ALTER TABLE events DROP COLUMN actor_kind;
@@ -3694,6 +3705,7 @@ async fn failed_checks_are_read_again_after_the_step() {
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
     let now: i64 = 1_790_000_000_000;
+    conn.execute_batch(UNDO_70).unwrap();
     conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
@@ -16261,6 +16273,7 @@ mod landed_new {
             .to_owned();
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_70).unwrap();
         conn.execute_batch(&format!(
             "DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
              DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;

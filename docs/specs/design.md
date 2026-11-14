@@ -451,7 +451,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the view does not know says `not known`, never 0 or a likely value.
   Inside a count, a part ngt does not know is `?` (`1 red, 2 green,
   1 ?`). Data for an older head, which the view warns about, says
-  `old head` after its first part, in warn (`3, old head`). The block
+  `old head` after its first part, in warn (`3, old head`); an x-ray
+  commit list for an older base says `old base` (NEX-382). The block
   never repeats the top line's freshness. Per view:
   - PR list: `showing` (`5 of 7 PRs`), `sort`, `filter`.
   - Landed: `showing` (`41 commits`), `main` (`1 red, 2 green, 1 ?`),

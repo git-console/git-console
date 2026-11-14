@@ -24,6 +24,9 @@ fragment Detail on PullRequest {
   reviewDecision
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName
+  # The base the PR's commit list is for (NEX-382): GitHub's base at the
+  # PR's last update, not the branch tip now.
+  baseRefOid
   headRefOid
   headRefName
   isCrossRepository

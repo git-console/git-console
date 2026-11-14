@@ -707,7 +707,7 @@ fn commits_part(i: &Inputs<'_>) -> crate::Result<(Part, OrUnknown<usize>, OrUnkn
         commits.total,
         match &commits.current {
             OrUnknown::Known(true) => "yes",
-            OrUnknown::Known(false) => "no (an older head: --sync reads them again)",
+            OrUnknown::Known(false) => "no (an older head or base: --sync reads them again)",
             OrUnknown::Unknown(_) => "unknown",
         },
         commits.open_threads

@@ -1840,6 +1840,13 @@ INSERT INTO meta (key, value)
   VALUES ('landed_seq', CAST((SELECT coalesce(max(rowid), 0) FROM landed_commits) AS TEXT))
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 "#,
+    // Step 70 (NEX-382): the PR's base commit a detail saw (`baseRefOid`):
+    // GitHub's commit list follows it, so a commit list read for another
+    // base is not confirmed by the detail. NULL: stored before ngt read it.
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT
+  CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64) AND base_oid NOT GLOB '*[^0-9a-f]*'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

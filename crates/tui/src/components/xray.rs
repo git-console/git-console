@@ -29,7 +29,7 @@ use ngt_core::web::Page;
 use ngt_core::xray::compare::Step;
 use ngt_core::xray::pair::Named;
 use ngt_core::xray::versions::{CiState, Commits, How, ReviewState, Version};
-use ngt_core::xray::{Kind, Stored, Tree, Unknown};
+use ngt_core::xray::{Differs, Kind, SeenBase, Stored, Tree, Unknown};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -222,6 +222,9 @@ pub struct XrayView {
     detail_at_ms: Option<i64>,
     /// The PR's head, as the detail or the list row last said.
     head: Option<String>,
+    /// The PR's base commit, as the detail last said (NEX-382); `None`:
+    /// not known.
+    base: Option<String>,
     /// The PR's host ID, once its view came: a diff opened from here
     /// offers writes with it (NEX-231).
     node_id: Option<String>,
@@ -401,9 +404,10 @@ impl XrayView {
             threads_total: 0,
             detail_at_ms: None,
             head,
+            base: None,
             node_id: None,
             stored: None,
-            tree: Tree::build(&[], &BTreeMap::new(), None, &BTreeMap::new(), None),
+            tree: Tree::build(&[], &BTreeMap::new(), None, &BTreeMap::new(), None, None),
             open: HashSet::new(),
             folded: HashMap::new(),
             closed: HashSet::new(),
@@ -505,6 +509,22 @@ impl XrayView {
         if d.head_sha.is_some() {
             self.head = d.head_sha.clone();
         }
+        if d.base_oid.is_some() {
+            self.base = d.base_oid.clone();
+        }
+    }
+
+    /// The PR's base as its detail saw it, with that read's start.
+    fn seen_base(&self) -> Option<SeenBase<'_>> {
+        Some(SeenBase {
+            oid: self.base.as_deref()?,
+            at_ms: self.detail_at_ms?,
+        })
+    }
+
+    /// How the list differs from the PR as last read (NEX-382).
+    fn differs(&self, l: &ngt_core::xray::CommitList) -> Option<Differs> {
+        l.against(self.head.as_deref(), self.seen_base())
     }
 
     fn list(&self) -> Option<&ngt_core::xray::CommitList> {
@@ -656,6 +676,7 @@ impl XrayView {
             self.list(),
             files,
             self.head.as_deref(),
+            self.seen_base(),
         );
         self.place_versions();
         self.widths = self.measure();
@@ -1464,14 +1485,17 @@ impl XrayView {
     }
 
     /// The tree's age (NEX-157, NEX-228): its threads are as old as the
-    /// detail. A commit list is for one head, so a detail that saw that
-    /// head confirms it: the tree is as old as the detail. A list for
-    /// another head is as old as its own read: the older of the two. No
-    /// age without the threads or the commits.
+    /// detail. A commit list is for one head and base (NEX-382), so a
+    /// detail that saw them confirms it: the tree is as old as the
+    /// detail. A list for another head or base is as old as its own
+    /// read: the older of the two. No age without the threads or the
+    /// commits.
     fn at_ms(&self) -> Option<i64> {
         let list = self.list()?;
         let detail = self.detail_at_ms?;
-        Some(if self.head.as_deref() == Some(list.head_oid.as_str()) {
+        let confirmed =
+            self.head.as_deref() == Some(list.head_oid.as_str()) && self.differs(list).is_none();
+        Some(if confirmed {
             detail
         } else {
             detail.min(list.fetched_at_ms)
@@ -1515,8 +1539,16 @@ impl XrayView {
         ])];
         if let Some(l) = self.list() {
             let mut said = format!(" commits read {}", ago(ctx.now_ms, l.fetched_at_ms));
-            if self.head.as_deref().is_some_and(|h| h != l.head_oid) {
-                said.push_str(" · for an older head");
+            let differs = self.differs(l);
+            if differs == Some(Differs::NewerBase) {
+                // Read after the detail: the detail's next read tells.
+                said.push_str(" · for a newer base than the PR's detail");
+                out.push(Line::styled(said, t.muted));
+            } else if let Some(older) = differs {
+                said.push_str(match older {
+                    Differs::OlderHead => " · for an older head",
+                    _ => " · for an older base",
+                });
                 if self.reading {
                     said.push_str(&format!(", reading again{}", t.icons.ellipsis));
                 } else {
@@ -2094,11 +2126,15 @@ impl Component for XrayView {
             Some(_) => format!("{}, {} open", self.tree.threads, self.tree.open),
         };
         vec![
-            // As the header's warning: the list is for an older head.
-            Fact::new("commits", commits).old_head(
-                self.list()
-                    .is_some_and(|l| self.head.as_deref().is_some_and(|h| h != l.head_oid)),
-            ),
+            // As the header's warning: the list is for an older head or
+            // base.
+            Fact::new("commits", commits).old(self.list().and_then(|l| self.differs(l)).and_then(
+                |d| match d {
+                    Differs::OlderHead => Some("old head"),
+                    Differs::OlderBase => Some("old base"),
+                    Differs::NewerBase => None,
+                },
+            )),
             Fact::new("versions", versions),
             Fact::new("threads", threads),
         ]

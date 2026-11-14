@@ -1165,6 +1165,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            base_oid: None,
             ci_state: None,
             stack_layers: None,
             pr_updated_at_ms: None,
@@ -25076,6 +25077,70 @@ mod xray_view {
             col(&versions, "aaaaaaa Add", "3d ago"),
             "{plain}\n{versions}"
         );
+    }
+
+    /// NEX-382: a retarget with no push (j178/prek#3014: `main` to
+    /// `hook-impl`). The detail read a minute ago names the same head and
+    /// a new base; the list (with its versions) was read two hours ago,
+    /// for the old base. The tree says the list is for an older base and
+    /// is as old as the list, never the detail's minute. A list read for
+    /// the detail's base is as old as the detail. A list read after the
+    /// detail for another base is the newer word: no warning and no read
+    /// again; the tree is as old as the detail.
+    #[test]
+    fn a_list_for_an_older_base_keeps_its_own_age() {
+        let (main, hook_impl) = (
+            "42eefe828ad131dea050450d56d378deacaad340",
+            "3c855955d2c6718cd8545f4a310a15bde278457a",
+        );
+        let shown = |list_base: &str, list_at: i64| {
+            let mut v = pr();
+            v.detail.as_mut().unwrap().base_oid = Some(hook_impl.into());
+            let mut s = versioned();
+            s.versions.as_mut().unwrap().facts.base_oid = list_base.into();
+            let list = s.commits.as_mut().unwrap();
+            list.fetched_at_ms = list_at;
+            list.versions.as_mut().unwrap().base_oid = list_base.into();
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Pr(Box::new(v.clone())));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('T'));
+            let _ = commands_of(&mut h);
+            h.app.update(&Update::Xray {
+                id: v.summary.id.clone(),
+                stored: std::sync::Arc::new(s),
+                reading: false,
+                files_of: None,
+            });
+            h.screen(80, 24)
+        };
+        let screen = shown(main, NOW - 2 * HOUR);
+        insta::assert_snapshot!(screen);
+        let top = screen.lines().next().unwrap();
+        assert!(top.contains("2h ago"), "{screen}");
+        assert!(!top.contains("1m ago"), "{screen}");
+        assert!(
+            screen.contains("commits read 2h ago · for an older base: r reads them again"),
+            "{screen}"
+        );
+        assert!(!screen.contains("versions not read"), "{screen}");
+        // The list for the detail's base: as old as the detail, no word.
+        let screen = shown(hook_impl, NOW - 2 * HOUR);
+        let top = screen.lines().next().unwrap();
+        assert!(top.contains("1m ago"), "{screen}");
+        assert!(!screen.contains("older base"), "{screen}");
+        assert!(!screen.contains("newer base"), "{screen}");
+        // Read after the detail, for another base: the newer word.
+        let screen = shown(main, NOW - 5_000);
+        let top = screen.lines().next().unwrap();
+        assert!(top.contains("1m ago"), "{screen}");
+        assert!(
+            screen.contains(" · for a newer base than the PR's detail"),
+            "{screen}"
+        );
+        assert!(!screen.contains("older base"), "{screen}");
+        assert!(!screen.contains("r reads them again"), "{screen}");
     }
 
     /// Commit b, the gone commit and the unknown threads unfolded.

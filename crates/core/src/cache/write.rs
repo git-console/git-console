@@ -266,6 +266,10 @@ pub struct Opinionated {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailRecord {
     pub pr: PrRecord,
+    /// The PR's base commit as GitHub gives it (`baseRefOid`): the base at
+    /// the PR's last update, which the commit list follows (NEX-382).
+    /// `None`: not asked.
+    pub base_oid: Option<String>,
     /// The commit its merge put on the base branch; `None` when the host
     /// gives none (not merged) (NEX-51).
     pub merge_oid: Option<String>,
@@ -994,9 +998,9 @@ pub(super) fn record_pr_detail(
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
                                       merge_json, pr_updated_at_ms, stack_json, opinions_json,
-                                      conversation_json, life_json, ci_state)
+                                      conversation_json, life_json, ci_state, base_oid)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17)
+                 ?17, ?18)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
@@ -1012,7 +1016,8 @@ pub(super) fn record_pr_detail(
            merge_json = excluded.merge_json,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
-           head_oid = excluded.head_oid, merge_known = 1, merge_oid = excluded.merge_oid",
+           head_oid = excluded.head_oid, base_oid = excluded.base_oid,
+           merge_known = 1, merge_oid = excluded.merge_oid",
         params![
             pk,
             started,
@@ -1035,6 +1040,8 @@ pub(super) fn record_pr_detail(
             conversation,
             life,
             ci_state.unwrap_or_default(),
+            // The base these commits follow (NEX-382).
+            d.base_oid,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;

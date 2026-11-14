@@ -4947,7 +4947,8 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// `:xray pr` (NEX-33), after the PR opened: send the stored commits
     /// and files, and read the commits when the stored list is not for
-    /// the PR's head, older than `COMMITS_ON_OPEN`, or `refresh` asks.
+    /// the PR's head and base (NEX-382), older than `COMMITS_ON_OPEN`, or
+    /// `refresh` asks.
     /// `running`: a read of commits started before runs still.
     async fn open_xray<'a>(
         &mut self,
@@ -4990,11 +4991,15 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         let now = (self.clock)();
-        let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
+        let head = pr
+            .summary
+            .details
+            .as_ref()
+            .and_then(|d| d.head_sha.as_deref());
+        let base = pr.detail.as_ref().and_then(|d| d.seen_base());
         let due = refresh
             || stored.commits.as_ref().is_none_or(|l| {
-                now - l.fetched_at_ms >= ms(COMMITS_ON_OPEN)
-                    || head.as_ref().is_some_and(|h| *h != l.head_oid)
+                now - l.fetched_at_ms >= ms(COMMITS_ON_OPEN) || l.older(head, base)
             });
         let read = if due {
             self.read_commits(id.clone(), pr.node_id.clone(), true)
@@ -5040,9 +5045,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         })
     }
 
-    /// The tree's PR got a fresh detail (NEX-33): when its head is not the
-    /// one the stored commits are for, read them again, in the lane of
-    /// that detail read (`user`: the user's).
+    /// The tree's PR got a fresh detail (NEX-33): when its head or base
+    /// (NEX-382) is not the one the stored commits are for, read them
+    /// again, in the lane of that detail read (`user`: the user's). The
+    /// base alone changes rarely: GitHub moves it at a retarget, not when
+    /// the base branch moves (NEX-387).
     async fn xray_followup<'a>(&self, id: &PrId, user: bool) -> Option<Pending<'a, P>>
     where
         P: 'a,
@@ -5063,8 +5070,12 @@ impl<P: Provider + Send + Sync> Session<P> {
             else {
                 return Ok(None);
             };
+            let base = pr.detail.as_ref().and_then(|d| d.seen_base());
             let stored = cache.xray(id.clone()).await?;
-            Ok((!stored.commits.is_some_and(|l| &l.head_oid == head)).then_some(pr.node_id))
+            Ok(stored
+                .commits
+                .is_none_or(|l| l.older(Some(head), base))
+                .then_some(pr.node_id))
         }
         .await;
         match needed {

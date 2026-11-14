@@ -574,6 +574,7 @@ mod tests {
     /// A detail fetched at `fetched_at_ms` with nothing in it.
     fn detail(fetched_at_ms: i64) -> crate::cache::PrDetailView {
         crate::cache::PrDetailView {
+            base_oid: None,
             fetched_at_ms,
             pr_updated_at_ms: None,
             checks_at_ms: fetched_at_ms,

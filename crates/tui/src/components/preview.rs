@@ -1737,6 +1737,7 @@ mod tests {
         use ngt_core::cache::{CheckKind, CheckRecord};
         let mut v = view(row, "Text.");
         v.detail = Some(Arc::new(Detail {
+            base_oid: None,
             ci_state: Some(Some(CiState::Success)),
             life: None,
             stack_layers: None,

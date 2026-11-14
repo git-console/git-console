@@ -1772,6 +1772,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The x-ray reads a PR's commits again when the PR's base changes, not
+  only its head (NEX-382). After a retarget with no push, the open tree
+  kept the old list (j178/prek#3014: 11 commits, one of them no longer
+  in the PR) and showed it as fresh as the PR's detail, with no
+  warning. The detail now reads the base commit (`baseRefOid`, schema
+  step 70). A new base read by a detail, opening the x-ray, and a
+  commit step read the commits again. Until the new list comes, the
+  tree says "commits read 2h ago · for an older base" and takes the
+  list's age. A list read after the detail names the newer base: it is
+  not read again. `ngt xray pr` says `commits_current: false` for such a
+  list, and its `gone` and `old_list` records follow the base too.
 - With no cache and no token, `ngt next` and other reads exit 3 with
   the auth error and its `gh auth login` hint, as `ngt doctor` does.
   Before, they said "no local cache" and suggested `--sync`, which

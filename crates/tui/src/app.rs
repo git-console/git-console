@@ -5284,6 +5284,7 @@ mod tests {
                 since_review: None,
                 landing: None,
                 detail: Some(Detail {
+                    base_oid: None,
                     ci_state: None,
                     life: None,
                     stack_layers: None,

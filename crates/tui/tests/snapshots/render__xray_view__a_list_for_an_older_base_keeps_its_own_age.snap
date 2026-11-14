@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt · #4812 › x-ray                                             STALE · 2h ago "
+" org/api-gateway#4812 · 3 commits · 3 threads, 2 open  Fix token refresh race in"
+"session middleware                                                              "
+" commits read 2h ago · for an older base: r reads them again                    "
+"                                                                                "
+" ▸ v1 9999999 replaced · commit CI ◉ pending (replaced) · Lock the whole session"
+"›▾ v2 aaaaaaa force push · lena-s · 4d ago · 1 commit · my review · not compare⋯"
+"   ▸   1 aaaaaaa Add the session lock  lena-s 3d ago   +12 −3 2 files           "
+" ▾ after v2 · 2 commits · push boundaries not known · new · commit CI⋯  ◉ 1 open"
+"   ▸   2 bbbbbbb Hold the lock only a⋯ lena-s 3d ago   +12 −3 2 files   ◉ 1 open"
+"   ▸   3 ccccccc Say why in the docs   Lena S 3d ago   +12 −3 ? files           "
+" ▸     commit not known: stored before ngt read thread commits; the n⋯  ◉ 1 open"
+" ▸     commit not known: the commits were read for an older head or base     ✓ 1"
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" j/k move · enter open · : command · l/h unfold/fold · esc back · ? all keys    "
