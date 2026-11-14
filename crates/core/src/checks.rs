@@ -28,6 +28,15 @@ impl Outcome {
         }
     }
 
+    /// The word in records (NEX-403): the TUI's word, `not known` as
+    /// `unknown`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            o => o.word(),
+        }
+    }
+
     /// Whether a reviewer needs to look at a check of this outcome.
     /// GitHub's rollup can count a cancelled check as failing (NEX-303).
     pub fn needs_look(self) -> bool {
@@ -116,6 +125,17 @@ pub fn newest(checks: &[CheckRecord], events: bool) -> (Vec<&CheckRecord>, usize
         .collect();
     let replaced = checks.len() - kept.len();
     (kept, replaced)
+}
+
+/// The newest run of each check, worst first, then by name; and how many
+/// replaced runs were left out. The order the checks view, the CI board
+/// and `ngt ci` show (NEX-403).
+pub fn worst_first(checks: &[CheckRecord], events: bool) -> (Vec<(Outcome, &CheckRecord)>, usize) {
+    let (newest, replaced) = newest(checks, events);
+    let mut out: Vec<(Outcome, &CheckRecord)> =
+        newest.into_iter().map(|c| (outcome(c), c)).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    (out, replaced)
 }
 
 /// Which of two same checks is newer: runs by ID (IDs grow with each new

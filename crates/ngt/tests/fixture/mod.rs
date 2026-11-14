@@ -517,6 +517,150 @@ impl Events {
             .unwrap();
     }
 
+    /// What the CI board reads (NEX-403). My open PRs, as `next`'s author
+    /// search stored them: cli/cli#13788 (CI failing; its detail from a
+    /// real answer, read now), org/app#1 (CI running, no detail read) and
+    /// org/app#2 (CI not read). Titles of org/app are made up. org/app's
+    /// default branch: a landing two hours ago whose CI passed, then one an
+    /// hour ago whose CI failed.
+    pub fn store_board(&self) {
+        use ngt_core::landed::{EventState, Frontier, LandedCommit, RepoLanded, WorkflowRun};
+        const HOUR: i64 = 3_600_000;
+        let now = ngt_core::time::now_ms();
+        let details = |ci, head: String, known| PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: Some("main".into()),
+            head_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: ci,
+            head_sha: Some(head),
+            ci_known: known,
+            head_at_ms: Some(now - HOUR),
+            review_known: false,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        };
+        let row = |repo: RepoRecord, number: u64, title: &str, details| PrRecord {
+            repo,
+            number,
+            node_id: format!("PR_board_{number}"),
+            title: title.into(),
+            body: String::new(),
+            author_login: Some(LOGIN.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: now - 2 * HOUR,
+            updated_at_ms: now - number as i64,
+            host_updated_at: "2026-11-14T10:00:00Z".into(),
+            details: Some(details),
+        };
+        let cli = RepoRecord {
+            db_id: 212_613_049,
+            node_id: "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=".into(),
+            full_name: "cli/cli".into(),
+            is_private: false,
+        };
+        let prs = vec![
+            row(
+                cli,
+                13788,
+                "fix: preserve percent-encoded path in DisplayURL",
+                details(
+                    Some(CiState::Failure),
+                    "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda".into(),
+                    true,
+                ),
+            ),
+            row(
+                repo(),
+                1,
+                "Agent change 1",
+                details(Some(CiState::Pending), format!("{:040x}", 1), true),
+            ),
+            row(
+                repo(),
+                2,
+                "Agent change 2",
+                details(None, format!("{:040x}", 2), false),
+            ),
+        ];
+        let fetch = SectionFetch {
+            section_key: ngt_core::next::Source::Mine.section().key,
+            started_ms: now,
+            finished_ms: now,
+            complete: true,
+            total: prs.len() as u64,
+            prs,
+            hidden: None,
+            read_all: true,
+        };
+        self.rt
+            .block_on(self.cache.record_section_fetch(fetch))
+            .unwrap();
+        self.store_detail(include_str!(
+            "../../../github/tests/fixtures/pr_detail_cli_13788.json"
+        ));
+        // Push 2 (two hours ago) landed green, push 1 (an hour ago) red.
+        self.store(&[(1, HOUR), (2, 2 * HOUR)], now);
+        let oid = |id: u64| format!("{:040x}", id * 2 + 1);
+        let run = |id: u64, conclusion: &str| WorkflowRun {
+            run_id: 10 + id,
+            workflow_id: 1,
+            name: "CI".into(),
+            event: "push".into(),
+            head_sha: oid(id),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            attempt: 1,
+            created_at_ms: now - id as i64 * HOUR + 1,
+            started_at_ms: None,
+            updated_at_ms: None,
+        };
+        let landed = RepoLanded {
+            repo_db_id: 7,
+            branch: Some("main".into()),
+            commits: (1..=2)
+                .map(|id| LandedCommit {
+                    oid: oid(id),
+                    event_key: format!("activity:{id}"),
+                    position: 0,
+                    headline: format!("Change {id}"),
+                    author_login: Some("lena".into()),
+                    pr: ngt_core::landed::PrLink::Pr(id + 10),
+                    pr_facts: None,
+                    reverts: None,
+                })
+                .collect(),
+            events: (1..=2)
+                .map(|id| (format!("activity:{id}"), EventState::Done))
+                .collect(),
+            runs: vec![run(1, "failure"), run(2, "success")],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: Some(ngt_core::landed::ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: (1..=2).map(|id| (oid(id), 3 - id as i64)).collect(),
+            }),
+            releases: None,
+            frontier: Frontier::Keep,
+            chain_below: None,
+            sizes: Vec::new(),
+            run_facts: Default::default(),
+            rollups: Default::default(),
+        };
+        self.rt
+            .block_on(self.cache.record_landed(landed, now, now))
+            .unwrap();
+    }
+
     /// Store a PR detail from a real answer (a `pullRequest` by owner,
     /// name and number, or a `node` by ID), read now (NEX-101).
     pub fn store_detail(&self, answer: &str) {

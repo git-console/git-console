@@ -1,0 +1,230 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 11,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "event": null,
+      "kind": "run",
+      "name": "build (macos-latest)",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385092",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "event": null,
+      "kind": "run",
+      "name": "build (ubuntu-latest)",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385122",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "event": null,
+      "kind": "run",
+      "name": "build (windows-latest)",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385108",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/runs/84988484163",
+      "workflow": null
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL-Build (actions)",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994018/job/84988385082",
+      "workflow": "Code Scanning"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL-Build (go)",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994018/job/84988385114",
+      "workflow": "Code Scanning"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "govulncheck",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994013/job/84988385210",
+      "workflow": "Lint"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (macos-latest)",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385124",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (ubuntu-latest)",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385117",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (windows-latest)",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385080",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "event": null,
+      "kind": "run",
+      "name": "lint",
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994013/job/84988385189",
+      "workflow": "Lint"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "checks_at_ms": "[time]",
+    "checks_complete": true,
+    "checks_head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
+    "checks_stale": false,
+    "checks_total": 11,
+    "ci": "failure",
+    "command": "ci checks",
+    "head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
+    "pr": "cli/cli#13788",
+    "pr_id": "pr:gh:212613049:13788",
+    "read_at_ms": "[time]",
+    "replaced": 0,
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "pr",
+      "name",
+      "workflow",
+      "url"
+    ],
+    "waiting": null
+  }
+}

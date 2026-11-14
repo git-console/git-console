@@ -15,9 +15,10 @@ actionable.
   detail's read time: positions shift under one head after a retarget.
 - `serde_json::Value`'s `Display` ignores width and alignment:
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
-- `pr list` and `pr show` run in the shell now (NEX-236). A test that
-  needs a command that is not implemented uses `ngt ci <PR>` (the
-  checks view, TUI only).
+- Every command of the grammar runs in the shell since `ci` and `ci
+  <PR>` did (NEX-403): no CLI command returns `not_implemented` now.
+  A test that needs a command that fails without a cache uses `ngt ci
+  <PR>` (no cache and no token: `auth`, 3).
 - The feed flags live in `FeedFlags` (flattened into `Cli`, global and
   hidden on the root). `place_feed_flags` gives every command its own
   copy, shown only where `feed_flags_of` says it takes the flag (NEX-224).

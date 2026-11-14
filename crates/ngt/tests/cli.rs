@@ -117,14 +117,6 @@ fn bad_account_is_a_usage_error() {
     insta::assert_json_snapshot!(json_error(&out));
 }
 
-#[test]
-fn unfinished_command_says_so() {
-    let sb = Sandbox::new("notimpl");
-    let out = sb.run(&["ci", "o/r#1"], &[]);
-    assert_eq!(out.status.code(), Some(1));
-    insta::assert_json_snapshot!(json_error(&out));
-}
-
 /// NEX-57: a bad PR is a usage error first, and output
 /// flags without a command are refused (on a terminal they opened the TUI).
 #[test]
@@ -243,8 +235,9 @@ fn unknown_config_keys_warn_in_the_log_only() {
     )
     .unwrap();
     let out = sb.run(&["ci", "o/r#1"], &[]);
-    // The command runs as usual; the warning is in the log, not on the terminal.
-    assert_eq!(json_error(&out)["error"]["code"], "not_implemented");
+    // The command runs as usual (no cache and no token: it stops at auth);
+    // the warning is in the log, not on the terminal.
+    assert_eq!(json_error(&out)["error"]["code"], "auth");
     assert!(sb.log_text().contains("unknown config key `ui.sparkle`"));
 }
 
@@ -327,11 +320,7 @@ fn missing_subcommand_names_the_choices() {
 fn failed_commands_are_in_the_log() {
     let sb = Sandbox::new("errlog");
     sb.run(&["ci", "o/r#1"], &[]);
-    assert!(
-        sb.log_text().contains("not_implemented"),
-        "{}",
-        sb.log_text()
-    );
+    assert!(sb.log_text().contains("code=\"auth\""), "{}", sb.log_text());
 
     // An early failure (bad config) must reach the log too.
     std::fs::write(sb.root.join("config/config.toml"), "[ui]\nicons = 7\n").unwrap();
@@ -1530,7 +1519,7 @@ mod agent {
                 .unwrap()
                 .contains("fields: id")
         );
-        let out = sb.run(&["ci", "o/r#1", "--ndjson"], &[]);
+        let out = sb.run(&["ci", "o/r#1", "--limit", "3"], &[]);
         assert_eq!(out.status.code(), Some(2));
         let out = sb.run(&["activity", "--since", "last", "--ndjson"], &[]);
         assert_eq!(out.status.code(), Some(2));
@@ -2356,6 +2345,112 @@ mod agent {
         insta::assert_json_snapshot!(v);
     }
 
+    /// NEX-403: `ngt ci` prints the CI board from the cache: my PRs whose
+    /// CI fails or runs, each with the checks that need a look
+    /// (cli/cli#13788 from a real detail; org/app#1 whose checks were
+    /// never read: "unknown"), org/app's red default branch, and my PR
+    /// whose CI is not known only counted, never listed as passing.
+    /// Golden, with times masked.
+    #[test]
+    fn ci_board_json_is_golden() {
+        let sb = Sandbox::new("agent-ci-board");
+        let store = events(&sb);
+        store.store_board();
+        let out = sb.run(&["ci", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["meta"]["mine_unknown"], 1, "{}", v["meta"]);
+        mask_times(&mut v);
+        for item in v["items"].as_array_mut().unwrap() {
+            if item["red_since_ms"].is_i64() {
+                item["red_since_ms"] = "[time]".into();
+            }
+            mask_red(item);
+        }
+        insta::assert_json_snapshot!(v);
+        let rows = records(&sb.run(&["ci", "--ndjson"], &[]));
+        let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["meta", "pr", "pr", "branch", "end"]);
+        let status = |args: &[&str]| sb.run(args, &[]).status.code();
+        assert_eq!(status(&["ci", "--limit", "3", "--json"]), Some(2));
+        assert_eq!(status(&["ci", "--after", "x", "--json"]), Some(2));
+        assert_eq!(
+            json_error(&sb.run(&["ci", "--sync", "--json"], &[]))["error"]["code"],
+            "auth",
+            "it tried to connect"
+        );
+    }
+
+    /// The times inside a `red` list.
+    fn mask_red(item: &mut serde_json::Value) {
+        let list = item.get_mut("red").and_then(|r| r.as_array_mut());
+        for red in list.into_iter().flatten() {
+            for key in ["red_since_ms", "runs_from_ms"] {
+                if red[key].is_i64() {
+                    red[key] = "[time]".into();
+                }
+            }
+        }
+    }
+
+    /// NEX-403: `ngt ci <PR>` prints the PR's stored checks, the newest
+    /// run of each, worst first, from a real detail (cli/cli#13788: 3
+    /// failing, 8 passing). Golden, with times masked. A PR whose detail
+    /// was never read is `not_found` with the `--sync` hint, never "no
+    /// checks"; wrong uses are usage errors.
+    #[test]
+    fn ci_checks_json_is_golden() {
+        let sb = Sandbox::new("agent-ci-checks");
+        let store = events(&sb);
+        store.store_board();
+        let out = sb.run(&["ci", "cli/cli#13788", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        mask_times(&mut v);
+        insta::assert_json_snapshot!(v);
+        // NDJSON: meta, one record per check, end; a stable ID names the
+        // same PR.
+        let id = v["meta"]["pr_id"].as_str().unwrap().to_owned();
+        let rows = records(&sb.run(&["ci", &id, "--ndjson"], &[]));
+        let states: Vec<&str> = rows
+            .iter()
+            .filter(|r| r["type"] == "check")
+            .map(|r| r["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states.len(), 11);
+        assert_eq!(states.iter().filter(|s| **s == "failing").count(), 3);
+        assert_eq!(rows.last().unwrap()["count"], 11);
+        let out = sb.run(&["ci", "org/app#1", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4));
+        assert!(
+            json_error(&out)["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("--sync")
+        );
+        let status = |args: &[&str]| sb.run(args, &[]).status.code();
+        assert_eq!(status(&["ci", "nope", "--json"]), Some(2));
+        assert_eq!(
+            status(&["ci", "cli/cli#13788", "--fields", "name", "--json"]),
+            Some(2)
+        );
+        assert_eq!(
+            json_error(&sb.run(&["ci", "cli/cli#13788", "--sync", "--json"], &[]))["error"]["code"],
+            "auth",
+            "it tried to connect"
+        );
+    }
+
     /// `--head-prefix` keeps the agent's branches and counts a fork's
     /// branch it cannot test; `--limit` cuts and says so; `--fields`
     /// keeps `type` and `trust`. A section never synced says so; wrong
@@ -3016,8 +3111,8 @@ mod agent {
 }
 
 /// NEX-31: `ci rerun` is a write. A bad PR is a usage error before
-/// anything else; without a token it stops at auth, never sending; `ci`
-/// alone is not a CLI command yet.
+/// anything else; without a token it stops at auth, never sending; `ci
+/// <PR>` reads the cache (NEX-403), and there is none.
 #[test]
 fn ci_rerun_checks_its_input_and_needs_a_token() {
     let sb = Sandbox::new("cirerun");
@@ -3025,7 +3120,7 @@ fn ci_rerun_checks_its_input_and_needs_a_token() {
     assert_eq!(bad.status.code(), Some(2), "{bad:?}");
     assert_eq!(json_error(&bad)["error"]["code"], "usage");
     let shown = sb.run(&["--json", "ci", "o/r#1"], &[]);
-    assert_eq!(json_error(&shown)["error"]["code"], "not_implemented");
+    assert_eq!(json_error(&shown)["error"]["code"], "auth");
     // Agents read it as NDJSON (the skill says so); paging flags do not fit.
     let paged = sb.run(&["--ndjson", "--limit", "5", "ci", "rerun", "o/r#1"], &[]);
     assert_eq!(json_error(&paged)["error"]["code"], "usage");

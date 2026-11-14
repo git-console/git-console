@@ -249,6 +249,37 @@ the range then says only that the job failed on the head. A new base
 can make a job red with no change of the PR's own: compare with
 `base_state`.
 
+## `ngt ci` (NEX-403)
+
+The TUI's CI board, from the cache: what is red in the user's work.
+`--sync` reads `next --sync`'s searches and details, then the user's
+world, as `landed --sync` does. Records come in the board's order: `pr`,
+then `branch` (red, then passed on a re-run), then `queue`. What ngt
+does not know is counted in `meta`, never listed and never passing.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"ci"`), `account`, `read_at_ms`, `mine_synced_at_ms` (the last good sync of my open PRs; `null`: never), `mine_complete` (`false`: that sync may miss a PR; `null`: never synced), `mine_error` (the code of the last failed sync; `null`: it did not fail), `mine_total` (my open PRs held), `mine_unknown` (of them, those whose CI is not known), `branches` (repos of my world with a landed sync), `branches_unknown` (of them, those with no settled CI in their newest landings), `landed_synced_at_ms` (the stalest landed sync; `null`: a repo never synced), `untrusted_fields`, `trust` |
+| `pr` | my open PR whose CI fails, runs or waits: `id`, `repo`, `number`, `title`, `author`, `author_kind`, `draft`, `head`, `ci` (`failure`, `error`, `pending`, `expected`: workflows wait for approval), `waiting` (workflows on the head that wait for a maintainer's approval; `null`: not read), `facts_read_at_ms`, `checks` (the checks that need a look, worst first: `failing`, `running`, `unknown`, `cancelled`, each as a `check` record of `ngt ci <PR>` without `trust`; `"unknown"`: no detail read; `[]`: the last detail read shows none), `checks_head` (the head they are for), `checks_stale` (they are for an older commit than `head`), `checks_complete` (`false`: GitHub's list was cut; `null`: no detail), `checks_at_ms` (`null`: no detail), `updated_at_ms`, `trust` |
+| `branch` | a default branch: `repo`, `state` (`red`: its newest settled CI fails; `passed_on_retry`: it passes, after an attempt ngt saw fail), `tip` (its newest landed commit with settled CI), `headline`, `landed_at_ms`, `pr`, `ci` (`fail` or `pass`), `failed`, `failed_checks`, `passed_on_retry`, `red` (as in `landed`), `newer` (newer landings whose CI runs or is not known), `red_since` (the first red commit after the last green run; `null`: not known, as when no green run is stored), `red_since_ms` (when it landed; `null`: not known), `synced_at_ms` (the repo's last landed sync; `null`: never), `trust` |
+| `queue` | my PR in a merge queue: `id`, `repo`, `number`, `title`, `position`, `state` (GitHub's, verbatim), `eta_secs`, `read_at_ms`, `trust` |
+| `end` | `count`, `more` (false), `next` (`null`) |
+
+## `ngt ci <PR>` (NEX-403)
+
+One PR's checks from its stored detail, as the TUI's checks view shows
+them (`--sync` reads the detail from GitHub first; without one:
+`not_found`, exit 4). `ngt schema ci checks` prints their schema.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"ci checks"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head` (the PR's head now), `ci` (as in `pr status`), `checks_head` (the head the checks are for), `checks_stale` (for an older commit than `head`), `checks_at_ms`, `synced_at_ms` (when the detail was read), `checks_total` (GitHub's count), `checks_complete` (`false`: GitHub's list was cut, so a failure may be missing), `replaced` (older runs a newer run of the same check replaced: not printed, as GitHub's merge box does not count them), `waiting` (workflows that wait for approval; `null`: not read), `untrusted_fields`, `trust` |
+| `check` | the newest run of one check, worst first, then by name: `name`, `workflow` (`null`: another app's check or a commit status), `event` (verbatim; `null`: not read), `kind` (`run` or `status`), `state` (`failing`, `running`, `unknown`, `cancelled`, `passing`, `skipped`), `status` and `conclusion` (GitHub's, verbatim: they say what an `unknown` state is), `started_at_ms`, `completed_at_ms`, `url`, `trust` |
+| `end` | `count`, `more` (false), `next` (`null`) |
+
+No `check` record with `meta.ci: "unknown"` is not "no checks": the CI
+history may have expired, or it was not read.
+
 ## `ngt pr threads <PR>` (NEX-81)
 
 A PR's review threads from the cache (`--sync` reads GitHub first):

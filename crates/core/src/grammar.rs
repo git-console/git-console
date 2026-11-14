@@ -26,8 +26,8 @@ pub enum Command {
     /// The PRs that wait on me, each with its reasons.
     #[command(long_about = NEXT_HELP)]
     Next,
-    /// A pull request's checks, grouped by workflow (TUI only for now);
-    /// `ci rerun` re-runs their failed jobs.
+    /// A pull request's checks, or the CI board without one; `ci rerun`
+    /// re-runs their failed jobs.
     #[command(long_about = CI_HELP)]
     Ci(CiArgs),
     /// Find cached PRs (title, body, comments, commits) and landed commits.
@@ -320,7 +320,7 @@ pub struct CiArgs {
     #[command(subcommand)]
     pub action: Option<CiAction>,
     /// A pull request: `owner/repo#123`, a URL, or a stable ID. Without
-    /// one: the section's PRs whose CI fails or runs (the TUI).
+    /// one: the CI board, what is red in my work.
     pub pr: Option<String>,
 }
 
@@ -336,9 +336,11 @@ pub enum CiAction {
     Failures(CiFailuresArgs),
 }
 
-const CI_HELP: &str = "A pull request's checks, grouped by workflow; `ci rerun` re-runs their failed jobs.
+const CI_HELP: &str = "A pull request's checks, or the CI board without one; `ci rerun` re-runs their failed jobs.
 
-`ngt ci <PR>` and `ngt ci` without a PR are in the TUI only: run `ngt` on a terminal and type `:ci <PR>`. In a shell, `ngt ci failures <PR>` prints why the PR's CI failed, and `ngt pr status <PR>` its CI state.";
+`ngt ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI ngt does not know is counted, never listed as passing. `ngt ci <PR>` prints the PR's checks: the newest run of each, worst first.
+
+Both read the cache. --sync reads GitHub first: for the board, the reads of `ngt next --sync` and then those of `ngt landed --sync`, as `r` on the board does; for a PR, its detail (about 1 point). In the TUI, `:ci` and `:ci <PR>` open the same views. `ngt ci failures <PR>` says why a check failed.";
 
 const FAILURES_HELP: &str = "Why the PR's CI failed: file annotations and the log lines around each error, inside a byte budget.
 

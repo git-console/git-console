@@ -699,12 +699,17 @@ pub(super) fn ci_board(
     let (mine, mine_unknown, queue) = crate::ci::mine(prs, &details, now_ms);
     let BranchRows {
         repos,
+        synced,
         never,
         oldest,
-        ..
     } = branch_rows(&tx, world, now_ms)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
+    let branch_synced_at_ms = repos
+        .iter()
+        .zip(synced)
+        .filter_map(|(rows, at)| Some((rows.first()?.repo.clone(), at)))
+        .collect();
     let (red, retried, branches_unknown) = crate::ci::branches(repos, now_ms);
     Ok(crate::ci::CiBoard {
         outside: 0,
@@ -718,6 +723,7 @@ pub(super) fn ci_board(
         branches,
         branches_unknown,
         landed_synced_at_ms: if never { None } else { oldest },
+        branch_synced_at_ms,
         queue,
     })
 }

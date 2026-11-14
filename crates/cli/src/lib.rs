@@ -143,7 +143,9 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
         ["search"] => &["fields", "limit", "ndjson"],
         ["next"] => &["limit", "ndjson", "sync"],
         ["pr", "list"] => &["fields", "limit", "ndjson", "sync"],
-        ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] => &["ndjson", "sync"],
+        ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] | ["ci"] => {
+            &["ndjson", "sync"]
+        }
         ["pr", "threads"] => &["after", "ndjson", "sync"],
         ["xray", "pr" | "compare"] => &["after", "limit", "ndjson", "sync"],
         // `pr overlap` and the review writes.
@@ -272,6 +274,10 @@ pub enum Fetch {
     All(ngt_core::grammar::SyncArgs),
     /// `:next`'s three built-in searches, then my PRs' details (NEX-64).
     Next,
+    /// What the CI board shows (`ci --sync`, NEX-403), as its `r` in the
+    /// TUI reads it: `:next`'s searches with my PRs' details, then my
+    /// world's events and landings.
+    Board,
     /// Prepare the re-runs of a PR's failed runs, and send them with
     /// `confirm` (`ci rerun`, NEX-31, ADR 0024).
     Rerun {
@@ -539,6 +545,18 @@ where
                 .into(),
         ));
     }
+    // NEX-403: `ci` (the board) and `ci <PR>` (one PR's checks).
+    let ci_view = matches!(
+        command,
+        Command::Ci(ngt_core::grammar::CiArgs { action: None, .. })
+    );
+    if ci_view && paging {
+        return Err(Error::Usage(
+            "`ci` and `ci <PR>` print everything they hold: they take --sync, --json and \
+             --ndjson; --after, --fields and --limit work only with the list commands"
+                .into(),
+        ));
+    }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
     if next && (cli.feed.after.is_some() || cli.feed.fields.is_some()) {
@@ -581,13 +599,14 @@ where
         && !show
         && !list
         && !context
+        && !ci_view
         && cli.feed_flags()
     {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
              `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray compare`, `xray path`, \
-             `agent-context`, `ci rerun`, \
+             `agent-context`, `ci`, `ci <PR>`, `ci rerun`, \
              `ci failures`, `sync` and the review writes"
                 .into(),
         ));
@@ -671,7 +690,29 @@ where
                     status: report.exit_status(),
                 })
             }
-            None => Err(Error::NotImplemented("ci")),
+            None => match &args.pr {
+                None => {
+                    let src = source(if cli.feed.sync {
+                        Fetch::Board
+                    } else {
+                        Fetch::Nothing
+                    })
+                    .await?;
+                    feeds::ci_board(out, &src).await.map(Printed::from)
+                }
+                Some(pr) => {
+                    let target = ngt_core::grammar::PrTarget::parse(pr)?;
+                    let src = source(if cli.feed.sync {
+                        Fetch::Detail(target.clone())
+                    } else {
+                        Fetch::Nothing
+                    })
+                    .await?;
+                    feeds::ci_checks(&target, out, &src)
+                        .await
+                        .map(Printed::from)
+                }
+            },
         },
         Command::Pr(
             PrCommand::Approve(_)
@@ -936,7 +977,8 @@ mod tests {
         (&["agent-context", "o/r#1"], &["ndjson", "sync"]),
         (&["ci", "rerun", "o/r#1"], &["ndjson"]),
         (&["ci", "failures", "o/r#1"], &["ndjson"]),
-        (&["ci", "o/r#1"], &[]),
+        (&["ci", "o/r#1"], &["ndjson", "sync"]),
+        (&["ci"], &["ndjson", "sync"]),
         (&["sync"], &["ndjson"]),
         (&["watch", "pr", "o/r#1", "--until", "checks"], &["ndjson"]),
         (&["doctor"], &[]),
@@ -1023,7 +1065,7 @@ mod tests {
 
     /// NEX-224: `ngt --help` says where to start, what "sections" and
     /// "my world" mean, and lists NGT_ALLOW_WRITES; `ngt ci --help` says
-    /// where `ci <PR>` runs.
+    /// what `ci` and `ci <PR>` print (NEX-403).
     #[test]
     fn root_help_says_where_to_start_and_what_its_words_mean() {
         let mut root = Cli::command();
@@ -1044,7 +1086,10 @@ mod tests {
         assert!(help.contains("My world is the repos of the PRs"), "{help}");
         assert!(help.contains("  NGT_ALLOW_WRITES "), "{help}");
         let ci = root.find_subcommand_mut("ci").unwrap().render_long_help();
-        assert!(ci.to_string().contains("type `:ci <PR>`"), "{ci}");
+        assert!(
+            ci.to_string().contains("`ngt ci` prints the CI board"),
+            "{ci}"
+        );
     }
 
     /// NEX-224: a help page lists only the feed flags its command takes.

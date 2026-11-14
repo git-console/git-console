@@ -369,13 +369,6 @@ impl Error {
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
-            // NEX-224: name what works in a shell today.
-            Self::NotImplemented("ci") => Some(
-                "Run `ngt` on a terminal and type `:ci <PR>`: the TUI has this command. In a \
-                 shell, `ngt ci failures <PR>` prints why the PR's CI failed, and `ngt pr \
-                 status <PR>` its CI state."
-                    .into(),
-            ),
             Self::NotImplemented(_) => Some(
                 "This ngt cannot do it yet. In a shell, `ngt pr status`, `ngt pr threads`, \
                  `ngt xray pr` and `ngt agent-context` read a PR."
@@ -686,9 +679,6 @@ mod tests {
     /// NEX-224: a command the shell does not have names what works.
     #[test]
     fn not_implemented_names_what_works_in_a_shell() {
-        let ci = Error::NotImplemented("ci").remediation().unwrap();
-        assert!(ci.contains("type `:ci <PR>`"), "{ci}");
-        assert!(ci.contains("`ngt ci failures <PR>`"), "{ci}");
         let other = Error::NotImplemented("xray path").remediation().unwrap();
         for c in ["`ngt pr status`", "`ngt pr threads`", "`ngt xray pr`"] {
             assert!(other.contains(c), "{other}");

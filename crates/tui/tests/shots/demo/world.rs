@@ -2039,6 +2039,7 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
         branches: REPOS.len(),
         branches_unknown: 0,
         landed_synced_at_ms: Some(NOW - MIN),
+        branch_synced_at_ms: Default::default(),
         queue: vec![QueueRow {
             pr: pr(318),
             entry: detail(find(318)).merge.unwrap().queue.unwrap(),

@@ -3896,6 +3896,234 @@ pub fn pr_list_end(count: usize, more: bool) -> Value {
     }))
 }
 
+// `ngt ci` and `ngt ci <PR>` (NEX-403)
+
+/// Fields of `ngt ci` that hold host text.
+pub const UNTRUSTED_CI: &[&str] = &[
+    "repo",
+    "title",
+    "author",
+    "headline",
+    "failed",
+    "failed_checks",
+    "passed_on_retry",
+    "red",
+    "checks",
+    "name",
+    "workflow",
+    "url",
+];
+
+/// Fields of `ngt ci <PR>` that hold host text.
+pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url"];
+
+/// One stored check as GitHub reported it, with ngt's word for it.
+fn check_facts(o: crate::checks::Outcome, c: &crate::cache::CheckRecord) -> r::CheckFacts {
+    r::CheckFacts {
+        name: clean(&c.name),
+        workflow: c.workflow.as_deref().map(clean),
+        event: c.event.as_deref().map(clean),
+        kind: match c.kind {
+            crate::cache::CheckKind::Run => "run",
+            crate::cache::CheckKind::Status => "status",
+        },
+        state: o.code(),
+        status: c.status.as_deref().map(clean),
+        conclusion: c.conclusion.as_deref().map(clean),
+        started_at_ms: c.started_at_ms,
+        completed_at_ms: c.completed_at_ms,
+        url: c.url.as_deref().map(clean),
+    }
+}
+
+/// The stored checks are for another commit than the head: both known.
+fn checks_stale(head: Option<&str>, checks_head: Option<&str>) -> bool {
+    head.is_some() && checks_head.is_some() && head != checks_head
+}
+
+/// `ngt ci`: the CI board's parts as records, in the board's order: my
+/// PRs (failing, running, waiting), red default branches, branches green
+/// only after a re-run, my PRs in a merge queue.
+pub fn ci_board_records(
+    account: &str,
+    board: &crate::ci::CiBoard,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::CiRecord as C;
+    let mut rows = Vec::new();
+    for row in &board.mine {
+        let pr = &row.pr;
+        let details = pr.details.as_ref();
+        let head = details.and_then(|d| d.head_sha.clone());
+        let detail = row.detail.as_ref();
+        let checks = detail.map_or(OrUnknown::UNKNOWN, |d| {
+            let (sorted, _) = crate::checks::worst_first(&d.checks, d.events_known);
+            OrUnknown::Known(
+                sorted
+                    .into_iter()
+                    .filter(|(o, _)| o.needs_look())
+                    .map(|(o, c)| check_facts(o, c))
+                    .collect(),
+            )
+        });
+        let checks_head = detail.and_then(|d| d.head_sha.clone());
+        rows.push(C::Pr(Box::new(r::CiPr {
+            id: pr.id.to_string(),
+            repo: clean(&pr.pr_ref.full_name),
+            number: pr.id.number,
+            title: clean(&pr.title),
+            author: pr.author_login.as_deref().map(clean),
+            author_kind: pr.author_kind.as_str(),
+            draft: pr.is_draft,
+            checks_stale: checks_stale(head.as_deref(), checks_head.as_deref()),
+            head,
+            ci: row.ci.as_str(),
+            waiting: details.and_then(|d| d.waiting),
+            facts_read_at_ms: details.map(|d| d.fetched_at_ms),
+            checks,
+            checks_head,
+            checks_complete: detail.map(|d| d.checks.len() as u64 >= d.checks_total),
+            checks_at_ms: detail.map(|d| d.checks_at_ms),
+            updated_at_ms: pr.updated_at_ms,
+            trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
+        })));
+    }
+    let reds = board.red.iter().map(|b| ("red", b));
+    let retried = board.retried.iter().map(|b| ("passed_on_retry", b));
+    for (state, b) in reds.chain(retried) {
+        let tip = &b.tip;
+        let (red_since, red_since_ms) = match &b.red_since {
+            crate::ci::RedSince::Commit { oid, at_ms } => (Some(oid.clone()), *at_ms),
+            crate::ci::RedSince::NoGreenSince(_) | crate::ci::RedSince::Unknown => (None, None),
+        };
+        rows.push(C::Branch(Box::new(r::CiBranch {
+            repo: clean(&tip.repo),
+            state,
+            tip: tip.oid.clone(),
+            headline: clean(&tip.headline),
+            landed_at_ms: tip.landed_at_ms,
+            pr: pr(tip.pr),
+            ci: ci(tip.ci_at(now_ms)),
+            failed: tip.failed.iter().map(|n| clean(n)).collect(),
+            failed_checks: failed_checks(&tip.failed_checks),
+            passed_on_retry: tip.passed_on_retry.iter().map(|n| clean(n)).collect(),
+            red: tip.red.iter().map(red).collect(),
+            newer: b.newer,
+            red_since,
+            red_since_ms,
+            synced_at_ms: board.branch_synced_at_ms.get(&tip.repo).copied().flatten(),
+            trust: Trust::host_text(vis.of_name(&tip.repo)),
+        })));
+    }
+    for q in &board.queue {
+        rows.push(C::Queue(r::CiQueue {
+            id: q.pr.id.to_string(),
+            repo: clean(&q.pr.pr_ref.full_name),
+            number: q.pr.id.number,
+            title: clean(&q.pr.title),
+            position: q.entry.position,
+            state: clean(&q.entry.state),
+            eta_secs: q.entry.eta_secs,
+            read_at_ms: q.read_at_ms,
+            trust: Trust::host_text(vis.of_id(q.pr.id.repo_db_id)),
+        }));
+    }
+    let trust = Trust::strictest(rows.iter().map(|row| match row {
+        C::Pr(p) => p.trust,
+        C::Branch(b) => b.trust,
+        C::Queue(q) => q.trust,
+        C::Meta(_) | C::End(_) => Trust::strictest([]),
+    }));
+    let sync = board.mine_sync.as_ref();
+    let count = rows.len();
+    let mut out = vec![C::Meta(r::CiMeta {
+        schema: SCHEMA,
+        command: "ci",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        mine_synced_at_ms: sync.and_then(|s| s.last_synced_at_ms),
+        mine_complete: sync.and_then(|s| s.complete),
+        mine_error: sync
+            .and_then(|s| s.last_error.as_ref())
+            .map(|e| e.code.clone()),
+        mine_total: board.mine_total,
+        mine_unknown: board.mine_unknown,
+        branches: board.branches,
+        branches_unknown: board.branches_unknown,
+        landed_synced_at_ms: board.landed_synced_at_ms,
+        untrusted_fields: UNTRUSTED_CI,
+        trust,
+    })];
+    out.extend(rows);
+    out.push(C::End(r::OneEnd {
+        count,
+        more: false,
+        next: None,
+    }));
+    out.into_iter().map(value).collect()
+}
+
+/// `ngt ci <PR>`: the PR's stored checks, the newest run of each, worst
+/// first, as the checks view shows them, from the detail `pr_for_status`
+/// read.
+pub fn ci_checks_records(
+    account: &str,
+    pr: &crate::cache::PrSummary,
+    detail: &crate::cache::PrDetailView,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::CiChecksRecord as C;
+    let trust = Trust::host_text(vis.of_id(pr.id.repo_db_id));
+    let row = pr.details.as_ref();
+    let head = row.and_then(|d| d.head_sha.clone());
+    let (sorted, replaced) = crate::checks::worst_first(&detail.checks, detail.events_known);
+    let count = sorted.len();
+    let mut out = vec![C::Meta(r::CiChecksMeta {
+        schema: SCHEMA,
+        command: "ci checks",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: clean(&pr.pr_ref.to_string()),
+        pr_id: pr.id.to_string(),
+        checks_stale: checks_stale(head.as_deref(), detail.head_sha.as_deref()),
+        head,
+        ci: ci_code(row, now_ms),
+        checks_head: detail.head_sha.clone(),
+        checks_at_ms: detail.checks_at_ms,
+        synced_at_ms: detail.fetched_at_ms,
+        checks_total: detail.checks_total,
+        checks_complete: detail.checks.len() as u64 >= detail.checks_total,
+        replaced,
+        waiting: row.and_then(|r| r.waiting),
+        untrusted_fields: UNTRUSTED_CI_CHECKS,
+        trust,
+    })];
+    for (o, c) in sorted {
+        let f = check_facts(o, c);
+        out.push(C::Check(Box::new(r::CiCheck {
+            name: f.name,
+            workflow: f.workflow,
+            event: f.event,
+            kind: f.kind,
+            state: f.state,
+            status: f.status,
+            conclusion: f.conclusion,
+            started_at_ms: f.started_at_ms,
+            completed_at_ms: f.completed_at_ms,
+            url: f.url,
+            trust,
+        })));
+    }
+    out.push(C::End(r::OneEnd {
+        count,
+        more: false,
+        next: None,
+    }));
+    out.into_iter().map(value).collect()
+}
+
 #[cfg(test)]
 mod rerun_tests {
     use super::*;
@@ -5043,6 +5271,169 @@ mod golden {
             ] {
                 out.push(watch_end(Until::Review, outcome, 3, 60_000));
             }
+        }
+        // `ci` and `ci <PR>` (NEX-403): a failing PR whose checks are for
+        // an older head and whose list GitHub cut, with one check of each
+        // state and a replaced run; a running PR whose checks were never
+        // read; a red branch, one green on a retry, and a queued PR.
+        {
+            use crate::cache::{CheckKind, CheckRecord, PrDetailView};
+            use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+            use ngt_proto::CiState;
+            let run = |id: u64, name: &str, status: &str, conclusion: Option<&str>| CheckRecord {
+                key: format!("run:{id}"),
+                kind: CheckKind::Run,
+                name: name.into(),
+                workflow: Some("CI\u{202e}".into()),
+                event: Some("pull_request".into()),
+                status: Some(status.into()),
+                conclusion: conclusion.map(str::to_owned),
+                started_at_ms: Some(4),
+                completed_at_ms: conclusion.map(|_| 5),
+                url: Some("https://github.com/o/r/actions/runs/1/job/9".into()),
+            };
+            let detail = PrDetailView {
+                base_oid: None,
+                ci_state: Some(Some(CiState::Failure)),
+                fetched_at_ms: 9,
+                pr_updated_at_ms: None,
+                checks_at_ms: 8,
+                head_sha: Some("b".repeat(40)),
+                checks: vec![
+                    run(1, "test", "COMPLETED", Some("SUCCESS")),
+                    run(2, "test", "COMPLETED", Some("FAILURE")),
+                    run(3, "lint", "IN_PROGRESS", None),
+                    run(4, "docs", "COMPLETED", Some("SKIPPED")),
+                    run(5, "e2e", "COMPLETED", Some("CANCELLED")),
+                    run(6, "new", "COMPLETED", Some("SOMETHING_NEW")),
+                    CheckRecord {
+                        key: "status:S_1".into(),
+                        kind: CheckKind::Status,
+                        name: "ci/legacy".into(),
+                        workflow: None,
+                        event: None,
+                        status: None,
+                        conclusion: Some("SUCCESS".into()),
+                        started_at_ms: Some(4),
+                        completed_at_ms: None,
+                        url: None,
+                    },
+                ],
+                checks_total: 9,
+                check_medians: Vec::new(),
+                events_known: true,
+                merge: None,
+                reviews: vec![],
+                opinions: None,
+                requested_reviewers: vec![],
+                requested_total: 0,
+                threads: vec![],
+                threads_total: 0,
+                thread_commits: Default::default(),
+                merge_oid: None,
+                stack_layers: None,
+                conversation: None,
+                life: None,
+            };
+            let mut failing = summary(7, true);
+            let d = failing.details.as_mut().unwrap();
+            (d.ci_state, d.ci_known, d.waiting) = (Some(CiState::Failure), true, Some(1));
+            let mut red_tip = landed_row(
+                PrLink::Pr(4),
+                Release::Unknown,
+                crate::landed::RevertLink::None,
+            );
+            red_tip.ci = Ci::Fail;
+            red_tip.failed = vec!["CI".into()];
+            red_tip.red = vec![RedWorkflow {
+                name: "CI".into(),
+                red_since: Some("d".repeat(40)),
+                last_green: Some("e".repeat(40)),
+                runs_from_ms: Some(1),
+                changes: vec![],
+                changes_total: 1,
+                green_again: None,
+                green_on_retry: None,
+                still_red: true,
+                first_red_at_ms: Some(3),
+            }];
+            let mut retried_tip = landed_row(
+                PrLink::None,
+                Release::Unknown,
+                crate::landed::RevertLink::None,
+            );
+            retried_tip.repo = "o/s".into();
+            retried_tip.passed_on_retry = vec!["CI".into()];
+            let board = CiBoard {
+                mine: vec![
+                    BoardRow {
+                        pr: failing.clone(),
+                        ci: CiState::Failure,
+                        detail: Some(detail.clone()),
+                    },
+                    BoardRow {
+                        pr: summary(8, true),
+                        ci: CiState::Pending,
+                        detail: None,
+                    },
+                ],
+                mine_sync: Some(SyncStatus {
+                    last_attempt_at_ms: 7,
+                    last_synced_at_ms: Some(6),
+                    last_synced_end_ms: Some(6),
+                    complete: Some(false),
+                    read_all: Some(true),
+                    total: Some(5),
+                    last_error: Some(SyncError {
+                        code: "rate_limited".into(),
+                        message: "limit".into(),
+                    }),
+                    hidden: None,
+                    next_allowed_at_ms: None,
+                    waiting_error: None,
+                    asks_error: None,
+                    since_error: None,
+                    links_error: None,
+                }),
+                mine_total: 4,
+                mine_unknown: 1,
+                red: vec![BranchRow {
+                    tip: red_tip,
+                    newer: 1,
+                    red_since: RedSince::Commit {
+                        oid: "d".repeat(40),
+                        at_ms: Some(3),
+                    },
+                }],
+                retried: vec![BranchRow {
+                    tip: retried_tip,
+                    newer: 0,
+                    red_since: RedSince::Unknown,
+                }],
+                branches: 3,
+                branches_unknown: 1,
+                landed_synced_at_ms: Some(5),
+                branch_synced_at_ms: [("o/r".to_owned(), Some(6)), ("o/s".to_owned(), None)].into(),
+                queue: vec![QueueRow {
+                    pr: summary(9, true),
+                    entry: QueueEntry {
+                        position: 2,
+                        state: "AWAITING_CHECKS".into(),
+                        eta_secs: Some(600),
+                    },
+                    read_at_ms: 8,
+                }],
+                outside: 0,
+                mine_outside: 0,
+            };
+            out.extend(ci_board_records("me@github.com", &board, 10, &vis));
+            out.extend(ci_checks_records(
+                "me@github.com",
+                &failing,
+                &detail,
+                10,
+                &vis,
+            ));
         }
         // `xray pr` (NEX-33): a commit with an open thread and an unknown
         // file count, one with none, a gone commit, and a thread stored

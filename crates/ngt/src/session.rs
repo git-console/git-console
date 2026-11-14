@@ -188,6 +188,23 @@ pub async fn source(
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
             }
+            // NEX-403: what the CI board's `r` reads: my PRs (with
+            // their details), then my world's default branches.
+            ngt_cli::Fetch::Board => {
+                next_sync(&c.provider, &c.cache, &sections).await?;
+                let w = ngt_core::events::sync_world(
+                    &c.provider,
+                    &c.cache,
+                    &repos,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!(
+                    repos = w.repos,
+                    failed = w.failed.len(),
+                    "my PRs and my world synced for the CI board"
+                );
+            }
             ngt_cli::Fetch::List(args) => {
                 let (_, section) = ngt_core::agent::list_section(args, &sections)?;
                 // A stored rate limit binds the account: ask the host for

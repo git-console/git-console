@@ -26,6 +26,8 @@ ngt pr show   OWNER/NAME#N --ndjson [--sync] [--max-bytes N]
 ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
+ngt ci        --ndjson [--sync]
+ngt ci        OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
@@ -46,7 +48,9 @@ ngt sync      --ndjson
   the age of the data: `meta.synced_at_ms` in `activity`, `landed`,
   `pr status`, `pr threads` and `xray pr`; `meta.sources[].synced_at_ms`
   in `next`; `meta.files_read_at_ms` in `pr overlap`;
-  `meta.compared_at_ms` in `xray compare`; each row's
+  `meta.compared_at_ms` in `xray compare`; `meta.mine_synced_at_ms`
+  and each row's `checks_at_ms` or `synced_at_ms` in `ci`;
+  `meta.checks_at_ms` in `ci OWNER/NAME#N`; each row's
   `read_at_ms` in `search`. `ci failures`, `ci rerun` and the writes read
   GitHub at each call (`meta.read_at_ms`). Add `--sync` to read GitHub
   first, or run `ngt sync` for every section; it costs rate limit and
@@ -122,6 +126,20 @@ ngt sync      --ndjson
   (with `checks`), `workflows_waiting_approval` (a maintainer must approve
   the workflow runs) or `review_required`. `unexplained` means GitHub says
   blocked and ngt cannot see why: say so, do not guess.
+- **What is red in my work?** `ngt ci --ndjson --sync`: the TUI's CI
+  board. `pr` records are the user's open PRs whose CI fails, runs or
+  waits for approval, each with the checks that need a look (`checks`;
+  `"unknown"`: not read, `checks_stale: true`: for an older commit).
+  `branch` records are default branches red now (`state: red`) or green
+  only after a re-run; `queue` records are PRs in a merge queue. PRs and
+  branches whose CI ngt does not know are only counted
+  (`meta.mine_unknown`, `meta.branches_unknown`): never call them green.
+- **Which checks of a PR fail or run?** `ngt ci OWNER/NAME#N --ndjson
+  --sync`: one `check` record per check, worst first, with `state`
+  (`failing`, `running`, `unknown`, `cancelled`, `passing`, `skipped`)
+  and GitHub's own `status` and `conclusion`. `meta.checks_complete:
+  false` means GitHub's list was cut. For why a check failed, run `ngt ci
+  failures`.
 - **Why did CI fail?** `ngt ci failures OWNER/NAME#N --ndjson`: each
   failed check with the log lines around its errors, and annotations on
   code, inside 32 KB. Fix what the windows show; a `job` with `log:

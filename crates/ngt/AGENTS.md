@@ -165,3 +165,6 @@ actionable.
   `not found`. Give each REST read the session makes a route (NEX-332:
   `GET /repositories/4242/activity`), and count `not found` lines in
   the log before and after.
+- `serde_json::Value`'s `IndexMut` adds a missing key as `null`: a
+  golden test that masks `item["key"]` on rows without that key adds a
+  field to the snapshot. Use `get_mut` (NEX-403).

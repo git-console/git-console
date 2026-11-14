@@ -1444,6 +1444,230 @@ pub struct FailuresEnd {
     pub truncated: bool,
 }
 
+// `ngt ci` and `ngt ci <PR>` (NEX-403)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CiRecord {
+    Meta(CiMeta),
+    Pr(Box<CiPr>),
+    Branch(Box<CiBranch>),
+    Queue(CiQueue),
+    End(OneEnd),
+}
+
+/// `ngt ci`: what is red in my work, as the TUI's CI board shows it, from
+/// the cache. What ngt does not know is counted, never listed as passing.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// The last good sync of my open PRs (`next`'s author search);
+    /// `null`: never synced.
+    pub mine_synced_at_ms: Option<i64>,
+    /// That sync read every PR GitHub matched; `false`: a PR may be
+    /// missing. `null`: never synced.
+    pub mine_complete: Option<bool>,
+    /// The error code of the last failed sync of my PRs; `null`: it did
+    /// not fail.
+    pub mine_error: Option<String>,
+    /// My open PRs the cache holds.
+    pub mine_total: usize,
+    /// Of them, those whose CI ngt does not know: counted, not listed.
+    pub mine_unknown: usize,
+    /// Repos of my world with a landed sync.
+    pub branches: usize,
+    /// Of them, those whose newest landings have no settled CI: their
+    /// default branch's state is not known.
+    pub branches_unknown: usize,
+    /// The stalest landed sync of my world; `null`: a repo never synced.
+    pub landed_synced_at_ms: Option<i64>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One check as GitHub reported it: the newest run of its kind.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CheckFacts {
+    pub name: String,
+    /// The workflow of a check run; `null`: another app's check, or a
+    /// commit status.
+    pub workflow: Option<String>,
+    /// The event that started its workflow, verbatim (`push`,
+    /// `pull_request`); `null`: not a workflow run, or stored before ngt
+    /// read it.
+    pub event: Option<String>,
+    /// `run` (a check run) or `status` (a commit status).
+    pub kind: &'static str,
+    /// `failing`, `running`, `unknown` (a value ngt does not know: see
+    /// `status` and `conclusion`), `cancelled`, `passing` or `skipped`.
+    pub state: &'static str,
+    /// A check run's status, verbatim; `null` for a commit status.
+    pub status: Option<String>,
+    /// A check run's conclusion or a commit status's state, verbatim.
+    pub conclusion: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+    /// The check's page on the host.
+    pub url: Option<String>,
+}
+
+/// One of my open PRs whose CI fails, runs or waits for approval.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiPr {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
+    pub author_kind: &'static str,
+    pub draft: bool,
+    /// The PR's head now; `null`: not known.
+    pub head: Option<String>,
+    /// Its CI, as `pr list` gives it: `failure` or `error` (failing),
+    /// `pending` (running) or `expected` (workflows wait for approval).
+    pub ci: &'static str,
+    /// Workflows on the head that wait for a maintainer's approval;
+    /// `null`: not read.
+    pub waiting: Option<u64>,
+    /// When its CI was read; `null`: never.
+    pub facts_read_at_ms: Option<i64>,
+    /// The checks that need a look (failing, running, unknown or
+    /// cancelled), worst first, from its last detail read. `"unknown"`:
+    /// no detail read yet. `[]`: that read showed none.
+    pub checks: OrUnknown<Vec<CheckFacts>>,
+    /// The head those checks are for; `null`: no detail, or not known.
+    pub checks_head: Option<String>,
+    /// The checks are for an older commit than `head`.
+    pub checks_stale: bool,
+    /// Every check of `checks_head` was listed; `false`: GitHub's list
+    /// was cut. `null`: no detail.
+    pub checks_complete: Option<bool>,
+    /// When the checks were read; `null`: no detail.
+    pub checks_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+    pub trust: Trust,
+}
+
+/// A default branch of my world: red now, or green only after a re-run.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiBranch {
+    pub repo: String,
+    /// `red`: its newest settled CI fails. `passed_on_retry`: it passes,
+    /// and ngt saw an earlier attempt fail.
+    pub state: &'static str,
+    /// Its newest landed commit whose CI settled.
+    pub tip: String,
+    pub headline: String,
+    pub landed_at_ms: i64,
+    /// As in `landed`: a number, `"direct"` or `"unknown"`.
+    pub pr: PrLink,
+    /// `fail` or `pass`, as in `landed`.
+    pub ci: &'static str,
+    pub failed: Vec<String>,
+    pub failed_checks: Vec<FailedCheck>,
+    pub passed_on_retry: Vec<String>,
+    /// As in `landed`: what changed since each red workflow was green.
+    pub red: Vec<Red>,
+    /// Newer landings whose CI runs or is not known yet.
+    pub newer: usize,
+    /// The first red commit after the last green run of the workflow red
+    /// the longest; `null`: not known (a red workflow has no green run
+    /// stored, see `red[].last_green`, or the commit is not on the stored
+    /// history).
+    pub red_since: Option<String>,
+    /// When `red_since` landed; `null`: not known.
+    pub red_since_ms: Option<i64>,
+    /// The repo's last good landed sync; `null`: never.
+    pub synced_at_ms: Option<i64>,
+    pub trust: Trust,
+}
+
+/// One of my PRs in a merge queue.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiQueue {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub position: u32,
+    /// GitHub's state of the queue entry, verbatim.
+    pub state: String,
+    pub eta_secs: Option<u64>,
+    /// When the detail that read it was fetched.
+    pub read_at_ms: i64,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CiChecksRecord {
+    Meta(CiChecksMeta),
+    Check(Box<CiCheck>),
+    End(OneEnd),
+}
+
+/// `ngt ci <PR>`: one PR's checks from its stored detail.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiChecksMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub pr: String,
+    /// The PR's stable ID.
+    pub pr_id: String,
+    /// The PR's head now; `null`: not known.
+    pub head: Option<String>,
+    /// The PR's CI, as `pr status` gives it.
+    pub ci: OrUnknown<&'static str>,
+    /// The head the checks are for; `null`: not known.
+    pub checks_head: Option<String>,
+    /// The checks are for an older commit than `head`.
+    pub checks_stale: bool,
+    /// When the checks were read.
+    pub checks_at_ms: i64,
+    /// When the PR's detail was read.
+    pub synced_at_ms: i64,
+    /// GitHub's count of checks on `checks_head`.
+    pub checks_total: u64,
+    /// Every check was listed; `false`: GitHub's list was cut, so a
+    /// failure may be missing.
+    pub checks_complete: bool,
+    /// Older runs that a newer run of the same check replaced: not
+    /// printed, as GitHub's merge box does not count them.
+    pub replaced: usize,
+    /// Workflows on the head that wait for a maintainer's approval;
+    /// `null`: not read.
+    pub waiting: Option<u64>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One check: the newest run of its kind, worst first, then by name.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CiCheck {
+    pub name: String,
+    /// As in `CheckFacts`.
+    pub workflow: Option<String>,
+    pub event: Option<String>,
+    /// `run` or `status`.
+    pub kind: &'static str,
+    /// `failing`, `running`, `unknown`, `cancelled`, `passing` or
+    /// `skipped`.
+    pub state: &'static str,
+    pub status: Option<String>,
+    pub conclusion: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+    pub url: Option<String>,
+    pub trust: Trust,
+}
+
 // `ngt pr threads`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -2651,6 +2875,8 @@ pub const COMMANDS: &[&str] = &[
     "xray path",
     "ci rerun",
     "ci failures",
+    "ci",
+    "ci checks",
     "sync",
     "watch pr",
     "pr write",
@@ -2718,6 +2944,8 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "xray path" => generator().into_root_schema_for::<XrayPathRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
+        "ci" => generator().into_root_schema_for::<CiRecord>(),
+        "ci checks" => generator().into_root_schema_for::<CiChecksRecord>(),
         "watch pr" => generator().into_root_schema_for::<WatchRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
         "pr write" => generator().into_root_schema_for::<WriteRecord>(),

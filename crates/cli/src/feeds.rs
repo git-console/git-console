@@ -1575,6 +1575,205 @@ pub async fn overlap(
     ))
 }
 
+/// `ngt ci` (NEX-403): the CI board from the cache, as the TUI's `:ci`
+/// reads it: my PRs, my world's default branches, my merge queue.
+pub async fn ci_board(out: OutputMode, src: &Source) -> Result<String> {
+    let board = src
+        .cache
+        .ci_board(
+            src.world.clone(),
+            None,
+            ngt_core::session::LIST_LIMIT,
+            src.now_ms,
+        )
+        .await?;
+    let vis = src.cache.visibility().await?;
+    let records = agent::ci_board_records(&src.account, &board, src.now_ms, &vis);
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    Ok(ci_board_human(&records, src.now_ms, &src.account))
+}
+
+/// A check for people: `failing  name · workflow`.
+fn check_human(c: &Value) -> String {
+    let workflow = c["workflow"]
+        .as_str()
+        .map_or(String::new(), |w| format!(" · {w}"));
+    let raw = match c["state"].as_str() {
+        Some("unknown") => format!(
+            " ({})",
+            [&c["status"], &c["conclusion"]]
+                .iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("/")
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "{}{raw}  {}{workflow}",
+        c["state"].as_str().unwrap_or_default(),
+        c["name"].as_str().unwrap_or_default()
+    )
+}
+
+/// `ngt ci` for people: one line per row, the checks under each PR.
+fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
+    let ago = |v: &Value| v.as_i64().map(|at| ngt_core::time::ago(now_ms, at));
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let mut lines = Vec::new();
+    for r in records {
+        match r["type"].as_str() {
+            Some("pr") => {
+                let state = match r["ci"].as_str() {
+                    Some("failure" | "error") => "failing",
+                    Some("expected") => "waits for approval",
+                    _ => "running",
+                };
+                let read = match (&r["checks"], ago(&r["checks_at_ms"])) {
+                    (Value::String(_), _) | (_, None) => {
+                        "checks not read: run with --sync".to_owned()
+                    }
+                    _ if r["checks_stale"] == true => {
+                        "checks are for an older commit: run with --sync".to_owned()
+                    }
+                    (_, Some(at)) => format!("checks read {at}"),
+                };
+                lines.push(format!(
+                    "{}#{}  {}  [{state} · {read}]",
+                    text(&r["repo"]),
+                    r["number"],
+                    text(&r["title"])
+                ));
+                for c in r["checks"].as_array().into_iter().flatten() {
+                    lines.push(format!("    {}", check_human(c)));
+                }
+            }
+            Some("branch") => {
+                let state = if r["state"] == "red" {
+                    "red"
+                } else {
+                    "passed on retry"
+                };
+                let mut facts = Vec::new();
+                let failed: Vec<String> = r["failed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        r["failed_checks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| &c["name"]),
+                    )
+                    .map(text)
+                    .collect();
+                if !failed.is_empty() {
+                    facts.push(format!("failed: {}", failed.join(", ")));
+                }
+                if let Some(oid) = r["red_since"].as_str() {
+                    let at =
+                        ago(&r["red_since_ms"]).map_or(String::new(), |a| format!(", landed {a}"));
+                    facts.push(format!("red since {}{at}", &oid[..oid.len().min(7)]));
+                }
+                facts.push(
+                    ago(&r["synced_at_ms"])
+                        .map_or("never synced".into(), |a| format!("synced {a}")),
+                );
+                let tip = text(&r["tip"]);
+                lines.push(format!(
+                    "{state}  {}  {} {}  [{}]",
+                    text(&r["repo"]),
+                    &tip[..tip.len().min(7)],
+                    text(&r["headline"]),
+                    facts.join(" · ")
+                ));
+            }
+            Some("queue") => lines.push(format!(
+                "in merge queue  {}#{}  {}  [position {} · {}]",
+                text(&r["repo"]),
+                r["number"],
+                text(&r["title"]),
+                r["position"],
+                text(&r["state"])
+            )),
+            _ => {}
+        }
+    }
+    let meta = &records[0];
+    let shown = |kind: &str| records.iter().filter(|r| r["type"] == kind).count();
+    let red = records.iter().filter(|r| r["state"] == "red").count();
+    lines.push(format!(
+        "{} of {} open PRs of mine fail, run or wait ({} not known) · {red} of {} default branches red ({} not known) · my PRs {} · branches {} · from the cache · {account}",
+        shown("pr"),
+        meta["mine_total"],
+        meta["mine_unknown"],
+        meta["branches"],
+        meta["branches_unknown"],
+        ago(&meta["mine_synced_at_ms"]).map_or("never synced".into(), |a| format!("synced {a}")),
+        ago(&meta["landed_synced_at_ms"])
+            .map_or("not all synced".into(), |a| format!("synced {a}")),
+    ));
+    lines.join("\n")
+}
+
+/// `ngt ci <PR>` (NEX-403): the PR's stored checks, as the TUI's checks
+/// view shows them. Without a stored detail: `not_found`, with the hint
+/// to pass `--sync`.
+pub async fn ci_checks(
+    target: &ngt_core::grammar::PrTarget,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let Some(detail) = &pr.detail else {
+        return Err(Error::Internal("the detail was not read".into()));
+    };
+    let vis = src.cache.visibility().await?;
+    let records = agent::ci_checks_records(&src.account, &pr.summary, detail, src.now_ms, &vis);
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let meta = &records[0];
+    let mut lines = vec![format!(
+        "{}  ci {}",
+        meta["pr"].as_str().unwrap_or_default(),
+        meta["ci"].as_str().unwrap_or("unknown")
+    )];
+    lines.extend(
+        records
+            .iter()
+            .filter(|r| r["type"] == "check")
+            .map(|c| format!("  {}", check_human(c))),
+    );
+    let mut notes = Vec::new();
+    if meta["checks_stale"] == true {
+        notes.push("for an older commit than the head: run with --sync".to_owned());
+    }
+    if meta["checks_complete"] == false {
+        notes.push(format!("GitHub has {} checks", meta["checks_total"]));
+    }
+    if let Some(n) = meta["replaced"].as_u64().filter(|n| *n > 0) {
+        notes.push(format!("{n} replaced runs not counted"));
+    }
+    if let Some(n) = meta["waiting"].as_u64().filter(|n| *n > 0) {
+        notes.push(format!("{n} workflows wait for approval"));
+    }
+    let read = meta["checks_at_ms"]
+        .as_i64()
+        .map_or(String::new(), |at| ngt_core::time::ago(src.now_ms, at));
+    notes.push(format!("read {read}"));
+    lines.push(format!(
+        "{} checks · {} · from the cache · {}",
+        records.len() - 2,
+        notes.join(" · "),
+        src.account
+    ));
+    Ok(lines.join("\n"))
+}
+
 /// `ngt ci failures` (NEX-81): the records, or per failed check its
 /// annotations and log lines in human output.
 pub fn failures(

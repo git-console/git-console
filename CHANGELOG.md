@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt ci` and `ngt ci <PR>` run in the shell (NEX-403). `ngt ci`
+  prints the TUI's CI board as records: my open PRs whose CI fails, runs
+  or waits for approval, each with the checks that need a look; the
+  default branches of my world that are red now, or that passed only on
+  a re-run; my PRs in a merge queue. CI ngt does not know is counted in
+  `meta`, never listed as passing. `ngt ci <PR>` prints the PR's checks:
+  the newest run of each, worst first, with ngt's state word and
+  GitHub's status and conclusion. Both read the cache, take `--sync`,
+  `--json` and `--ndjson`, and say how old each part is. `ngt schema
+  ci` and `ngt schema ci checks` print their records.
 - `f` in the PR list offers every field of its `/` filter (NEX-399):
   `author-kind:`, `is:`, `ci:` and `review:` join the authors, repos,
   orgs and labels, in the order the help gives them, as in `:next`.

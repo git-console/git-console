@@ -7698,6 +7698,11 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
     assert_eq!(board.landed_synced_at_ms, None);
     assert_eq!(board.red.len(), 1);
     assert_eq!(board.red[0].tip.oid, "b".repeat(40));
+    // NEX-403: each branch says how old its row is.
+    assert_eq!(
+        board.branch_synced_at_ms.get(&board.red[0].tip.repo),
+        Some(&Some(at + 10))
+    );
     // NEX-292: the top line's read says what the board says.
     assert_eq!(
         cache.red_mains(vec![1, 2], at + 20).await.unwrap(),

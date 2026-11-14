@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView};
-use ngt_core::checks::{Outcome, outcome, raw};
+use ngt_core::checks::{Outcome, raw};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -16,11 +16,7 @@ use crate::theme::Theme;
 /// The newest run of each check, worst first, then by name; and how many
 /// replaced runs were left out.
 pub(crate) fn newest_sorted(d: &Detail) -> (Vec<(Outcome, &CheckRecord)>, usize) {
-    let (newest, replaced) = ngt_core::checks::newest(&d.checks, d.events_known);
-    let mut checks: Vec<(Outcome, &CheckRecord)> =
-        newest.into_iter().map(|c| (outcome(c), c)).collect();
-    checks.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
-    (checks, replaced)
+    ngt_core::checks::worst_first(&d.checks, d.events_known)
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {

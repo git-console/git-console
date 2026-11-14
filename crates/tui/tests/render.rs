@@ -17671,6 +17671,7 @@ mod ci_board {
             branches: 5,
             branches_unknown: 1,
             landed_synced_at_ms: Some(NOW - 2 * MIN),
+            branch_synced_at_ms: Default::default(),
             queue: vec![QueueRow {
                 pr: q[2].clone(),
                 entry: ngt_core::merge::QueueEntry {

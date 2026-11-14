@@ -305,6 +305,17 @@ Controls:
   "Versions compared" read, under the same caps, and sends nothing
   while a stored rate limit holds. `:xray compare` opens the same view
   as `c` in the x-ray: no new host text reaches the TUI.
+- `ngt ci` and `ngt ci <PR>` (NEX-403) pass the CI board and a PR's
+  stored checks to an agent: PR titles, authors, repo names, landed
+  headlines, workflow and check names and each check's details URL. The
+  TUI's `:ci` views showed them already; the records clean each value
+  (`text::clean`) and name them in `untrusted_fields`; the human output
+  prints the same cleaned values (`agent::ci_board_records`,
+  `agent::ci_checks_records`). A check's URL is host text: printed, never
+  opened, never built into a request. `--sync` reads what `next --sync`
+  and `landed --sync` (the board) or `pr show --sync` (a PR) read, under
+  the same caps. Test `every_record_shape_is_golden` (a bidi character
+  in a workflow name).
 - The top line's main red badge (NEX-292) shows a repo's full name
   from the cache on every view, through `text::clean`. It adds no write
   and no host read.
