@@ -1616,8 +1616,8 @@ pub(super) fn find_pr(
 pub struct PrefetchPlan {
     /// Missing or changed details, or an unstored PR by number, in wanted order.
     pub picks: Vec<(PrefetchWant, PrefetchRead)>,
-    /// The selected row's node ID and complete detail read time.
-    pub selected: Option<(String, i64)>,
+    /// The selected row's stable ID, node ID and complete detail read time.
+    pub selected: Option<(PrId, String, i64)>,
 }
 
 /// A PR the prefetch may read (NEX-94): a list row's PR by stable ID,
@@ -1669,7 +1669,7 @@ pub(super) fn prefetch_plan(
     host: &Host,
     wants: &[PrefetchWant],
     skip: &[PrId],
-    selected: Option<&PrId>,
+    selected: Option<&PrefetchWant>,
 ) -> Result<PrefetchPlan> {
     let mut plan = PrefetchPlan::default();
     let err = |e| Error::cache("read a PR to prefetch", e);
@@ -1724,8 +1724,8 @@ pub(super) fn prefetch_plan(
             .optional()
             .map_err(err)?;
         if let Some((node_id, updated, seen, other, fetched)) = row {
-            if selected == Some(&id) {
-                plan.selected = fetched.map(|at| (node_id.clone(), at));
+            if selected == Some(want) {
+                plan.selected = fetched.map(|at| (id.clone(), node_id.clone(), at));
             }
             if !(other || seen.is_none_or(|seen| updated > seen)) {
                 continue;

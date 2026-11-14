@@ -6136,14 +6136,21 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    fn selected_prefetch(&self, busy: Option<&PrId>) -> Option<PrId> {
-        match &self.preview {
-            Some(Previewing::Id(id))
-                if matches!(self.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if wanted == id)
+    fn selected_prefetch(&self, busy: Option<&PrId>) -> Option<PrefetchWant> {
+        match (&self.preview, self.prefetch_wanted.first()) {
+            (Some(Previewing::Id(id)), Some(want @ PrefetchWant::Id(wanted)))
+                if wanted == id
                     && self.open_pr.as_ref().is_none_or(|(open, _)| open != id)
                     && Some(id) != busy =>
             {
-                Some(id.clone())
+                Some(want.clone())
+            }
+            (Some(Previewing::Number(pr)), Some(want @ PrefetchWant::Number { repo, number }))
+                if pr.number == *number && pr.repo.eq_ignore_ascii_case(repo) =>
+            {
+                // The cache resolves this wish and applies open/busy ID
+                // exclusions before returning its complete-detail time.
+                Some(want.clone())
             }
             _ => None,
         }
@@ -6242,7 +6249,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let selected = self.selected_prefetch(busy);
         let mut picks = plan.picks;
         let mut next = now + ms(PREFETCH_RECHECK);
-        if let (Some(id), Some((node, fetched))) = (selected, plan.selected) {
+        if let (Some(want), Some((id, node, fetched))) = (selected, plan.selected) {
             let due = if fetched > now.saturating_add(crate::time::CLOCK_STEP_MS) {
                 now
             } else {
@@ -6250,7 +6257,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             next = next.min(due);
             if due <= now && !picks.iter().any(|(_, read)| matches!(read, PrefetchRead::Detail { id: picked, .. } if *picked == id)) {
-                picks.insert(0, (PrefetchWant::Id(id.clone()), PrefetchRead::Detail { id, node_id: node }));
+                picks.insert(0, (want, PrefetchRead::Detail { id, node_id: node }));
             }
         }
         if picks.is_empty() {
@@ -7417,7 +7424,7 @@ pub async fn run<P, C, F>(
                         prefetch_planning = false;
                     }
                     // A fresh selected detail still needs an age deadline.
-                    if prefetch_pending.is_none() && matches!(s.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if *wanted == id) {
+                    if prefetch_pending.is_none() && s.selected_prefetch(detail_for.as_ref()).is_some() {
                         s.prefetch_next_ms = Some(clock());
                     }
                     preview_pending = s.read_preview();
@@ -7430,6 +7437,13 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::PreviewNumber(pr)) => {
                     s.want_preview(Previewing::Number(pr.clone()));
+                    if prefetch_planning {
+                        prefetch_pending = None;
+                        prefetch_planning = false;
+                    }
+                    if prefetch_pending.is_none() && s.selected_prefetch(detail_for.as_ref()).is_some() {
+                        s.prefetch_next_ms = Some(clock());
+                    }
                     preview_pending = s.read_preview();
                     refresh_due = false;
                     if preview_pending.is_none() {

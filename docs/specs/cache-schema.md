@@ -2312,6 +2312,10 @@ The lookup itself uses no hourly slot.
 An active selected PR preview also reads again 30 seconds after its
 stored complete detail read, even if the PR's timestamp, head and CI state
 stay the same. For example, a different check can fail while CI stays red.
+This applies to previews selected by stable ID and by repository and PR
+number, including Activity and Landed. The existing cache lookup resolves
+a number to its stored stable ID and complete-detail time. It keeps the
+original wish so the selected PR still gets its own request.
 Selecting an older detail makes it due after the cursor dwell. Nearby rows
 still read only when missing or changed. A preview command alone reads
 the cache; the row must also be first in the wanted prefetch list.

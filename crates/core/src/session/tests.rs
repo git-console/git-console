@@ -19753,8 +19753,37 @@ async fn stable_preview_session(name: &str) -> (Run, Arc<State>, Dir, i64) {
 
 #[tokio::test(start_paused = true)]
 async fn the_selected_preview_refreshes_checks_without_a_rollup_change() {
+    selected_preview_refreshes_checks(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_selected_preview_by_number_refreshes_checks_without_a_rollup_change() {
+    selected_preview_refreshes_checks(true).await;
+}
+
+async fn selected_preview_refreshes_checks(by_number_preview: bool) {
     fresh_clock();
-    let (mut run, state, dir, read_at) = stable_preview_session("preview-stable-rollup").await;
+    let name = if by_number_preview {
+        "preview-number-stable-rollup"
+    } else {
+        "preview-stable-rollup"
+    };
+    let (mut run, state, dir, read_at) = stable_preview_session(name).await;
+    let (preview, wants) = if by_number_preview {
+        (
+            Command::PreviewNumber(numbered(1)),
+            vec![by_number("ORG/app", 1), by_number("org/app", 2)],
+        )
+    } else {
+        (Command::Preview(pr_id(1)), by_id([pr_id(1), pr_id(2)]))
+    };
+    let shows = |u: &Update, name: &str| {
+        let p = match u {
+            Update::Preview { pr: Some(p), .. } | Update::PreviewNumber { view: Some(p), .. } => p,
+            _ => return false,
+        };
+        p.detail.as_ref().is_some_and(|d| d.checks[0].name == name)
+    };
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     // Another process has a long section walk. Its claim must not delay
     // the preview, and a section sync must not mask the preview deadline.
@@ -19767,18 +19796,17 @@ async fn the_selected_preview_refreshes_checks_without_a_rollup_change() {
         )
         .await
         .unwrap();
-    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2)])))
-        .await;
+    run.send(Command::Prefetch(wants)).await;
     tokio::time::sleep(20 * SEC).await;
-    run.send(Command::Preview(pr_id(1))).await;
-    run.until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.as_ref().is_some_and(|d| d.checks[0].name == "old failure"))).await;
+    run.send(preview).await;
+    run.until(|u| shows(u, "old failure")).await;
     tokio::time::sleep(9 * SEC).await;
     assert!(
         state.detail_calls.lock().unwrap().is_empty(),
         "fresh detail is not fetched again"
     );
     detail_calls_reach(&state, 1, 2 * SEC).await;
-    run.until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.as_ref().is_some_and(|d| d.checks[0].name == "another failure"))).await;
+    run.until(|u| shows(u, "another failure")).await;
     assert_eq!(
         *state.detail_nodes.lock().unwrap(),
         ["PR_1"],
@@ -19794,6 +19822,51 @@ async fn the_selected_preview_refreshes_checks_without_a_rollup_change() {
             .unwrap()
             .fetched_at_ms,
         read_at
+    );
+    assert!(state.by_number_calls.lock().unwrap().is_empty());
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_aged_number_preview_reads_alone_before_changed_neighbours() {
+    fresh_clock();
+    let (mut run, state, dir, _) = stable_preview_session("preview-number-priority").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache
+        .claim_sync(
+            Section::review_queue().key,
+            clock(),
+            clock() + ms_of(10 * MIN),
+            true,
+        )
+        .await
+        .unwrap();
+    run.send(Command::Focus(false)).await;
+    run.send(Command::PreviewNumber(numbered(1))).await;
+    run.until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 1),
+        by_number("org/app", 2),
+    ]))
+    .await;
+    tokio::time::sleep(31 * SEC).await;
+    let mut neighbour = state.fallback.lock().unwrap().as_ref().unwrap()[1].clone();
+    neighbour.updated_at_ms += 1;
+    let mut detail = detail_of(2, "FAILURE");
+    detail.pr = neighbour.clone();
+    state.details.lock().unwrap().push_back(Ok(detail));
+    cache
+        .record_section_page(Section::review_queue().key, clock(), vec![neighbour])
+        .await
+        .unwrap();
+    assert!(state.detail_calls.lock().unwrap().is_empty());
+    run.send(Command::Focus(true)).await;
+    detail_calls_reach(&state, 2, 2 * SEC).await;
+    assert_eq!(
+        *state.detail_batches.lock().unwrap(),
+        [vec!["PR_1"], vec!["PR_2"]],
+        "the selected wish must keep its number form after ID resolution"
     );
     run.quit().await;
 }

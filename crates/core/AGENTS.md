@@ -14,6 +14,11 @@ actionable.
 - A selected PR preview uses the complete detail's read time for its
   30-second refresh deadline. Nearby rows stay change-based. Keep this
   optional work behind dwell, focus, account holds and the hourly cap.
+  Activity and Landed select by repo and number. Resolve that wish in
+  the existing cache plan, and keep its original form when scheduling
+  the aged detail. Otherwise it can batch the selected PR with neighbors.
+  Selecting a cached preview must reset its age deadline even when
+  the wanted rows did not change.
 - Prefetch scheduling reads must stay pending, as preview and schedule
   reads do. Recheck account, selection, ID and number reads, and background
   limits before starting the host read. Charge the hourly cap only then.

@@ -1793,6 +1793,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Cached Activity and Landed PR previews refresh after 30 seconds even
+  when the PR timestamp, head and CI state stay the same. A changed failed
+  check now appears without leaving and reopening the preview.
 - The x-ray reads a PR's commits again when the PR's base changes, not
   only its head (NEX-382). After a retarget with no push, the open tree
   kept the old list (j178/prek#3014: 11 commits, one of them no longer

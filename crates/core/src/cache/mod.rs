@@ -1428,7 +1428,7 @@ impl Cache {
         &self,
         wants: Vec<PrefetchWant>,
         skip: Vec<PrId>,
-        selected: Option<PrId>,
+        selected: Option<PrefetchWant>,
     ) -> Result<PrefetchPlan> {
         let host = self.account.host.clone();
         self.read(move |conn| read::prefetch_plan(conn, &host, &wants, &skip, selected.as_ref()))
