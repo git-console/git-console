@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Section schedules combine their own wait with `world_hold` in one read
+  transaction, including keys with no row. Warming checks the same account
+  hold before its host read; a hold is not a sync attempt.
 - First-run section warming uses `Paging.pages = Some(1)` and
   `record_section_page`. It never claims a full sync. Keep it behind
   account verification, visible work, focus, budget reserve and backoff.

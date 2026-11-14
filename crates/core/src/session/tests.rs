@@ -18832,3 +18832,89 @@ async fn repo_paths_answer_with_the_repo_asked_for() {
     assert_eq!(paths.paths, ["a.rs", "src/b.rs"]);
     assert!(!paths.cut);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_shared_rate_hold_stops_warming_never_visited_sections() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (visible, other) = two_sections();
+    let dir = Dir::new("warm-unvisited-held");
+    let writer = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&writer, &visible, vec![], SEC).await;
+    writer.hold_events(clock() + 60_000).await.unwrap();
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    assert!(
+        cache
+            .section(other.key.clone(), 1)
+            .await
+            .unwrap()
+            .sync
+            .is_none()
+    );
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Reading(r) if r.connecting))
+        .await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.connecting))
+        .await;
+    tokio::time::sleep(SEC).await;
+    assert!(
+        state.queries.lock().unwrap().is_empty(),
+        "a stored account hold stops warm searches"
+    );
+    assert!(cache.section(other.key, 1).await.unwrap().prs.is_empty());
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_shared_rate_hold_stops_a_never_visited_section_until_expiry() {
+    fresh_clock();
+    let (visible, other) = two_sections();
+    let dir = Dir::new("visit-unvisited-held");
+    let writer = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&writer, &visible, vec![], SEC).await;
+    writer
+        .hold_sections(visible.key, clock() + 60_000)
+        .await
+        .unwrap();
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Reading(r) if r.connecting))
+        .await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.connecting))
+        .await;
+    run.send(Command::Show(1)).await;
+    run.until(|u| matches!(u, Update::Section(v) if v.key == other.key))
+        .await;
+    run.send(Command::Refresh).await;
+    tokio::time::sleep(SEC).await;
+    assert!(
+        state.queries.lock().unwrap().is_empty(),
+        "even manual sync must wait"
+    );
+    assert!(
+        cache
+            .section(other.key.clone(), 1)
+            .await
+            .unwrap()
+            .sync
+            .is_none()
+    );
+    tokio::time::sleep(61 * SEC).await;
+    run.until(|u| matches!(u, Update::Section(v) if v.key == other.key && !v.prs.is_empty()))
+        .await;
+    assert!(
+        state
+            .queries
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|q| *q == other.search_query())
+    );
+    run.quit().await;
+}

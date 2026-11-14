@@ -16212,3 +16212,75 @@ mod landed_new {
         assert!(moved.is_err(), "a number never changes");
     }
 }
+
+/// An account hold must cover keys that did not exist when it was stored.
+#[tokio::test]
+async fn new_sections_inherit_account_holds_without_claiming_a_sync() {
+    let dir = Dir::new("new-section-hold");
+    let writer = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let reader = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let other = Cache::open(&dir.0, &owner(2, "repo")).unwrap();
+    let network = Error::Network {
+        host: "github.com".into(),
+        message: "offline".into(),
+    };
+    writer
+        .record_section_failure("old".into(), 100, &network, Some(900))
+        .await
+        .unwrap();
+    assert_eq!(
+        reader
+            .schedule_state("new".into())
+            .await
+            .unwrap()
+            .next_allowed_at_ms,
+        None,
+        "another section's network backoff stays local"
+    );
+    writer.hold_sections("limited".into(), 600).await.unwrap();
+    let state = reader.schedule_state("new".into()).await.unwrap();
+    assert_eq!(
+        state.next_allowed_at_ms,
+        Some(600),
+        "a section's rate limit binds new keys"
+    );
+    assert_eq!(
+        (state.last_attempt_at_ms, state.next_due_at_ms),
+        (None, None)
+    );
+    assert!(
+        reader
+            .section("new".into(), 1)
+            .await
+            .unwrap()
+            .sync
+            .is_none()
+    );
+    writer.hold_events(800).await.unwrap();
+    assert_eq!(
+        reader
+            .schedule_state("new".into())
+            .await
+            .unwrap()
+            .next_allowed_at_ms,
+        Some(800)
+    );
+    assert_eq!(
+        reader
+            .schedule_state("old".into())
+            .await
+            .unwrap()
+            .next_allowed_at_ms,
+        Some(900),
+        "the section's own longer backoff stays"
+    );
+    assert_eq!(
+        other
+            .schedule_state("new".into())
+            .await
+            .unwrap()
+            .next_allowed_at_ms,
+        None,
+        "the hold belongs to one account"
+    );
+}

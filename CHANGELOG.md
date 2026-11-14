@@ -1757,6 +1757,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A stored account rate limit also holds never-visited sections and first-run
+  warming. Opening a new section cannot bypass another session's wait.
 - The header names a key group only over a column that holds keys:
   `:search` no longer shows ACT, VIEW and GO TO over empty columns.
   The PR view says "1 open PR on main changes the same files"

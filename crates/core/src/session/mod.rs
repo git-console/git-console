@@ -5979,6 +5979,14 @@ impl<P: Provider + Send + Sync> Session<P> {
                 if !before.prs.is_empty() || before.sync.is_some() {
                     return Ok(());
                 }
+                // A hold stored by another process also binds sections
+                // that have no schedule row. Skip this optional read.
+                if crate::events::rate_limit_held(&cache, clock)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(());
+                }
                 let started = clock();
                 let result = provider
                     .search_prs_paged(

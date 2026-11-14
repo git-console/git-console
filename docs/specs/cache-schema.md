@@ -749,7 +749,12 @@ only when the stored field of its own direction is 0.
     only a claim reads as "never attempted". A schedule that cannot be
     read is not taken as "no claim, no wait": the session logs it and
     tries again after a pause (NEX-107). `lease_owner` and
-    `lease_until_ms` are unused.
+    `lease_until_ms` are unused. Schedule reads also apply `world_hold`
+    to sections with no row, so a new or never-visited section cannot
+    bypass another process's rate limit. The section and account wait
+    come from one read transaction. The later wait wins. A network
+    backoff on another section stays local. No sync attempt or success
+    is added for the new section.
 
 13. A PR's detail (ADR 0017, schema step 3) is a snapshot: `pr_detail_state`
     (fetch start, the host's totals, reviews and requested reviewers as JSON,
@@ -2275,6 +2280,10 @@ one first page (at most 10 PRs) in each of the first two other sections.
 It skips a section that already has rows or a recorded sync attempt,
 including a successful empty answer. It does not warm from an unverified
 preload, while away, below the shared budget reserve, or during backoff.
+
+A stored account rate limit also skips optional warming, including for
+a section with no schedule row. A visit still starts its normal full
+read once the hold ends.
 
 A provider page cap stops after one successful page. A next cursor keeps
 that result incomplete. Timeout retries can reduce the page size under

@@ -1195,7 +1195,8 @@ impl Cache {
             .await
     }
 
-    /// The shared sync schedule of a section. Cheap; one row.
+    /// The section's schedule and the account rate hold, from one snapshot.
+    /// A section with no row still inherits the account hold.
     pub async fn schedule_state(&self, section_key: String) -> Result<ScheduleState> {
         self.read(move |conn| read::schedule_state(conn, &section_key))
             .await

@@ -749,21 +749,34 @@ pub struct ScheduleState {
 }
 
 pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<ScheduleState> {
-    conn.query_row(
-        "SELECT last_attempt_at_ms, next_due_at_ms, next_allowed_at_ms
+    // Read the section and account hold from one snapshot. A section
+    // need not have a row yet; its first request still shares the limit.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin schedule read", e))?;
+    let mut state = tx
+        .query_row(
+            "SELECT last_attempt_at_ms, next_due_at_ms, next_allowed_at_ms
          FROM sync_state WHERE scope = ?1",
-        [super::write::section_scope(section_key)],
-        |r| {
-            Ok(ScheduleState {
-                last_attempt_at_ms: r.get(0)?,
-                next_due_at_ms: r.get(1)?,
-                next_allowed_at_ms: r.get(2)?,
-            })
-        },
-    )
-    .optional()
-    .map(Option::unwrap_or_default)
-    .map_err(|e| Error::cache("read sync schedule", e))
+            [super::write::section_scope(section_key)],
+            |r| {
+                Ok(ScheduleState {
+                    last_attempt_at_ms: r.get(0)?,
+                    next_due_at_ms: r.get(1)?,
+                    next_allowed_at_ms: r.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map(Option::unwrap_or_default)
+        .map_err(|e| Error::cache("read sync schedule", e))?;
+    state.next_allowed_at_ms = match (state.next_allowed_at_ms, world_hold(&tx)?) {
+        (Some(ours), Some(account)) => Some(ours.max(account)),
+        (ours, account) => ours.or(account),
+    };
+    tx.commit()
+        .map_err(|e| Error::cache("end schedule read", e))?;
+    Ok(state)
 }
 
 /// The latest stored wait that holds the world sync (NEX-183): its own
