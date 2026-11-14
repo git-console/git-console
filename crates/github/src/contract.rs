@@ -558,6 +558,57 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-386: the tip of a base branch now: checks on every push
+        // (cli/cli), only `auto` jobs (rust-lang/rust), no rollup at all
+        // (kubernetes), and more than one page (astral-sh/uv).
+        Case {
+            fixtures: &["branch_tip_cli.json"],
+            replay: Replay::Graphql(
+                crate::rollups::tip_query(),
+                json!({ "id": CLI_REPO, "ref": "refs/heads/trunk" }),
+            ),
+        },
+        Case {
+            fixtures: &["branch_tip_rust.json"],
+            replay: Replay::Graphql(
+                crate::rollups::tip_query(),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnk3MjQ3MTI=", "ref": "refs/heads/main" }),
+            ),
+        },
+        Case {
+            fixtures: &["branch_tip_k8s.json"],
+            replay: Replay::Graphql(
+                crate::rollups::tip_query(),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkyMDU4MDQ5OA==", "ref": "refs/heads/master" }),
+            ),
+        },
+        Case {
+            fixtures: &["branch_tip_uv.json"],
+            replay: Replay::Graphql(
+                crate::rollups::tip_query(),
+                json!({ "id": "R_kgDOKbIFZQ", "ref": "refs/heads/main" }),
+            ),
+        },
+        Case {
+            fixtures: &["branch_tip_bun_running.json"],
+            replay: Replay::Graphql(
+                crate::rollups::tip_query(),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkzNTc3Mjg5Njk=", "ref": "refs/heads/main" }),
+            ),
+        },
+        Case {
+            fixtures: &["rollup_contexts_bun_below_tip.json"],
+            replay: Replay::Graphql(
+                crate::rollups::contexts_query(4),
+                json!({
+                    "id": "MDEwOlJlcG9zaXRvcnkzNTc3Mjg5Njk=",
+                    "o0": "e0c9596ca5e530876f1b10cef450909174fbe542",
+                    "o1": "0554db8758a855230b7e573680d723adf87756bb",
+                    "o2": "c7b1ba42a382c6327b56bd7ffa785ef95ca2c352",
+                    "o3": "4bf0ef99dfed292cf12a664a57eee4aa31a2ead1",
+                }),
+            ),
+        },
         // NEX-334: a stacked PR merged into the layer below whose merge
         // commit landed on main, and a PR merged into main.
         Case {

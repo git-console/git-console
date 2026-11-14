@@ -375,6 +375,30 @@
           ],
           "type": "object"
         },
+        "BaseFinished": {
+          "description": "A failed job's newest finished run below a base tip where it still\nruns (NEX-386).",
+          "properties": {
+            "behind": {
+              "description": "First-parent commits below the tip: 1 to 4.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oid": {
+              "type": "string"
+            },
+            "state": {
+              "description": "`red` or `green`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "oid",
+            "behind"
+          ],
+          "type": "object"
+        },
         "Blocker": {
           "anyOf": [
             {
@@ -1091,6 +1115,46 @@
                 }
               ]
             },
+            "base_error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why `base_state` is `unknown`, or why the commits below a running\ntip were not read."
+            },
+            "base_finished": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BaseFinished"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `running` only: the job's newest finished run in the 4\nfirst-parent commits below the tip; `null` when none finished."
+            },
+            "base_oid": {
+              "description": "The base tip read; `null`: not read.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "base_read_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "base_state": {
+              "description": "The same job (workflow and name, another app's check name, or a\nstatus's context) on the tip of the PR's base branch now\n(NEX-386): `red` (it fails there too), `green` (it passes there),\n`running`, `not_run` (the tip ran no such job: no comparison) or\n`unknown` (not read, the read failed, or the tip's CI history may\nhave expired).",
+              "type": "string"
+            },
             "bytes_skipped": {
               "format": "uint64",
               "minimum": 0,
@@ -1146,6 +1210,10 @@
                 }
               ]
             },
+            "push_range": {
+              "$ref": "#/$defs/PushRange",
+              "description": "The PR's pushes between its last green run of the job and its\nfirst red one."
+            },
             "tail": {
               "anyOf": [
                 {
@@ -1200,6 +1268,12 @@
             "windows",
             "tail",
             "truncated",
+            "base_state",
+            "base_oid",
+            "base_read_at_ms",
+            "base_finished",
+            "base_error",
+            "push_range",
             "trust"
           ],
           "type": "object"
@@ -1540,6 +1614,62 @@
           ],
           "type": "object"
         },
+        "PushRange": {
+          "description": "The PR's pushes from its last green run of a job to its first red one\n(NEX-386), from its versions (`xray pr`) and each head's runs.",
+          "properties": {
+            "complete": {
+              "description": "Every push from `last_green` (or the PR's first version) to the\nhead is listed and was looked at. `false`: a bound was hit (10\nheads read), the list or its push events were cut, a push\nboundary is not known, or a read failed.",
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "first_red": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RangePush"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The oldest push after `last_green` where the job failed; `null`\nwhen the versions could not be read."
+            },
+            "last_green": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RangePush"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The newest push where the job passed; `null`: none in the pushes\nlooked at (never green, or see `complete`)."
+            },
+            "pushes_between": {
+              "description": "The pushes after `last_green` and before `first_red`, oldest\nfirst. None has a result: cancelled, skipped, no run found, or\nits head collected.",
+              "items": {
+                "$ref": "#/$defs/RangePush"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "last_green",
+            "first_red",
+            "pushes_between",
+            "complete",
+            "error"
+          ],
+          "type": "object"
+        },
         "Queue": {
           "description": "A PR's place in the merge queue.",
           "properties": {
@@ -1564,6 +1694,40 @@
             "position",
             "state",
             "eta_secs"
+          ],
+          "type": "object"
+        },
+        "RangePush": {
+          "description": "One push of a PR: a version, as `xray pr` numbers it.",
+          "properties": {
+            "head": {
+              "description": "`null`: GitHub collected the head after a force push.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pushed_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "version": {
+              "description": "`null`: a group of commits whose push boundaries are not known.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "head",
+            "pushed_at_ms"
           ],
           "type": "object"
         },
@@ -1963,6 +2127,30 @@
     },
     "ci failures": {
       "$defs": {
+        "BaseFinished": {
+          "description": "A failed job's newest finished run below a base tip where it still\nruns (NEX-386).",
+          "properties": {
+            "behind": {
+              "description": "First-parent commits below the tip: 1 to 4.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oid": {
+              "type": "string"
+            },
+            "state": {
+              "description": "`red` or `green`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "oid",
+            "behind"
+          ],
+          "type": "object"
+        },
         "CheckAnnotation": {
           "description": "A check run's annotation on a file and line.",
           "properties": {
@@ -2040,6 +2228,46 @@
                 }
               ]
             },
+            "base_error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why `base_state` is `unknown`, or why the commits below a running\ntip were not read."
+            },
+            "base_finished": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BaseFinished"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `running` only: the job's newest finished run in the 4\nfirst-parent commits below the tip; `null` when none finished."
+            },
+            "base_oid": {
+              "description": "The base tip read; `null`: not read.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "base_read_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "base_state": {
+              "description": "The same job (workflow and name, another app's check name, or a\nstatus's context) on the tip of the PR's base branch now\n(NEX-386): `red` (it fails there too), `green` (it passes there),\n`running`, `not_run` (the tip ran no such job: no comparison) or\n`unknown` (not read, the read failed, or the tip's CI history may\nhave expired).",
+              "type": "string"
+            },
             "bytes_skipped": {
               "format": "uint64",
               "minimum": 0,
@@ -2095,6 +2323,10 @@
                 }
               ]
             },
+            "push_range": {
+              "$ref": "#/$defs/PushRange",
+              "description": "The PR's pushes between its last green run of the job and its\nfirst red one."
+            },
             "tail": {
               "anyOf": [
                 {
@@ -2149,6 +2381,12 @@
             "windows",
             "tail",
             "truncated",
+            "base_state",
+            "base_oid",
+            "base_read_at_ms",
+            "base_finished",
+            "base_error",
+            "push_range",
             "trust"
           ],
           "type": "object"
@@ -2304,6 +2542,96 @@
             "from_line",
             "to_line",
             "text"
+          ],
+          "type": "object"
+        },
+        "PushRange": {
+          "description": "The PR's pushes from its last green run of a job to its first red one\n(NEX-386), from its versions (`xray pr`) and each head's runs.",
+          "properties": {
+            "complete": {
+              "description": "Every push from `last_green` (or the PR's first version) to the\nhead is listed and was looked at. `false`: a bound was hit (10\nheads read), the list or its push events were cut, a push\nboundary is not known, or a read failed.",
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "first_red": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RangePush"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The oldest push after `last_green` where the job failed; `null`\nwhen the versions could not be read."
+            },
+            "last_green": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RangePush"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The newest push where the job passed; `null`: none in the pushes\nlooked at (never green, or see `complete`)."
+            },
+            "pushes_between": {
+              "description": "The pushes after `last_green` and before `first_red`, oldest\nfirst. None has a result: cancelled, skipped, no run found, or\nits head collected.",
+              "items": {
+                "$ref": "#/$defs/RangePush"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "last_green",
+            "first_red",
+            "pushes_between",
+            "complete",
+            "error"
+          ],
+          "type": "object"
+        },
+        "RangePush": {
+          "description": "One push of a PR: a version, as `xray pr` numbers it.",
+          "properties": {
+            "head": {
+              "description": "`null`: GitHub collected the head after a force push.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pushed_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "version": {
+              "description": "`null`: a group of commits whose push boundaries are not known.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "head",
+            "pushed_at_ms"
           ],
           "type": "object"
         },

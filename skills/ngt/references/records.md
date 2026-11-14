@@ -216,8 +216,38 @@ records fits in `--max-bytes` (32768 by default).
 |---|---|
 | `meta` | `schema`, `command` (`"ci failures"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `checks_at_ms`, `checks_complete` (`false`: GitHub listed more checks than ngt read, so a failure may be missing), `max_bytes`, `untrusted_fields`, `trust` |
 | `annotation` | `check`, `job_id`, `path`, `line`, `end_line`, `level` (`failure`, `warning`), `title`, `message`, `trust` |
-| `job` | `check`, `workflow` (`null`: another app's check), `job_id`, `conclusion` (GitHub's, verbatim), `url`, `log` (`read`; `none`: no log here, open `url`; `not_read`: over 10 failed jobs; `failed`: see `log_error`), `log_error`, `annotations_error`, `bytes_total`, `bytes_skipped` (the start of a big log that was not read), `lines_total`, `windows` (`[{from_line, to_line, text}]`, around each error, in log order), `tail` (the failing step's last lines, or `null`), `truncated`, `trust` |
+| `job` | `check`, `workflow` (`null`: another app's check), `job_id`, `conclusion` (GitHub's, verbatim), `url`, `log` (`read`; `none`: no log here, open `url`; `not_read`: over 10 failed jobs; `failed`: see `log_error`), `log_error`, `annotations_error`, `bytes_total`, `bytes_skipped` (the start of a big log that was not read), `lines_total`, `windows` (`[{from_line, to_line, text}]`, around each error, in log order), `tail` (the failing step's last lines, or `null`), `truncated`, `base_state`, `base_oid`, `base_read_at_ms`, `base_finished`, `base_error`, `push_range`, `trust` |
 | `end` | `jobs`, `annotations`, `bytes` (text printed), `truncated` (something did not fit, or a job was not read) |
+
+Is the failure the PR's? (NEX-386) Each `job` says how the same job
+(workflow and job name, another app's check name, or a status's
+context) is on the tip of the PR's base branch now, read at
+`base_read_at_ms` (`base_oid` is that tip):
+
+| `base_state` | Meaning |
+|---|---|
+| `red` | It fails on the base too: the failure may not be the PR's. |
+| `green` | It passes on the base: the failure is likely the PR's, or a flaky test. |
+| `running` | It runs on the base now. `base_finished` (`{state: red or green, oid, behind}`) names its newest finished run in the 4 commits below the tip; `null`: none finished, or a commit below was not read (then `base_error` says which). |
+| `not_run` | The tip ran no such job and its CI ended (other job names, a job only for PRs, a renamed job, or no CI on GitHub): no comparison. Never read it as green. |
+| `unknown` | Not read, the read failed (`base_error`), the job was cancelled or skipped there, the job is not there yet while its workflow (for another app's check or a status: anything) still runs on the tip, or the tip's CI history may have expired. |
+
+`push_range` holds the PR's pushes (versions, as `xray pr` numbers them)
+from its last green run of the job to its first red one:
+`{last_green, first_red, pushes_between, complete, error}`. Each push is
+`{version, head, pushed_at_ms}`: `version` is `null` for a group whose
+push boundaries are not known, `head` is `null` when GitHub collected it
+after a force push. `last_green: null` means no green run in the pushes
+looked at. `pushes_between` (oldest first) had no result: cancelled,
+skipped, no run found, or the head collected; the failure came with one
+of them or with `first_red`. `complete: false`: not every push was
+looked at (more than 10 heads to read, a cut list, a push boundary not
+known, or a failed read: see `error`). On a fork PR with no force push
+GitHub records no push facts: all its pushes are one group, so
+`first_red` is that group (`version: null`) and `complete` is false;
+the range then says only that the job failed on the head. A new base
+can make a job red with no change of the PR's own: compare with
+`base_state`.
 
 ## `ngt pr threads <PR>` (NEX-81)
 

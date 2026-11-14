@@ -1369,7 +1369,69 @@ pub struct FailedJob {
     pub tail: Option<LogWindow>,
     /// A window or the tail was cut or left out for the budget.
     pub truncated: bool,
+    /// The same job (workflow and name, another app's check name, or a
+    /// status's context) on the tip of the PR's base branch now
+    /// (NEX-386): `red` (it fails there too), `green` (it passes there),
+    /// `running`, `not_run` (the tip ran no such job: no comparison) or
+    /// `unknown` (not read, the read failed, or the tip's CI history may
+    /// have expired).
+    pub base_state: &'static str,
+    /// The base tip read; `null`: not read.
+    pub base_oid: Option<String>,
+    pub base_read_at_ms: Option<i64>,
+    /// With `running` only: the job's newest finished run in the 4
+    /// first-parent commits below the tip; `null` when none finished.
+    pub base_finished: Option<BaseFinished>,
+    /// Why `base_state` is `unknown`, or why the commits below a running
+    /// tip were not read.
+    pub base_error: Option<Failure>,
+    /// The PR's pushes between its last green run of the job and its
+    /// first red one.
+    pub push_range: PushRange,
     pub trust: Trust,
+}
+
+/// A failed job's newest finished run below a base tip where it still
+/// runs (NEX-386).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BaseFinished {
+    /// `red` or `green`.
+    pub state: &'static str,
+    pub oid: String,
+    /// First-parent commits below the tip: 1 to 4.
+    pub behind: usize,
+}
+
+/// The PR's pushes from its last green run of a job to its first red one
+/// (NEX-386), from its versions (`xray pr`) and each head's runs.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PushRange {
+    /// The newest push where the job passed; `null`: none in the pushes
+    /// looked at (never green, or see `complete`).
+    pub last_green: Option<RangePush>,
+    /// The oldest push after `last_green` where the job failed; `null`
+    /// when the versions could not be read.
+    pub first_red: Option<RangePush>,
+    /// The pushes after `last_green` and before `first_red`, oldest
+    /// first. None has a result: cancelled, skipped, no run found, or
+    /// its head collected.
+    pub pushes_between: Vec<RangePush>,
+    /// Every push from `last_green` (or the PR's first version) to the
+    /// head is listed and was looked at. `false`: a bound was hit (10
+    /// heads read), the list or its push events were cut, a push
+    /// boundary is not known, or a read failed.
+    pub complete: bool,
+    pub error: Option<Failure>,
+}
+
+/// One push of a PR: a version, as `xray pr` numbers it.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RangePush {
+    /// `null`: a group of commits whose push boundaries are not known.
+    pub version: Option<u32>,
+    /// `null`: GitHub collected the head after a force push.
+    pub head: Option<String>,
+    pub pushed_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

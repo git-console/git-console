@@ -520,11 +520,12 @@ fn failures_part(i: &Inputs<'_>, o: &Options) -> Part {
         let annotations = agent::annotation_records(job, trust);
         md.push_str(&format!("### Failed check {}\n\n", n + 1));
         md.push_str(&format!(
-            "- Log: {} · Annotations: {} · Cut: {}\n\n",
+            "- Log: {} · Annotations: {} · Cut: {}\n",
             rec.log,
             annotations.len(),
             if rec.truncated { "yes" } else { "no" }
         ));
+        md.push_str(&origin_lines(&rec));
         let mut text = format!("check: {}\n", rec.check);
         if let Some(w) = &rec.workflow {
             text.push_str(&format!("workflow: {w}\n"));
@@ -555,6 +556,67 @@ fn failures_part(i: &Inputs<'_>, o: &Options) -> Part {
         records,
         md,
     }
+}
+
+/// A failed job on the base tip and its push range (NEX-386), as two
+/// list lines. Oids and numbers only: no host text.
+fn origin_lines(rec: &r::FailedJob) -> String {
+    let short = |oid: &str| oid.chars().take(7).collect::<String>();
+    let mut base = format!("- On the base: {}", rec.base_state);
+    if let Some(oid) = &rec.base_oid {
+        base.push_str(&format!(" at {}", short(oid)));
+    }
+    if let Some(f) = &rec.base_finished {
+        base.push_str(&format!(
+            " · {} {} below, at {}",
+            f.state,
+            if f.behind == 1 {
+                "1 commit".to_owned()
+            } else {
+                format!("{} commits", f.behind)
+            },
+            short(&f.oid)
+        ));
+    }
+    let p = &rec.push_range;
+    let push = |x: &Option<r::RangePush>| match x {
+        Some(r::RangePush {
+            version: Some(v), ..
+        }) => format!("v{v}"),
+        Some(_) => "a group".to_owned(),
+        None => "none".to_owned(),
+    };
+    let first = if p.first_red.is_some() {
+        push(&p.first_red)
+    } else {
+        "not known".to_owned()
+    };
+    let between = p.pushes_between.len();
+    let group = p
+        .last_green
+        .iter()
+        .chain(&p.first_red)
+        .chain(&p.pushes_between)
+        .any(|x| x.version.is_none());
+    // A fork's pushes leave no trace on GitHub without a force push: all
+    // of them are one group (review of #560).
+    let group_line = if group {
+        "- A group is commits whose pushes GitHub does not record (a fork's \
+         pushes, with no force push): the range cannot name the push that \
+         made the job red, only that it failed on the head.\n"
+    } else {
+        ""
+    };
+    format!(
+        "{base}\n- Pushes: last green {} · first red {first} · {between} {} between · {}\n{group_line}\n",
+        push(&p.last_green),
+        if between == 1 { "push" } else { "pushes" },
+        if p.complete {
+            "complete"
+        } else {
+            "not complete"
+        }
+    )
 }
 
 /// The commits section, from the records `xray pr` prints.
@@ -1337,6 +1399,94 @@ mod tests {
         );
         let once = retry_on_collision("w1".into(), || unreachable!(), |w| (w.to_owned(), false));
         assert_eq!(once, "w1");
+    }
+
+    /// NEX-386: a failed job's base state and push range, in two lines
+    /// of oids and numbers.
+    #[test]
+    fn a_failed_job_says_its_base_state_and_push_range() {
+        use crate::origin::{Base, BaseState, Finished, Push, Range};
+        let check = crate::cache::CheckRecord {
+            key: "run:1".into(),
+            kind: crate::cache::CheckKind::Run,
+            name: "test".into(),
+            workflow: Some("CI".into()),
+            event: Some("pull_request".into()),
+            status: Some("COMPLETED".into()),
+            conclusion: Some("FAILURE".into()),
+            started_at_ms: None,
+            completed_at_ms: None,
+            url: None,
+        };
+        let push = |v: Option<u32>| Push {
+            version: v,
+            head: None,
+            pushed_at_ms: None,
+        };
+        let job = |base: Base, range: Range| crate::failures::JobOut {
+            read: crate::failures::JobRead {
+                check: check.clone(),
+                job_id: Some(1),
+                annotations: None,
+                log: None,
+                skipped: true,
+            },
+            annotations: Vec::new(),
+            excerpt: None,
+            log_total: None,
+            log_skipped: None,
+            origin: Some((base, range)),
+        };
+        let trust = Trust::host_text(r::Confidentiality::Public);
+        let running = job(
+            Base {
+                state: BaseState::Running,
+                oid: Some("b".repeat(40)),
+                read_at_ms: Some(1),
+                finished: Some(Finished {
+                    state: BaseState::Red,
+                    oid: "c".repeat(40),
+                    behind: 1,
+                }),
+                error: None,
+            },
+            Range {
+                last_green: Some(push(Some(2))),
+                first_red: Some(push(Some(4))),
+                between: vec![push(None)],
+                complete: false,
+                error: None,
+            },
+        );
+        assert_eq!(
+            origin_lines(&agent::failed_job_record(&running, trust)),
+            "- On the base: running at bbbbbbb · red 1 commit below, at ccccccc\n\
+             - Pushes: last green v2 · first red v4 · 1 push between · not complete\n\
+             - A group is commits whose pushes GitHub does not record (a fork's \
+             pushes, with no force push): the range cannot name the push that made \
+             the job red, only that it failed on the head.\n\n"
+        );
+        let unknown = job(
+            Base {
+                state: BaseState::Unknown,
+                oid: None,
+                read_at_ms: None,
+                finished: None,
+                error: None,
+            },
+            Range {
+                last_green: None,
+                first_red: None,
+                between: Vec::new(),
+                complete: false,
+                error: None,
+            },
+        );
+        assert_eq!(
+            origin_lines(&agent::failed_job_record(&unknown, trust)),
+            "- On the base: unknown\n\
+             - Pushes: last green none · first red not known · 0 pushes between · not complete\n\n"
+        );
     }
 
     /// NEX-243 review: one hidden character is said in the singular.

@@ -9933,3 +9933,274 @@ mod sync_recovery {
         }
     }
 }
+
+mod base_tip {
+    //! NEX-386: the tip of a PR's base branch now, its first parents and
+    //! its contexts, from real answers (2026-11-14), and what a failed
+    //! job of a real PR is there.
+
+    use super::*;
+    use ngt_core::ci::Retention;
+    use ngt_core::origin::{BaseState, Key, base_state};
+
+    fn fixture(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn job(workflow: &str, name: &str) -> Key {
+        Key::Run {
+            workflow: Some(workflow.into()),
+            name: name.into(),
+        }
+    }
+
+    async fn serve(server: &MockServer, branch: &str, body: Value) {
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("ref(qualifiedName: $ref)")
+                    .json_body_includes(
+                        json!({ "variables": { "ref": format!("refs/heads/{branch}") } })
+                            .to_string(),
+                    );
+                then.status(200).json_body(body);
+            })
+            .await;
+    }
+
+    /// cli/cli: the job that failed on cli/cli#15052 ran green on
+    /// `trunk`. rust-lang/rust: a PR job ("PR - …") is not an `auto` job
+    /// of `main`: not run, never green. kubernetes: prow reports nothing
+    /// on `master`, so there is no rollup: not run while the tip is
+    /// younger than the CI retention, unknown after.
+    #[tokio::test]
+    async fn real_base_tips_give_each_failed_job_its_state() {
+        let (server, gh) = setup().await;
+        serve(
+            &server,
+            "trunk",
+            fixture(include_str!("fixtures/branch_tip_cli.json")),
+        )
+        .await;
+        serve(
+            &server,
+            "main",
+            fixture(include_str!("fixtures/branch_tip_rust.json")),
+        )
+        .await;
+        serve(
+            &server,
+            "master",
+            fixture(include_str!("fixtures/branch_tip_k8s.json")),
+        )
+        .await;
+        let keep = Retention::default();
+
+        let cli = gh.branch_tip("R_cli", "trunk").await.unwrap().unwrap();
+        assert_eq!(cli.oid, "3d5a9e355a837f2f5ee78d7484c118cc1342ad1a");
+        assert_eq!(cli.parents.len(), 4);
+        assert_eq!(cli.parents[0], "e1110093f516b3e595cae3bef8a20c7bf39c2d14");
+        assert_eq!((cli.contexts.len(), cli.complete), (10, true));
+        let now = cli.committed_at_ms.unwrap() + 3_600_000;
+        let failed = job(
+            "Unit and Integration Tests",
+            "integration-tests (macos-latest)",
+        );
+        assert_eq!(base_state(&cli, &failed, keep, now), BaseState::Green);
+        let other = job("Unit and Integration Tests", "integration-tests (freebsd)");
+        assert_eq!(base_state(&cli, &other, keep, now), BaseState::NotRun);
+
+        let rust = gh.branch_tip("R_rust", "main").await.unwrap().unwrap();
+        assert_eq!((rust.contexts.len(), rust.complete), (93, true));
+        let now = rust.committed_at_ms.unwrap() + 3_600_000;
+        let pr_job = job("CI", "PR - test-pr-check-2");
+        assert_eq!(base_state(&rust, &pr_job, keep, now), BaseState::NotRun);
+
+        let k8s = gh.branch_tip("R_k8s", "master").await.unwrap().unwrap();
+        assert!(k8s.contexts.is_empty() && k8s.complete);
+        assert_eq!(k8s.parents.len(), 4);
+        let prow = Key::Status("pull-kubernetes-integration".into());
+        let young = k8s.committed_at_ms.unwrap() + 3_600_000;
+        assert_eq!(base_state(&k8s, &prow, keep, young), BaseState::NotRun);
+        let old = young + 2 * ngt_core::ci::DAY_MS;
+        assert_eq!(base_state(&k8s, &prow, keep, old), BaseState::Unknown);
+    }
+
+    /// oven-sh/bun while its tip still ran: the push job and Buildkite
+    /// are running there. One commit below, Buildkite had failed and the
+    /// push job had passed.
+    #[tokio::test]
+    async fn a_running_tip_and_the_commits_below_it() {
+        use ngt_core::origin::{Finished, finished};
+        let (server, gh) = setup().await;
+        serve(
+            &server,
+            "main",
+            fixture(include_str!("fixtures/branch_tip_bun_running.json")),
+        )
+        .await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("c3: object(oid: $o3)");
+                then.status(200).json_body(fixture(include_str!(
+                    "fixtures/rollup_contexts_bun_below_tip.json"
+                )));
+            })
+            .await;
+        let tip = gh.branch_tip("R_bun", "main").await.unwrap().unwrap();
+        let now = tip.committed_at_ms.unwrap() + 600_000;
+        let lints = job("source-lints", "Source lints");
+        let buildkite = Key::Status("buildkite/bun".into());
+        let keep = Retention::default();
+        assert_eq!(base_state(&tip, &lints, keep, now), BaseState::Running);
+        assert_eq!(base_state(&tip, &buildkite, keep, now), BaseState::Running);
+        // A job not there yet while `source-lints` and Buildkite run may
+        // still start: unknown, never `not_run` (review of #560).
+        let later = job("source-lints", "a job that needs Source lints");
+        assert_eq!(base_state(&tip, &later, keep, now), BaseState::Unknown);
+        assert_eq!(
+            base_state(&tip, &Key::Status("buildkite/other".into()), keep, now),
+            BaseState::Unknown
+        );
+        let below = gh.rollup_contexts("R_bun", &tip.parents).await.unwrap();
+        assert_eq!(below.len(), 4);
+        let one_below = |state| {
+            Ok(Some(Finished {
+                state,
+                oid: "e0c9596ca5e530876f1b10cef450909174fbe542".into(),
+                behind: 1,
+            }))
+        };
+        assert_eq!(
+            finished(&tip.parents, &below, &buildkite),
+            one_below(BaseState::Red)
+        );
+        assert_eq!(
+            finished(&tip.parents, &below, &lints),
+            one_below(BaseState::Green)
+        );
+    }
+
+    /// A branch the repo does not have: no tip, not an error.
+    #[tokio::test]
+    async fn a_branch_that_is_gone_has_no_tip() {
+        let (server, gh) = setup().await;
+        serve(
+            &server,
+            "gone",
+            json!({ "data": { "node": { "__typename": "Repository", "ref": null } } }),
+        )
+        .await;
+        assert_eq!(gh.branch_tip("R_cli", "gone").await.unwrap(), None);
+    }
+
+    /// astral-sh/uv's tip holds more than 100 contexts. A second page
+    /// that fails leaves the list not complete: a job not on page 1 is
+    /// unknown, never `not_run`. A rate limit on that page fails the read.
+    #[tokio::test]
+    async fn a_failed_second_page_leaves_the_contexts_not_complete() {
+        let (server, gh) = setup().await;
+        serve(
+            &server,
+            "main",
+            fixture(include_str!("fixtures/branch_tip_uv.json")),
+        )
+        .await;
+        let page = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("contexts(first: 100, after: $after)");
+                then.status(500).body("oops");
+            })
+            .await;
+        let tip = gh.branch_tip("R_uv", "main").await.unwrap().unwrap();
+        assert_eq!((tip.contexts.len(), tip.complete), (100, false));
+        let now = tip.committed_at_ms.unwrap();
+        let missing = job("CI", "a job on page 2");
+        assert_eq!(
+            base_state(&tip, &missing, Retention::default(), now),
+            BaseState::Unknown
+        );
+        page.delete_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("contexts(first: 100, after: $after)");
+                then.status(403)
+                    .header("retry-after", "42")
+                    .json_body(json!({ "message": "You have exceeded a secondary rate limit." }));
+            })
+            .await;
+        let err = gh.branch_tip("R_uv", "main").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited);
+    }
+
+    /// The tip read itself: a rate limit, a refused token, malformed JSON
+    /// and a slow host are errors that say so (the caller marks each job
+    /// `unknown`).
+    #[tokio::test]
+    async fn a_failed_tip_read_is_an_error() {
+        let cases: Vec<(Answer, ErrorCode)> = vec![
+            (
+                answer(|then| {
+                    then.status(200)
+                        .header("x-ratelimit-remaining", "0")
+                        .header("x-ratelimit-reset", "1800000000")
+                        .json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }))
+                }),
+                ErrorCode::RateLimited,
+            ),
+            (
+                answer(|then| {
+                    then.status(401)
+                        .json_body(json!({ "message": "Bad credentials" }))
+                }),
+                ErrorCode::Auth,
+            ),
+            (
+                answer(|then| then.status(200).body("{\"data\": {\"node\": ")),
+                ErrorCode::Host,
+            ),
+            (
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": { "__typename": "Repository", "ref": { "target": { "__typename": "Commit", "id": "C_1", "oid": "not an oid" } } } } }))
+                }),
+                ErrorCode::Host,
+            ),
+        ];
+        for (build, code) in cases {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    build(then);
+                })
+                .await;
+            let err = gh.branch_tip("R_cli", "trunk").await.unwrap_err();
+            assert_eq!(err.code(), code, "{err}");
+        }
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(fixture(include_str!("fixtures/branch_tip_cli.json")))
+                    .delay(Duration::from_secs(1));
+            })
+            .await;
+        let gh = GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                Pacing {
+                    request_timeout: Duration::from_millis(150),
+                    ..fast()
+                },
+            )
+            .unwrap(),
+        );
+        let err = gh.branch_tip("R_cli", "trunk").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Network);
+    }
+}

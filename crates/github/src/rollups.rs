@@ -336,3 +336,147 @@ pub async fn contexts(
     }
     Ok(out)
 }
+
+/// The query for a branch's tip (NEX-386): its first parents, 4 deep
+/// (`origin::LOOK_BACK` with the tip), and the first page of its
+/// rollup's contexts. Measured 2026-11-14 on cli/cli, rust-lang/rust,
+/// kubernetes/kubernetes, bevyengine/bevy and oven-sh/bun: 1 point each.
+/// A PR's `baseRefOid` is not the tip now: it is the base at the PR's
+/// last update (months old on idle cli/cli PRs).
+pub(crate) fn tip_query() -> String {
+    format!(
+        "query ($id: ID!, $ref: String!) {{ node(id: $id) {{ __typename ... on Repository {{ ref(qualifiedName: $ref) {{ target {{ __typename ... on Commit {{ id oid committedDate parents(first: 1) {{ nodes {{ oid parents(first: 1) {{ nodes {{ oid parents(first: 1) {{ nodes {{ oid parents(first: 1) {{ nodes {{ oid }} }} }} }} }} }} }} }} statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {CONTEXT} }} }} }} }} }} }} }} }} }}"
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct TipRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    #[serde(rename = "ref")]
+    branch: Option<TipRef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TipRef {
+    target: Option<TipCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TipCommit {
+    #[serde(rename = "__typename")]
+    typename: String,
+    id: Option<String>,
+    oid: Option<String>,
+    committed_date: Option<String>,
+    parents: Option<Parents>,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Parents {
+    nodes: Vec<Option<Parent>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Parent {
+    oid: String,
+    parents: Option<Parents>,
+}
+
+/// The tip of `branch` now, its first parents and its contexts, up to
+/// `CONTEXT_PAGES` pages. A later page that fails, or a page past them,
+/// leaves the contexts not complete; a rate limit or a refused token
+/// fails the read. `None`: no such branch.
+pub async fn branch_tip(
+    client: &Client,
+    repo_node_id: &str,
+    branch: &str,
+) -> Result<Option<ngt_core::origin::BranchTip>> {
+    if branch.is_empty() {
+        return Err(Error::Internal("an empty branch name".into()));
+    }
+    let answer = client
+        .graphql::<NodeData<TipRepo>>(
+            &tip_query(),
+            serde_json::json!({ "id": repo_node_id, "ref": format!("refs/heads/{branch}") }),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.typename != "Repository" {
+        return Err(bad(client, "repository"));
+    }
+    let Some(tip) = repo.branch.and_then(|b| b.target) else {
+        return Ok(None);
+    };
+    if tip.typename != "Commit" {
+        return Err(bad(client, "branch tip"));
+    }
+    let (Some(id), Some(oid)) = (tip.id, tip.oid.filter(|o| is_oid(o))) else {
+        return Err(bad(client, "branch tip"));
+    };
+    let committed_at_ms = match tip.committed_date {
+        Some(t) => Some(crate::time::parse_ms(&t).ok_or_else(|| bad(client, "commit time"))?),
+        None => None,
+    };
+    let mut parents = Vec::new();
+    let mut next = tip.parents;
+    while let Some(p) = next.and_then(|p| p.nodes.into_iter().flatten().next()) {
+        if !is_oid(&p.oid) {
+            return Err(bad(client, "parent"));
+        }
+        parents.push(p.oid);
+        next = p.parents;
+    }
+    let mut contexts = Vec::new();
+    let mut complete = true;
+    if let Some(rollup) = tip.status_check_rollup {
+        let mut page = rollup.contexts;
+        let mut pages = 1;
+        loop {
+            contexts.extend(page.nodes.into_iter().flatten().map(Context::into_core));
+            let after = match (page.page_info.has_next_page, page.page_info.end_cursor) {
+                (false, _) => break,
+                (true, Some(after)) if pages < CONTEXT_PAGES => after,
+                (true, _) => {
+                    complete = false;
+                    break;
+                }
+            };
+            let answer = client
+                .graphql::<NodeData<ContextsCommit>>(
+                    &page_query(),
+                    serde_json::json!({ "id": id, "after": after }),
+                )
+                .await;
+            page = match answer {
+                Ok(a) => match a.data.node.and_then(|n| n.status_check_rollup) {
+                    Some(r) => r.contexts,
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                },
+                Err(e) if e.stops_all() => return Err(e),
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "base tip contexts after page {pages}: {}",
+                        e.log_text()
+                    );
+                    complete = false;
+                    break;
+                }
+            };
+            pages += 1;
+        }
+    }
+    Ok(Some(ngt_core::origin::BranchTip {
+        oid,
+        committed_at_ms,
+        parents,
+        contexts,
+        complete,
+    }))
+}

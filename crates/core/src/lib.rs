@@ -32,6 +32,7 @@ pub mod links;
 pub mod markdown;
 pub mod merge;
 pub mod next;
+pub mod origin;
 pub mod overlap;
 pub mod paths;
 pub mod plan;

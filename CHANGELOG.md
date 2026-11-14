@@ -7,6 +7,19 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt ci failures` says whether each failed job is the PR's (NEX-386).
+  Each `job` record adds `base_state`: the same job (workflow and name)
+  on the tip of the PR's base branch now is `red`, `green`, `running`,
+  `not_run` (the base runs no such job: no comparison, never green) or
+  `unknown`; with `base_oid`, `base_read_at_ms`, `base_finished` (for a
+  job still running there: its newest finished run in the 4 commits
+  below) and `base_error`. `push_range` names the PR's pushes from its
+  last green run of the job to its first red one, with the pushes in
+  between that had no result and `complete`. It reads the base tip (1
+  point, more for a tip with over 100 checks), the PR's commits when the
+  cache has none for its head, and the runs of at most 10 older heads;
+  `ngt ci failures --help` gives the bounds. `agent-context --sync` and the MCP
+  `ci_failures` tool carry the same fields.
 - `/` filters the checks view, overlap, the path view and the x-ray
   tree (NEX-389), with the keys of the lists' `/`: Esc puts back a
   filter you refine, then clears it, and the cursor stays on its item.

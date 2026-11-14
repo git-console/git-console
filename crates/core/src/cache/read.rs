@@ -407,6 +407,51 @@ fn check_medians(
         .collect())
 }
 
+/// The finished check runs stored for `heads` of a repo (NEX-386), from
+/// `check_history`: one read per head, by the primary key's repo.
+pub(super) fn check_runs(
+    conn: &Connection,
+    repo_db_id: u64,
+    heads: &[String],
+) -> Result<Vec<crate::origin::StoredRun>> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT check_key, name, workflow, conclusion FROM check_history
+             WHERE repo_db_id = ?1 AND head_oid = ?2",
+        )
+        .map_err(|e| Error::cache("prepare check runs", e))?;
+    let mut out = Vec::new();
+    for head in heads {
+        let rows = stmt
+            .query_map(params![repo, head], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| Error::cache("read check runs", e))?;
+        for row in rows {
+            let (key, name, workflow, conclusion) =
+                row.map_err(|e| Error::cache("read check runs", e))?;
+            let run_id = key
+                .strip_prefix("run:")
+                .and_then(|id| id.parse().ok())
+                .ok_or_else(|| corrupt("check key", &key))?;
+            out.push(crate::origin::StoredRun {
+                head: head.clone(),
+                run_id,
+                name,
+                workflow,
+                conclusion,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// What the last detail fetch stored (NEX-26).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailView {

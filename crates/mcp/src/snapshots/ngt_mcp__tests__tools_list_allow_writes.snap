@@ -734,7 +734,7 @@ expression: now
         "readOnlyHint": true,
         "title": "Why CI failed"
       },
-      "description": "Why a pull request's CI failed: each failed check with its annotations and the log lines around each error. Reads GitHub.",
+      "description": "Why a pull request's CI failed: each failed check with its annotations, the log lines around each error, and the same job on the base branch. Reads GitHub.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

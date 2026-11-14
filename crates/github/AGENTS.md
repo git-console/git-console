@@ -442,3 +442,15 @@ actionable.
   1. GitHub's native stacks (`AddedToStackEvent`) retarget this way.
   Timeline `PULL_REQUEST_COMMIT` items follow the current list: they do
   not show a commit that left.
+- A PR's `baseRefOid` is not the base branch's tip now: it is the base
+  at the PR's last update (8 open cli/cli PRs, 2026-11-14, all named
+  old `trunk` commits, some from 2025). For the tip now read the
+  branch: `ref(qualifiedName: "refs/heads/<base>")` (`rollups::tip_query`,
+  NEX-386; 1 point with 4 nested first parents and the first 100
+  contexts). kubernetes' `master` has no rollup at all (prow), and
+  rust-lang/rust's PR jobs ("PR - …") never run on `main` ("auto - …").
+- Actions makes a job's check run only when the job starts: a `needs:`
+  job, or a matrix built from another job's output, is missing from a
+  commit's contexts while its workflow runs (microsoft/vscode "Code
+  OSS", 2026-11-14: 26 jobs while running, 28 when done). A missing job
+  is "no such job" only after the commit's CI ended (review of #560).

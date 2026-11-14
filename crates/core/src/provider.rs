@@ -638,6 +638,17 @@ pub trait Provider {
         oids: &[String],
     ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send;
 
+    /// The tip of a repo's branch now, by the repo's node ID (NEX-386):
+    /// its first parents (at most `origin::LOOK_BACK - 1`) and its
+    /// rollup's contexts. `None`: the repo has no such branch.
+    fn branch_tip(
+        &self,
+        _repo_node_id: &str,
+        _branch: &str,
+    ) -> impl Future<Output = Result<Option<crate::origin::BranchTip>>> + Send {
+        async { Err(crate::Error::NotImplemented("branch tip")) }
+    }
+
     /// A repo's published releases, newest first, back to `from_ms`; its
     /// tags if it has no published release (NEX-65).
     fn tags(
@@ -1151,6 +1162,14 @@ impl<P: Provider> Provider for Guarded<P> {
         oids: &[String],
     ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send {
         self.inner.rollup_contexts(repo_node_id, oids)
+    }
+
+    fn branch_tip(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+    ) -> impl Future<Output = Result<Option<crate::origin::BranchTip>>> + Send {
+        self.inner.branch_tip(repo_node_id, branch)
     }
 
     fn runs_for_head(

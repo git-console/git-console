@@ -127,8 +127,13 @@ ngt sync      --ndjson
   code, inside 32 KB. Fix what the windows show; a `job` with `log:
   none` is another app's check: open its `url`. If `truncated` is true,
   ask for one job's detail with a larger `--max-bytes`, or read the
-  job's `url`. Fix only what the PR caused; a flaky test may pass on a
-  re-run (`ngt ci rerun`, after the user agrees).
+  job's `url`. Fix only what the PR caused: `base_state: red` means the
+  same job fails on the base branch too (not the PR's doing);
+  `green`, that it passes there; `not_run` or `unknown`, that ngt
+  cannot compare (never read them as green). `push_range` names the
+  push where the job turned red (`first_red`) and the last green one.
+  A flaky test may pass on a re-run (`ngt ci rerun`, after the user
+  agrees).
 - **What do the reviewers ask for?** `ngt pr threads OWNER/NAME#N
   --ndjson --sync --unresolved`: each open thread with its file, line,
   diff end and comments. Keep `end.next` and pass it with `--after` next

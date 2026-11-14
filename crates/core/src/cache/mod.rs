@@ -621,6 +621,17 @@ impl Cache {
         .await
     }
 
+    /// The finished check runs stored for these heads of a repo, from
+    /// `check_history` (NEX-386).
+    pub async fn check_runs(
+        &self,
+        repo_db_id: u64,
+        heads: Vec<String>,
+    ) -> Result<Vec<crate::origin::StoredRun>> {
+        self.read(move |conn| read::check_runs(conn, repo_db_id, &heads))
+            .await
+    }
+
     /// A stored repo, as a provider would give it.
     pub async fn repo_record(&self, repo_db_id: u64) -> Result<Option<RepoRecord>> {
         self.read(move |conn| {

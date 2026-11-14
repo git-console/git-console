@@ -414,7 +414,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "ci_failures",
         title: "Why CI failed",
-        description: "Why a pull request's CI failed: each failed check with its annotations and the log lines around each error. Reads GitHub.",
+        description: "Why a pull request's CI failed: each failed check with its annotations, the log lines around each error, and the same job on the base branch. Reads GitHub.",
         command: &["ci", "failures"],
         params: &[
             PR,

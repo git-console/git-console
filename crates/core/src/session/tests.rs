@@ -78,6 +78,9 @@ struct State {
     /// for; with none queued, no context.
     rollup_contexts: Mutex<VecDeque<Result<crate::landed::CommitContexts>>>,
     contexts_asked: Mutex<Vec<Vec<String>>>,
+    /// `branch_tip` answers (NEX-386), and the branches asked.
+    branch_tips: Mutex<VecDeque<Result<Option<crate::origin::BranchTip>>>>,
+    tips_asked: Mutex<Vec<String>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
@@ -666,6 +669,16 @@ impl Provider for Fake {
         self.0.contexts_asked.lock().unwrap().push(oids.to_vec());
         let next = self.0.rollup_contexts.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Ok(oids.iter().map(|o| (o.clone(), Vec::new())).collect()))
+    }
+
+    async fn branch_tip(
+        &self,
+        _repo_node_id: &str,
+        branch: &str,
+    ) -> Result<Option<crate::origin::BranchTip>> {
+        self.0.tips_asked.lock().unwrap().push(branch.to_owned());
+        let next = self.0.branch_tips.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no branch tip answer".into())))
     }
 
     async fn runs_for_head(
@@ -15568,6 +15581,335 @@ async fn failures_read_each_failed_job_and_stop_at_a_rate_limit() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::RateLimited);
+}
+
+/// NEX-386: `ci failures` and the failed job's origin. The PR's base
+/// tip still runs the job, and it failed 2 commits below. The PR pushed
+/// 3 versions: v1 was green (stored when ngt read the PR then), v2's run
+/// was cancelled (read now, as no run is stored), v3 is the head.
+mod origin {
+    use super::*;
+    use crate::landed::RollupContext;
+    use crate::origin::{BaseState, BranchTip, Finished};
+    use crate::xray::versions::{CiState as VCi, CommitFacts, EventKind, Facts, TimelineEvent};
+    use crate::xray::{Commit, CommitList};
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn ci_job(conclusion: Option<&str>) -> RollupContext {
+        RollupContext::Run {
+            id: 1,
+            name: "test".into(),
+            conclusion: conclusion.map(Into::into),
+            app: Some("GitHub Actions".into()),
+            workflow: Some("CI".into()),
+            event: Some("push".into()),
+        }
+    }
+
+    /// PR 1 at `head`, its job `CI / test` ended with `conclusion`.
+    fn at(head: char, conclusion: &str) -> PrDetailRecord {
+        let mut d = detail_of(1, conclusion);
+        d.checks[0].workflow = Some("CI".into());
+        d.checks[0].event = Some("pull_request".into());
+        // One run per head, as on GitHub; within `check_history`'s 30 days.
+        d.checks[0].key = format!("run:{head}");
+        d.checks[0].started_at_ms = Some(clock() - 2_000);
+        d.checks[0].completed_at_ms = Some(clock() - 1_000);
+        d.pr.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: Some("main".into()),
+            head_ref: None,
+            my_review: Some(None),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(oid(head)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        });
+        d
+    }
+
+    fn force_push(id: &str, at_ms: i64, before: char, after: char) -> TimelineEvent {
+        TimelineEvent {
+            id: id.into(),
+            kind: EventKind::HeadForcePush,
+            at_ms,
+            actor: Some("lena".into()),
+            before: Some(oid(before)),
+            before_headline: None,
+            before_ci: Some(VCi::Success),
+            after: Some(oid(after)),
+            after_ci: None,
+        }
+    }
+
+    /// The commits of PR 1 at `head`: one commit after two force pushes.
+    fn commits(head: char) -> CommitList {
+        let events = vec![
+            force_push("HRFPE_1", 200, '1', '2'),
+            force_push("HRFPE_2", 300, '2', head),
+        ];
+        CommitList {
+            head_oid: oid(head),
+            commits: vec![Commit {
+                oid: oid(head),
+                headline: "fix".into(),
+                author_name: None,
+                author_login: None,
+                authored_at_ms: None,
+                committed_at_ms: 1,
+                additions: 1,
+                deletions: 1,
+                changed_files: Some(1),
+                facts: Some(CommitFacts {
+                    ci: Some(VCi::Failure),
+                    parent_count: 1,
+                    first_parent: Some(oid('0')),
+                }),
+            }],
+            total: 1,
+            fetched_at_ms: clock(),
+            versions: Some(Facts {
+                base_oid: oid('0'),
+                opened_at_ms: 100,
+                events_listed: 2,
+                events_total: 2,
+                events,
+                reviews: vec![],
+                reviews_listed: 0,
+                reviews_total: 0,
+            }),
+        }
+    }
+
+    fn log() -> Result<crate::ci::JobLog> {
+        let text = "2026-11-14T10:00:00.1Z ##[error]Process completed with exit code 1.\n";
+        Ok(crate::ci::JobLog {
+            bytes: text.as_bytes().to_vec(),
+            total: text.len() as u64,
+            start: 0,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_job_gets_its_base_state_and_its_push_range() {
+        fresh_clock();
+        let dir = Dir::new("failures-origin");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // When ngt read the PR at v1, its job passed.
+        cache
+            .record_pr_detail(clock(), at('1', "SUCCESS"))
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        state
+            .by_number
+            .lock()
+            .unwrap()
+            .push_back(Ok(at('3', "FAILURE")));
+        state.job_logs.lock().unwrap().push_back(log());
+        state
+            .branch_tips
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(BranchTip {
+                oid: oid('b'),
+                committed_at_ms: Some(clock()),
+                parents: vec![oid('p'), oid('q')],
+                contexts: vec![ci_job(None)],
+                complete: true,
+            })));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(commits('3')));
+        state.rollup_contexts.lock().unwrap().extend([
+            // Below the base tip: still running, then failed.
+            Ok(vec![
+                (oid('p'), vec![ci_job(None)]),
+                (oid('q'), vec![ci_job(Some("FAILURE"))]),
+            ]),
+            // v2's head: cancelled.
+            Ok(vec![(oid('2'), vec![ci_job(Some("CANCELLED"))])]),
+        ]);
+        let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+        let fake = Fake(state.clone());
+        let report = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+            .await
+            .unwrap();
+        assert!(report.commits_read);
+        assert_eq!(*state.tips_asked.lock().unwrap(), ["main"]);
+        assert_eq!(
+            *state.contexts_asked.lock().unwrap(),
+            [vec![oid('p'), oid('q')], vec![oid('2')]]
+        );
+        let (base, range) = report.jobs[0].origin.clone().unwrap();
+        assert_eq!(base.state, BaseState::Running);
+        assert_eq!(base.oid, Some(oid('b')));
+        assert!(base.read_at_ms.is_some() && base.error.is_none());
+        assert_eq!(
+            base.finished,
+            Some(Finished {
+                state: BaseState::Red,
+                oid: oid('q'),
+                behind: 2,
+            })
+        );
+        let v = |p: Option<crate::origin::Push>| p.and_then(|p| p.version);
+        assert_eq!(v(range.last_green), Some(1));
+        assert_eq!(v(range.first_red), Some(3));
+        assert_eq!(range.between.len(), 1);
+        assert_eq!(range.between[0].head, Some(oid('2')));
+        assert!(range.complete && range.error.is_none());
+
+        // The records say it.
+        let vis = cache.visibility().await.unwrap();
+        let records = crate::agent::failures_records("me@github.com", &report, clock(), &vis);
+        let job = records.iter().find(|r| r["type"] == "job").unwrap();
+        assert_eq!(job["base_state"], "running");
+        assert_eq!(job["base_finished"]["state"], "red");
+        assert_eq!(job["push_range"]["last_green"]["version"], 1);
+        assert_eq!(job["push_range"]["pushes_between"][0]["version"], 2);
+        assert_eq!(job["push_range"]["complete"], true);
+    }
+
+    /// Each read that fails is told on the job, and the command still
+    /// prints its failures. A failed commits read stores nothing: the
+    /// list read for v1 stays as it was. A rate limit or a refused token
+    /// sends no further request (review of #560): its error is told on
+    /// the range too.
+    #[tokio::test(start_paused = true)]
+    async fn failed_reads_make_the_origin_unknown_and_keep_the_cache() {
+        fresh_clock();
+        let dir = Dir::new("failures-origin-fail");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), at('1', "SUCCESS"))
+            .await
+            .unwrap();
+        let mut old = commits('1');
+        old.versions.as_mut().unwrap().events.clear();
+        old.versions.as_mut().unwrap().events_listed = 0;
+        old.versions.as_mut().unwrap().events_total = 0;
+        assert!(cache.record_pr_commits(pr_id(1), old).await.unwrap());
+        let before = cache.xray(pr_id(1)).await.unwrap();
+        let fake = Fake(Arc::new(State::default()));
+        let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+        let failures = [
+            Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            },
+            Error::Auth {
+                message: "refused".into(),
+                remediation: "Run `gh auth login`.".into(),
+            },
+            Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            },
+            Error::Host {
+                host: "github.com".into(),
+                message: "unexpected answer".into(),
+            },
+        ];
+        for e in failures {
+            let code = e.code();
+            let again = || match &e {
+                Error::RateLimited {
+                    host,
+                    retry_after_secs,
+                } => Error::RateLimited {
+                    host: host.clone(),
+                    retry_after_secs: *retry_after_secs,
+                },
+                Error::Auth {
+                    message,
+                    remediation,
+                } => Error::Auth {
+                    message: message.clone(),
+                    remediation: remediation.clone(),
+                },
+                Error::Network { host, message } => Error::Network {
+                    host: host.clone(),
+                    message: message.clone(),
+                },
+                Error::Host { host, message } => Error::Host {
+                    host: host.clone(),
+                    message: message.clone(),
+                },
+                _ => unreachable!(),
+            };
+            let s = &fake.0;
+            s.by_number
+                .lock()
+                .unwrap()
+                .push_back(Ok(at('3', "FAILURE")));
+            s.job_logs.lock().unwrap().push_back(log());
+            s.branch_tips.lock().unwrap().push_back(Err(again()));
+            if !e.stops_all() {
+                s.commit_lists.lock().unwrap().push_back(Err(again()));
+            }
+            let reads = s.commit_list_calls.lock().unwrap().len();
+            let report = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+                .await
+                .unwrap();
+            assert!(!report.commits_read);
+            let commits_asked = s.commit_list_calls.lock().unwrap().len() - reads;
+            assert_eq!(commits_asked, usize::from(!e.stops_all()), "{code:?}");
+            assert!(s.contexts_asked.lock().unwrap().is_empty());
+            let (base, range) = report.jobs[0].origin.clone().unwrap();
+            assert_eq!(base.state, BaseState::Unknown, "{code:?}");
+            assert_eq!(base.oid, None);
+            assert_eq!(base.error.map(|f| f.code), Some(code));
+            assert_eq!(range.first_red, None);
+            assert!(!range.complete);
+            assert_eq!(range.error.map(|f| f.code), Some(code));
+            assert_eq!(cache.xray(pr_id(1)).await.unwrap(), before, "{code:?}");
+        }
+        // A rate limit below a running base tip stops the reads too.
+        let s = &fake.0;
+        s.by_number
+            .lock()
+            .unwrap()
+            .push_back(Ok(at('3', "FAILURE")));
+        s.job_logs.lock().unwrap().push_back(log());
+        s.branch_tips.lock().unwrap().push_back(Ok(Some(BranchTip {
+            oid: oid('b'),
+            committed_at_ms: Some(clock()),
+            parents: vec![oid('p')],
+            contexts: vec![ci_job(None)],
+            complete: true,
+        })));
+        s.rollup_contexts
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }));
+        let reads = s.commit_list_calls.lock().unwrap().len();
+        let report = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+            .await
+            .unwrap();
+        assert_eq!(s.commit_list_calls.lock().unwrap().len(), reads);
+        assert_eq!(*s.contexts_asked.lock().unwrap(), [vec![oid('p')]]);
+        let (base, range) = report.jobs[0].origin.clone().unwrap();
+        assert_eq!(base.state, BaseState::Running);
+        let limited = Some(crate::ErrorCode::RateLimited);
+        assert_eq!(base.error.map(|f| f.code), limited);
+        assert_eq!(range.error.map(|f| f.code), limited);
+        assert_eq!(cache.xray(pr_id(1)).await.unwrap(), before);
+    }
 }
 
 /// NEX-81: `watch pr` prints a state only when it changes, rides out a

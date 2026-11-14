@@ -247,6 +247,13 @@ Controls:
   GraphQL variable (`pullRequests(headRefName:)`), never in a query, a
   path or a URL. Its answer adds only PR numbers, OIDs, counts and
   flags (`crates/github/src/landed.rs`).
+  `ci failures` reads the tip of the PR's base branch (NEX-386): the
+  base branch name (host text from the PR) goes only in a GraphQL
+  variable (`ref(qualifiedName:)`), never in a query, a path or a URL
+  (`crates/github/src/rollups.rs`). The check names of the base and of
+  the PR's older heads are only compared with the PR's failed checks;
+  the records add states, checked oids, numbers and times, never those
+  names.
   Compare (NEX-233, part 2) adds paths from the two heads' trees and
   from GitHub's compare. The view cleans them when it draws them
   (`crates/tui/src/components/compare.rs`). Paths never go into a

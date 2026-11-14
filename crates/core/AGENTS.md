@@ -733,3 +733,12 @@ actionable.
   chain must also work for a landing mapped after the prune cut the
   chain (NEX-379). Live check: count `landed_commits` in reach with no
   `main_chain` row; it must be 0.
+- `check_history` is keyed on the run (`run:<id>`), not on the head: a
+  test that stores two details with the same check key for two heads
+  keeps only the second head's row. Give each head its own run key
+  (NEX-386, `session::tests::origin`).
+- `check_history` keeps no event. A workflow that runs for `push` and
+  for `pull_request` on one head (a branch of the base repo) has two
+  runs of each job there, and the green push run can hide a red
+  `pull_request` run. `origin` reads such jobs from the heads' contexts,
+  which carry the event (review of #560).

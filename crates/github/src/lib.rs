@@ -577,6 +577,14 @@ impl Provider for GitHub {
         rollups::contexts(&self.client, repo_node_id, oids).await
     }
 
+    async fn branch_tip(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+    ) -> Result<Option<ngt_core::origin::BranchTip>> {
+        rollups::branch_tip(&self.client, repo_node_id, branch).await
+    }
+
     async fn workflow_runs(
         &self,
         repo_db_id: u64,

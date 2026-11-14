@@ -207,6 +207,9 @@ pub struct JobOut {
     /// The log's size and the bytes before what was read.
     pub log_total: Option<u64>,
     pub log_skipped: Option<u64>,
+    /// The job on the base tip and the PR's push range (NEX-386); `None`:
+    /// not read (the PR had no failed job to read them for).
+    pub origin: Option<(crate::origin::Base, crate::origin::Range)>,
 }
 
 /// Share `max_bytes` out: kept annotations first, then each job's log in
@@ -236,6 +239,7 @@ pub fn build(reads: Vec<JobRead>, max_bytes: usize) -> (Vec<JobOut>, usize, bool
                 excerpt: None,
                 log_total: None,
                 log_skipped: None,
+                origin: None,
             }
         })
         .collect();

@@ -3287,12 +3287,17 @@ pub struct FailuresReport {
     pub jobs: Vec<crate::failures::JobOut>,
     pub bytes: usize,
     pub truncated: bool,
+    /// The PR's commits were read in this run (NEX-386): `agent-context`
+    /// does not read them again.
+    pub commits_read: bool,
 }
 
 /// `ngt ci failures`: read the PR's detail once (its checks), then for
 /// each failed check its annotations and, for an Actions job, its log; at
 /// most `failures::MAX_JOBS`. A rate limit or a refused token stops the
-/// command; any other failure is told on its job.
+/// command; any other failure is told on its job. Then each job's base
+/// state and push range (`origin::read`, NEX-386): their reads never stop
+/// the command, a failure is told on each job.
 pub async fn read_failures<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -3339,7 +3344,12 @@ pub async fn read_failures<P: crate::provider::Provider>(
             skipped,
         });
     }
-    let (jobs, bytes, truncated) = failures::build(reads, max_bytes);
+    let checks: Vec<crate::cache::CheckRecord> = reads.iter().map(|r| r.check.clone()).collect();
+    let origins = crate::origin::read(provider, cache, &pr, &checks, clock).await?;
+    let (mut jobs, bytes, truncated) = failures::build(reads, max_bytes);
+    for ((job, base), range) in jobs.iter_mut().zip(origins.base).zip(origins.ranges) {
+        job.origin = Some((base, range));
+    }
     Ok(FailuresReport {
         pr_ref: pr.summary.pr_ref.clone(),
         pr_id: pr.summary.id.clone(),
@@ -3350,6 +3360,7 @@ pub async fn read_failures<P: crate::provider::Provider>(
         jobs,
         bytes,
         truncated,
+        commits_read: origins.commits_read,
     })
 }
 
@@ -3371,7 +3382,9 @@ pub async fn read_context<P: crate::provider::Provider>(
         .get_pr(report.pr_id.clone())
         .await?
         .ok_or_else(not_stored)?;
-    crate::xray::read_commits(provider, cache, &pr.summary.id, &pr.node_id, clock).await?;
+    if !report.commits_read {
+        crate::xray::read_commits(provider, cache, &pr.summary.id, &pr.node_id, clock).await?;
+    }
     let started = clock();
     let lists = provider
         .pr_files(std::slice::from_ref(&pr.node_id), started)
@@ -3455,6 +3468,13 @@ pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::Fail
         to_line: w.to_line,
         text: w.text.clone(),
     };
+    let push = |p: &crate::origin::Push| r::RangePush {
+        version: p.version,
+        head: p.head.clone(),
+        pushed_at_ms: p.pushed_at_ms,
+    };
+    let base = job.origin.as_ref().map(|(b, _)| b);
+    let range = job.origin.as_ref().map(|(_, r)| r);
     let c = &job.read.check;
     let (log, log_error) = match (&job.read.log, job.read.skipped) {
         (_, true) => ("not_read", None),
@@ -3484,6 +3504,24 @@ pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::Fail
         windows: e.map_or_else(Vec::new, |e| e.windows.iter().map(window).collect()),
         tail: e.and_then(|e| e.tail.as_ref()).map(window),
         truncated: e.is_some_and(|e| e.truncated),
+        base_state: base.map_or("unknown", |b| b.state.as_str()),
+        base_oid: base.and_then(|b| b.oid.clone()),
+        base_read_at_ms: base.and_then(|b| b.read_at_ms),
+        base_finished: base
+            .and_then(|b| b.finished.as_ref())
+            .map(|f| r::BaseFinished {
+                state: f.state.as_str(),
+                oid: f.oid.clone(),
+                behind: f.behind,
+            }),
+        base_error: base.and_then(|b| b.error.as_ref()).map(failure),
+        push_range: r::PushRange {
+            last_green: range.and_then(|r| r.last_green.as_ref()).map(push),
+            first_red: range.and_then(|r| r.first_red.as_ref()).map(push),
+            pushes_between: range.map_or_else(Vec::new, |r| r.between.iter().map(push).collect()),
+            complete: range.is_some_and(|r| r.complete),
+            error: range.and_then(|r| r.error.as_ref()).map(failure),
+        },
         trust,
     }
 }
@@ -4832,7 +4870,83 @@ mod golden {
                     skipped: true,
                 },
             ];
-            let (jobs, bytes, truncated) = crate::failures::build(reads, 32 * 1024);
+            let (mut jobs, bytes, truncated) = crate::failures::build(reads, 32 * 1024);
+            // NEX-386: green on the base with a collected push in the
+            // range; not run on the base; running there, red below it,
+            // with a range cut by a failed read; the base not read.
+            {
+                use crate::origin::{Base, BaseState, Finished, Push, Range};
+                let at = |v: u32, c: char| Push {
+                    version: Some(v),
+                    head: Some(c.to_string().repeat(40)),
+                    pushed_at_ms: Some(i64::from(v)),
+                };
+                let base = |state, finished, error| Base {
+                    state,
+                    oid: Some("b".repeat(40)),
+                    read_at_ms: Some(8),
+                    finished,
+                    error,
+                };
+                let range = |last_green, between, complete, error| Range {
+                    last_green,
+                    first_red: Some(at(4, 'a')),
+                    between,
+                    complete,
+                    error,
+                };
+                let collected = Push {
+                    version: Some(3),
+                    head: None,
+                    pushed_at_ms: Some(3),
+                };
+                let origins = [
+                    (
+                        base(BaseState::Green, None, None),
+                        range(Some(at(2, 'd')), vec![collected], true, None),
+                    ),
+                    (
+                        base(BaseState::NotRun, None, None),
+                        range(None, Vec::new(), true, None),
+                    ),
+                    (
+                        base(
+                            BaseState::Running,
+                            Some(Finished {
+                                state: BaseState::Red,
+                                oid: "c".repeat(40),
+                                behind: 2,
+                            }),
+                            None,
+                        ),
+                        range(
+                            None,
+                            Vec::new(),
+                            false,
+                            Some(failed(crate::ErrorCode::RateLimited)),
+                        ),
+                    ),
+                    (
+                        Base {
+                            state: BaseState::Unknown,
+                            oid: None,
+                            read_at_ms: Some(8),
+                            finished: None,
+                            error: Some(failed(crate::ErrorCode::Network)),
+                        },
+                        Range {
+                            last_green: None,
+                            first_red: None,
+                            between: Vec::new(),
+                            complete: false,
+                            error: Some(failed(crate::ErrorCode::Network)),
+                        },
+                    ),
+                ];
+                for (job, origin) in jobs.iter_mut().zip(origins) {
+                    job.origin = Some(origin);
+                }
+            }
             let report = FailuresReport {
                 pr_ref: PrRef {
                     host: Host::github_com(),
@@ -4851,6 +4965,7 @@ mod golden {
                 jobs,
                 bytes,
                 truncated,
+                commits_read: false,
             };
             out.extend(failures_records("me@github.com", &report, 10, &vis));
         }
