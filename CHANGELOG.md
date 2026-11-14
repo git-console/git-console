@@ -1767,6 +1767,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- With no cache and no token, `ngt next` and other reads exit 3 with
+  the auth error and its `gh auth login` hint, as `ngt doctor` does.
+  Before, they said "no local cache" and suggested `--sync`, which
+  failed too. Each command's help now gives its own `--limit` and
+  `--after` (NEX-398).
 - A landing's runs no longer leave "reading the jobs of Tests" in the
   header after the failed job's log opens: the note ends when the read
   it waited for comes (NEX-391).

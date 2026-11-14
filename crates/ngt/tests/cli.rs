@@ -663,6 +663,22 @@ fn sync_without_a_token_is_an_auth_error() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
+/// NEX-398: with no cache and no token, a read says the token is
+/// missing (auth, 3), as `doctor` does, not "no local cache" with a
+/// `--sync` that would fail too. Nothing is sent to GitHub.
+#[test]
+fn a_read_with_no_cache_and_no_token_is_an_auth_error() {
+    let sb = Sandbox::new("read-no-token");
+    for args in [&["next"][..], &["landed"], &["search", "x"]] {
+        let out = sb.run(args, &[]);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {out:?}");
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "auth", "{args:?}");
+        let hint = err["error"]["remediation"].as_str().unwrap();
+        assert!(hint.contains("gh auth login"), "{args:?}: {hint}");
+    }
+}
+
 #[test]
 fn doctor_runs_with_a_broken_config_and_names_it() {
     let sb = Sandbox::new("doctor-cfg");
@@ -885,11 +901,13 @@ mod agent {
                 "{hint}"
             );
         };
-        check(&sb.run(&["pr", "status", "cli/cli#14783"], &[]));
+        // A token, so a sync could fill the cache (NEX-398).
+        let token = [("GH_TOKEN", "x")];
+        check(&sb.run(&["pr", "status", "cli/cli#14783"], &token));
         // `search` and `pr overlap` refuse --sync: their hint names
         // `ngt sync` first.
         for args in [&["search", "x"][..], &["pr", "overlap"]] {
-            let out = sb.run(args, &[]);
+            let out = sb.run(args, &token);
             assert_eq!(out.status.code(), Some(4), "{args:?}: {out:?}");
             let err = json_error(&out);
             assert_eq!(err["error"]["code"], "not_found");
@@ -1045,7 +1063,7 @@ mod agent {
     #[test]
     fn search_refuses_what_it_cannot_do() {
         let sb = Sandbox::new("agent-search-wrong");
-        let out = sb.run(&["search", "token", "--json"], &[]);
+        let out = sb.run(&["search", "token", "--json"], &[("GH_TOKEN", "x")]);
         assert_eq!(out.status.code(), Some(4), "no cache yet");
         fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
         for args in [
@@ -1123,7 +1141,8 @@ mod agent {
     #[test]
     fn next_json_is_golden() {
         let sb = Sandbox::new("agent-next");
-        let out = sb.run(&["next", "--json"], &[]);
+        // With a token: without one, no cache is an auth error (NEX-398).
+        let out = sb.run(&["next", "--json"], &[("GH_TOKEN", "x")]);
         assert_eq!(out.status.code(), Some(4), "no cache yet");
         fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
         let out = sb.run(&["next", "--json"], &[]);
@@ -1487,7 +1506,7 @@ mod agent {
     #[test]
     fn wrong_uses_say_what_to_do() {
         let sb = Sandbox::new("agent-wrong");
-        let out = sb.run(&["activity", "--ndjson"], &[]);
+        let out = sb.run(&["activity", "--ndjson"], &[("GH_TOKEN", "x")]);
         assert_eq!(out.status.code(), Some(4), "no cache yet");
         assert!(
             json_error(&out)["error"]["remediation"]
@@ -4446,7 +4465,7 @@ mod mcp {
             sb.run(&a, env)
         };
         // Not read yet: there is no cache to read.
-        let out = run(&["--json"], &[]);
+        let out = run(&["--json"], &[("GH_TOKEN", "x")]);
         assert_eq!(out.status.code(), Some(4), "{out:?}");
         let out = run(&["--sync", "--json"], &env);
         assert_eq!(out.status.code(), Some(0), "{out:?}");

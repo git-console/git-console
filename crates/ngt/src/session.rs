@@ -294,6 +294,26 @@ pub async fn source(
                 s.login.eq_ignore_ascii_case(&o.login) && s.host == o.account.host.domain()
             })
         }) else {
+            // No cache to read. Without a token, a sync could not fill one
+            // either: say that first (NEX-398). The lookup reads the
+            // environment and runs gh; it sends nothing to GitHub.
+            let (host, login) = match &selector {
+                Some(s) => (
+                    Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
+                    Some(s.login.clone()),
+                ),
+                None => (Host::github_com(), None),
+            };
+            tokio::task::spawn_blocking(move || {
+                auth::resolve(
+                    &host,
+                    login.as_deref(),
+                    |k| std::env::var(k).ok(),
+                    auth::run_gh,
+                )
+            })
+            .await
+            .map_err(|e| Error::stopped("token lookup", &e))??;
             return Err(Error::not_cached(
                 "there is no local cache for this account yet",
             ));

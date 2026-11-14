@@ -152,6 +152,31 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
     }
 }
 
+/// The help of `--limit` and `--after` for one command; `None` keeps
+/// the shared text.
+fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
+    Some(match (id, words) {
+        ("limit", ["activity"]) => "At most N rows per page, 1 to 2000 (default 500)",
+        ("limit", ["next"] | ["pr", "list"]) => "Only the first N rows, 1 to 2000",
+        ("limit", ["search"]) => "At most N PRs; 200 at most",
+        ("limit", ["xray", "pr"]) => "At most N commits per page, 1 to 250",
+        ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
+        ("after", ["activity"]) => {
+            "Only the events after this cursor: the `next` of an `end` record"
+        }
+        ("after", ["pr", "threads"]) => {
+            "Only the threads after this cursor: the `next` of an `end` record"
+        }
+        ("after", ["xray", "pr"]) => {
+            "Only the commits after this cursor: the `next` of an `end` record"
+        }
+        ("after", ["xray", "compare"]) => {
+            "Only the files after this cursor: the `next` of an `end` record"
+        }
+        _ => return None,
+    })
+}
+
 /// Give each command its own copy of the feed flags: shown where the
 /// command takes them, hidden elsewhere. A command still parses all of
 /// them, so no command line that parsed before fails now; the root's
@@ -164,8 +189,15 @@ fn place_feed_flags(cmd: clap::Command) -> clap::Command {
         let takes = feed_flags_of(&words);
         let defs = <FeedFlags as clap::Args>::augment_args(clap::Command::new("feed"));
         for arg in defs.get_arguments() {
-            let shown = takes.contains(&arg.get_id().as_str());
-            cmd = cmd.arg(arg.clone().global(false).hide(!shown));
+            let id = arg.get_id().as_str();
+            let shown = takes.contains(&id);
+            let mut arg = arg.clone().global(false).hide(!shown);
+            // The command's own words, not the list of every command's
+            // (NEX-398).
+            if let Some(help) = own_help(id, &words) {
+                arg = arg.help(help).long_help(None::<&str>);
+            }
+            cmd = cmd.arg(arg);
         }
         cmd.mut_subcommands(|sub| place(sub, &path))
     }
@@ -954,6 +986,39 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    /// NEX-398: each command's help gives its own `--limit` and
+    /// `--after`, not the list of every command's.
+    #[test]
+    fn limit_and_after_help_speak_of_their_own_command() {
+        let help = |path: &[&str]| {
+            let mut root = Cli::command();
+            root.build();
+            let mut cmd = &mut root;
+            for w in path {
+                cmd = cmd.find_subcommand_mut(w).unwrap();
+            }
+            cmd.render_long_help().to_string()
+        };
+        let next = help(&["next"]);
+        assert!(next.contains("Only the first N rows, 1 to 2000"), "{next}");
+        assert!(!next.contains("xray"), "{next}");
+        let xray = help(&["xray", "pr"]);
+        assert!(
+            xray.contains("At most N commits per page, 1 to 250"),
+            "{xray}"
+        );
+        assert!(
+            xray.contains("Only the commits after this cursor"),
+            "{xray}"
+        );
+        assert!(!xray.contains("activity:"), "{xray}");
+        let threads = help(&["pr", "threads"]);
+        assert!(
+            threads.contains("Only the threads after this cursor"),
+            "{threads}"
+        );
     }
 
     /// NEX-224: `ngt --help` says where to start, what "sections" and
