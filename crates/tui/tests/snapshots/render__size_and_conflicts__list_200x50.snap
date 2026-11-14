@@ -10,7 +10,7 @@ expression: screen
 "  sort     newest update first          tab/1-9 section                                                 ctrl-d drafts                   L landed        S scope                                         "
 "  filter   none                         q       quit                                                    f      values                   C checks        ? all keys                                      "
 "                                                                                                                                                                                                        "
-" [1 Needs my review (5)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+" [1 Needs my review 5]  2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R  M REPO                               # TITLE                                                                    LABELS                  AUTHOR                          SIZE FILES  CMT  AGE  UPD "
 "›✓ ◦  ↯ org/api-gateway                   #1 Conflicts with main                                                                              mkoenig                  +1.2k  −340     8    3   5d   1h "
 " ✓ ◦    org/api-gateway                   #2 No conflicts                                                                                     mkoenig                    +12    −3     1    3   5d   1h "

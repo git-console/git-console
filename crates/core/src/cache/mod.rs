@@ -20,7 +20,8 @@ pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
     CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrPreview, PrSummary, PrView,
-    PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionView, SyncError, SyncStatus,
+    PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize, SectionView, SyncError,
+    SyncStatus,
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
@@ -1282,6 +1283,13 @@ impl Cache {
     pub async fn section(&self, section_key: String, limit: usize) -> Result<SectionView> {
         let host = self.account.host.clone();
         self.read(move |conn| read::section(conn, &host, &section_key, limit))
+            .await
+    }
+
+    /// Each section's size for its tab (NEX-405). See
+    /// [`read::section_sizes`].
+    pub async fn section_sizes(&self, keys: Vec<String>, limit: usize) -> Result<Vec<SectionSize>> {
+        self.read(move |conn| read::section_sizes(conn, &keys, limit))
             .await
     }
 

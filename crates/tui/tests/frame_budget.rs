@@ -140,6 +140,62 @@ fn a_keystroke_under_a_scope_repaints_within_budget() {
     within_budget("key to frame under a scope", times);
 }
 
+/// NEX-405: nine sections (what the number keys reach), each at the list
+/// limit with a repo of its own per row, under a scope. The tabs count
+/// every section again when the filter, the scope or the sizes change:
+/// each such key or arrival repaints within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn tab_counts_at_the_section_limit_repaint_within_budget() {
+    use ngt_core::cache::SectionSize;
+    use ngt_core::scope::{Active, Scope};
+    use ngt_core::session::{LIST_LIMIT, Section, Update};
+    let _serial = serial();
+    let mut sections = Section::defaults();
+    for i in sections.len()..9 {
+        sections.push(Section::new(&format!("Label {i}"), &format!("is:open label:l{i}")).unwrap());
+    }
+    let Update::Section(view) = queue::review_queue(Vec::new()) else {
+        unreachable!("a section")
+    };
+    let sizes: Vec<SectionSize> = sections
+        .iter()
+        .map(|s| SectionSize {
+            key: s.key.clone(),
+            sync: view.sync.clone(),
+            repos: (0..LIST_LIMIT)
+                .map(|r| (format!("example-org/service-{r:04}"), 1))
+                .collect(),
+        })
+        .collect();
+    let sizes = Update::SectionSizes(sizes);
+    let (mut app, mut term) = queue::app_with_sections(sections);
+    let scope = |filter: &str| Active::On(std::sync::Arc::new(Scope::parse(None, filter).unwrap()));
+    let wide = scope("org:example-org -repo:example-org/service-0001|example-org/service-0002");
+    let narrow = scope("repo:example-org/service-0003|example-org/service-0004");
+    app.update(&Update::Scope(wide.clone()));
+    app.update(&sizes);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("2 My PRs 998 "), "{screen}");
+    let mut times = typed_filter(&mut app, &mut term, "refresh path retries 12");
+    for i in 0..40 {
+        let start = Instant::now();
+        let next = if i % 2 == 0 { &narrow } else { &wide };
+        app.update(&Update::Scope(next.clone()));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    for _ in 0..40 {
+        let start = Instant::now();
+        app.update(&sizes);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    within_budget("tab counts at the section limit", times);
+}
+
 /// The selected row's text on a 200x50 frame: the row in reverse video,
 /// up to the preview (NEX-254), whose text beside it changes when the
 /// row moves.

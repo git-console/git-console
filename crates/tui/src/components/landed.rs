@@ -2051,6 +2051,7 @@ impl LandedView {
                 name,
                 count: n.to_string(),
                 tone: if i == 1 && n > 0 { t.alert } else { t.muted },
+                short: false,
             })
             .collect();
         super::tabs::line(t, &tabs, self.tab, Vec::new(), cols)

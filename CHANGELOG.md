@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Every section tab of the PR list shows its count (NEX-405), as the
+  tabs of Activity, `:next` and Landed do: `2 My PRs 3`. The count comes
+  from the cache and follows the scope; a section that never synced
+  shows `?`, never 0, and one whose last read stopped short shows
+  `(2 of 5)` in warn (under a scope, `(0+)`: the PRs in the scope). A
+  sync of a section that is not on screen updates its tab. On a narrow
+  terminal the other tabs lose their names, then all their counts
+  together, then whole tabs (`⋯`); a count is never cut, and the
+  filter's count stays.
+  Without colour the tab on screen reads `[1 Needs my review 7]`, as
+  the other views' tabs do.
 - `ngt pr status` records add `journey` (NEX-384): each stage of the PR
   from opened to its first release (ready, first review, approved,
   queued, merged, CI on the default branch, release), with its time and

@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt · torben@github.com                                                                                                                                                                                                          synced 1m ago "
-" [1 Needs my review (7)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+" [1 Needs my review 7]  2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R  M REPO                               # TITLE                                                                    LABELS                                       AUTHOR                   AREA                      SIZE FILES  CMT  AGE  UPD "
 "›✗ ◦  ? org/api-gateway                #4812 Fix token refresh race in session middleware                                                                          mkoenig                  src/session/ +3              ?     ?    3   5d  12m "
 " ◉ ◦  ? org/web-app                    #9921 [draft] Migrate settings page to the new router                                                                       lena-s                   ?                            ?     ?    3   5d   1h "

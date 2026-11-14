@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " ngt · scope work                                                 synced 1m ago "
-" [1 Needs my review (5)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" [1 Needs my review 5]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R  REPO                # TITLE                               AUTHOR      UPD "
 "›✗ ◦  api-gateway     #4812 Fix token refresh race in session ⋯ mkoenig     12m "
 " ✓ ✓  api-gateway     #4807 Add rate-limit headers to public e⋯ jdoe         3h "

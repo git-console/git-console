@@ -143,11 +143,25 @@ pub fn app_with_full_list_and_commands() -> (App, Sink, mpsc::Receiver<Command>)
 }
 
 fn full_list(tx: mpsc::Sender<Command>) -> (App, Sink) {
+    full_list_of(tx, ngt_core::session::Section::defaults())
+}
+
+/// `app_with_full_list` with these sections; the review queue first.
+#[allow(dead_code)]
+pub fn app_with_sections(sections: Vec<ngt_core::session::Section>) -> (App, Sink) {
+    let (tx, _) = mpsc::channel(8);
+    full_list_of(tx, sections)
+}
+
+fn full_list_of(
+    tx: mpsc::Sender<Command>,
+    sections: Vec<ngt_core::session::Section>,
+) -> (App, Sink) {
     // 24-bit colour on a known background: the diff draws its tints
     // (NEX-61), the costlier look.
     let mut app = App::new(
         Theme::new(IconSet::Unicode, true).truecolor(true),
-        ngt_core::session::Section::defaults(),
+        sections,
         tx,
     );
     app.set_background(Some(ngt_tui::theme::Background::Dark), None);

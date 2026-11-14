@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C┌ command ─────────────────────────────────────────────────────────────────┐D "
 "›✗│ :pr show                                                                 │m "
 " ◉│ › <PR>                  A pull request: owner/repo#123, a number in the s│h "

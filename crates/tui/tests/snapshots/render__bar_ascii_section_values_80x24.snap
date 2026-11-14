@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   -- sort: updated v ------------"
 " C+ command -----------------------------------------------------------------+D "
 ">x| :pr list --section 'Needs my review'                                     |m "
 " *| > 'Needs my review'  section                                             |h "

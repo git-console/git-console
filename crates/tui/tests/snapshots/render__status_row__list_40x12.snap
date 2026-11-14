@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(40, 12)"
 ---
 " ngt                      synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  ── so"
+" [1 Needs my review 7]  2  3  4  ───────"
 " C R       # TITLE                  UPD "
 "›✗ ◦   #4812 Fix token refresh ra⋯  12m "
 " ◉ ◦   #9921 [draft] Migrate sett⋯   1h "

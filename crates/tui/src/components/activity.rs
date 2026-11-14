@@ -1074,11 +1074,13 @@ impl ActivityView {
                 name: TABS[0],
                 count: self.passing.to_string(),
                 tone: t.muted,
+                short: false,
             },
             super::tabs::Tab {
                 name: TABS[1],
                 count: self.group_count.to_string(),
                 tone: t.muted,
+                short: false,
             },
         ];
         let mut more = Vec::new();

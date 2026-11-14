@@ -957,6 +957,52 @@ async fn sections_are_independent() {
     assert!(keys(&cache, "b").await.is_empty());
 }
 
+/// NEX-405: each section's size for its tab, in the order asked: its
+/// status and its rows per repo among the first `limit` the list reads,
+/// newest first. A section never synced has no status and no rows.
+#[tokio::test]
+async fn section_sizes_count_the_rows_the_list_reads_per_repo() {
+    let dir = Dir::new("section-sizes");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch(
+            "a",
+            100,
+            true,
+            vec![pr(1, 1, "x", 30), pr(2, 2, "y", 20), pr(1, 3, "z", 10)],
+        ))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("b", 100, false, vec![pr(2, 4, "w", 40)]))
+        .await
+        .unwrap();
+    let keys = ["b", "never", "a"].map(String::from).to_vec();
+    let sizes = cache.section_sizes(keys.clone(), 100).await.unwrap();
+    let got: Vec<_> = sizes
+        .iter()
+        .map(|z| (z.key.as_str(), z.repos.clone(), z.rows()))
+        .collect();
+    let repo = |n: u64, rows: usize| (format!("org/repo{n}"), rows);
+    assert_eq!(
+        got,
+        [
+            ("b", vec![repo(2, 1)], 1),
+            ("never", vec![], 0),
+            ("a", vec![repo(1, 2), repo(2, 1)], 3),
+        ]
+    );
+    assert_eq!(sizes[0].sync.as_ref().unwrap().complete, Some(false));
+    assert!(sizes[1].sync.is_none(), "never synced: not known");
+    assert_eq!(
+        sizes[2].sync,
+        cache.section("a".into(), 100).await.unwrap().sync
+    );
+    // At the list's limit, only the rows the list reads: the newest two.
+    let sizes = cache.section_sizes(vec!["a".into()], 2).await.unwrap();
+    assert_eq!(sizes[0].repos, [repo(1, 1), repo(2, 1)]);
+}
+
 #[tokio::test]
 async fn a_failed_write_changes_nothing() {
     let dir = Dir::new("atomic");

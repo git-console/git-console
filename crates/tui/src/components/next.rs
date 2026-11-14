@@ -1524,11 +1524,13 @@ impl NextView {
                 name: "Waiting on me",
                 count: waiting,
                 tone: t.muted,
+                short: false,
             },
             super::tabs::Tab {
                 name: "Snoozed",
                 count: self.held.1.to_string(),
                 tone: t.muted,
+                short: false,
             },
         ];
         let mut spans = Vec::new();

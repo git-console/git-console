@@ -286,6 +286,11 @@ actionable.
   completed with exit code 1."; the cause is the output above it
   (gofmt diffs, cargo's `failures:`). Rust panics read `thread 'x'
   (12921) panicked at`. Fixtures: `crates/core/tests/fixtures/job_log_*`.
+- The PR list's tab counts come from `Update::SectionSizes` (NEX-405):
+  `show_section` sends it after each `Section`, and a step that stores
+  rows of a section not on screen without `show_section` calls
+  `send_sizes` (the warm does). A test of the update order sees it
+  (`kinds` prints `sizes [n]`).
 - The PR list changes only on `Update::Section` (NEX-200). A session
   step that stores a PR read from the host (the open PR's detail, a
   write, a re-run, a merge prepare) sends it through `show_fresh_pr`:

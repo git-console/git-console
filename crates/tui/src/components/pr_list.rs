@@ -17,7 +17,7 @@ use ngt_core::web::Page;
 use ngt_proto::{Mergeable, PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use std::cell::Cell;
@@ -28,6 +28,7 @@ use super::landed::{ROOMY, share_title};
 use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
 use super::status::{Fresh, Message};
+use super::tabs::Fit;
 use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
@@ -274,6 +275,12 @@ pub struct PrListView {
     /// hides, and the rows in the scope with no filter.
     outside: usize,
     in_scope: usize,
+    /// Each section's size as stored (NEX-405), from the session.
+    sizes: Vec<ngt_core::cache::SectionSize>,
+    /// What each tab says of its section's size, in the sections' order:
+    /// counted under the scope when the sizes, the scope or the filter
+    /// change, never at a frame.
+    counts: Vec<Size>,
     /// The time of the last frame: `ci:` filters on the CI shown then
     /// (NEX-159). A section update filters again, so it lags at most one
     /// poll behind the frame.
@@ -342,6 +349,8 @@ impl PrListView {
             scope: ngt_core::scope::Active::Off,
             outside: 0,
             in_scope: 0,
+            sizes: Vec::new(),
+            counts: Vec::new(),
             now_ms: Cell::new(0),
             syncing: false,
             connecting: false,
@@ -420,7 +429,8 @@ impl PrListView {
         let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
         // The scope under the `/` filter (NEX-321): none while the filter
-        // asks for a repo outside it.
+        // asks for a repo outside it. As `tab_scope`, by field: the rows
+        // are set while it is held.
         let scope = match filter {
             Some(f) => self.scope.under(f),
             None => self.scope.scope(),
@@ -447,6 +457,7 @@ impl PrListView {
             .collect();
         self.outside = outside;
         self.in_scope = self.prs().iter().filter(|p| held(p)).count();
+        self.counts = counts(&self.sections, &self.sizes, scope);
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
         ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
         self.marks_shown = if self.marks.is_empty() {
@@ -692,6 +703,8 @@ impl PrListView {
             self.drafts_hidden = 0;
             self.scope = ngt_core::scope::Active::Off;
             self.outside = 0;
+            self.sizes.clear();
+            self.counts.clear();
             self.blocked = None;
             self.syncing = false;
             self.cursor = ListCursor::new(0);
@@ -847,29 +860,7 @@ impl PrListView {
 
     fn title_line(&self, ctx: &Ctx<'_>, width_cells: u16) -> Line<'static> {
         let t = ctx.theme;
-        let n = self.prs().len();
-        // The tab counts the rows in the scope (NEX-321).
-        let held = self.in_scope;
-        // No count before a successful sync: the count is unknown, not 0.
-        let (count, count_style) = match self.sync() {
-            Some(SyncStatus {
-                last_synced_at_ms: None,
-                ..
-            })
-            | None => (String::new(), t.body),
-            Some(SyncStatus {
-                complete: Some(false),
-                total,
-                ..
-            }) => (format!("({})", incomplete_count(n, *total)), t.warn),
-            // Complete, but the list stopped at LIST_LIMIT rows.
-            Some(SyncStatus {
-                total: Some(total), ..
-            }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
-            Some(_) if t.has_colour() => (held.to_string(), t.accent),
-            Some(_) => (format!("({held})"), t.body),
-        };
-        let mut spans = self.tabs(ctx, &count, count_style, false);
+        let cols = usize::from(width_cells);
         let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
         filter.extend(self.drafts_span(ctx));
         // NEX-255: a sync changed too many rows to tint them.
@@ -879,7 +870,6 @@ impl PrListView {
                 t.new,
             ));
         }
-        spans.extend(filter.clone());
         // How fresh the list is: the app's header (NEX-157). The order is
         // the one on screen (NEX-159).
         let arrow = if self.order.by.descending(self.order.reverse) {
@@ -887,7 +877,7 @@ impl PrListView {
         } else {
             t.icons.sort_asc
         };
-        let note = if t.has_colour() {
+        let mut note = if t.has_colour() {
             vec![
                 Span::styled(" sort ", t.faint),
                 Span::styled(format!("{} {arrow} ", self.order.by.name()), t.muted),
@@ -899,26 +889,34 @@ impl PrListView {
             ))]
         };
         let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
-        let note_w = tabs_width(&note);
-        let too_wide = |spans: &[Span]| tabs_width(spans) + 2 + note_w > usize::from(width_cells);
-        if too_wide(&spans) {
-            // Narrow: other sections by number only; the note keeps its place.
-            spans = self.tabs(ctx, &count, count_style, true);
-            spans.extend(filter);
-        }
-        if too_wide(&spans) {
+        // The tabs get the room the filter and the order leave, and never
+        // pass it: the names of the others give way from the right
+        // (NEX-340), then their counts, then whole tabs (review of #576).
+        let room = |filter: &[Span], note: &[Span]| {
+            cols.saturating_sub(tabs_width(filter) + 2 + tabs_width(note))
+        };
+        let (mut spans, mut fit) = self.tabs(ctx, room(&filter, &note));
+        if fit < Fit::Whole {
             // Narrower still: the filter's count stays, its words go (NEX-159):
             // hidden rows are always counted. The input shows the words.
-            spans = self.tabs(ctx, &count, count_style, true);
+            filter.clear();
             if let Some(f) = self.filter.as_ref().filter(|f| f.shown()) {
-                spans.extend(f.count_only(t, self.shown.len(), self.in_scope));
+                filter.extend(f.count_only(t, self.shown.len(), self.in_scope));
             }
-            spans.extend(self.drafts_span(ctx));
+            filter.extend(self.drafts_span(ctx));
+            (spans, fit) = self.tabs(ctx, room(&filter, &note));
         }
+        if fit == Fit::Cut {
+            // The order goes before the name of the tab on screen.
+            note.clear();
+            spans = self.tabs(ctx, room(&filter, &note)).0;
+        }
+        let note_w = tabs_width(&note);
+        spans.extend(filter);
         let used = tabs_width(&spans) + 2 + note_w;
         spans.push(Span::styled(t.icons.rule.repeat(2), t.rule));
         spans.extend(note);
-        let rest = usize::from(width_cells).saturating_sub(used);
+        let rest = cols.saturating_sub(used);
         spans.push(Span::styled(t.icons.rule.repeat(rest), t.rule));
         Line::from(spans)
     }
@@ -967,53 +965,67 @@ impl PrListView {
         ]))
     }
 
-    /// The section tabs: the active one with its count, the others dim.
-    /// `short`: the others by number only.
-    fn tabs(
-        &self,
-        ctx: &Ctx<'_>,
-        count: &str,
-        count_style: Style,
-        short: bool,
-    ) -> Vec<Span<'static>> {
+    /// What section `i`'s tab says of its size (NEX-405). The one on
+    /// screen counts its rows as shown; the others, and the one on screen
+    /// before its rows come, their stored sizes.
+    fn size(&self, i: usize) -> Size {
+        if i == self.active && self.view.is_some() {
+            let scoped = self.tab_scope().is_some();
+            Size::of(self.sync(), self.prs().len(), self.in_scope, scoped)
+        } else {
+            self.counts.get(i).cloned().unwrap_or(Size::Unknown)
+        }
+    }
+
+    /// The scope the rows and the tab counts are under (NEX-321): none
+    /// while the `/` filter asks for a repo outside it.
+    fn tab_scope(&self) -> Option<&ngt_core::scope::Scope> {
+        match self.filter.as_ref().map(FilterLine::applied) {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        }
+    }
+
+    /// The section tabs, each with its count (NEX-405), drawn by
+    /// `tabs::spans` in `cols`, with how much fits. One
+    /// section has no tab: its title and count.
+    fn tabs(&self, ctx: &Ctx<'_>, cols: usize) -> (Vec<Span<'static>>, Fit) {
         let t = ctx.theme;
+        let tab = |i: usize| -> (String, Style, bool) {
+            match self.size(i) {
+                Size::Unknown => (t.icons.unknown.to_owned(), t.muted, false),
+                Size::Short(text) => (format!("({text})"), t.warn, true),
+                Size::Rows(n) => (n.to_string(), t.muted, false),
+            }
+        };
         if self.sections.len() == 1 {
-            let mut spans = vec![Span::styled(format!(" {} ", self.title()), t.body)];
-            if !count.is_empty() {
-                spans.push(Span::styled(format!("{count} "), count_style));
-            }
-            return spans;
+            let (count, tone, _) = tab(0);
+            // The accent says a count is known (review of #576).
+            let tone = match self.size(0) {
+                Size::Rows(_) if t.has_colour() => t.accent,
+                _ => tone,
+            };
+            let spans = vec![
+                Span::styled(format!(" {} ", self.title()), t.body),
+                Span::styled(format!("{count} "), tone),
+            ];
+            return (spans, Fit::Whole);
         }
-        // With colour the active tab is underlined (NEX-254); without,
-        // brackets mark it (ADR 0005).
-        let colour = t.has_colour();
-        let mut spans = vec![Span::raw(" ")];
-        for (i, s) in self.sections.iter().enumerate() {
-            if i == self.active && colour {
-                spans.push(Span::styled(
-                    format!("{} {}", i + 1, s.title),
-                    t.body.add_modifier(Modifier::UNDERLINED),
-                ));
-                if !count.is_empty() {
-                    spans.push(Span::styled(format!(" {count}"), count_style));
+        let tabs: Vec<_> = self
+            .sections
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let (count, tone, short) = tab(i);
+                super::tabs::Tab {
+                    name: &s.title,
+                    count,
+                    tone,
+                    short,
                 }
-                spans.push(Span::raw("   "));
-            } else if i == self.active {
-                spans.push(Span::styled(format!("[{} {}", i + 1, s.title), t.body));
-                if !count.is_empty() {
-                    spans.push(Span::styled(format!(" {count}"), count_style));
-                }
-                spans.push(Span::styled("]  ", t.body));
-            } else if short {
-                spans.push(Span::styled(format!("{}  ", i + 1), t.muted));
-            } else if colour {
-                spans.push(Span::styled(format!("{} ", i + 1), t.faint));
-                spans.push(Span::styled(format!("{}   ", s.title), t.muted));
-            } else {
-                spans.push(Span::styled(format!("{} {}  ", i + 1, s.title), t.muted));
-            }
-        }
-        spans
+            })
+            .collect();
+        super::tabs::spans(t, &tabs, self.active, cols)
     }
 
     /// The header's freshness line (NEX-157). The banner over the rows
@@ -1229,6 +1241,69 @@ pub(crate) fn wait(now_ms: i64, at_ms: i64) -> String {
     } else {
         format!("{}m", secs.div_ceil(60))
     }
+}
+
+/// What a section's tab says of its size (NEX-405).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Size {
+    /// Never synced, or not read: not known, never 0.
+    Unknown,
+    /// The last read did not see every PR, or the list stops at its
+    /// limit: `n of total` or `n+`, in warn. Under a scope `held+`: the
+    /// host's total counts every repo.
+    Short(String),
+    /// The PRs in the scope.
+    Rows(usize),
+}
+
+impl Size {
+    /// From a section's status, its rows (`n`) and those in the scope
+    /// (`held`); `scoped`: a scope applies.
+    fn of(sync: Option<&SyncStatus>, n: usize, held: usize, scoped: bool) -> Self {
+        let short = |text: String| Self::Short(if scoped { format!("{held}+") } else { text });
+        match sync {
+            None
+            | Some(SyncStatus {
+                last_synced_at_ms: None,
+                ..
+            }) => Self::Unknown,
+            Some(SyncStatus {
+                complete: Some(false),
+                total,
+                ..
+            }) => short(incomplete_count(n, *total)),
+            // Complete, but the list stopped at LIST_LIMIT rows.
+            Some(SyncStatus {
+                total: Some(total), ..
+            }) if cut_at_limit(n, *total) => short(format!("{n} of {total}")),
+            Some(_) => Self::Rows(held),
+        }
+    }
+}
+
+/// Each section's tab size from its stored size, under `scope`: the PRs
+/// of the repos it holds (NEX-321). A section the session has not sized
+/// is not known.
+fn counts(
+    sections: &[Section],
+    sizes: &[ngt_core::cache::SectionSize],
+    scope: Option<&ngt_core::scope::Scope>,
+) -> Vec<Size> {
+    sections
+        .iter()
+        .map(|s| {
+            let Some(size) = sizes.iter().find(|z| z.key == s.key) else {
+                return Size::Unknown;
+            };
+            let held = size
+                .repos
+                .iter()
+                .filter(|(repo, _)| scope.is_none_or(|s| s.holds(repo)))
+                .map(|(_, n)| n)
+                .sum();
+            Size::of(size.sync.as_ref(), size.rows(), held, scope.is_some())
+        })
+        .collect()
 }
 
 /// The list stopped at its limit and the host has more. A host total above
@@ -1711,6 +1786,10 @@ impl Component for PrListView {
                 }
             }
             Update::Section(_) => {}
+            Update::SectionSizes(sizes) => {
+                self.sizes = sizes.clone();
+                self.counts = counts(&self.sections, &self.sizes, self.tab_scope());
+            }
             // A new connect: the last failure no longer holds the header,
             // as at a sync's start (NEX-182).
             Update::Reading(r) => {

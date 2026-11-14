@@ -251,6 +251,24 @@ pub struct SectionView {
     pub prs: Vec<PrSummary>,
 }
 
+/// How many PRs a section holds, for its tab (NEX-405): what the list
+/// would show if the section were on screen, without its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSize {
+    pub key: String,
+    pub sync: Option<SyncStatus>,
+    /// Its rows among the first `limit` the list reads, per repo
+    /// (`owner/name`): a front-end counts the repos its scope holds.
+    pub repos: Vec<(String, usize)>,
+}
+
+impl SectionSize {
+    /// The rows the list would read: all repos together.
+    pub fn rows(&self) -> usize {
+        self.repos.iter().map(|(_, n)| n).sum()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrView {
     pub summary: PrSummary,
@@ -604,6 +622,59 @@ pub(super) fn section(
     };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
+}
+
+/// Each section's size (NEX-405), in the order of `keys`: its status and
+/// its first `limit` rows per repo, in the list's order, so a tab counts
+/// what the list shows when it opens. One read transaction.
+pub(super) fn section_sizes(
+    conn: &Connection,
+    keys: &[String],
+    limit: usize,
+) -> Result<Vec<SectionSize>> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut out = Vec::with_capacity(keys.len());
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT r.full_name, count(*) FROM (
+                   SELECT p.repo_db_id AS repo FROM section_members m
+                   JOIN pull_requests p ON p.pk = m.pr_pk
+                   WHERE m.section_key = ?1
+                   ORDER BY p.updated_at_ms DESC, p.pk DESC
+                   LIMIT ?2
+                 ) s
+                 JOIN repos r ON r.repo_db_id = s.repo
+                 GROUP BY s.repo
+                 ORDER BY r.full_name",
+            )
+            .map_err(|e| Error::cache("prepare section sizes", e))?;
+        for key in keys {
+            let sync = sync_status(&tx, key)?;
+            let repos = stmt
+                .query_map(params![key, limit], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|e| Error::cache("read section sizes", e))?
+                .map(|row| {
+                    let (name, n) = row.map_err(|e| Error::cache("read section size", e))?;
+                    let n =
+                        usize::try_from(n).map_err(|_| corrupt("section size", &n.to_string()))?;
+                    Ok((name, n))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            out.push(SectionSize {
+                key: key.clone(),
+                sync,
+                repos,
+            });
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(out)
 }
 
 /// The synced repos of a world, for `ci::branches`.

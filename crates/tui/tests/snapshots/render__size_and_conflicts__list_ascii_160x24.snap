@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt · torben@github.com                                                                                                                          synced 1m ago "
-" [1 Needs my review (5)]  2 My PRs  3 Failing checks  4 Involved  -- sort: updated v ---------------------------------------------------------------------------"
+" [1 Needs my review 5]  2 My PRs ?   3 Failing checks ?   4 Involved ?   -- sort: updated v --------------------------------------------------------------------"
 " C R  M REPO                               # TITLE                                                 LABELS           AUTHOR                  SIZE  CMT  AGE  UPD "
 ">+ o  X org/api-gateway                   #1 Conflicts with main                                                    mkoenig          +1.2k  -340    3   5d   1h "
 " + o    org/api-gateway                   #2 No conflicts                                                           mkoenig            +12    -3    3   5d   1h "

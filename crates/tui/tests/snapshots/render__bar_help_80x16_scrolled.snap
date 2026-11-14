@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 16)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C┌ help 12-22 of 26 ────────────────────────────────────────────────────────┐D "
 "›✗│ :pr --help                                                               │m "
 " ◉│   request-changes  Request changes, with a text                          │h "

@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  /⋯ (1 of 7) ── sort: updated ▾ ──────────────"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   /⋯ (1 of 7) ── sort: updated ▾ "
 " C R       # TITLE in org/api-gateway                           AUTHOR      UPD "
 "›✗ ◦   #4812 Fix token refresh race in session middleware       mkoenig     12m "
 "                                                                                "

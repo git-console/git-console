@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  /api zz (0 of 7) ── sort: updated ▾ ─────────"
+" [1 Needs my review 7]  2 ?   3 ?   4 ?   /api zz (0 of 7) ── sort: updated ▾ ──"
 "                                                                                "
 "   No PRs match /api zz                                                         "
 "   esc clears the filter · f picks values that match                            "

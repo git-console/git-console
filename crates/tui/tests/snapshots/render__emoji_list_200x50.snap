@@ -10,7 +10,7 @@ expression: "emoji_list().screen(200, 50)"
 "  sort     newest update first          tab/1-9 section                                                 ctrl-d drafts                   L landed        S scope                                         "
 "  filter   none                         q       quit                                                    f      values                   C checks        ? all keys                                      "
 "                                                                                                                                                                                                        "
-" [1 Needs my review (4)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+" [1 Needs my review 4]  2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R       # TITLE in org/web                                                         AUTHOR                    UPD    │ 👋 Add a greeting for new users of the web app and the docs                    " Hidden by multi-width symbols: [(122, " ")]
 "›? ?     #10 👋 Add a greeting for new users of the web app and the docs              lena                       1h    │ org/web#10 · lena · open · opened 5d ago                                       " Hidden by multi-width symbols: [(14, " ")]
 " ? ?     #11 ❤ Thank-you page                                                         lena                       1h    │                                                                                "

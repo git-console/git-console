@@ -1035,7 +1035,7 @@ fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
         prs: queue(),
     };
     let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
-    assert!(screen.contains("(7)"), "{screen}");
+    assert!(screen.contains("[1 Needs my review 7]"), "{screen}");
     assert!(!screen.contains("of 8"), "{screen}");
 }
 
@@ -3045,7 +3045,7 @@ fn switching_sections_never_mixes_their_rows() {
     h.app
         .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
     let screen = h.screen(120, 12);
-    assert!(screen.contains("[2 My PRs (1)]"), "{screen}");
+    assert!(screen.contains("[2 My PRs 1]"), "{screen}");
 }
 
 /// NEX-257 audit: Tab to another section and back comes back to the PR
@@ -3110,7 +3110,7 @@ fn a_single_section_has_no_tabs() {
     let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     let screen = terminal.backend().to_string();
-    assert!(screen.contains(" Needs my review (7) ──"), "{screen}");
+    assert!(screen.contains(" Needs my review 7 ──"), "{screen}");
     assert!(!screen.contains('['), "{screen}");
 }
 
@@ -36662,5 +36662,297 @@ mod unread_feeds {
                 .contains("ngt reads the repos of your sections, of :next and of [changes] repos."),
             "{screen}"
         );
+    }
+}
+
+/// NEX-405: every section's tab shows its count, as Activity's, `:next`'s
+/// and Landed's tabs do. The one on screen counts its rows; the others
+/// their stored sizes, under the scope, never under the `/` filter.
+mod tab_counts {
+    use super::*;
+    use ngt_core::cache::SectionSize;
+    use ngt_core::scope::{Active, Scope};
+    use ngt_core::session::Section;
+    use std::sync::Arc;
+
+    fn size(i: usize, sync: Option<SyncStatus>, repos: &[(&str, usize)]) -> SectionSize {
+        SectionSize {
+            key: Section::defaults()[i].key.clone(),
+            sync,
+            repos: repos.iter().map(|(r, n)| ((*r).to_owned(), *n)).collect(),
+        }
+    }
+
+    /// Needs my review: the list on screen. My PRs: 3 rows. Failing
+    /// checks: its last walk stopped at 2 of 5. Involved: never synced.
+    fn sizes(mine: usize) -> Vec<SectionSize> {
+        let mut short = synced(MIN, None);
+        short.complete = Some(false);
+        short.total = Some(5);
+        vec![
+            size(0, Some(synced(MIN, None)), &[("org/api-gateway", 7)]),
+            size(
+                1,
+                Some(synced(MIN, None)),
+                &[("org/api-gateway", mine - 1), ("org/web-app", 1)],
+            ),
+            size(2, Some(short), &[("org/billing", 2)]),
+            size(3, None, &[]),
+        ]
+    }
+
+    fn sized(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app.update(&Update::SectionSizes(sizes(3)));
+        h
+    }
+
+    /// The tab line: the line under the app's header.
+    fn tabs(h: &Harness, width: u16) -> String {
+        let screen = h.screen(width, 6);
+        screen.lines().nth(1).unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn tab_counts_80x24() {
+        insta::assert_snapshot!(sized(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn tab_counts_200x50() {
+        insta::assert_snapshot!(sized(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn tab_counts_ascii_80x24() {
+        insta::assert_snapshot!(sized(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The counts of other tabs are muted, a short one in warn, the
+    /// one on screen in the accent.
+    #[test]
+    fn tab_counts_painted() {
+        let h = in_colour(|| sized(IconSet::Unicode));
+        insta::assert_snapshot!(diff_view::painted(&h, 120, 3));
+    }
+
+    /// A tab whose section never synced says it is not known, never 0; a
+    /// tab whose last walk stopped short says how far it got.
+    #[test]
+    fn each_tab_says_its_count_or_that_it_is_not_known() {
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        let line = tabs(&h, 200);
+        assert!(line.contains("2 My PRs ?   3 Failing checks ?"), "{line}");
+        let h = sized(IconSet::Unicode);
+        let line = tabs(&h, 200);
+        assert!(
+            line.contains(
+                "[1 Needs my review 7]  2 My PRs 3   3 Failing checks (2 of 5)   4 Involved ?"
+            ),
+            "{line}"
+        );
+    }
+
+    /// The count follows the scope, as the rows do (NEX-321), and not
+    /// the `/` filter: the filter is counted in its own chip.
+    #[test]
+    fn a_tab_counts_under_the_scope_not_the_filter() {
+        let mut h = sized(IconSet::Unicode);
+        h.app.update(&Update::Scope(Active::On(Arc::new(
+            Scope::parse(Some("work".into()), "-repo:org/web-app").unwrap(),
+        ))));
+        let line = tabs(&h, 200);
+        assert!(
+            line.contains("[1 Needs my review 6]  2 My PRs 2 "),
+            "{line}"
+        );
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "zz");
+        h.press(KeyCode::Enter);
+        let line = tabs(&h, 200);
+        assert!(
+            line.contains("[1 Needs my review 6]  2 My PRs 2 "),
+            "{line}"
+        );
+        assert!(line.contains("(0 of 6)"), "{line}");
+        h.app.update(&Update::Scope(Active::Off));
+        let line = tabs(&h, 200);
+        assert!(line.contains("2 My PRs 3 "), "{line}");
+    }
+
+    /// A sync of a section that is not on screen brings its new size: its
+    /// tab shows it at once.
+    #[test]
+    fn new_sizes_change_the_tab() {
+        let mut h = sized(IconSet::Unicode);
+        h.app.update(&Update::SectionSizes(sizes(5)));
+        let line = tabs(&h, 200);
+        assert!(line.contains("2 My PRs 5 "), "{line}");
+        // A failed read of the sizes: not known, never the old count.
+        h.app.update(&Update::SectionSizes(Vec::new()));
+        let line = tabs(&h, 200);
+        assert!(line.contains("2 My PRs ? "), "{line}");
+    }
+
+    /// After a switch, the tab shows its stored count until its rows come;
+    /// then it counts its rows.
+    #[test]
+    fn a_switch_shows_the_stored_count_until_the_rows_come() {
+        let mut h = sized(IconSet::Unicode);
+        h.press(KeyCode::Char('2'));
+        let line = tabs(&h, 200);
+        assert!(line.contains("[2 My PRs 3]"), "{line}");
+        h.app
+            .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
+        let line = tabs(&h, 200);
+        assert!(
+            line.contains("1 Needs my review 7   [2 My PRs 1]"),
+            "{line}"
+        );
+    }
+
+    /// Another account's sections are not this one's: no count until its
+    /// own sizes come.
+    #[test]
+    fn another_account_drops_the_counts() {
+        let mut h = sized(IconSet::Unicode);
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        let line = tabs(&h, 200);
+        assert!(!line.contains("My PRs 3"), "{line}");
+        assert!(line.contains("2 My PRs ?"), "{line}");
+    }
+
+    /// Review of #576: nine sections, each with 123 PRs, at 80 columns
+    /// and around it, under a `/` filter. A count is never cut (`123`
+    /// never reads `12`); the filter's count chip (NEX-159) and the order
+    /// stay on screen; the tabs never pass the width they get.
+    #[test]
+    fn nine_sections_keep_each_count_whole_and_the_filter_chip() {
+        let mut sections = Section::defaults();
+        for i in sections.len()..9 {
+            sections.push(Section::new(&format!("Label {i}"), &format!("label:l{i}")).unwrap());
+        }
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(Theme::new(IconSet::Unicode, false), sections.clone(), tx);
+        app.set_now(NOW);
+        app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        let mut h = Harness { app, commands }.with(normal());
+        let sizes = sections
+            .iter()
+            .map(|s| SectionSize {
+                key: s.key.clone(),
+                sync: Some(synced(MIN, None)),
+                repos: vec![("org/api-gateway".to_owned(), 123)],
+            })
+            .collect();
+        h.app.update(&Update::SectionSizes(sizes));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "zz");
+        h.press(KeyCode::Enter);
+        for cols in 60..=100 {
+            let line = tabs(&h, cols);
+            assert!(line.contains("(0 of 7)"), "{cols}: {line}");
+            assert!(line.contains("sort: updated"), "{cols}: {line}");
+            assert_eq!(
+                line.matches("12").count(),
+                line.matches("123").count(),
+                "{cols}: a count is cut: {line}"
+            );
+            assert!(line.contains("[1 Needs my review 7]"), "{cols}: {line}");
+        }
+    }
+
+    /// Review of #576: under a scope, a short count says how many PRs of
+    /// the scope it holds, with `+`: the host's total counts all repos,
+    /// so "of total" is only said with no scope.
+    #[test]
+    fn a_short_count_under_a_scope_counts_the_scope() {
+        let mut h = sized(IconSet::Unicode);
+        let api = || {
+            Active::On(Arc::new(
+                Scope::parse(Some("api".into()), "repo:org/api-gateway").unwrap(),
+            ))
+        };
+        h.app.update(&Update::Scope(api()));
+        let line = tabs(&h, 200);
+        assert!(line.contains("3 Failing checks (0+) "), "{line}");
+        h.app.update(&Update::Scope(Active::Off));
+        let line = tabs(&h, 200);
+        assert!(line.contains("3 Failing checks (2 of 5) "), "{line}");
+
+        // The tab on screen: a walk that stopped at 7 of 20 PRs.
+        let mut sync = synced(MIN, None);
+        sync.complete = Some(false);
+        sync.total = Some(20);
+        let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+            sync: Some(sync),
+            ..normal()
+        });
+        let line = tabs(&h, 200);
+        assert!(line.contains("[1 Needs my review (7 of 20)]"), "{line}");
+        h.app.update(&Update::Scope(api()));
+        let line = tabs(&h, 200);
+        assert!(line.contains("[1 Needs my review (2+)]"), "{line}");
+    }
+
+    /// Review of #576: one section that never synced: its `?` is not in
+    /// the accent, which says a count is known.
+    #[test]
+    fn one_section_not_synced_has_no_accent() {
+        let theme = Theme::new(IconSet::Unicode, true);
+        let accent = theme.accent.fg;
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(theme, vec![Section::review_queue()], tx);
+        app.set_now(NOW);
+        let h = Harness { app, commands };
+        let drawn = h.drawn(60, 4);
+        let buf = drawn.buffer();
+        let at = (0..60u16)
+            .find(|&x| buf[(x, 1)].symbol() == "?")
+            .expect("a ? on the tab line");
+        assert_ne!(buf[(at, 1)].fg, accent.unwrap(), "{}", drawn);
+        // A known count is in the accent.
+        let mut h = h.with(normal());
+        h.app.update(&Update::Scope(Active::Off));
+        let drawn = h.drawn(60, 4);
+        let buf = drawn.buffer();
+        let at = (0..60u16)
+            .find(|&x| buf[(x, 1)].symbol() == "7")
+            .expect("the count on the tab line");
+        assert_eq!(buf[(at, 1)].fg, accent.unwrap(), "{}", drawn);
+    }
+
+    /// On a narrow terminal the names of the other tabs give way from the
+    /// right (NEX-340), then their counts; the tab on screen keeps its
+    /// name, and the line keeps the order.
+    #[test]
+    fn a_narrow_list_keeps_the_name_on_screen() {
+        let mut h = sized(IconSet::Unicode);
+        let line = tabs(&h, 70);
+        assert!(
+            line.contains(" [1 Needs my review 7]  2 3   3 (2 of 5)   4 ?   ── sort"),
+            "{line}"
+        );
+        // Narrower: the counts of the others go, all together, never
+        // one by one: `2 3   3  4` would read as "tab 2 has 3".
+        let line = tabs(&h, 60);
+        assert!(
+            line.contains(" [1 Needs my review 7]  2  3  4  ── sort"),
+            "{line}"
+        );
+        h.press(KeyCode::Char('4'));
+        let line = tabs(&h, 70);
+        assert!(
+            line.contains(" 1 7   2 3   3 (2 of 5)   [4 Involved ?]  ── sort"),
+            "{line}"
+        );
+        let line = tabs(&h, 60);
+        assert!(line.contains(" 1  2  3  [4 Involved ?]  ── sort"), "{line}");
     }
 }

@@ -213,6 +213,9 @@ pub enum Update {
     },
     /// A section with its freshness, read from the cache in one go.
     Section(SectionView),
+    /// Every section's size, in the sections' order, for the list's tabs
+    /// (NEX-405). Sent after each `Section`.
+    SectionSizes(Vec<crate::cache::SectionSize>),
     /// A sync started (`true`) or ended (`false`).
     Syncing(bool),
     /// What the session reads from the host now (NEX-157), sent when it
@@ -650,6 +653,7 @@ impl Update {
         match self {
             Self::Account { .. } => "Account",
             Self::Section(_) => "Section",
+            Self::SectionSizes(_) => "SectionSizes",
             Self::Syncing(_) => "Syncing",
             Self::Reading(_) => "Reading",
             Self::Pr(_) => "Pr",
@@ -2541,14 +2545,33 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some((cache, _)) = &self.shown else {
             return true;
         };
-        match cache.section(self.section().key.clone(), LIST_LIMIT).await {
+        let shown = match cache.section(self.section().key.clone(), LIST_LIMIT).await {
             Ok(view) => self.send(Update::Section(view)).await,
             // Another ngt rebuilt the cache: the loop connects again and
             // shows the new one (NEX-125).
-            Err(Error::CacheReplaced) => true,
+            Err(Error::CacheReplaced) => return true,
             Err(e) => {
                 logged("cannot read the section", &e);
-                self.send(Update::blocked(&e)).await
+                return self.send(Update::blocked(&e)).await;
+            }
+        };
+        shown && self.send_sizes().await
+    }
+
+    /// Each section's size for its tab (NEX-405), as stored now. Sent
+    /// with the section on screen, and after a sync of any section.
+    async fn send_sizes(&self) -> bool {
+        let Some((cache, _)) = &self.shown else {
+            return true;
+        };
+        let keys = self.sections.iter().map(|s| s.key.clone()).collect();
+        match cache.section_sizes(keys, LIST_LIMIT).await {
+            Ok(sizes) => self.send(Update::SectionSizes(sizes)).await,
+            Err(Error::CacheReplaced) => true,
+            // No size: the tabs say "not known", never an old count.
+            Err(e) => {
+                logged("cannot read the section sizes", &e);
+                self.send(Update::SectionSizes(Vec::new())).await
             }
         }
     }
@@ -8377,7 +8400,7 @@ pub async fn run<P, C, F>(
                         s.backoff_until_ms = Some(s.backoff_until_ms.unwrap_or(until).max(until));
                     }
                 }
-                if s.sections[s.visible].key == key { s.show_section().await } else { true }
+                if s.sections[s.visible].key == key { s.show_section().await } else { s.send_sizes().await }
             },
             done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {
                 prefetch_pending = None;

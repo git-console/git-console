@@ -498,14 +498,28 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   undo` while an applied filter is refined; founder 2026-11-02,
   NEX-259).
 - Lists: section tabs with counts; the active tab underlined, its count
-  in the accent (brackets without colour). Landed's and `:next`'s tabs
-  draw through one helper (`components/tabs.rs`, NEX-286): the others a
+  in the accent (brackets without colour). Landed's, Activity's, `:next`'s
+  and the PR list's tabs draw through one helper (`components/tabs.rs`,
+  NEX-286, NEX-405): the others a
   faint number, a muted name and the count; what the view adds (`· 2 not
   known`) after them; then a rule to the end of the line when it fits.
   When the tabs do not fit, the other tabs' names give way one at a
   time from the right (NEX-340): `[1 All 45]  2 Red 14   3 Reverts 0
   4 2   5 24   6 45`.
-  The PR list's tabs do not use it yet. The title column takes the free
+  Each PR list tab counts its section as stored, the PRs in the scope
+  but not under the `/` filter (the filter has its own count): `[1 Needs
+  my review 7]  2 My PRs 3   3 Failing checks (2 of 5)   4 Involved ?`.
+  `?` (muted) is a section that never synced; `(2 of 5)` or `(2+)` (in
+  warn, on screen too) a section whose last read stopped short or that
+  the list cuts at its limit. Under a scope a short count is the PRs in
+  the scope with `+` (`(0+)`): the host's total counts every repo. A
+  sync of any section updates its tab. The tabs never pass the room
+  the filter chips and the order leave (`tabs::spans`): after the names
+  of the other tabs, their counts go, all together (`2  3  4`; next to
+  a bare number, `2 3   3  4` reads as "tab 2 has 3"), then whole tabs
+  from the right (`⋯`). A count is never cut. When the tabs still lose
+  counts, the filter keeps only its count; when the tab on screen would
+  lose its name, the order goes first. The title column takes the free
   width; status columns are glyphs. The title is the strongest text;
   repo, number, author, age and counts are muted; a bot (`(name)`) or
   an author GitHub gave no account for (`(unknown)`, in every view and

@@ -1,10 +1,9 @@
 ---
 source: crates/tui/tests/render.rs
-assertion_line: 485
 expression: "Harness::new(IconSet::Ascii).with(unread()).screen(80, 24)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   -- sort: updated v ------------"
 " C R  REPO                # TITLE                               AUTHOR      UPD "
 ">x o  api-gateway     #4812 [new activity] Fix token refresh r~ mkoenig     12m "
 " * o  web-app         #9921 [draft] Migrate settings page to t~ lena-s       1h "

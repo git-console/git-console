@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R┌ filter by value ─────────────────────────────────────────────────────┐UPD "
 "›✗ ◦│ f                                                                    │12m "
 " ◉ ◦│                                                                      │ 1h "

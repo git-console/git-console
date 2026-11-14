@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt                                                              synced 1m ago "
-" [1 Needs my review (9)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" [1 Needs my review 9]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R       # TITLE in org/api-gateway                           AUTHOR      UPD "
 "›✓ ✓      #1 GitHub says approved                               mkoenig      1h "
 " ✓ ☑      #2 Approved, no decision                              mkoenig      1h "

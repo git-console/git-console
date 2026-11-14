@@ -1488,6 +1488,10 @@ fn kinds(seen: &[Update]) -> Vec<String> {
         .map(|u| match u {
             Update::Account { label, previous } => format!("account {label} was {previous:?}"),
             Update::Section(v) => format!("section {:?}", numbers(v)),
+            // NEX-405: each section's rows, sent after each section.
+            Update::SectionSizes(s) => {
+                format!("sizes {:?}", s.iter().map(|z| z.rows()).collect::<Vec<_>>())
+            }
             Update::Syncing(on) => format!("syncing {on}"),
             Update::Values(_) => "values".into(),
             // NEX-182: the connect, as the list says it.
@@ -1525,6 +1529,7 @@ async fn paints_from_cache_then_syncs() {
             [
                 "account me@github.com was None",
                 "section [1]",
+                "sizes [1]",
                 "values",
                 // NEX-182: the list says it connects until it is done.
                 "connecting true",
@@ -1533,6 +1538,7 @@ async fn paints_from_cache_then_syncs() {
                 // NEX-220: the search page as it comes, then the sync.
                 "section [2, 1]",
                 "section [2, 1]",
+                "sizes [2]",
                 "syncing false"
             ]
         );
@@ -2438,16 +2444,19 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
             [
                 "account alice@github.com was None",
                 "section [1]",
+                "sizes [1]",
                 "values",
                 "connecting true",
                 "account bob@github.com was Some(\"alice@github.com\")",
                 "section [2]",
+                "sizes [1]",
                 "values",
                 "connecting false",
                 "syncing true",
                 // NEX-220: the search page as it comes, then the sync.
                 "section [3, 2]",
                 "section [3, 2]",
+                "sizes [2]",
                 "syncing false",
             ]
         );
@@ -4452,6 +4461,61 @@ async fn r_in_the_overlap_syncs_every_section() {
     tokio::time::sleep(10 * SEC).await;
     run.drain();
     assert_eq!(queries(&state).len(), before + 3, "the failure ends it");
+}
+
+/// NEX-405: a sync of a section that is not on screen sends every
+/// section's size again, so its tab shows the new count; the list on
+/// screen keeps its own rows.
+#[tokio::test(start_paused = true)]
+async fn a_sync_off_screen_sends_the_new_sizes() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("sizes-off-screen");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    let sizes = |seen: &[Update]| {
+        seen.iter()
+            .rev()
+            .find_map(|u| match u {
+                Update::SectionSizes(s) => Some(
+                    s.iter()
+                        .map(|z| (z.key.clone(), z.rows()))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .expect("no sizes")
+    };
+    assert_eq!(
+        sizes(&run.seen),
+        [(review.key.clone(), 1), (mine.key.clone(), 1)]
+    );
+
+    {
+        let mut answers = state.answers.lock().unwrap();
+        answers.push_back(found(vec![pr(1)]));
+        answers.push_back(found(vec![pr(7), pr(8), pr(9)]));
+    }
+    run.send(Command::SyncSections).await;
+    run.sync_done().await;
+    run.sync_done().await;
+    assert_eq!(
+        sizes(&run.seen),
+        [(review.key.clone(), 1), (mine.key.clone(), 3)]
+    );
+    let shown = last_section(&run.seen);
+    assert_eq!(
+        (shown.key.as_str(), numbers(shown)),
+        (review.key.as_str(), vec![1])
+    );
 }
 
 /// Review of #377: a section in the round keeps its own stored backoff

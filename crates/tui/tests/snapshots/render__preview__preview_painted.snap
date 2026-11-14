@@ -11,7 +11,7 @@ ccccc
   sort     newest update first          tab/1-9 section                                 p      preview          L landed                O overlap
   filter   none                         q       quit                                    ctrl-d drafts           ? all keys              f filter by value
 
- 1 Needs my review 7   2 My PRs   3 Failing checks   4 Involved   ── sort updated ▾ ────────────────────────────────────────────────────────────────────────────
+ 1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort updated ▾ ──────────────────────────────────────────────────────────────────────
 ..................cc
  C R  REPO                # TITLE                                        AUTHOR            UPD │ Fix token refresh race in session middleware
 ›✗ ◦  api-gateway     #4812 Fix token refresh race in session middleware mkoenig           12m │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
