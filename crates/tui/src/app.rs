@@ -5286,6 +5286,7 @@ mod tests {
                 url: None,
             };
             view.update(&Update::Pr(Box::new(PrView {
+                drift: None,
                 summary: pr,
                 body: String::new(),
                 code: Default::default(),

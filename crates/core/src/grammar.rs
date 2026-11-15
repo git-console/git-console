@@ -491,7 +491,8 @@ pub enum PrCommand {
     /// Why a pull request waits, and what blocks it.
     ///
     /// The TUI opens the PR; its Merge line says it. The CLI prints a
-    /// record from the cache; --sync reads the PR from GitHub first.
+    /// record from the cache; --sync reads the PR from GitHub first, then
+    /// what landed on its base branch since its merge base.
     Status(PrShowArgs),
     /// A pull request's review threads, with the ID to resolve each.
     #[command(long_about = THREADS_HELP)]

@@ -726,7 +726,60 @@ pub struct PrStatus {
     /// Each stage of the PR from opened to its first release, with its
     /// time and wait, or why ngt does not know it (NEX-384).
     pub journey: Journey,
+    /// What landed on the PR's base branch since its merge base
+    /// (NEX-387): `"unknown"` until read for its head and base (`--sync`).
+    pub drift: OrUnknown<Drift>,
+    /// With `drift` `"unknown"`: the error code of its last read, which
+    /// failed (`rate_limited`, `auth`, `network`, `host`, `not_found`:
+    /// the base branch or the head is gone). `null`: no read failed, or
+    /// `drift` is known (its own `error` then says a later read failed).
+    pub drift_error: Option<String>,
     pub trust: Trust,
+}
+
+/// What landed on a PR's base branch since its merge base (NEX-387).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Drift {
+    /// The base branch.
+    pub base: String,
+    /// The base branch's tip when read.
+    pub base_tip: String,
+    /// The best common ancestor of the tip and the PR's head.
+    pub merge_base: String,
+    /// The merge base's committer time; `null`: GitHub gave none.
+    pub merge_base_at_ms: Option<i64>,
+    /// Commits on the base since the merge base.
+    pub commits: u64,
+    /// `first_parent`: the base branch's own commits, from the stored
+    /// history of the default branch. `all`: GitHub's count, which also
+    /// holds the commits of each merged branch.
+    pub commits_kind: &'static str,
+    /// Of the first-parent commits, those no PR landed; `null`: not known.
+    pub commits_without_pr: Option<u64>,
+    /// PRs merged into the base since the merge base; `null`: not known.
+    pub prs: Option<u64>,
+    /// With `prs` `null`: `not_default_branch` (ngt reads merged PRs of
+    /// the default branch only), `older_than_window` (the merge base is
+    /// older than 30 days, or has no time), `not_checked` (not all read
+    /// yet). `null` otherwise.
+    pub prs_unknown_reason: Option<&'static str>,
+    /// PRs since the merge base read with their files.
+    pub checked_prs: u64,
+    /// Every PR since the merge base is read with its files.
+    pub complete: bool,
+    /// Of the checked PRs, those that changed a file the PR changes;
+    /// `null`: the PR's own files are not read for its head.
+    pub prs_touching: Option<u64>,
+    /// Those PRs, as `owner/repo#number`.
+    pub touching: Vec<String>,
+    /// Checked PRs that share no listed file, but a file list (theirs or
+    /// this PR's) is cut: they may touch its files.
+    pub may_touch: Vec<String>,
+    /// When the merge base was read.
+    pub read_at_ms: i64,
+    /// A later read failed with this error code; the fields are from the
+    /// read before. `null`: no failure since.
+    pub error: Option<String>,
 }
 
 /// A PR's journey (NEX-384): each stage in order. A wait is the time

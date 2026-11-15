@@ -554,6 +554,17 @@ CREATE TRIGGER landed_mapped_seq_stays ...;     -- rule 68: it never changes
 ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT           -- rule 69: `baseRefOid`;
   CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64)      --   NULL: not read
          AND base_oid NOT GLOB '*[^0-9a-f]*'));
+-- Schema step 72 (NEX-387): base drift, rule 71. CHECKs as in `schema.rs`:
+-- the facts are all there or none, and a failure has its time.
+CREATE TABLE pr_base_drift (
+  pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid TEXT, base_ref TEXT,          -- the head and base the read was for
+  default_branch TEXT,                   -- the repo's, as the read found it
+  tip_oid TEXT, tip_at_ms INTEGER,       -- the base branch's tip then; its commit time
+  merge_base_oid TEXT, merge_base_at_ms INTEGER,
+  host_commits INTEGER,                  -- GitHub's `behind_by`: merged branches too
+  fetched_at_ms INTEGER,                 -- when the last good read started
+  error TEXT, error_at_ms INTEGER);      -- the last failed read: its code and start
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -637,6 +648,11 @@ each viewed repo's default branch with their first 100 files and
 reviews (`merged_prs`, `merged_pr_files`), the merge times stored whole
 (`merged_windows`), and the repo's facts and each path's kind
 (`path_facts`, `path_kinds`); rule 48 says how they are written and
+read.
+
+Schema step 72 (NEX-387) adds a PR's base drift (`pr_base_drift`):
+the last good read of its base branch's tip and its merge base with the
+PR's head, and the last failed read; rule 71 says how it is written and
 read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
@@ -1971,6 +1987,43 @@ only when the stored field of its own direction is 0.
     - A stage's wait counts from the nearest stage before it, in that
       order, with a time no later than its own. The release's counts
       from the merge only (DORA's lead time).
+71. Base drift (schema step 72, NEX-387; part c of NEX-235, doc 59;
+    founder 2026-11-14).
+    - One read: GitHub's REST compare of the base branch (by name) and
+      the PR's head, from page 2 with one commit per page (the tip as
+      `base_commit`, the merge base, `behind_by`; 7 to 23 KB, no GraphQL
+      point), and the repo's default branch. A PR's `baseRefOid` is not
+      the tip: it is the base at the PR's last update (NEX-386).
+    - A good read replaces the stored facts unless those are from a
+      later read (a clock step aside), and clears a failure stored
+      before it. A failed read stores its error code and start and keeps
+      the facts; a failure older than the facts is not shown. A branch
+      or head GitHub does not have is `not_found`.
+    - Facts for another head or base than the PR row's are not shown:
+      not read yet. Only an open PR has a drift.
+    - Commits: when the landed sync walks the base (`landed_sync.branch`)
+      and `main_chain` holds the merge base and the tip, the first-parent
+      commits between them; the PRs that landed them from
+      `landed_commits` (a commit with no landed row, or a link not known,
+      makes them not known). Else GitHub's `behind_by`, which also counts
+      each merged branch's commits (rust-lang/rust#161950: 197 against 6).
+    - PRs: the merged PRs of rule 48 for the default branch only (a
+      stacked base: not known), for a merge base at most 30 days before
+      the read (else not known). The read fills the store from the merge
+      base's commit time to the read, in the background, at most 20
+      pages, only while the GraphQL budget allows background reads. A PR
+      is since the merge base when its merge time is after the merge of
+      the merge base's own PR (when stored), else after the merge base's
+      commit time, and no later than the merge of the tip's own PR (when
+      stored), else the read: bors and merge queues make a merge commit
+      hours before it lands (rust-lang/rust 29a5d06: committed 11:25, its
+      PR merged 14:31). When the window of rule 48 covers that range,
+      the list is complete. Else the PRs the chain names are counted, and
+      those not stored yet are "not checked yet"; with no chain, how many
+      is not known.
+    - A merged PR touches the PR when one of its listed files is one of
+      the PR's files for its head (rule 37); with a cut list on either
+      side and no shared file it may touch them, never "does not".
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
@@ -2219,7 +2272,10 @@ only when the stored field of its own direction is 0.
     - Merged PRs come from GitHub's search, in slices of merge times,
       newest first. A slice is stored only when every page of it was
       read, in one transaction with the window: a failure keeps what
-      came before and stores nothing of its slice. A slice that holds more
+      came before and stores nothing of its slice. Base drift (rule 71)
+      stores slices for a repo with no path facts: its read found the
+      default branch, and rows of another branch go in the same
+      transaction. A slice that holds more
       than the search lists (1,000) is read in halves; one read takes at
       most 20 pages. The window grows only by a slice that meets it;
       otherwise the newer window stays. A PR read before its stored row
@@ -2234,7 +2290,7 @@ only when the stored field of its own direction is 0.
       the branch, reverts and release; a merge commit the feed does not
       hold is "not known".
     - The daily prune drops facts older than 30 days and, with them, the
-      window and merged PRs; merged PRs older than 90 days go, and a
+      window and merged PRs (a repo with a PR's base drift keeps them); merged PRs older than 90 days go, and a
       window starts at that age at most. A repo with stored facts stays.
       Rows it deletes count, so the WAL is emptied after: pruned titles,
       paths and CODEOWNERS text leave the file.

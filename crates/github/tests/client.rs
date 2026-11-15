@@ -10374,3 +10374,599 @@ mod journey {
         super::answer(build)
     }
 }
+
+mod drift {
+    //! NEX-387: the tip of a PR's base branch now and its merge base with
+    //! the PR's head, from real answers (2026-11-14): one REST compare
+    //! from page 2 and the repo's default branch. No GraphQL.
+
+    use super::*;
+
+    const RUST_HEAD: &str = "44927e567a0b359bba9467368ccb97da4a9d7ddb";
+    const K8S_HEAD: &str = "55ec966ac1291bed0d6f36b19c4c460f0ba57096";
+    const BUN_HEAD: &str = "547a8fec2a5cf65354f8ba79cff0abc112b87af5";
+    const STACKED_HEAD: &str = "ec5f1b9fa0abe3e0d3f3d048cb578f53d6d75c73";
+
+    async fn serve(
+        server: &MockServer,
+        repo: u64,
+        branch: &str,
+        head: &str,
+        compare: &str,
+        repo_answer: &str,
+    ) {
+        let path = format!("/repositories/{repo}/compare/{branch}...{head}");
+        let compare: Value = serde_json::from_str(compare).unwrap();
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(path)
+                    .query_param("per_page", "1")
+                    .query_param("page", "2");
+                then.status(200).json_body(compare);
+            })
+            .await;
+        let answer: Value = serde_json::from_str(repo_answer).unwrap();
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(format!("/repositories/{repo}"));
+                then.status(200).json_body(answer);
+            })
+            .await;
+    }
+
+    /// rust-lang/rust#161950: GitHub counts 197 commits since the merge
+    /// base, also those inside merged branches (6 on the first-parent
+    /// chain). kubernetes#137568 (merged since): its head is the merge
+    /// base. bun#38458: 24 squash merges. A stacked bun PR (#48955): its
+    /// base is another PR's branch, by name with slashes; it did not move.
+    #[tokio::test]
+    async fn real_compares_give_the_tip_the_merge_base_and_the_count() {
+        let (server, gh) = setup().await;
+        serve(
+            &server,
+            724_712,
+            "main",
+            RUST_HEAD,
+            include_str!("fixtures/drift_compare_rust_161950.json"),
+            include_str!("fixtures/drift_repo_rust.json"),
+        )
+        .await;
+        serve(
+            &server,
+            20_580_498,
+            "master",
+            K8S_HEAD,
+            include_str!("fixtures/drift_compare_k8s_137568.json"),
+            include_str!("fixtures/drift_repo_k8s.json"),
+        )
+        .await;
+        serve(
+            &server,
+            357_728_969,
+            "main",
+            BUN_HEAD,
+            include_str!("fixtures/drift_compare_bun_38458.json"),
+            include_str!("fixtures/drift_repo_bun.json"),
+        )
+        .await;
+        serve(
+            &server,
+            357_728_969,
+            "robobun%2Fe18f67cd%2Fnode-stream-poll-only",
+            STACKED_HEAD,
+            include_str!("fixtures/drift_compare_bun_48955_stacked.json"),
+            include_str!("fixtures/drift_repo_bun.json"),
+        )
+        .await;
+
+        let rust = gh
+            .branch_merge_base(724_712, "main", RUST_HEAD)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rust.default_branch, "main");
+        assert_eq!(rust.tip_oid, "5f4effd579500175af844241eb179e756190f1e7");
+        assert_eq!(rust.tip_at_ms, Some(1_794_597_824_000));
+        assert_eq!(
+            rust.merge_base_oid,
+            "29a5d066d98b58d948d285ba22390a5f849f5938"
+        );
+        assert_eq!(rust.merge_base_at_ms, Some(1_794_482_724_000));
+        assert_eq!(rust.host_commits, 197);
+
+        let k8s = gh
+            .branch_merge_base(20_580_498, "master", K8S_HEAD)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(k8s.default_branch, "master");
+        assert_eq!(k8s.merge_base_oid, K8S_HEAD);
+        assert_eq!(k8s.host_commits, 58);
+
+        let bun = gh
+            .branch_merge_base(357_728_969, "main", BUN_HEAD)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bun.tip_oid, "4df48e4bf21ca71259155cc3897c6534b23daefd");
+        assert_eq!(
+            bun.merge_base_oid,
+            "9ea3c693a2046ccec4335be915c54067486998b5"
+        );
+        assert_eq!(bun.host_commits, 24);
+
+        let stacked = gh
+            .branch_merge_base(
+                357_728_969,
+                "robobun/e18f67cd/node-stream-poll-only",
+                STACKED_HEAD,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stacked.default_branch, "main");
+        assert_eq!(stacked.tip_oid, stacked.merge_base_oid);
+        assert_eq!(stacked.host_commits, 0);
+    }
+
+    /// A branch or head GitHub does not have is `None`; every other
+    /// failure is an error, and a head that is no commit is never sent.
+    #[tokio::test]
+    async fn a_failed_compare_is_an_error_and_a_missing_one_is_none() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET");
+                then.status(404)
+                    .json_body(json!({ "message": "Not Found", "status": "404" }));
+            })
+            .await;
+        assert_eq!(
+            gh.branch_merge_base(1, "gone", RUST_HEAD).await.unwrap(),
+            None
+        );
+        let err = gh.branch_merge_base(1, "main", "HEAD").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Internal);
+
+        let good: Value =
+            serde_json::from_str(include_str!("fixtures/drift_compare_rust_161950.json")).unwrap();
+        let mut bad_oid = good.clone();
+        bad_oid["merge_base_commit"]["sha"] = json!("not an oid");
+        let mut bad_time = good.clone();
+        bad_time["base_commit"]["commit"]["committer"]["date"] = json!("yesterday");
+        let cases: Vec<(Answer, ErrorCode)> = vec![
+            (
+                answer(|then| {
+                    then.status(429)
+                        .header("retry-after", "60")
+                        .json_body(json!({ "message": "API rate limit exceeded" }))
+                }),
+                ErrorCode::RateLimited,
+            ),
+            (
+                answer(|then| {
+                    then.status(401)
+                        .json_body(json!({ "message": "Bad credentials" }))
+                }),
+                ErrorCode::Auth,
+            ),
+            (
+                answer(|then| then.status(200).body("{\"base_commit\": ")),
+                ErrorCode::Host,
+            ),
+            (
+                answer(move |then| then.status(200).json_body(bad_oid.clone())),
+                ErrorCode::Host,
+            ),
+            (
+                answer(move |then| then.status(200).json_body(bad_time.clone())),
+                ErrorCode::Host,
+            ),
+        ];
+        for (build, code) in cases {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("GET");
+                    build(then);
+                })
+                .await;
+            let err = gh
+                .branch_merge_base(724_712, "main", RUST_HEAD)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), code, "{err}");
+        }
+        // The compare is good, the repo read fails: no answer.
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path_includes("/compare/");
+                then.status(200).json_body(good.clone());
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repositories/724712");
+                then.status(502).body("bad gateway");
+            })
+            .await;
+        let err = gh
+            .branch_merge_base(724_712, "main", RUST_HEAD)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host, "{err}");
+        // A timeout.
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET");
+                then.status(200)
+                    .json_body(good.clone())
+                    .delay(Duration::from_secs(1));
+            })
+            .await;
+        let gh = GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                Pacing {
+                    request_timeout: Duration::from_millis(150),
+                    ..fast()
+                },
+            )
+            .unwrap(),
+        );
+        let err = gh
+            .branch_merge_base(724_712, "main", RUST_HEAD)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Network);
+    }
+}
+
+mod drift_store {
+    //! NEX-387: base drift read through core and stored, from real
+    //! answers (rust-lang/rust, 2026-11-14): the compare of `main` and
+    //! #161950's head, and the 31 PRs merged into `main` from the merge
+    //! base's commit time on. The detail of #158734 (a real answer) stands
+    //! in for the PR, with #161950's head and an open state. Every failed
+    //! read leaves the stored facts and PRs as they were.
+
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::drift::{Drift, Moved, Target};
+
+    const ID: &str = "PR_kwDOAAsO6M7tndJQ";
+    const HEAD: &str = "44927e567a0b359bba9467368ccb97da4a9d7ddb";
+    /// 2026-11-14T22:13:27Z: the merged PRs' fixture ends here.
+    const NOW: i64 = 1_794_694_407_000;
+    /// rust-lang/rust#161950's 21 files.
+    const FILES: &[&str] = &[
+        "compiler/rustc_codegen_llvm/src/abi.rs",
+        "compiler/rustc_codegen_llvm/src/builder.rs",
+        "compiler/rustc_codegen_llvm/src/llvm/ffi.rs",
+        "compiler/rustc_codegen_ssa/src/mir/block.rs",
+        "compiler/rustc_codegen_ssa/src/traits/type_.rs",
+        "compiler/rustc_target/src/callconv/mod.rs",
+        "compiler/rustc_target/src/callconv/x86.rs",
+        "compiler/rustc_target/src/callconv/x86_win32.rs",
+        "src/doc/rustc/src/platform-support.md",
+        "tests/assembly-llvm/c-variadic/x86-linux.rs",
+        "tests/assembly-llvm/c-variadic/x86-windows.rs",
+        "tests/assembly-llvm/x86-return-float-c.rs",
+        "tests/assembly-llvm/x87_f80.rs",
+        "tests/auxiliary/rust_test_helpers.c",
+        "tests/codegen-llvm/float/f16b.rs",
+        "tests/codegen-llvm/float/x86-return-float-c.rs",
+        "tests/codegen-llvm/reg-struct-return.rs",
+        "tests/codegen-llvm/repr/transparent.rs",
+        "tests/codegen-llvm/x86-abi/single-fp-element.rs",
+        "tests/ui/abi/numbers-arithmetic/return-float.rs",
+        "tests/ui/abi/pass-indirectly-attr.stderr",
+    ];
+
+    fn fixture(name: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn clock() -> i64 {
+        NOW
+    }
+
+    fn later() -> i64 {
+        NOW + 60_000
+    }
+
+    fn client(server: &MockServer, pacing: Pacing) -> GitHub {
+        GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                pacing,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// A cache that holds the open PR with its files.
+    async fn scratch(name: &str) -> (Cache, Target) {
+        let dir =
+            std::env::temp_dir().join(format!("ngt-github-drift-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "user1".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let mut pr =
+            fixture("pr_detail_rust_158734_journey.json")["data"]["repository"]["pullRequest"]
+                .clone();
+        pr["state"] = json!("OPEN");
+        pr["mergedAt"] = Value::Null;
+        pr["closedAt"] = Value::Null;
+        pr["mergedBy"] = Value::Null;
+        pr["mergeCommit"] = Value::Null;
+        pr["headRefOid"] = json!(HEAD);
+        pr["commits"]["nodes"][0]["commit"]["oid"] = json!(HEAD);
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(json!({ "data": { "node": pr } }));
+            })
+            .await;
+        let d = client(&server, fast()).pr_detail(ID).await.unwrap();
+        cache.record_pr_detail(NOW - 1_000, d).await.unwrap();
+        let files = ngt_core::files::FileList {
+            head_oid: HEAD.into(),
+            base_ref: "main".into(),
+            files: FILES
+                .iter()
+                .map(|p| ngt_core::files::ChangedFile {
+                    path: (*p).into(),
+                    additions: 1,
+                    deletions: 1,
+                    change: None,
+                })
+                .collect(),
+            total: FILES.len() as u64,
+            fetched_at_ms: NOW - 1_000,
+        };
+        cache
+            .record_pr_files(vec![(ID.to_owned(), files)])
+            .await
+            .unwrap();
+        let id = cache
+            .find_pr("rust-lang/rust".into(), 158_734)
+            .await
+            .unwrap()
+            .unwrap();
+        let pr = cache.get_pr(id).await.unwrap().unwrap();
+        (cache, Target::of(&pr.summary).unwrap())
+    }
+
+    async fn good(server: &MockServer) {
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path_includes("/compare/");
+                then.status(200)
+                    .json_body(fixture("drift_compare_rust_161950.json"));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repositories/724712");
+                then.status(200).json_body(fixture("drift_repo_rust.json"));
+            })
+            .await;
+    }
+
+    async fn moved(cache: &Cache, target: &Target) -> Drift {
+        cache
+            .get_pr(target.id.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .drift
+            .unwrap()
+    }
+
+    fn read_of(d: Drift) -> Moved {
+        match d {
+            Drift::Read(m) => *m,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 197 commits by GitHub's count (merges included: no stored chain),
+    /// 30 PRs: the 31 merged from the merge base's commit time on, less
+    /// #165856, whose merge is the merge base (bors made it at 11:25 and
+    /// merged it at 14:31). Four touch the PR's files; one more has a cut
+    /// list and may touch them. Touching first.
+    #[tokio::test]
+    async fn a_read_stores_what_moved_and_which_prs_touch_the_files() {
+        let (cache, target) = scratch("read").await;
+        assert_eq!(
+            moved(&cache, &target).await,
+            Drift::NotRead { failed: None }
+        );
+        let server = MockServer::start_async().await;
+        good(&server).await;
+        let search = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("search(type: ISSUE");
+                then.status(200)
+                    .json_body(fixture("drift_merged_rust_main.json"));
+            })
+            .await;
+        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock)
+            .await
+            .unwrap();
+        assert_eq!((out.pages, out.complete, out.error), (1, true, None));
+        search.assert_async().await;
+        let m = read_of(moved(&cache, &target).await);
+        assert_eq!(m.base, "main");
+        assert_eq!(m.merge_base_oid, "29a5d066d98b58d948d285ba22390a5f849f5938");
+        assert_eq!(
+            (m.commits, m.first_parent, m.without_pr),
+            (197, false, None)
+        );
+        assert_eq!(
+            (m.prs.total, m.prs.complete, m.prs.own_files),
+            (Some(30), true, true)
+        );
+        let numbers = |it: &mut dyn Iterator<Item = &ngt_core::drift::DriftPr>| {
+            it.map(|p| p.number).collect::<Vec<_>>()
+        };
+        let touching = numbers(&mut m.prs.touching());
+        assert_eq!(touching, [165_622, 164_108, 165_918, 165_880]);
+        assert_eq!(numbers(&mut m.prs.may_touch()), [165_917]);
+        assert_eq!(numbers(&mut m.prs.checked.iter().take(4)), touching);
+        assert!(m.prs.checked.iter().all(|p| p.number != 165_856));
+        // The tip's own PR, merged hours after bors made its commit.
+        assert!(m.prs.checked.iter().any(|p| p.number == 165_917));
+    }
+
+    /// A failed compare or repo read keeps the facts and PRs read
+    /// before and says why; a failed search keeps the PRs.
+    #[tokio::test]
+    async fn a_failed_read_keeps_what_was_stored() {
+        let (cache, target) = scratch("failed").await;
+        let server = MockServer::start_async().await;
+        good(&server).await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(fixture("drift_merged_rust_main.json"));
+            })
+            .await;
+        ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock)
+            .await
+            .unwrap();
+        let first = read_of(moved(&cache, &target).await);
+        let failures: Vec<(&str, Answer, ErrorCode)> = vec![
+            (
+                "rate limit",
+                answer(|then| {
+                    then.status(429)
+                        .header("retry-after", "60")
+                        .json_body(json!({ "message": "API rate limit exceeded" }))
+                }),
+                ErrorCode::RateLimited,
+            ),
+            (
+                "token",
+                answer(|then| {
+                    then.status(401)
+                        .json_body(json!({ "message": "Bad credentials" }))
+                }),
+                ErrorCode::Auth,
+            ),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("{\"base_commit\": ")),
+                ErrorCode::Host,
+            ),
+            (
+                "timeout",
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({}))
+                        .delay(Duration::from_secs(1))
+                }),
+                ErrorCode::Network,
+            ),
+        ];
+        let slow = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        for (name, send, code) in &failures {
+            let before = Moved {
+                failed: None,
+                ..read_of(moved(&cache, &target).await)
+            };
+            // The compare fails.
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    send(then);
+                })
+                .await;
+            let out = ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later)
+                .await
+                .unwrap();
+            assert_eq!(out.error, Some(*code), "{name}");
+            let after = read_of(moved(&cache, &target).await);
+            let failed = after.failed.clone().unwrap();
+            assert_eq!(
+                (failed.code.as_str(), failed.at_ms),
+                (code.as_str(), later()),
+                "{name}"
+            );
+            assert_eq!(
+                Moved {
+                    failed: None,
+                    ..after
+                },
+                before,
+                "{name}"
+            );
+            // The compare is good, the search fails.
+            let server = MockServer::start_async().await;
+            good(&server).await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    send(then);
+                })
+                .await;
+            let out = ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later)
+                .await
+                .unwrap();
+            assert_eq!(out.error, Some(*code), "{name}");
+            let after = read_of(moved(&cache, &target).await);
+            assert_eq!(after.prs, before.prs, "{name}");
+            assert_eq!(
+                after.failed.map(|f| f.code),
+                Some(code.as_str().to_owned()),
+                "{name}"
+            );
+        }
+        // A branch or head GitHub does not have: `not_found`, facts kept.
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.any_request();
+                then.status(404)
+                    .json_body(json!({ "message": "Not Found" }));
+            })
+            .await;
+        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, later)
+            .await
+            .unwrap();
+        assert_eq!(out.error, Some(ErrorCode::NotFound));
+        let after = read_of(moved(&cache, &target).await);
+        assert_eq!(
+            after.failed.as_ref().map(|f| f.code.as_str()),
+            Some("not_found")
+        );
+        assert_eq!(after.prs, first.prs);
+        assert_eq!(
+            (after.merge_base_oid, after.commits),
+            (first.merge_base_oid, first.commits)
+        );
+    }
+}

@@ -1868,6 +1868,37 @@ ALTER TABLE pr_detail_state ADD CONSTRAINT life_journey CHECK (
           >= json_array_length(life_json, '$.journey.approvals')
       AND coalesce(json_type(life_json, '$.journey.merged_by'), '') IN ('null', 'object')));
 "#,
+    // Step 72 (NEX-387): a PR's base drift. The last good read of the
+    // base branch's tip and its merge base with the PR's head (GitHub's
+    // compare), with GitHub's count of base commits since it and the
+    // repo's default branch; and why the last read failed. A failed
+    // read keeps the facts read before. The facts are all there or none.
+    r#"
+CREATE TABLE pr_base_drift (
+  pr_pk            INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid         TEXT CHECK (head_oid IS NULL OR length(head_oid) IN (40, 64)),
+  base_ref         TEXT CHECK (base_ref IS NULL OR base_ref <> ''),
+  default_branch   TEXT CHECK (default_branch IS NULL OR default_branch <> ''),
+  tip_oid          TEXT CHECK (tip_oid IS NULL OR length(tip_oid) IN (40, 64)),
+  tip_at_ms        INTEGER,
+  merge_base_oid   TEXT CHECK (merge_base_oid IS NULL OR length(merge_base_oid) IN (40, 64)),
+  merge_base_at_ms INTEGER,
+  host_commits     INTEGER CHECK (host_commits IS NULL OR host_commits >= 0),
+  fetched_at_ms    INTEGER,
+  error            TEXT CHECK (error IS NULL OR error <> ''),
+  error_at_ms      INTEGER,
+  CHECK ((head_oid IS NULL) = (base_ref IS NULL)
+     AND (head_oid IS NULL) = (default_branch IS NULL)
+     AND (head_oid IS NULL) = (tip_oid IS NULL)
+     AND (head_oid IS NULL) = (merge_base_oid IS NULL)
+     AND (head_oid IS NULL) = (host_commits IS NULL)
+     AND (head_oid IS NULL) = (fetched_at_ms IS NULL)),
+  CHECK (tip_at_ms IS NULL OR tip_oid IS NOT NULL),
+  CHECK (merge_base_at_ms IS NULL OR merge_base_oid IS NOT NULL),
+  CHECK ((error IS NULL) = (error_at_ms IS NULL)),
+  CHECK (fetched_at_ms IS NOT NULL OR error IS NOT NULL)
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

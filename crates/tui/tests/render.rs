@@ -815,6 +815,7 @@ fn detail_80x24_with_body() {
     let mut h = opened();
     let summary = queue()[0].clone();
     h.app.update(&Update::Pr(Box::new(PrView {
+        drift: None,
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
         code: Default::default(),
@@ -1155,6 +1156,7 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
 /// A PR with failing and running checks, one open and two resolved threads.
 fn with_detail(fetched_ago: i64) -> PrView {
     PrView {
+        drift: None,
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
         code: Default::default(),

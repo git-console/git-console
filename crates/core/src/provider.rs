@@ -649,6 +649,20 @@ pub trait Provider {
         async { Err(crate::Error::NotImplemented("branch tip")) }
     }
 
+    /// The tip of a repo's branch `branch` now and its merge base with
+    /// the commit `head` (NEX-387, base drift), by the repo's numeric ID,
+    /// with the host's count of branch commits since the merge base and
+    /// the repo's default branch. `None`: the host has no such branch or
+    /// commit.
+    fn branch_merge_base(
+        &self,
+        _repo_db_id: u64,
+        _branch: &str,
+        _head: &str,
+    ) -> impl Future<Output = Result<Option<crate::drift::MergeBase>>> + Send {
+        async { Err(crate::Error::NotImplemented("merge base of a branch")) }
+    }
+
     /// A repo's published releases, newest first, back to `from_ms`; its
     /// tags if it has no published release (NEX-65).
     fn tags(
@@ -1170,6 +1184,15 @@ impl<P: Provider> Provider for Guarded<P> {
         branch: &str,
     ) -> impl Future<Output = Result<Option<crate::origin::BranchTip>>> + Send {
         self.inner.branch_tip(repo_node_id, branch)
+    }
+
+    fn branch_merge_base(
+        &self,
+        repo_db_id: u64,
+        branch: &str,
+        head: &str,
+    ) -> impl Future<Output = Result<Option<crate::drift::MergeBase>>> + Send {
+        self.inner.branch_merge_base(repo_db_id, branch, head)
     }
 
     fn runs_for_head(

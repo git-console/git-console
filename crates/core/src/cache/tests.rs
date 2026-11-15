@@ -25,10 +25,12 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 71 and 70: no journey rule on the life line (step 71,
-/// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
-/// first in a test that sets `user_version` below 70.
+/// Undoes steps 72 to 70: no base drift (step 72, NEX-387), no journey
+/// rule on the life line (step 71, NEX-384), no base commit with a
+/// detail (step 70, NEX-382). Run it first in a test that sets
+/// `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE pr_base_drift;
 ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
 ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 ";
@@ -41,7 +43,8 @@ DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 71 to 58, as a cache from an older release holds them:
+/// Undoes steps 72 to 58, as a cache from an older release holds them:
+/// no base drift (step 72, NEX-387),
 /// no journey rule on the life line (step 71, NEX-384),
 /// no base commit with a detail (step 70, NEX-382),
 /// no mapping numbers on landed commits (step 69, NEX-380),
@@ -54,6 +57,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE pr_base_drift;
 ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
 ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
@@ -16668,4 +16672,280 @@ async fn equal_fetch_times_still_store_changed_page_facts() {
     assert_eq!(details.size.unwrap().additions, SIZE.additions + 1);
     assert_eq!(details.read_by_viewer, Some(true));
     assert_eq!(details.mergeable.unwrap().0, Mergeable::Conflicting);
+}
+
+/// NEX-387: base drift as stored. With the stored chain of the default
+/// branch holding the merge base and the tip: first-parent commits, the
+/// PRs that landed them and the commits without one. A merge base off
+/// the chain: GitHub's count, merges included. An older read never
+/// replaces a newer one; a failure shows only when it is newer than the
+/// facts; facts for another head are not shown. The schema refuses
+/// half a read.
+#[tokio::test]
+async fn base_drift_counts_the_chain_and_keeps_the_newer_read() {
+    use crate::drift::{Drift, Facts, MergeBase};
+    let dir = Dir::new("base-drift");
+    let o = |c: char| c.to_string().repeat(40);
+    let head = o('e');
+    let mine = |head: &str| {
+        let mut p = with_ci(pr(7, 1, "mine", 1_000), None, None);
+        let d = p.details.as_mut().unwrap();
+        d.head_sha = Some(head.to_owned());
+        d.base_ref = Some("main".into());
+        p
+    };
+    let id = PrId {
+        host: Host::github_com(),
+        repo_db_id: 7,
+        number: 1,
+    };
+    let facts = |mb: char, at: i64| Facts {
+        head_oid: o('e'),
+        base_ref: "main".into(),
+        read: MergeBase {
+            default_branch: "main".into(),
+            tip_oid: o('d'),
+            tip_at_ms: Some(at - 1),
+            merge_base_oid: o(mb),
+            merge_base_at_ms: Some(at - 10),
+            host_commits: 9,
+        },
+        fetched_at_ms: at,
+    };
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_page("s".into(), 1_000, vec![mine(&head)])
+            .await
+            .unwrap();
+        let stored = cache.get_pr(id.clone()).await.unwrap().unwrap().drift;
+        assert_eq!(stored, Some(Drift::NotRead { failed: None }));
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // The chain a → d; b landed by PR 10, c by no PR, d by PR 11.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO landed_sync (repo_db_id, branch, last_attempt_ms) VALUES (7, 'main', 1);
+         INSERT INTO main_chain (repo_db_id, oid, seq)
+           VALUES (7, '{a}', 1), (7, '{b}', 2), (7, '{c}', 3), (7, '{d}', 4);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/main', '{d}', 't', 1, 1, 1);
+         INSERT INTO landed_events (event_key, state) VALUES ('activity:1', 'done');
+         INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state,
+                                     pr_number, mapped_seq)
+           VALUES (7, '{b}', 'activity:1', 2, 'b', 'pr', 10, 1),
+                  (7, '{c}', 'activity:1', 1, 'c', 'none', NULL, 2),
+                  (7, '{d}', 'activity:1', 0, 'd', 'pr', 11, 3);",
+        a = o('a'),
+        b = o('b'),
+        c = o('c'),
+        d = o('d'),
+    ))
+    .unwrap();
+    // Half a read, an error without its time, and neither.
+    for bad in [
+        "INSERT INTO pr_base_drift (pr_pk, head_oid, fetched_at_ms) VALUES (1, 'x', 1)".to_owned(),
+        format!(
+            "INSERT INTO pr_base_drift (pr_pk, head_oid, base_ref, default_branch, tip_oid,
+               merge_base_oid, host_commits) VALUES (1, '{a}', 'main', 'main', '{a}', '{a}', 1)",
+            a = o('a')
+        ),
+        "INSERT INTO pr_base_drift (pr_pk, error) VALUES (1, 'host')".to_owned(),
+        format!(
+            "INSERT INTO pr_base_drift (pr_pk, head_oid, base_ref, default_branch, tip_oid,
+               merge_base_oid, host_commits, error, error_at_ms)
+             VALUES (1, '{a}', 'main', 'main', '{a}', '{a}', 1, 'host', 1)",
+            a = o('a')
+        ),
+        "INSERT INTO pr_base_drift (pr_pk) VALUES (1)".to_owned(),
+        format!(
+            "INSERT INTO pr_base_drift (pr_pk, head_oid, base_ref, default_branch, tip_oid,
+               merge_base_oid, host_commits, fetched_at_ms)
+             VALUES (1, '{a}', 'main', 'main', '{a}', '{a}', -1, 1)",
+            a = o('a')
+        ),
+    ] {
+        assert!(conn.execute(&bad, []).is_err(), "accepted: {bad}");
+    }
+    drop(conn);
+    wait_until_closed(&path);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let moved = || async {
+        match cache
+            .get_pr(id.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .drift
+            .unwrap()
+        {
+            Drift::Read(m) => *m,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(
+        cache
+            .record_drift(id.clone(), facts('a', 5_000))
+            .await
+            .unwrap()
+    );
+    let m = moved().await;
+    assert_eq!(
+        (m.commits, m.first_parent, m.without_pr),
+        (3, true, Some(1))
+    );
+    assert_eq!((m.prs.total, m.prs.complete), (Some(2), false));
+    assert_eq!(m.prs.not_checked(), Some(2));
+    // An older read changes nothing; an older failure is not shown, a
+    // newer one is, with the facts read before.
+    assert!(
+        !cache
+            .record_drift(id.clone(), facts('b', 4_000))
+            .await
+            .unwrap()
+    );
+    assert_eq!(moved().await.merge_base_oid, o('a'));
+    cache
+        .record_drift_failed(id.clone(), "host", 4_500)
+        .await
+        .unwrap();
+    assert_eq!(moved().await.failed, None);
+    cache
+        .record_drift_failed(id.clone(), "rate_limited", 6_000)
+        .await
+        .unwrap();
+    let failed = moved().await.failed.unwrap();
+    assert_eq!(
+        (failed.code.as_str(), failed.at_ms),
+        ("rate_limited", 6_000)
+    );
+    assert_eq!(moved().await.commits, 3);
+    // A newer read clears the failure. Its merge base is off the chain.
+    assert!(
+        cache
+            .record_drift(id.clone(), facts('z', 7_000))
+            .await
+            .unwrap()
+    );
+    let m = moved().await;
+    assert_eq!(
+        (m.commits, m.first_parent, m.without_pr, m.failed),
+        (9, false, None, None)
+    );
+    assert_eq!(
+        (m.prs.total, m.prs.not_known),
+        (None, Some(crate::drift::NotKnown::NotChecked))
+    );
+    // A new head: the facts are for the old one.
+    cache
+        .record_section_page("s".into(), 8_000, vec![mine(&o('f'))])
+        .await
+        .unwrap();
+    let stored = cache.get_pr(id.clone()).await.unwrap().unwrap().drift;
+    assert_eq!(stored, Some(Drift::NotRead { failed: None }));
+}
+
+/// NEX-387: base drift fills the merged-PR store of `:xray path` without
+/// a path read. With no path facts, the caller read the default branch:
+/// a slice is stored, and rows of another branch go. With path facts, a
+/// slice of another branch is dropped, as before. The daily prune keeps
+/// the window of a repo whose PR's drift was read.
+#[tokio::test]
+async fn base_drift_fills_the_merged_store_and_the_prune_keeps_it() {
+    use crate::xray::path::{MergedPr, Slice};
+    let dir = Dir::new("base-drift-merged");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let now = 100 * 86_400_000;
+    let mut mine = with_ci(pr(7, 1, "mine", now), None, None);
+    mine.details.as_mut().unwrap().base_ref = Some("main".into());
+    cache
+        .record_section_page("s".into(), now, vec![mine])
+        .await
+        .unwrap();
+    let id = PrId {
+        host: Host::github_com(),
+        repo_db_id: 7,
+        number: 1,
+    };
+    let slice = |branch: &str, number: u64| Slice {
+        branch: branch.into(),
+        from_ms: now - 86_400_000,
+        to_ms: now,
+        prs: vec![MergedPr {
+            number,
+            title: "merged".into(),
+            author: Some("a".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: now - 1_000,
+            merge_oid: None,
+            files: vec!["src/a.rs".into()],
+            files_total: 1,
+            reviews: Vec::new(),
+            reviews_total: 0,
+        }],
+        fetched_at_ms: now,
+    };
+    let count = |table: &'static str| {
+        let cache = cache.clone();
+        async move {
+            cache
+                .read(move |conn| {
+                    conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .map_err(|e| Error::cache("count", e))
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert!(
+        cache
+            .record_merged_slice(7, slice("main", 10))
+            .await
+            .unwrap()
+    );
+    assert!(
+        cache
+            .record_merged_slice(7, slice("trunk", 11))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        (count("merged_prs").await, count("merged_windows").await),
+        (1, 1)
+    );
+    assert_eq!(
+        cache.merged_window(7, "main".into()).await.unwrap(),
+        None,
+        "the other branch's window went"
+    );
+    // The prune keeps the window only while a drift row names the repo.
+    cache.prune(now, vec!["s".into()]).await.unwrap();
+    assert_eq!(count("merged_windows").await, 0);
+    cache
+        .record_merged_slice(7, slice("trunk", 11))
+        .await
+        .unwrap();
+    let facts = crate::drift::Facts {
+        head_oid: "a".repeat(40),
+        base_ref: "trunk".into(),
+        read: crate::drift::MergeBase {
+            default_branch: "trunk".into(),
+            tip_oid: "d".repeat(40),
+            tip_at_ms: None,
+            merge_base_oid: "b".repeat(40),
+            merge_base_at_ms: Some(now - 86_400_000),
+            host_commits: 1,
+        },
+        fetched_at_ms: now,
+    };
+    assert!(cache.record_drift(id, facts).await.unwrap());
+    cache.prune(now, vec!["s".into()]).await.unwrap();
+    assert_eq!(
+        (count("merged_prs").await, count("merged_windows").await),
+        (1, 1)
+    );
 }

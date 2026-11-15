@@ -30,6 +30,10 @@ struct Case {
 /// Fixtures the weekly job cannot replay, and why.
 const SKIPPED: &[(&str, &str)] = &[
     (
+        "drift_compare_bun_48955_stacked.json",
+        "a stacked PR's base branch goes when that PR merges (NEX-387); the shape is replayed by drift_compare_bun_38458.json",
+    ),
+    (
         "since_my_reviews_five_prs.json",
         "the viewer's own reviews of private PRs, IDs and oids cut (NEX-261)",
     ),
@@ -1054,6 +1058,49 @@ fn cases() -> Vec<Case> {
             replay: Replay::Rest(
                 "/repos/astral-sh/uv/actions/runs/40752187332/attempts/1/jobs?per_page=1",
             ),
+        },
+        // NEX-387: base drift. A base branch's tip and its merge base
+        // with a PR's head from page 2 of a REST compare, and the repo's
+        // default branch.
+        Case {
+            fixtures: &["drift_compare_rust_161950.json"],
+            replay: Replay::Rest(
+                "/repositories/724712/compare/main...44927e567a0b359bba9467368ccb97da4a9d7ddb?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["drift_compare_k8s_137568.json"],
+            replay: Replay::Rest(
+                "/repositories/20580498/compare/master...55ec966ac1291bed0d6f36b19c4c460f0ba57096?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["drift_compare_bun_38458.json"],
+            replay: Replay::Rest(
+                "/repositories/357728969/compare/main...547a8fec2a5cf65354f8ba79cff0abc112b87af5?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["drift_merged_rust_main.json"],
+            replay: Replay::Graphql(
+                crate::paths::MERGED_FILES.into(),
+                json!({
+                    "q": "repo:rust-lang/rust is:pr is:merged base:main merged:2026-11-12T11:25:24Z..2026-11-14T22:13:27Z",
+                    "after": null,
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["drift_repo_rust.json"],
+            replay: Replay::Rest("/repositories/724712"),
+        },
+        Case {
+            fixtures: &["drift_repo_k8s.json"],
+            replay: Replay::Rest("/repositories/20580498"),
+        },
+        Case {
+            fixtures: &["drift_repo_bun.json"],
+            replay: Replay::Rest("/repositories/357728969"),
         },
         Case {
             fixtures: &["annotations_pytest_generic.json"],

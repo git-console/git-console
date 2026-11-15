@@ -1250,7 +1250,7 @@ struct Run {
 }
 
 /// Percent-encode a query value: only unreserved characters pass.
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     value
         .bytes()
         .map(|b| match b {

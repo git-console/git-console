@@ -19,6 +19,7 @@ pub mod config;
 pub mod context;
 pub mod diff;
 pub mod doctor;
+pub mod drift;
 pub mod error;
 pub mod events;
 pub mod failures;

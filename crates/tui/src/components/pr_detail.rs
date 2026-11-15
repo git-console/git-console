@@ -3778,6 +3778,7 @@ mod tests {
             life: None,
         };
         ngt_core::cache::PrView {
+            drift: None,
             summary: summary(),
             body: "A body.".into(),
             doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),

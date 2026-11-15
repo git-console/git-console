@@ -7,6 +7,19 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt pr status` records add `drift` (NEX-387): what landed on the
+  PR's base branch since its merge base. The commits (the base's own,
+  from the stored history of the default branch, or GitHub's count,
+  which also holds each merged branch's commits, and says so), the PRs
+  merged since the merge base, and those that changed the PR's files
+  (`touching`) or may have (`may_touch`: a file list is cut). The PRs
+  come from the merged-PR store of `xray path`, up to 30 days back; a
+  stacked PR's base, or an older merge base, says why they are not
+  known. `--sync` reads it after the PR's detail: one REST compare and
+  the repo (no GraphQL point), then the merged PRs (1 point per 50,
+  only while the hour's budget allows background reads). A failed read
+  keeps what was read before and says `error`; when nothing was read
+  before, `drift_error` says why `drift` is `"unknown"`.
 - Every section tab of the PR list shows its count (NEX-405), as the
   tabs of Activity, `:next` and Landed do: `2 My PRs 3`. The count comes
   from the cache and follows the scope; a section that never synced

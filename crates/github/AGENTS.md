@@ -465,3 +465,10 @@ actionable.
   it out; 12 of about 160 merged PRs had one (vscode#348236). Its
   `ReviewDismissedEvent` keeps `previousReviewState` and the review.
   `states: [DISMISSED]` mixes in dismissed change requests.
+
+- REST compare takes a branch name as the first ref, percent-encoded
+  (`release%2F1.95...<oid>` works, NEX-387). For `compare/A...B`,
+  `base_commit` is A's tip now, `behind_by` the commits A has that B has
+  not, `ahead_by` the reverse. A branch or commit GitHub does not have
+  is HTTP 404. Page 2 with `per_page=1` holds the same merge base and
+  counts without the files (7 to 23 KB).

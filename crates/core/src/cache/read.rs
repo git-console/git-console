@@ -298,6 +298,9 @@ pub struct PrView {
     /// (NEX-173). `None`: the PR is not open, or its files or base are
     /// not known.
     pub overlap: Option<crate::overlap::ForPr>,
+    /// What landed on its base since its merge base (NEX-387). `None`:
+    /// the PR is not open, or its head or base is not known.
+    pub drift: Option<crate::drift::Drift>,
 }
 
 /// A preview's stored facts. Full PR reads also load files, comparisons,
@@ -1944,6 +1947,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 }
                 _ => None,
             };
+            let drift = base_drift(conn, pk, &summary, files.as_ref())?;
             Ok(Some(PrView {
                 summary,
                 body,
@@ -1955,6 +1959,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 landing,
                 files: files.map(std::sync::Arc::new),
                 overlap,
+                drift,
             }))
         }
     }
@@ -8279,4 +8284,275 @@ fn merged_on_path(
         }
     }
     Ok((on, cut))
+}
+
+/// A PR's base drift as stored (NEX-387), for an open PR with a head and
+/// base: `None` for any other PR. Facts read for another head or base
+/// are not shown: the merge base may have moved with them.
+fn base_drift(
+    conn: &Connection,
+    pk: i64,
+    summary: &PrSummary,
+    own: Option<&crate::files::FileList>,
+) -> Result<Option<crate::drift::Drift>> {
+    use crate::drift::{Drift, Facts, Failure, MergeBase, Own};
+    let Some(target) = crate::drift::Target::of(summary) else {
+        return Ok(None);
+    };
+    type Row = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+    );
+    let row: Option<Row> = conn
+        .prepare_cached(
+            "SELECT head_oid, base_ref, default_branch, tip_oid, tip_at_ms, merge_base_oid,
+                    merge_base_at_ms, host_commits, fetched_at_ms, error, error_at_ms
+             FROM pr_base_drift WHERE pr_pk = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([pk], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read base drift", e))?;
+    let Some((head, base, default, tip, tip_at, mb, mb_at, commits, fetched, error, error_at)) =
+        row
+    else {
+        return Ok(Some(Drift::NotRead { failed: None }));
+    };
+    let failure = error
+        .zip(error_at)
+        .map(|(code, at_ms)| Failure { code, at_ms });
+    let facts = match (head, base, default, tip, mb, commits, fetched) {
+        (
+            Some(head_oid),
+            Some(base_ref),
+            Some(default_branch),
+            Some(tip_oid),
+            Some(mb),
+            Some(n),
+            Some(at),
+        ) if head_oid == target.head_oid && base_ref == target.base_ref => Facts {
+            head_oid,
+            base_ref,
+            read: MergeBase {
+                default_branch,
+                tip_oid,
+                tip_at_ms: tip_at,
+                merge_base_oid: mb,
+                merge_base_at_ms: mb_at,
+                host_commits: u64::try_from(n)
+                    .map_err(|_| corrupt("commit count", &n.to_string()))?,
+            },
+            fetched_at_ms: at,
+        },
+        _ => return Ok(Some(Drift::NotRead { failed: failure })),
+    };
+    let failed = failure.filter(|f| f.at_ms >= facts.fetched_at_ms);
+    let repo = to_i64(target.id.repo_db_id, "repo ID")?;
+    let chain = drift_chain(conn, repo, &facts)?;
+    let window: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT from_ms, to_ms FROM merged_windows WHERE repo_db_id = ?1 AND branch = ?2",
+            params![repo, facts.read.default_branch],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the merged window", e))?;
+    let stored = if crate::drift::not_known(&facts).is_some() {
+        Vec::new()
+    } else {
+        drift_prs(conn, repo, &facts, chain.as_ref(), own)?
+    };
+    let own = Own {
+        known: own.is_some(),
+        complete: own.is_some_and(crate::files::FileList::complete),
+    };
+    Ok(Some(Drift::Read(Box::new(crate::drift::moved(
+        &facts, chain, window, stored, own, failed,
+    )))))
+}
+
+/// The stored first-parent chain from the merge base to the tip, when
+/// the base is the branch the landed sync walks and the chain holds both
+/// (NEX-387).
+fn drift_chain(
+    conn: &Connection,
+    repo: i64,
+    facts: &crate::drift::Facts,
+) -> Result<Option<crate::drift::ChainRange>> {
+    let walked: Option<Option<String>> = conn
+        .query_row(
+            "SELECT branch FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read landed sync", e))?;
+    if walked.flatten().as_deref() != Some(facts.base_ref.as_str()) {
+        return Ok(None);
+    }
+    let seq = |oid: &str| -> Result<Option<i64>> {
+        conn.query_row(
+            "SELECT seq FROM main_chain WHERE repo_db_id = ?1 AND oid = ?2",
+            params![repo, oid],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read chain commit", e))
+    };
+    let (Some(from), Some(to)) = (seq(&facts.read.merge_base_oid)?, seq(&facts.read.tip_oid)?)
+    else {
+        return Ok(None);
+    };
+    if to < from {
+        return Ok(None);
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT c.pr_state, c.pr_number FROM main_chain m
+             LEFT JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+             WHERE m.repo_db_id = ?1 AND m.seq > ?2 AND m.seq <= ?3",
+        )
+        .map_err(|e| Error::cache("prepare the drift range", e))?;
+    let rows = stmt
+        .query_map(params![repo, from, to], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+        })
+        .map_err(|e| Error::cache("read the drift range", e))?;
+    let (mut commits, mut without, mut prs, mut known) = (0_u64, 0_u64, Vec::new(), true);
+    for row in rows {
+        commits += 1;
+        match row.map_err(|e| Error::cache("read the drift range", e))? {
+            (Some(s), Some(n)) if s == "pr" => {
+                let n = positive(n, "PR number")?;
+                if !prs.contains(&n) {
+                    prs.push(n);
+                }
+            }
+            (Some(s), _) if s == "none" => without += 1,
+            _ => known = false,
+        }
+    }
+    Ok(Some(crate::drift::ChainRange {
+        commits,
+        prs: known.then_some(prs),
+        without_pr: known.then_some(without),
+    }))
+}
+
+/// The stored merged PRs of the drift's range, by merge time from the
+/// merge base on, or by the chain's PR numbers, each with its listed
+/// files that the PR changes too (NEX-387).
+fn drift_prs(
+    conn: &Connection,
+    repo: i64,
+    facts: &crate::drift::Facts,
+    chain: Option<&crate::drift::ChainRange>,
+    own: Option<&crate::files::FileList>,
+) -> Result<Vec<crate::drift::StoredPr>> {
+    let numbers = serde_json::to_string(&chain.and_then(|c| c.prs.clone()).unwrap_or_default())
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT number, title, author_login, author_kind, merged_at_ms, merge_oid,
+                    listed < total
+             FROM merged_prs
+             WHERE repo_db_id = ?1 AND branch = ?2
+               AND (merged_at_ms >= ?3 OR merge_oid IN (?4, ?6)
+                    OR number IN (SELECT value FROM json_each(?5)))",
+        )
+        .map_err(|e| Error::cache("prepare drift PRs", e))?;
+    let rows = stmt
+        .query_map(
+            params![
+                repo,
+                facts.read.default_branch,
+                facts.read.merge_base_at_ms.unwrap_or(i64::MAX),
+                facts.read.tip_oid,
+                numbers,
+                facts.read.merge_base_oid
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, bool>(6)?,
+                ))
+            },
+        )
+        .map_err(|e| Error::cache("read drift PRs", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (number, title, author, kind, merged_at_ms, merge_oid, cut) =
+            row.map_err(|e| Error::cache("read a drift PR", e))?;
+        out.push(crate::drift::StoredPr {
+            number: positive(number, "PR number")?,
+            title,
+            author,
+            author_kind: stored_kind(kind.as_deref())?,
+            merged_at_ms,
+            merge_oid,
+            cut,
+            shared: Vec::new(),
+        });
+    }
+    drop(stmt);
+    let Some(own) = own else {
+        return Ok(out);
+    };
+    let paths: Vec<&str> = own.files.iter().map(|f| f.path.as_str()).collect();
+    let paths = serde_json::to_string(&paths).map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT f.number, f.path FROM json_each(?2) j
+             CROSS JOIN merged_pr_files f ON f.repo_db_id = ?1 AND f.path = j.value
+             ORDER BY f.path",
+        )
+        .map_err(|e| Error::cache("prepare drift files", e))?;
+    let rows = stmt
+        .query_map(params![repo, paths], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| Error::cache("read drift files", e))?;
+    let mut shared: std::collections::HashMap<u64, Vec<String>> = std::collections::HashMap::new();
+    for row in rows {
+        let (number, path) = row.map_err(|e| Error::cache("read a drift file", e))?;
+        shared
+            .entry(positive(number, "PR number")?)
+            .or_default()
+            .push(path);
+    }
+    for pr in &mut out {
+        if let Some(paths) = shared.remove(&pr.number) {
+            pr.shared = paths;
+        }
+    }
+    Ok(out)
 }

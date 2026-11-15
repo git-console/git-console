@@ -884,17 +884,42 @@ pub async fn read<P: crate::provider::Provider>(
             complete: true,
         });
     };
-    let want_from = started - ask.since_ms;
+    read_merged(
+        provider,
+        cache,
+        repo_id,
+        &full_name,
+        &branch,
+        started - ask.since_ms,
+        started,
+    )
+    .await
+}
+
+/// Read the merged PRs of a repo's default branch `branch` from
+/// `want_from` to `started` that the cache does not hold yet, newest
+/// first, at most `PAGE_BUDGET` pages, and store each slice read whole
+/// (NEX-234; base drift reads its PRs here too, NEX-387). The store
+/// drops a slice of another branch than the stored path facts'.
+pub async fn read_merged<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo_id: u64,
+    full_name: &str,
+    branch: &str,
+    want_from: i64,
+    started: i64,
+) -> Result<Outcome> {
     let stored = cache
-        .merged_window(repo_id, branch.clone())
+        .merged_window(repo_id, branch.to_owned())
         .await?
         .filter(|w| w.to_ms >= want_from);
     let mut walk = Walk {
         provider,
         cache,
         repo_id,
-        full_name,
-        branch,
+        full_name: full_name.to_owned(),
+        branch: branch.to_owned(),
         started,
         budget: PAGE_BUDGET,
         pages: 0,

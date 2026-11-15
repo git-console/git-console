@@ -28,6 +28,8 @@ expression: v
       "checked_at_ms": "[time]",
       "ci": "pending",
       "draft": false,
+      "drift": "unknown",
+      "drift_error": null,
       "head": "6c98d43b52181091e5171e2791b5f9759c593d38",
       "id": "pr:gh:1194748811:3537",
       "journey": {
@@ -145,7 +147,8 @@ expression: v
       "blockers",
       "required_checks",
       "areas",
-      "journey"
+      "journey",
+      "drift"
     ]
   }
 }

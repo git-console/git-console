@@ -311,6 +311,15 @@ Controls:
   them and names `journey` in `untrusted_fields`. Test
   `every_record_shape_is_golden` (escape and bidi characters in each).
   The detail read gains no request and no write.
+- Base drift (NEX-387) sends the PR's base branch name in a REST compare
+  path, percent-encoded (`landed::encode`: only unreserved characters
+  pass, so `/`, `?` and `#` cannot change the route; the client refuses
+  `.` and `..` segments), and the head only when it is an oid. It adds
+  host text to the `pr status` record: the base branch name (cleaned;
+  `drift` is in `untrusted_fields`) and the numbers of other PRs. The
+  merged PRs it stores (titles, authors, file paths) are the `xray
+  path` store's (rule 48), filled for a repo without a path read too;
+  the daily prune removes them as before. No new write.
 - `ngt ci` and `ngt ci <PR>` (NEX-403) pass the CI board and a PR's
   stored checks to an agent: PR titles, authors, repo names, landed
   headlines, workflow and check names and each check's details URL. The

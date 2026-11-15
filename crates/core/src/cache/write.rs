@@ -3482,14 +3482,16 @@ fn prune_in(
         .map_err(|e| Error::cache("prune commit files", e))?;
     // `:xray path` (NEX-234): a repo's facts (with its CODEOWNERS text)
     // stay as long as a PR does; merged PRs as far back as a window may
-    // reach. Each deleted row counts, so the WAL is emptied after.
+    // reach, also for a repo whose PR's base drift was read (NEX-387). Each deleted row counts, so the WAL is emptied after.
     let merged_cutoff = now_ms - crate::xray::path::MAX_SINCE_MS;
     let mut path_rows = 0;
     for (sql, cut) in [
         ("DELETE FROM path_facts WHERE fetched_at_ms < ?1", cutoff),
         (
             "DELETE FROM merged_windows WHERE to_ms < ?1
-               OR repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)",
+               OR repo_db_id NOT IN (SELECT repo_db_id FROM path_facts
+                                     UNION SELECT p.repo_db_id FROM pr_base_drift d
+                                     JOIN pull_requests p ON p.pk = d.pr_pk)",
             merged_cutoff,
         ),
         (
@@ -4439,8 +4441,20 @@ pub(super) fn record_merged_slice(
         )
         .optional()
         .map_err(|e| Error::cache("read path facts", e))?;
-    if branch.flatten().as_deref() != Some(slice.branch.as_str()) {
-        return Ok(false);
+    match branch {
+        Some(b) if b.as_deref() != Some(slice.branch.as_str()) => return Ok(false),
+        Some(_) => {}
+        // No path read yet (base drift, NEX-387): the caller read the
+        // default branch from the host. Rows of another branch go.
+        None => {
+            for table in ["merged_windows", "merged_prs"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE repo_db_id = ?1 AND branch <> ?2"),
+                    params![repo, slice.branch],
+                )
+                .map_err(|e| Error::cache("drop merged PRs of another branch", e))?;
+            }
+        }
     }
     {
         let mut row = tx
@@ -4547,4 +4561,88 @@ pub(super) fn record_merged_slice(
     tx.commit()
         .map_err(|e| Error::cache("commit merged PRs", e))?;
     Ok(true)
+}
+
+/// Store a PR's base drift read (NEX-387): the facts replace the stored
+/// ones unless those are from a later read (a clock step aside), and a
+/// failure stored before this read goes. `false`: the cache holds no
+/// such PR, or a later read is stored.
+pub(super) fn record_drift(
+    conn: &mut Connection,
+    id: &PrId,
+    f: &crate::drift::Facts,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(false);
+    };
+    let r = &f.read;
+    let written = tx
+        .execute(
+            "INSERT INTO pr_base_drift (pr_pk, head_oid, base_ref, default_branch, tip_oid,
+               tip_at_ms, merge_base_oid, merge_base_at_ms, host_commits, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               head_oid = excluded.head_oid, base_ref = excluded.base_ref,
+               default_branch = excluded.default_branch, tip_oid = excluded.tip_oid,
+               tip_at_ms = excluded.tip_at_ms, merge_base_oid = excluded.merge_base_oid,
+               merge_base_at_ms = excluded.merge_base_at_ms,
+               host_commits = excluded.host_commits, fetched_at_ms = excluded.fetched_at_ms,
+               error = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
+                            THEN NULL ELSE pr_base_drift.error END,
+               error_at_ms = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
+                                  THEN NULL ELSE pr_base_drift.error_at_ms END
+             WHERE pr_base_drift.fetched_at_ms IS NULL
+                OR excluded.fetched_at_ms >= pr_base_drift.fetched_at_ms
+                OR pr_base_drift.fetched_at_ms > excluded.fetched_at_ms + ?11",
+            params![
+                pk,
+                f.head_oid,
+                f.base_ref,
+                r.default_branch,
+                r.tip_oid,
+                r.tip_at_ms,
+                r.merge_base_oid,
+                r.merge_base_at_ms,
+                to_i64(r.host_commits, "commit count")?,
+                f.fetched_at_ms,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store base drift", e))?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit base drift", e))?;
+    Ok(written > 0)
+}
+
+/// A PR's base drift read that failed (NEX-387): `code` is the error's
+/// code. The facts read before stay; an older failure gives way.
+pub(super) fn record_drift_failed(
+    conn: &mut Connection,
+    id: &PrId,
+    code: &str,
+    at_ms: i64,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(false);
+    };
+    let written = tx
+        .execute(
+            "INSERT INTO pr_base_drift (pr_pk, error, error_at_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               error = excluded.error, error_at_ms = excluded.error_at_ms
+             WHERE pr_base_drift.error_at_ms IS NULL
+                OR excluded.error_at_ms >= pr_base_drift.error_at_ms
+                OR pr_base_drift.error_at_ms > excluded.error_at_ms + ?4",
+            params![pk, code, at_ms, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store a base drift failure", e))?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit a base drift failure", e))?;
+    Ok(written > 0)
 }

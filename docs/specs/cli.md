@@ -730,6 +730,42 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   merge, as DORA's lead time does) come from the landed store.
   The stages come from the stored detail (`read_at_ms`); the detail
   read asks for them at no extra cost.
+  `drift` (NEX-387) says what landed on the PR's base branch since its
+  merge base, or `"unknown"` until it is read for the PR's head and
+  base (only an open PR): `{base, base_tip, merge_base,
+  merge_base_at_ms, commits, commits_kind, commits_without_pr, prs,
+  prs_unknown_reason, checked_prs, complete, prs_touching, touching,
+  may_touch, read_at_ms, error}`. `commits_kind` is `first_parent` (the
+  base's own commits, from the stored history of the default branch,
+  `landed`) or `all` (GitHub's count, which also holds each merged
+  branch's commits: rust-lang/rust#161950 had 197, 6 on the first-parent
+  chain). `prs` counts the PRs merged into the default branch since the
+  merge base: those GitHub's merge time puts after the merge of the
+  merge base's own PR (else after its commit time) and by the merge of
+  the tip's own PR (else by the read); or, while that list is not read
+  whole, those the stored history names. `null` with
+  `prs_unknown_reason`: `not_default_branch` (a stacked PR: ngt reads
+  merged PRs of the default branch only), `older_than_window` (a merge
+  base older than 30 days), `not_checked` (not all read yet).
+  `checked_prs` of them are read with their files; `complete` when all
+  are. `touching` (`owner/repo#n`) changed a file the PR changes;
+  `may_touch` share no listed file but a file list is cut (theirs, or
+  the PR's: they may touch it); `prs_touching` is `null` when the PR's
+  own file list is not read. `error` is the code of a later read that
+  failed (`rate_limited`, `auth`, `network`, `host`, `not_found`: the
+  branch or head is gone); the fields are from the read before.
+  `drift_error` says why `drift` is `"unknown"` when its last read
+  failed (the same codes; `null`: not read yet, or `drift` is known).
+  No commit since the merge base is `prs: 0`, `complete: true`.
+  With `--sync`, after the detail: the PR's file list when the cache
+  has none for its head (1 point), GitHub's compare of the base branch
+  and the head (REST, page 2: about 0.7 s, no GraphQL point) and the
+  repo's default branch (REST), then the PRs merged into the default
+  branch since the merge base, at most 30 days, with their first 100
+  files: the merged-PR store of `xray path` (1 point per 50 PRs, at
+  most 20 pages; only while the GraphQL budget keeps a tenth of the
+  hour's points; what is stored stays). A failure of these reads does
+  not fail the command: the record says `error`.
 - **`agent-context <PR>`** (NEX-236) prints one bounded document for an
   agent's first call on a PR, built from the records of `pr status`, `pr
   threads` (unresolved threads), `ci failures`, `xray pr` (commits and

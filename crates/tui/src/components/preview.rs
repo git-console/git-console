@@ -1640,6 +1640,7 @@ mod tests {
     fn view(row: &PrSummary, body: &str) -> Box<PrPreview> {
         Box::new(
             ngt_core::cache::PrView {
+                drift: None,
                 summary: row.clone(),
                 body: body.into(),
                 doc: Arc::new(ngt_core::markdown::Doc::parse(body)),

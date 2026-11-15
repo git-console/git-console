@@ -720,6 +720,7 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "required_checks",
     "areas",
     "journey",
+    "drift",
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
@@ -777,7 +778,7 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
         }
     };
     let mut tries = 0;
-    loop {
+    let pr = loop {
         let pr = read_pr(provider, cache, &full_name, number, clock).await?;
         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
         // A merged or closed PR says UNKNOWN for good (NEX-180).
@@ -785,11 +786,47 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
             || pr.summary.state != ngt_proto::PrState::Open
             || tries >= crate::merge::RETRIES
         {
-            return Ok(());
+            break pr;
         }
         tries += 1;
         tokio::time::sleep(crate::merge::RETRY).await;
+    };
+    read_drift(provider, cache, &pr, clock).await
+}
+
+/// Read an open PR's base drift (NEX-387): its file list for its head
+/// when the cache holds none, then the merge base and the PRs merged
+/// since. A host error is stored with the drift and logged; it does not
+/// fail the command, whose record then says what is known.
+pub async fn read_drift<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    pr: &crate::cache::PrView,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    let Some(target) = crate::drift::Target::of(&pr.summary) else {
+        return Ok(());
+    };
+    if pr.files.is_none() {
+        let started = clock();
+        match provider
+            .pr_files(std::slice::from_ref(&pr.node_id), started)
+            .await
+        {
+            Ok(lists) => {
+                cache.record_pr_files(lists).await?;
+            }
+            Err(e) => tracing::warn!("PR file list not read: {}", e.log_text()),
+        }
     }
+    let out = crate::drift::read(provider, cache, &target, clock).await?;
+    tracing::info!(
+        pages = out.pages,
+        complete = out.complete,
+        error = out.error.map(crate::ErrorCode::as_str),
+        "base drift read for a command"
+    );
+    Ok(())
 }
 
 /// Read one PR's detail from the host, store it, and give the stored PR.
@@ -1398,12 +1435,51 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         }),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         journey: journey_record(pr, now_ms),
+        drift: drift_record(pr),
+        drift_error: match &pr.drift {
+            Some(crate::drift::Drift::NotRead { failed: Some(f) }) => Some(clean(&f.code)),
+            _ => None,
+        },
         trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
     }
 }
 
 fn known_or<T>(v: Option<T>) -> OrUnknown<T> {
     v.map_or(OrUnknown::UNKNOWN, OrUnknown::Known)
+}
+
+/// The `drift` of a `pr status` record (NEX-387).
+fn drift_record(pr: &crate::cache::PrView) -> OrUnknown<r::Drift> {
+    let Some(crate::drift::Drift::Read(m)) = &pr.drift else {
+        return OrUnknown::UNKNOWN;
+    };
+    let name = &pr.summary.pr_ref.full_name;
+    let refs = |it: &mut dyn Iterator<Item = &crate::drift::DriftPr>| -> Vec<String> {
+        it.map(|p| clean(&format!("{name}#{}", p.number))).collect()
+    };
+    let touching = refs(&mut m.prs.touching());
+    OrUnknown::Known(r::Drift {
+        base: clean(&m.base),
+        base_tip: m.tip_oid.clone(),
+        merge_base: m.merge_base_oid.clone(),
+        merge_base_at_ms: m.merge_base_at_ms,
+        commits: m.commits,
+        commits_kind: if m.first_parent {
+            "first_parent"
+        } else {
+            "all"
+        },
+        commits_without_pr: m.without_pr,
+        prs: m.prs.total,
+        prs_unknown_reason: m.prs.not_known.map(crate::drift::NotKnown::as_str),
+        checked_prs: m.prs.checked.len() as u64,
+        complete: m.prs.complete,
+        prs_touching: m.prs.own_files.then_some(touching.len() as u64),
+        touching,
+        may_touch: refs(&mut m.prs.may_touch()),
+        read_at_ms: m.read_at_ms,
+        error: m.failed.as_ref().map(|f| f.code.clone()),
+    })
 }
 
 /// The `journey` of a `pr status` record (NEX-384).
@@ -4523,6 +4599,7 @@ mod golden {
         };
         let pick = ComparePick {
             pr: PrView {
+                drift: None,
                 summary: summary(8, false),
                 body: String::new(),
                 code: Default::default(),
@@ -4916,6 +4993,7 @@ mod golden {
         out.push(next_end(queue.rows.len(), false));
 
         let view = PrView {
+            drift: None,
             summary: summary(8, false),
             body: String::new(),
             code: Default::default(),
@@ -4933,6 +5011,65 @@ mod golden {
         merged.summary.state = PrState::Merged;
         merged.summary.details = summary(8, true).details;
         out.push(pr_status(&merged, 10, &vis));
+        // NEX-387: an open PR's base drift: GitHub's count with merges
+        // inside, one PR that touches its files and one that may.
+        {
+            use crate::drift::{Drift, DriftPr, Failure, Moved, Prs, Touch};
+            let pr = |number, touch| DriftPr {
+                number,
+                title: "Rework\u{1b}[31m".into(),
+                author: Some("a".into()),
+                author_kind: ngt_proto::AuthorKind::User,
+                merged_at_ms: 5,
+                merge_oid: None,
+                touch,
+            };
+            let mut drift = view.clone();
+            drift.drift = Some(Drift::Read(Box::new(Moved {
+                base: "main\u{1b}".into(),
+                tip_oid: "d".repeat(40),
+                merge_base_oid: "a".repeat(40),
+                merge_base_at_ms: Some(3),
+                read_at_ms: 9,
+                commits: 197,
+                first_parent: false,
+                without_pr: None,
+                prs: Prs {
+                    total: Some(3),
+                    not_known: None,
+                    checked: vec![
+                        pr(4821, Touch::Yes(vec!["src/a.rs".into()])),
+                        pr(4818, Touch::Maybe),
+                        pr(4815, Touch::No),
+                    ],
+                    complete: true,
+                    own_files: true,
+                },
+                failed: Some(Failure {
+                    code: "rate_limited".into(),
+                    at_ms: 10,
+                }),
+            })));
+            out.push(pr_status(&drift, 10, &vis));
+            // Review of #579: a first read failed (the base branch is
+            // gone): agents get why it is not known.
+            let mut failed = view.clone();
+            failed.drift = Some(Drift::NotRead {
+                failed: Some(Failure {
+                    code: "not_found".into(),
+                    at_ms: 10,
+                }),
+            });
+            let rec = pr_status(&failed, 10, &vis);
+            assert_eq!(
+                (&rec["drift"], &rec["drift_error"]),
+                (
+                    &serde_json::json!("unknown"),
+                    &serde_json::json!("not_found")
+                )
+            );
+            out.push(rec);
+        }
         // NEX-384: a merged PR's journey with every stage known, a bot's
         // review and approval first, a queue removal, a bot's merge, CI on
         // the default branch and a release; host text cleaned.

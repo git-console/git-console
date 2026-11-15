@@ -1070,6 +1070,20 @@ impl Cache {
             .await
     }
 
+    /// A PR's base drift read (NEX-387). See [`write::record_drift`].
+    pub async fn record_drift(&self, id: PrId, facts: crate::drift::Facts) -> Result<bool> {
+        self.call(move |conn| write::record_drift(conn, &id, &facts))
+            .await
+    }
+
+    /// A failed base drift read (NEX-387). See
+    /// [`write::record_drift_failed`].
+    pub async fn record_drift_failed(&self, id: PrId, code: &str, at_ms: i64) -> Result<bool> {
+        let code = code.to_owned();
+        self.call(move |conn| write::record_drift_failed(conn, &id, &code, at_ms))
+            .await
+    }
+
     /// The merge times stored whole for a repo's `branch` (NEX-234).
     pub async fn merged_window(
         &self,

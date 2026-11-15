@@ -267,6 +267,7 @@ pub fn app_with_every_review() -> (App, Sink) {
     }
     summary.details = row;
     let mut view = PrView {
+        drift: None,
         summary,
         body: "A body.".into(),
         code: Default::default(),
@@ -416,6 +417,7 @@ fn every_thread_of(
         })
         .collect();
     app.update(&ngt_core::session::Update::Pr(Box::new(PrView {
+        drift: None,
         summary: pr(0),
         body: body.into(),
         code: Default::default(),

@@ -133,6 +133,12 @@ ngt sync      --ndjson
   rejection: some repos approve by labels. `release.wait_ms` counts
   from the merge; `queued.in_queue_ms` is the whole time in the merge
   queue; `merged.by_kind` is `null` until it merges.
+- **Did the base move under this PR?** The same record's `drift`:
+  `commits` and `prs` since the merge base, and `touching`, the merged
+  PRs that changed the PR's files: rebase or check those first.
+  `may_touch` is not "does not touch"; `prs: null` says why
+  (`prs_unknown_reason`); `complete: false` means some PRs are not
+  checked yet.
 - **What is red in my work?** `ngt ci --ndjson --sync`: the TUI's CI
   board. `pr` records are the user's open PRs whose CI fails, runs or
   waits for approval, each with the checks that need a look (`checks`;

@@ -814,3 +814,15 @@ actionable.
   with `IS 'array'` or `coalesce(json_type(…), '') IN (…)`. A rule added
   with `ADD CONSTRAINT <name>` is undone in tests with `DROP CONSTRAINT
   <name>` (in `UNDO_70` and `UNDO_58`).
+
+- Base drift (NEX-387, `drift.rs`): a merge commit's committer time
+  is not when it landed. bors and merge queues make the commit, test
+  it for hours, then push it (rust-lang/rust 29a5d06: committed 11:25,
+  its PR merged 14:31; the tip 5f4effd: 19:23 and 22:17). Bound "PRs
+  since the merge base" by the merge time of the merge base's own PR
+  and of the tip's own PR when the store holds them. GitHub's compare
+  `behind_by` counts every merged branch's commits (197 against 6
+  first-parent commits there). `record_merged_slice` now stores a
+  slice for a repo with no path facts (the drift read found the
+  default branch) and drops other branches' rows; the daily prune
+  keeps the window of a repo with a `pr_base_drift` row.

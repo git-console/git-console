@@ -2954,6 +2954,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
         .collect();
     app.update(&ngt_core::session::Update::Pr(Box::new(
         ngt_core::cache::PrView {
+            drift: None,
             summary: queue::pr(0),
             body: body.join("\n"),
             code: Default::default(),
@@ -3100,6 +3101,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         })
         .collect();
     let view = PrView {
+        drift: None,
         summary: queue::pr(0),
         body: String::new(),
         code: Default::default(),
@@ -3514,6 +3516,7 @@ fn job_log_budget(text: String) {
     }];
     app.update(&ngt_core::session::Update::Pr(Box::new(
         ngt_core::cache::PrView {
+            drift: None,
             summary: queue::pr(0),
             body: String::new(),
             code: Default::default(),
@@ -4193,6 +4196,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         })
         .collect();
     let mut pr = PrView {
+        drift: None,
         summary: queue::pr(0),
         body: String::new(),
         code: Default::default(),
@@ -4515,6 +4519,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         })
         .collect();
     let view = |n: u64| PrView {
+        drift: None,
         summary: queue::pr(n),
         body: body.clone(),
         code: Default::default(),
@@ -4607,6 +4612,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         })
         .collect();
     PrView {
+        drift: None,
         node_id: format!("PR_{}", summary.id.number),
         summary,
         body,

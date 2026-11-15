@@ -15,6 +15,7 @@ mod contract;
 pub mod detail;
 #[cfg(test)]
 mod documents;
+pub mod drift;
 pub mod file_lists;
 pub mod files;
 mod gate;
@@ -583,6 +584,15 @@ impl Provider for GitHub {
         branch: &str,
     ) -> Result<Option<ngt_core::origin::BranchTip>> {
         rollups::branch_tip(&self.client, repo_node_id, branch).await
+    }
+
+    async fn branch_merge_base(
+        &self,
+        repo_db_id: u64,
+        branch: &str,
+        head: &str,
+    ) -> Result<Option<ngt_core::drift::MergeBase>> {
+        drift::branch_merge_base(&self.client, repo_db_id, branch, head).await
     }
 
     async fn workflow_runs(

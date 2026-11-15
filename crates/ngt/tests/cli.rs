@@ -4211,7 +4211,11 @@ mod mcp {
             let body: serde_json::Value =
                 serde_json::from_slice(&buf[head_end..head_end + length]).unwrap_or_default();
             buf.drain(..head_end + length);
-            let (status, header, answer) = answer(&body, &mut state.lock().unwrap());
+            let line = head.lines().next().unwrap_or_default().to_owned();
+            let (status, header, answer) = match line.strip_prefix("get ") {
+                Some(rest) => rest_answer(rest, &mut state.lock().unwrap()),
+                None => answer(&body, &mut state.lock().unwrap()),
+            };
             let mut out = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
                 answer.len()
@@ -4225,6 +4229,45 @@ mod mcp {
                 return;
             }
         }
+    }
+
+    /// The answer to one REST request (NEX-387, base drift): the compare
+    /// of the base branch and the head, read from page 2, and the repo.
+    /// The base moved by 2 commits since a merge base older than the
+    /// window of merged PRs, so no search follows.
+    fn rest_answer(line: &str, s: &mut FakeState) -> Answer {
+        let path = line.split(' ').next().unwrap_or_default();
+        let kind = if path.contains("/compare/") {
+            "compare"
+        } else if path.starts_with("/repositories/") {
+            "repo"
+        } else {
+            "other"
+        };
+        s.requests.push(kind);
+        if s.fail.as_ref().is_some_and(|f| f.0 == kind) {
+            return s.fail.take().unwrap().1;
+        }
+        let commit = |c: char, at: &str| {
+            serde_json::json!({ "sha": c.to_string().repeat(40),
+                                "commit": { "committer": { "date": at } } })
+        };
+        let body = match kind {
+            "compare" => serde_json::json!({
+                "base_commit": commit('d', "2026-10-02T10:00:00Z"),
+                "merge_base_commit": commit('0', "2026-01-01T10:00:00Z"),
+                "behind_by": 2, "ahead_by": 1, "total_commits": 1, "commits": [] }),
+            "repo" => serde_json::json!({ "default_branch": s.node["baseRefName"] }),
+            _ => {
+                return (
+                    404,
+                    None,
+                    serde_json::json!({ "message": "the fake GitHub has no answer for this" })
+                        .to_string(),
+                );
+            }
+        };
+        (200, None, body.to_string())
     }
 
     /// The answer to one GraphQL request, in GitHub's shapes.
@@ -4962,6 +5005,7 @@ mod mcp {
             v["meta"]["synced_at_ms"] = "[time]".into();
             v["items"][0]["checked_at_ms"] = "[time]".into();
             v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
+            v["items"][0]["drift"]["read_at_ms"] = "[time]".into();
             v
         };
         assert_eq!(times(&fresh), times(&before), "the rows are unchanged");

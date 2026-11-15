@@ -956,6 +956,7 @@ pub(super) fn pr_view(number: u64) -> PrView {
         complete: true,
     });
     PrView {
+        drift: None,
         code: std::sync::Arc::new(ngt_core::cache::bodies_code(Some(&detail))),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body)),
         body,

@@ -1185,6 +1185,130 @@
           ],
           "type": "object"
         },
+        "Drift": {
+          "description": "What landed on a PR's base branch since its merge base (NEX-387).",
+          "properties": {
+            "base": {
+              "description": "The base branch.",
+              "type": "string"
+            },
+            "base_tip": {
+              "description": "The base branch's tip when read.",
+              "type": "string"
+            },
+            "checked_prs": {
+              "description": "PRs since the merge base read with their files.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "description": "Commits on the base since the merge base.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits_kind": {
+              "description": "`first_parent`: the base branch's own commits, from the stored\nhistory of the default branch. `all`: GitHub's count, which also\nholds the commits of each merged branch.",
+              "type": "string"
+            },
+            "commits_without_pr": {
+              "description": "Of the first-parent commits, those no PR landed; `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "complete": {
+              "description": "Every PR since the merge base is read with its files.",
+              "type": "boolean"
+            },
+            "error": {
+              "description": "A later read failed with this error code; the fields are from the\nread before. `null`: no failure since.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "may_touch": {
+              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "merge_base": {
+              "description": "The best common ancestor of the tip and the PR's head.",
+              "type": "string"
+            },
+            "merge_base_at_ms": {
+              "description": "The merge base's committer time; `null`: GitHub gave none.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs": {
+              "description": "PRs merged into the base since the merge base; `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs_touching": {
+              "description": "Of the checked PRs, those that changed a file the PR changes;\n`null`: the PR's own files are not read for its head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs_unknown_reason": {
+              "description": "With `prs` `null`: `not_default_branch` (ngt reads merged PRs of\nthe default branch only), `older_than_window` (the merge base is\nolder than 30 days, or has no time), `not_checked` (not all read\nyet). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "read_at_ms": {
+              "description": "When the merge base was read.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "touching": {
+              "description": "Those PRs, as `owner/repo#number`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "base",
+            "base_tip",
+            "merge_base",
+            "merge_base_at_ms",
+            "commits",
+            "commits_kind",
+            "commits_without_pr",
+            "prs",
+            "prs_unknown_reason",
+            "checked_prs",
+            "complete",
+            "prs_touching",
+            "touching",
+            "may_touch",
+            "read_at_ms",
+            "error"
+          ],
+          "type": "object"
+        },
         "FailedJob": {
           "description": "One failed check, with what its log says.",
           "properties": {
@@ -1662,6 +1786,17 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown14": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drift"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "OrUnknown2": {
           "anyOf": [
             {
@@ -1849,6 +1984,17 @@
             "draft": {
               "type": "boolean"
             },
+            "drift": {
+              "$ref": "#/$defs/OrUnknown14",
+              "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
+            },
+            "drift_error": {
+              "description": "With `drift` `\"unknown\"`: the error code of its last read, which\nfailed (`rate_limited`, `auth`, `network`, `host`, `not_found`:\nthe base branch or the head is gone). `null`: no read failed, or\n`drift` is known (its own `error` then says a later read failed).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "head": {
               "type": [
                 "string",
@@ -1935,6 +2081,8 @@
             "ci",
             "checked_at_ms",
             "journey",
+            "drift",
+            "drift_error",
             "trust"
           ],
           "type": "object"
@@ -8254,6 +8402,130 @@
           ],
           "type": "object"
         },
+        "Drift": {
+          "description": "What landed on a PR's base branch since its merge base (NEX-387).",
+          "properties": {
+            "base": {
+              "description": "The base branch.",
+              "type": "string"
+            },
+            "base_tip": {
+              "description": "The base branch's tip when read.",
+              "type": "string"
+            },
+            "checked_prs": {
+              "description": "PRs since the merge base read with their files.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "description": "Commits on the base since the merge base.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits_kind": {
+              "description": "`first_parent`: the base branch's own commits, from the stored\nhistory of the default branch. `all`: GitHub's count, which also\nholds the commits of each merged branch.",
+              "type": "string"
+            },
+            "commits_without_pr": {
+              "description": "Of the first-parent commits, those no PR landed; `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "complete": {
+              "description": "Every PR since the merge base is read with its files.",
+              "type": "boolean"
+            },
+            "error": {
+              "description": "A later read failed with this error code; the fields are from the\nread before. `null`: no failure since.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "may_touch": {
+              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "merge_base": {
+              "description": "The best common ancestor of the tip and the PR's head.",
+              "type": "string"
+            },
+            "merge_base_at_ms": {
+              "description": "The merge base's committer time; `null`: GitHub gave none.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs": {
+              "description": "PRs merged into the base since the merge base; `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs_touching": {
+              "description": "Of the checked PRs, those that changed a file the PR changes;\n`null`: the PR's own files are not read for its head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prs_unknown_reason": {
+              "description": "With `prs` `null`: `not_default_branch` (ngt reads merged PRs of\nthe default branch only), `older_than_window` (the merge base is\nolder than 30 days, or has no time), `not_checked` (not all read\nyet). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "read_at_ms": {
+              "description": "When the merge base was read.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "touching": {
+              "description": "Those PRs, as `owner/repo#number`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "base",
+            "base_tip",
+            "merge_base",
+            "merge_base_at_ms",
+            "commits",
+            "commits_kind",
+            "commits_without_pr",
+            "prs",
+            "prs_unknown_reason",
+            "checked_prs",
+            "complete",
+            "prs_touching",
+            "touching",
+            "may_touch",
+            "read_at_ms",
+            "error"
+          ],
+          "type": "object"
+        },
         "Integrity": {
           "enum": [
             "trusted",
@@ -8496,6 +8768,17 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown12": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drift"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "OrUnknown2": {
           "anyOf": [
             {
@@ -8686,6 +8969,17 @@
             "draft": {
               "type": "boolean"
             },
+            "drift": {
+              "$ref": "#/$defs/OrUnknown12",
+              "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
+            },
+            "drift_error": {
+              "description": "With `drift` `\"unknown\"`: the error code of its last read, which\nfailed (`rate_limited`, `auth`, `network`, `host`, `not_found`:\nthe base branch or the head is gone). `null`: no read failed, or\n`drift` is known (its own `error` then says a later read failed).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "head": {
               "type": [
                 "string",
@@ -8772,6 +9066,8 @@
             "ci",
             "checked_at_ms",
             "journey",
+            "drift",
+            "drift_error",
             "trust"
           ],
           "type": "object"
