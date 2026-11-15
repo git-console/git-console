@@ -20405,6 +20405,230 @@ async fn a_nearby_prefetch_failure_does_not_warn_the_selected_preview() {
     run.quit().await;
 }
 
+#[tokio::test]
+async fn a_ci_board_cache_read_does_not_hold_commands() {
+    view_read_does_not_hold_commands(true).await;
+}
+
+#[tokio::test]
+async fn a_landing_runs_cache_read_does_not_hold_commands() {
+    view_read_does_not_hold_commands(false).await;
+}
+
+async fn view_read_does_not_hold_commands(board: bool) {
+    fresh_clock();
+    let dir = Dir::new(if board {
+        "board-pending-reader"
+    } else {
+        "runs-pending-reader"
+    });
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::EventsChanged)).await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+        .await;
+    let (release, gate) = std::sync::mpsc::channel();
+    let (started, ready) = oneshot::channel();
+    let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+    ready.await.unwrap();
+    let before = run.seen.len();
+    for oid in ["old", "selected"] {
+        run.send(if board {
+            Command::CiBoard
+        } else {
+            Command::LandingRuns {
+                repo: "org/app".into(),
+                oid: oid.into(),
+            }
+        })
+        .await;
+    }
+    run.send(Command::Doctor(crate::grammar::DoctorArgs {
+        online: false,
+        full: false,
+        verify: false,
+    }))
+    .await;
+    let handled =
+        tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+    release.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    assert!(handled.is_ok(), "a cached view read held command dispatch");
+    run.until(|u| {
+        if board {
+            matches!(u, Update::CiBoard(_))
+        } else {
+            matches!(u, Update::LandingRuns(r) if r.oid == "selected")
+        }
+    })
+    .await;
+    assert!(
+        !run.seen[before..]
+            .iter()
+            .any(|u| matches!(u, Update::LandingRuns(r) if r.oid == "old")),
+        "an obsolete runs read reached the UI"
+    );
+    run.quit().await;
+}
+
+#[tokio::test]
+async fn pending_view_reads_never_deliver_the_old_accounts_result() {
+    for board in [true, false] {
+        fresh_clock();
+        let dir = Dir::new(if board {
+            "board-old-account"
+        } else {
+            "runs-old-account"
+        });
+        let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+        seed(&alice, vec![pr(1)], 10 * MIN).await;
+        let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        seed(&bob, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (go, gate) = oneshot::channel::<()>();
+        let gate = Arc::new(Mutex::new(Some(gate)));
+        let make = Arc::new(Mutex::new(Some(ok(&state, &bob, "bob@github.com"))));
+        let connect = move || {
+            let (gate, make) = (gate.clone(), make.clone());
+            async move {
+                let wait = gate.lock().unwrap().take();
+                if let Some(wait) = wait {
+                    let _ = wait.await;
+                }
+                let make = make.lock().unwrap().take().unwrap();
+                make()
+            }
+        };
+        let mut run = Run::start_with(Some((alice.clone(), "alice@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Reading(r) if r.connecting))
+            .await;
+        let (release, gate) = std::sync::mpsc::channel();
+        let (started, ready) = oneshot::channel();
+        let reader = tokio::spawn(async move { alice.hold_reader(started, gate).await });
+        ready.await.unwrap();
+        let ask = || {
+            if board {
+                Command::CiBoard
+            } else {
+                Command::LandingRuns {
+                    repo: "org/app".into(),
+                    oid: "a".repeat(40),
+                }
+            }
+        };
+        run.send(ask()).await;
+        run.send(Command::Doctor(crate::grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        }))
+        .await;
+        let handled =
+            tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+        go.send(()).unwrap();
+        let switched = tokio::time::timeout(
+            SEC,
+            run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com")),
+        )
+        .await;
+        release.send(()).unwrap();
+        reader.await.unwrap().unwrap();
+        assert!(
+            handled.is_ok() && switched.is_ok(),
+            "the old cache prevented the account switch"
+        );
+        let is_view = |u: &Update| {
+            if board {
+                matches!(u, Update::CiBoard(_) | Update::CiBoardFailed(_))
+            } else {
+                matches!(u, Update::LandingRuns(_) | Update::LandingRunsFailed { .. })
+            }
+        };
+        assert!(
+            tokio::time::timeout(SEC, run.until(is_view)).await.is_err(),
+            "old account data reached the new account"
+        );
+        run.send(ask()).await;
+        let current = run.until(is_view).await;
+        assert!(
+            matches!(current, Update::CiBoard(_) | Update::LandingRuns(_)),
+            "the new account can read its view"
+        );
+        run.quit().await;
+    }
+}
+
+#[tokio::test]
+async fn a_pending_ci_board_never_delivers_an_old_scope() {
+    fresh_clock();
+    let dir = Dir::new("board-old-scope");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(dir.0.clone()));
+    let prefs_file = crate::prefs::file(&dir.0, &owner().account);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::EventsChanged)).await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+        .await;
+    let (release, gate) = std::sync::mpsc::channel();
+    let (started, ready) = oneshot::channel();
+    let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+    ready.await.unwrap();
+    run.send(Command::CiBoard).await;
+    run.send(Command::Doctor(crate::grammar::DoctorArgs {
+        online: false,
+        full: false,
+        verify: false,
+    }))
+    .await;
+    let handled =
+        tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+    run.send(Command::Scope(Some(crate::scope::Saved::Typed(
+        "repo:other/repo".into(),
+    ))))
+    .await;
+    // Scope has no reply. Its saved choice proves the command changed
+    // the scope before we release the old read.
+    let changed = tokio::time::timeout(5 * SEC, async {
+        loop {
+            let path = prefs_file.clone();
+            let saved = tokio::task::spawn_blocking(move || crate::prefs::load(&path))
+                .await
+                .unwrap();
+            if saved.scope == Some(crate::scope::Saved::Typed("repo:other/repo".into())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    release.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    assert!(handled.is_ok() && changed.is_ok());
+    assert!(
+        tokio::time::timeout(
+            SEC,
+            run.until(|u| matches!(u, Update::CiBoard(_) | Update::CiBoardFailed(_)))
+        )
+        .await
+        .is_err(),
+        "old scope reached the UI"
+    );
+    run.send(Command::CiBoard).await;
+    run.until(|u| matches!(u, Update::CiBoard(_))).await;
+    run.quit().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_account_switch_forgets_old_prefetch_wishes() {
     fresh_clock();

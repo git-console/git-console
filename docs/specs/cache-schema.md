@@ -2444,6 +2444,13 @@ time, cached data alone cannot prove recovery. A newer summary alone
 does not prove recovery. The warning follows the selected PR and clears
 with the account's preview state.
 
+CI-board and landing-run cache reads run in pending session work. Each
+view keeps only its latest request. A queued read whose caller left is
+skipped; a read already running can finish. Only the current account and
+cache generation can deliver the result. The board also checks its
+captured scope. Other commands can run while these reads wait. This
+changes no host schedule or stored fact.
+
 ### First-run section warming
 
 The TUI waits for a verified account and the visible section's load. When

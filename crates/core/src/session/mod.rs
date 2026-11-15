@@ -2106,6 +2106,8 @@ enum Done<P> {
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
     Previewed(Previewing, Cache, Result<PreviewRead>),
+    CiBoardRead(Cache, crate::scope::Active, Result<crate::ci::CiBoard>),
+    LandingRunsRead(String, String, Cache, Result<crate::landed::LandingRuns>),
     /// A preview's PR read from the host, and the cache it wrote to.
     PreviewFetched(PrNumber, PathBuf, Result<Box<PrPreview>>),
     /// `:next`'s sync, the cache of the account it wrote, and whether it
@@ -3072,9 +3074,17 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// many it hides. `asked`: a repo the view names (`--repo`), read
     /// whatever the scope, as an explicit ask wins.
     async fn scoped_world(&self, cache: &Cache, now: i64, asked: bool) -> Result<(Vec<u64>, u64)> {
+        Self::world_in_scope(cache, self.scope.shared().filter(|_| !asked), now).await
+    }
+
+    async fn world_in_scope(
+        cache: &Cache,
+        scope: Option<Arc<crate::scope::Scope>>,
+        now: i64,
+    ) -> Result<(Vec<u64>, u64)> {
         let since = now - ms(crate::events::STAY);
-        let scope = match self.scope.shared() {
-            Some(scope) if !asked => scope,
+        let scope = match scope {
+            Some(scope) => scope,
             _ => return Ok((cache.world_repos(since).await?, 0)),
         };
         let (held, hid): (Vec<_>, Vec<_>) = cache
@@ -3864,60 +3874,40 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    /// One landing's stored runs (NEX-290). Only the cache; the world's
-    /// sync keeps them fresh.
-    async fn landing_runs(&self, repo: String, oid: String) -> bool {
-        let Some((cache, _)) = self.shown.clone() else {
-            return self
-                .send(Update::LandingRunsFailed {
-                    repo,
-                    oid,
-                    message: "no account yet".into(),
-                })
-                .await;
-        };
-        match cache.landing_runs(repo.clone(), oid.clone()).await {
-            Ok(runs) => self.send(Update::LandingRuns(Arc::new(runs))).await,
-            Err(e) => {
-                self.send(Update::LandingRunsFailed {
-                    repo,
-                    oid,
-                    message: logged("cannot read the landing's runs", &e),
-                })
-                .await
-            }
-        }
+    /// One pending read per view keeps cache work out of command dispatch.
+    /// A newer request drops the old future; queued cache work then skips it.
+    fn read_landing_runs<'a>(&self, repo: String, oid: String) -> Option<Pending<'a, P>> {
+        let cache = self.shown.as_ref()?.0.clone();
+        Some(Box::pin(async move {
+            let result = cache.landing_runs(repo.clone(), oid.clone()).await;
+            Done::LandingRunsRead(repo, oid, cache, result)
+        }))
     }
 
-    /// What is red in my work (NEX-162): my PRs, my world's default
-    /// branches, my PRs in a merge queue. Only the cache: `:next`'s
-    /// searches and my world's sync keep it fresh in the background.
-    async fn ci_board(&self) -> bool {
-        let Some((cache, _)) = self.shown.clone() else {
-            return self
-                .send(Update::CiBoardFailed("no account yet".into()))
-                .await;
-        };
+    /// The board keeps the scope captured when it was asked for. Its
+    /// result is accepted only while that scope and account still apply.
+    fn read_ci_board<'a>(&self) -> Option<Pending<'a, P>> {
+        let cache = self.shown.as_ref()?.0.clone();
+        let scope = self.scope.clone();
         let now = (self.clock)();
-        let board = async {
-            let (world, outside) = self.scoped_world(&cache, now, false).await?;
-            let scope = self.scope.shared();
-            let mut board = cache.ci_board(world, scope, LIST_LIMIT, now).await?;
-            board.outside = outside as usize;
-            Ok::<_, Error>(board)
-        }
-        .await;
-        match board {
-            Ok(board) => self.send(Update::CiBoard(std::sync::Arc::new(board))).await,
-            Err(e) => {
-                tracing::warn!(
-                    code = e.code().as_str(),
-                    "cannot read the ci board: {}",
-                    e.log_text()
-                );
-                self.send(Update::CiBoardFailed(e.to_string())).await
+        Some(Box::pin(async move {
+            let result = async {
+                let (world, outside) = Self::world_in_scope(&cache, scope.shared(), now).await?;
+                let mut board = cache
+                    .ci_board(world, scope.shared(), LIST_LIMIT, now)
+                    .await?;
+                board.outside = outside as usize;
+                Ok(board)
             }
-        }
+            .await;
+            Done::CiBoardRead(cache, scope, result)
+        }))
+    }
+
+    fn shows_cache(&self, cache: &Cache) -> bool {
+        self.shown.as_ref().is_some_and(|(current, _)| {
+            current.path() == cache.path() && current.built_for() == cache.built_for()
+        })
     }
 
     /// `:xray path` (NEX-234): send the path as stored, and start a read
@@ -7197,6 +7187,8 @@ pub async fn run<P, C, F>(
     let mut path_pending: Option<Pending<'_, P>> = None;
     let mut path_for: Option<crate::xray::path::Ask> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
+    let mut ci_board_pending: Option<Pending<'_, P>> = None;
+    let mut landing_runs_pending: Option<Pending<'_, P>> = None;
     let mut preview_pending: Option<Pending<'_, P>> = None;
     // The preview's host read (founder, 2026-11-05): one at a time.
     let mut preview_fetch_pending: Option<Pending<'_, P>> = None;
@@ -7698,7 +7690,13 @@ pub async fn run<P, C, F>(
                     s.landed_looked(marks, cache_id).await;
                     true
                 }
-                Some(Command::CiBoard) => s.ci_board().await,
+                Some(Command::CiBoard) => {
+                    ci_board_pending = s.read_ci_board();
+                    refresh_due = false;
+                    if ci_board_pending.is_none() {
+                        s.send(Update::CiBoardFailed("no account yet".into())).await
+                    } else { true }
+                },
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::XrayPath { ask, refresh }) => {
                     let running = path_for.as_ref() == Some(&ask);
@@ -7761,7 +7759,13 @@ pub async fn run<P, C, F>(
                         .await
                     }
                 },
-                Some(Command::LandingRuns { repo, oid }) => s.landing_runs(repo, oid).await,
+                Some(Command::LandingRuns { repo, oid }) => {
+                    landing_runs_pending = s.read_landing_runs(repo.clone(), oid.clone());
+                    refresh_due = false;
+                    if landing_runs_pending.is_none() {
+                        s.send(Update::LandingRunsFailed { repo, oid, message: "no account yet".into() }).await
+                    } else { true }
+                },
                 Some(Command::RunJobs { repo, run_id }) => match s.provider.clone() {
                     Some(provider) => {
                         // A newer request replaces one still running.
@@ -8157,6 +8161,8 @@ pub async fn run<P, C, F>(
                     | Done::Logged(..)
                     | Done::Jobs(..)
                     | Done::Context(..)
+                    | Done::CiBoardRead(..)
+                    | Done::LandingRunsRead(..)
                     | Done::Previewed(..)
                     | Done::PreviewFetched(..)
                     | Done::Searched(..)
@@ -8260,6 +8266,36 @@ pub async fn run<P, C, F>(
                     (_, next) => next,
                 };
                 true
+            },
+            done = async { ci_board_pending.as_mut().expect("guarded").await }, if ci_board_pending.is_some() => {
+                ci_board_pending = None;
+                refresh_due = false;
+                match done {
+                    Done::CiBoardRead(cache, scope, result) if s.shows_cache(&cache) && s.scope == scope => {
+                        let update = match result {
+                            Ok(board) => Update::CiBoard(Arc::new(board)),
+                            Err(e) => Update::CiBoardFailed(logged("cannot read the ci board", &e)),
+                        };
+                        s.send(update).await
+                    }
+                    Done::CiBoardRead(..) => true,
+                    _ => unreachable!("only CI board cache reads run here"),
+                }
+            },
+            done = async { landing_runs_pending.as_mut().expect("guarded").await }, if landing_runs_pending.is_some() => {
+                landing_runs_pending = None;
+                refresh_due = false;
+                match done {
+                    Done::LandingRunsRead(repo, oid, cache, result) if s.shows_cache(&cache) => {
+                        let update = match result {
+                            Ok(runs) => Update::LandingRuns(Arc::new(runs)),
+                            Err(e) => Update::LandingRunsFailed { repo, oid, message: logged("cannot read the landing's runs", &e) },
+                        };
+                        s.send(update).await
+                    }
+                    Done::LandingRunsRead(..) => true,
+                    _ => unreachable!("only landing-run cache reads run here"),
+                }
             },
             done = async { preview_pending.as_mut().expect("guarded").await }, if preview_pending.is_some() => {
                 preview_pending = None;

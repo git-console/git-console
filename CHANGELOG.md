@@ -1869,6 +1869,9 @@ tool copies the matching section into the GitHub release notes.
 - Automatic selected-preview refresh failures now show a pinned warning.
   Stored data and its age stay visible. A cache reread cannot hide a host
   failure; successful refreshes clear the warning.
+- A slow CI-board or landing-run cache read no longer holds other session
+  commands. New requests replace waiting reads. Old-account results and
+  CI-board results for an old scope are discarded.
 - Cached Activity and Landed PR previews refresh after 30 seconds even
   when the PR timestamp, head and CI state stay the same. A changed failed
   check now appears without leaving and reopening the preview.

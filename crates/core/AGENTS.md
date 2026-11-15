@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- CI-board and landing-run commands each have one pending cache read.
+  Capture the board's scope, and check cache path and `built_for` before
+  delivery. A view read must not hold command dispatch behind the reader.
 - A PR-specific prefetch failure delays that wish, not the whole queue.
   Match repository names without case, keep delays bounded by the hourly
   start cap, and clear them and the wanted rows on account changes.
