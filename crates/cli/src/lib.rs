@@ -160,14 +160,14 @@ fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
     Some(match (id, words) {
         ("limit", ["activity"]) => "At most N rows per page, 1 to 2000 (default 500)",
         ("limit", ["next"] | ["pr", "list"]) => "Only the first N rows, 1 to 2000",
-        ("limit", ["search"]) => "At most N PRs; 200 at most",
+        ("limit", ["search"]) => "At most N PRs, up to 200",
         ("limit", ["xray", "pr"]) => "At most N commits per page, 1 to 250",
         ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
         ("after", ["activity"]) => {
             "Only the events after this cursor: the `next` of an `end` record"
         }
         ("after", ["pr", "threads"]) => {
-            "Only the threads after this cursor: the `next` of an `end` record"
+            "Only the threads with a comment since this cursor: the `next` of an `end` record"
         }
         ("after", ["xray", "pr"]) => {
             "Only the commits after this cursor: the `next` of an `end` record"
@@ -1069,7 +1069,7 @@ mod tests {
         assert!(!xray.contains("activity:"), "{xray}");
         let threads = help(&["pr", "threads"]);
         assert!(
-            threads.contains("Only the threads after this cursor"),
+            threads.contains("Only the threads with a comment since this cursor"),
             "{threads}"
         );
     }

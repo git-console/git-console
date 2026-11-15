@@ -1218,6 +1218,10 @@ impl Component for PathView {
         self.note.take()
     }
 
+    fn waiting(&self) -> bool {
+        self.reading
+    }
+
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let v = self.view.as_ref();
         // As old as its oldest section read from the host.

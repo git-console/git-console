@@ -1898,6 +1898,21 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Without a token, a read whose last account's cache is gone, or is
+  from another ngt version, now says the token is missing (auth, exit 3)
+  with the `gh auth login` hint, as a read with no account does
+  (NEX-398). Before, it said to run again with `--sync`, which failed
+  too. The check asks for the token a sync would use.
+- The header's "reading the jobs of Tests" and "reading merged PRs of
+  the last …" notes go when the read fails too, not only when it
+  answers (NEX-391).
+- Counts of one take the singular: "1 touches your files" on the Base
+  line and in the `B` list, and in the CLI's footers "1 PR waits on
+  you", "1 group", "1 open PR not known", "1 replaced run not counted"
+  and "1 workflow waits for approval".
+- `--help` of `pr threads --after` says it lists the threads with a
+  comment since the cursor, as the command does; `search --limit` says
+  "up to 200".
 - The Journey line of an open PR that GitHub took out of the merge
   queue no longer says `queued` and `in queue` (NEX-411): it says `left
   the queue 5m ago (reason)` in warn, and its track has no queue mark.

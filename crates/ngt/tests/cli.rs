@@ -666,6 +666,20 @@ fn a_read_with_no_cache_and_no_token_is_an_auth_error() {
         let hint = err["error"]["remediation"].as_str().unwrap();
         assert!(hint.contains("gh auth login"), "{args:?}: {hint}");
     }
+    // The same when the state dir names a last account whose cache is
+    // gone: the cache dir was cleared or moved.
+    let sb = Sandbox::new("read-no-token-last");
+    std::fs::create_dir_all(sb.root.join("state")).unwrap();
+    std::fs::write(
+        sb.root.join("state/last_account"),
+        "github.com\n42\nme\nrepo\n",
+    )
+    .unwrap();
+    for args in [&["next"][..], &["landed"], &["search", "x"]] {
+        let out = sb.run(args, &[]);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "auth", "{args:?}");
+    }
 }
 
 #[test]
@@ -863,12 +877,16 @@ mod agent {
         std::fs::write(&db, &bytes).unwrap();
 
         for cmd in [&["activity", "--json"][..], &["landed", "--json"][..]] {
-            let out = sb.run(cmd, &[]);
+            // A token, so a sync could build it again (NEX-398).
+            let out = sb.run(cmd, &[("GH_TOKEN", "x")]);
             assert_eq!(out.status.code(), Some(4), "{cmd:?}");
             let err = json_error(&out);
             assert_eq!(err["error"]["code"], "not_found");
             let hint = err["error"]["remediation"].as_str().unwrap();
             assert!(hint.contains("--sync"), "{hint}");
+            // Without one, the token is what is missing first.
+            let out = sb.run(cmd, &[]);
+            assert_eq!(out.status.code(), Some(3), "{cmd:?}");
         }
         assert!(std::fs::read(&db).unwrap() == bytes, "the cache changed");
     }

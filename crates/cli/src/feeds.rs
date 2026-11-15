@@ -371,8 +371,8 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
             notes.push(format!("{shown} shown"));
         }
         lines.push(format!(
-            "{} PRs wait on you{} · from the cache · {}",
-            q.rows.len(),
+            "{} on you{} · from the cache · {}",
+            count(q.rows.len() as u64, "PR waits", "PRs wait"),
             if notes.is_empty() {
                 String::new()
             } else {
@@ -1544,8 +1544,8 @@ pub async fn overlap(
                 .filter(|n| matches!(n.why, ngt_core::overlap::Why::Cut { .. }))
                 .count();
             lines.push(format!(
-                "{} open PRs not known ({cut} with more than 100 files): they may overlap",
-                map.not_known.len()
+                "{} not known ({cut} with more than 100 files): they may overlap",
+                count(map.not_known.len() as u64, "open PR", "open PRs")
             ));
         }
         for p in &map.problems {
@@ -1555,10 +1555,15 @@ pub async fn overlap(
             format!(" · files read {}", ngt_core::time::ago(src.now_ms, at))
         });
         lines.push(format!(
-            "{} groups · {} of {} open PRs overlap{read} · from the cache · {}",
-            map.groups.len(),
+            "{} · {} of {} {}{read} · from the cache · {}",
+            count(map.groups.len() as u64, "group", "groups"),
             map.overlapping(),
             map.prs,
+            if map.overlapping() == 1 {
+                "open PRs overlaps"
+            } else {
+                "open PRs overlap"
+            },
             src.account
         ));
         return Ok(lines.join("\n"));
@@ -1764,10 +1769,18 @@ pub async fn ci_checks(
         notes.push(format!("GitHub has {} checks", meta["checks_total"]));
     }
     if let Some(n) = meta["replaced"].as_u64().filter(|n| *n > 0) {
-        notes.push(format!("{n} replaced runs not counted"));
+        notes.push(count(
+            n,
+            "replaced run not counted",
+            "replaced runs not counted",
+        ));
     }
     if let Some(n) = meta["waiting"].as_u64().filter(|n| *n > 0) {
-        notes.push(format!("{n} workflows wait for approval"));
+        notes.push(count(
+            n,
+            "workflow waits for approval",
+            "workflows wait for approval",
+        ));
     }
     if needs_look {
         let c = &meta["counts"];

@@ -3188,6 +3188,7 @@ impl App {
     /// Give a worker result to every view on the stack.
     pub fn update(&mut self, event: &AppEvent) {
         let scope_changed = matches!(event, Update::Scope(s) if *s != self.scope);
+        let waited = (self.stack.len(), self.top().waiting());
         if self.awaited.is_some()
             && crate::components::preview::Key::of_answer(event) == self.awaited
         {
@@ -3532,11 +3533,15 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
-        // A read the view on top waited for came (NEX-290). Its note
-        // ("reading the jobs of Tests") is no longer true: it goes, but
-        // a failure or a success stays (NEX-391).
-        if let Some(action) = self.top_mut().take_action() {
+        // A read the view on top waited for came (NEX-290), or failed.
+        // Its note ("reading the jobs of Tests") is no longer true: it
+        // goes, but a failure or a success stays (NEX-391).
+        let wait_ended = waited == (self.stack.len(), true) && !self.top().waiting();
+        let action = self.top_mut().take_action();
+        if wait_ended || action.is_some() {
             self.message.take_if(|(m, _, _)| m.tone == Tone::Info);
+        }
+        if let Some(action) = action {
             self.handle_action(action);
         }
         self.take_view_messages();

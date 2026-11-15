@@ -12868,6 +12868,8 @@ mod runs_view {
             screen.contains("cannot read the jobs of Tests: rate limited by github.com"),
             "{screen}"
         );
+        // The wait ended: its note goes with it (review of NEX-391).
+        assert!(!screen.contains("reading the jobs of Tests"), "{screen}");
         assert!(top(&h).contains("ccccccc runs"), "no log opened");
         asks_jobs(&mut h, 1);
         h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
@@ -38163,6 +38165,20 @@ mod base_moved {
                 m.read_at_ms = NOW - 3 * HOUR;
             }),
             "moved 9 PRs (as of 3h ago) · none touch your files · B · last read failed 2m ago (no connection)"
+        );
+        // One PR that touches the files: the verb agrees.
+        assert_eq!(
+            with(&|m| {
+                if let Some(p) = m
+                    .prs
+                    .checked
+                    .iter_mut()
+                    .find(|p| matches!(p.touch, Touch::Yes(_)))
+                {
+                    p.touch = Touch::No;
+                }
+            }),
+            "moved 12 PRs · 1 touches your files, 1 not sure · 3 not checked yet · B"
         );
         // NEX-410: only the PRs' read failed; the commits are fresh.
         assert_eq!(

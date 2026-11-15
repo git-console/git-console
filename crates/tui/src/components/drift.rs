@@ -158,6 +158,7 @@ fn prs_parts(m: &Moved, t: &Theme, parts: &mut Vec<Vec<Span<'static>>>) {
                 0 if may == 0 && p.complete => "none touch your files".to_owned(),
                 0 if may == 0 => format!("none of {} checked touch your files", p.checked.len()),
                 0 => "none known to touch your files".to_owned(),
+                1 => "1 touches your files".to_owned(),
                 n => format!("{n} touch your files"),
             };
             let mut part = vec![Span::styled(
@@ -437,7 +438,11 @@ fn title(m: &Moved, ctx: &Ctx<'_>) -> String {
     }
     if m.prs.own_files {
         let n = m.prs.touching().count();
-        parts.push(format!("{n} touch your files"));
+        parts.push(if n == 1 {
+            "1 touches your files".to_owned()
+        } else {
+            format!("{n} touch your files")
+        });
     }
     // The count says what it counts (review of #580).
     parts.push(if m.first_parent {

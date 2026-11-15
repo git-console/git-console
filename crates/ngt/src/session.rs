@@ -311,31 +311,13 @@ pub async fn source(
         }
         (c.cache, c.label)
     } else {
+        let last_host = last.as_ref().map(|o| o.account.host.clone());
         let Some(owner) = last.filter(|o| {
             selector.as_ref().is_none_or(|s| {
                 s.login.eq_ignore_ascii_case(&o.login) && s.host == o.account.host.domain()
             })
         }) else {
-            // No cache to read. Without a token, a sync could not fill one
-            // either: say that first (NEX-398). The lookup reads the
-            // environment and runs gh; it sends nothing to GitHub.
-            let (host, login) = match &selector {
-                Some(s) => (
-                    Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
-                    Some(s.login.clone()),
-                ),
-                None => (Host::github_com(), None),
-            };
-            tokio::task::spawn_blocking(move || {
-                auth::resolve(
-                    &host,
-                    login.as_deref(),
-                    |k| std::env::var(k).ok(),
-                    auth::run_gh,
-                )
-            })
-            .await
-            .map_err(|e| Error::stopped("token lookup", &e))??;
+            token_before_no_cache(selector.as_ref(), last_host).await?;
             return Err(Error::not_cached(
                 "there is no local cache for this account yet",
             ));
@@ -343,9 +325,18 @@ pub async fn source(
         let label = label(&owner);
         let root = dirs.cache.clone();
         // Inert: never create or rebuild a cache it cannot fill (NEX-108).
-        let cache = tokio::task::spawn_blocking(move || Cache::open_existing(&root, &owner))
+        let opened = tokio::task::spawn_blocking(move || Cache::open_existing(&root, &owner))
             .await
-            .map_err(|e| Error::stopped("cache open", &e))??;
+            .map_err(|e| Error::stopped("cache open", &e))?;
+        let cache = match opened {
+            Ok(cache) => cache,
+            // The last account's cache is gone, or from another version.
+            Err(e @ Error::NotCached { .. }) => {
+                token_before_no_cache(selector.as_ref(), last_host).await?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         (cache, label)
     };
     let now = ngt_core::time::now_ms();
@@ -368,6 +359,32 @@ pub async fn source(
         config_repos: repos,
         config_not_found,
     })
+}
+
+/// No cache to read: without a token, a sync could not fill one either,
+/// so say that first (NEX-398), as `doctor` does. It asks for the token
+/// a sync would use (`connect`): the selected account's, else the default
+/// one of the last account's host. The lookup reads the environment and
+/// runs gh; it sends nothing to GitHub.
+async fn token_before_no_cache(selector: Option<&Selector>, last_host: Option<Host>) -> Result<()> {
+    let (host, login) = match selector {
+        Some(s) => (
+            Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
+            Some(s.login.clone()),
+        ),
+        None => (last_host.unwrap_or_else(Host::github_com), None),
+    };
+    tokio::task::spawn_blocking(move || {
+        auth::resolve(
+            &host,
+            login.as_deref(),
+            |k| std::env::var(k).ok(),
+            auth::run_gh,
+        )
+    })
+    .await
+    .map_err(|e| Error::stopped("token lookup", &e))??;
+    Ok(())
 }
 
 /// `ngt watch pr` (NEX-81): connect as the token's account, then read

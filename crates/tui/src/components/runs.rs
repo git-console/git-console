@@ -566,6 +566,10 @@ impl Component for RunsView {
         self.reopen()
     }
 
+    fn waiting(&self) -> bool {
+        self.asked.is_some()
+    }
+
     /// Back on top: an answer that came while it was hidden was dropped.
     fn came_back(&mut self) {
         self.asked = None;

@@ -403,6 +403,13 @@ pub trait Component {
         None
     }
 
+    /// It waits for a read it asked for and said so in the header
+    /// ("reading the jobs of Tests"). When the wait ends, with an answer
+    /// or a failure, the app takes that note away (review of NEX-391).
+    fn waiting(&self) -> bool {
+        false
+    }
+
     /// How fresh the view's data is (NEX-157), in a few words
     /// (`status::Fresh`). The app draws it at the right end of the header,
     /// in a room of fixed width, and cuts it at the end to fit: put the
