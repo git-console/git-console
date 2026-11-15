@@ -6,6 +6,11 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- A PR-specific prefetch failure delays that wish, not the whole queue.
+  Match repository names without case, keep delays bounded by the hourly
+  start cap, and clear them and the wanted rows on account changes.
+  Store prefetch rate limits for the account before returning a batch or
+  by-number result. Shared failures still pause.
 - Section schedules combine their own wait with `world_hold` in one read
   transaction, including keys with no row. Warming checks the same account
   hold before its host read; a hold is not a sync attempt.

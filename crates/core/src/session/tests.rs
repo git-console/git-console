@@ -20209,6 +20209,237 @@ async fn prefetch_lookup_rechecks_a_competing_preview_read_by_number() {
     run.quit().await;
 }
 
+/// NEX-400: one unavailable number must not hold the rows behind it.
+#[tokio::test(start_paused = true)]
+async fn an_unavailable_prefetch_number_does_not_hold_nearby_rows() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-unavailable-number", 2).await;
+    state.by_number.lock().unwrap().extend([
+        Err(Error::NotFound {
+            what: "the pull request".into(),
+        }),
+        Ok(detail_of(5, "SUCCESS")),
+    ]);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("org/app", 1),
+    ]))
+    .await;
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1"]);
+    run.send(Command::Prefetch(vec![
+        by_number("ORG/APP", 5),
+        by_number("org/app", 2),
+    ]))
+    .await;
+    detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "repo case does not bypass the retry delay"
+    );
+    by_number_calls_reach(&state, 2, Duration::from_secs(65)).await;
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    run.until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_2"]);
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn shared_prefetch_failures_still_pause_nearby_reads() {
+    fresh_clock();
+    for (name, error) in [
+        (
+            "network",
+            Error::Network {
+                host: "github.com".into(),
+                message: "connection reset".into(),
+            },
+        ),
+        (
+            "server",
+            Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 503: unavailable".into(),
+            },
+        ),
+        (
+            "auth",
+            Error::Auth {
+                message: "token refused".into(),
+                remediation: "log in".into(),
+            },
+        ),
+        (
+            "rate",
+            Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 120,
+            },
+        ),
+    ] {
+        let (run, state, _dir) = prefetch_session(&format!("prefetch-unavailable-{name}"), 1).await;
+        state.by_number.lock().unwrap().push_back(Err(error));
+        run.send(Command::Prefetch(vec![
+            by_number("org/app", 5),
+            by_number("org/app", 1),
+        ]))
+        .await;
+        by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(state.detail_calls.lock().unwrap().is_empty(), "{name}");
+        assert_eq!(state.by_number_calls.lock().unwrap().len(), 1, "{name}");
+        run.quit().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unavailable_prefetch_id_does_not_hold_nearby_rows() {
+    fresh_clock();
+    let (run, state, dir) = prefetch_session("prefetch-unavailable-id", 3).await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let before = cache.get_pr_preview(pr_id(1)).await.unwrap().unwrap();
+    state
+        .details
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::NotFound {
+            what: "the pull request".into(),
+        }));
+    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2), pr_id(3)])))
+        .await;
+    detail_calls_reach(&state, 3, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_1", "PR_2", "PR_3"]
+    );
+    assert_eq!(
+        cache.get_pr_preview(pr_id(1)).await.unwrap().unwrap(),
+        before
+    );
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_account_switch_forgets_old_prefetch_wishes() {
+    fresh_clock();
+    let dir = Dir::new("prefetch-forget-account-wishes");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    seed(&alice, vec![pr(1)], 10 * MIN).await;
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    seed(&bob, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    state.answers.lock().unwrap().extend([
+        found(vec![pr(1)]),
+        Err(Error::Auth {
+            message: "revoked".into(),
+            remediation: "log in".into(),
+        }),
+        found(vec![pr(1)]),
+    ]);
+    state.by_number.lock().unwrap().extend([
+        Err(Error::NotFound {
+            what: "the pull request".into(),
+        }),
+        Ok(detail_of(5, "SUCCESS")),
+    ]);
+    let (connect, _) = connects(vec![
+        ok(&state, &alice, "alice@github.com"),
+        ok(&state, &bob, "bob@github.com"),
+    ]);
+    let mut run = Run::start(Some((alice.clone(), "alice@github.com".into())), connect);
+    run.sync_done().await;
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    by_number_calls_reach(&state, 1, 5 * SEC).await;
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+        .await;
+    run.sync_done().await;
+    tokio::time::sleep(65 * SEC).await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "the old account's wish used the new token"
+    );
+    assert!(bob.get_pr_preview(pr_id(5)).await.unwrap().is_none());
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    run.until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    run.until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        2,
+        "a new wish can read"
+    );
+    assert!(alice.get_pr_preview(pr_id(5)).await.unwrap().is_none());
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn prefetch_rate_limits_are_shared_with_other_cache_handles() {
+    for number in [false, true] {
+        fresh_clock();
+        let (run, state, dir) = prefetch_session(
+            if number {
+                "prefetch-number-shared-limit"
+            } else {
+                "prefetch-id-shared-limit"
+            },
+            1,
+        )
+        .await;
+        let limit = Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 120,
+        });
+        if number {
+            state.by_number.lock().unwrap().push_back(limit);
+        } else {
+            state.details.lock().unwrap().push_back(limit);
+        }
+        let observer = Cache::open(&dir.0, &owner()).unwrap();
+        run.send(Command::Prefetch(if number {
+            vec![by_number("org/app", 5)]
+        } else {
+            by_id([pr_id(1)])
+        }))
+        .await;
+        if number {
+            by_number_calls_reach(&state, 1, 5 * SEC).await;
+        } else {
+            detail_calls_reach(&state, 1, 5 * SEC).await;
+        }
+        let end = tokio::time::Instant::now() + SEC;
+        loop {
+            if let Some(error) = crate::events::rate_limit_held(&observer, clock)
+                .await
+                .unwrap()
+            {
+                assert!(matches!(
+                    error,
+                    Error::RateLimited {
+                        retry_after_secs: 100..=120,
+                        ..
+                    }
+                ));
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < end,
+                "prefetch did not store the account rate limit"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        run.quit().await;
+    }
+}
+
 /// NEX-387: opening a PR reads its base drift after the detail, in the
 /// background, and shows the PR again with it. A background refresh of
 /// the detail does not read it again; `r` does. A failed read shows as

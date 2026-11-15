@@ -1901,6 +1901,15 @@ struct Prefetching {
 }
 
 impl Prefetching {
+    /// Whether another wish names this PR, including repository case.
+    fn serves(&self, want: &PrefetchWant) -> bool {
+        self.want == *want
+            || match want {
+                PrefetchWant::Id(id) => self.reads(id),
+                PrefetchWant::Number { repo, number } => self.reads_number(repo, *number),
+            }
+    }
+
     /// It reads `id`.
     fn reads(&self, id: &PrId) -> bool {
         self.id.as_ref() == Some(id)
@@ -2428,6 +2437,9 @@ struct Session<P> {
     prefetch_next_ms: Option<i64>,
     /// When each prefetch of the last hour started: the budget.
     prefetch_starts: std::collections::VecDeque<i64>,
+    /// PR-specific failures wait without blocking nearby rows. Entries
+    /// expire after one recheck; starts remain bounded by the hourly cap.
+    prefetch_retry: Vec<(Prefetching, i64)>,
     /// Claims of syncs that run now: the cache, the scope's key and the
     /// time claimed until. Given back if the session quits before they
     /// end (NEX-96).
@@ -2868,6 +2880,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             // pane of this account must not wait for it (re-review of
             // #550).
             self.prefetching.clear();
+            self.prefetch_wanted.clear();
+            self.prefetch_retry.clear();
             self.preview_after_prefetch = None;
             self.others_wanted.clear();
         }
@@ -6286,6 +6300,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;
         };
+        self.prefetch_retry.retain(|(_, until)| *until > now);
         let context = self.prefetch_context(busy, finding)?;
         // Resolve ID and number wishes in the cache so an excluded PR
         // does not hold up the rows behind it (NEX-381).
@@ -6298,6 +6313,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let wanted = context
             .wanted
             .iter()
+            .filter(|w| !self.prefetch_retry.iter().any(|(job, _)| job.serves(w)))
             .filter(|w| match w {
                 PrefetchWant::Id(_) => true,
                 PrefetchWant::Number { repo, number } => {
@@ -6359,7 +6375,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.prune_prefetch_starts(now);
         let selected = self.selected_prefetch(busy);
         let mut picks = plan.picks;
-        let mut next = now + ms(PREFETCH_RECHECK);
+        let mut next = self
+            .prefetch_retry
+            .iter()
+            .filter(|(job, _)| self.prefetch_wanted.iter().any(|w| job.serves(w)))
+            .map(|(_, until)| *until)
+            .min()
+            .unwrap_or(now + ms(PREFETCH_RECHECK));
         if let (Some(want), Some((id, node, fetched))) = (selected, plan.selected) {
             let due = if fetched > now.saturating_add(crate::time::CLOCK_STEP_MS) {
                 now
@@ -6452,6 +6474,16 @@ impl<P: Provider + Send + Sync> Session<P> {
                     Err(e) => Err(e),
                 },
             };
+            // A limit binds every process using this account, whether
+            // it came from a batch or from a single by-number read.
+            match &result {
+                Err(e) => crate::events::hold_rate_limit(&cache, e, clock).await,
+                Ok(results) => {
+                    for e in results.iter().filter_map(|r| r.as_ref().err()) {
+                        crate::events::hold_rate_limit(&cache, e, clock).await;
+                    }
+                }
+            }
             Done::Prefetched(jobs, cache.path().to_owned(), result)
         }))
     }
@@ -7045,6 +7077,7 @@ pub async fn run<P, C, F>(
         prefetching: Vec::new(),
         prefetch_next_ms: None,
         prefetch_starts: std::collections::VecDeque::new(),
+        prefetch_retry: Vec::new(),
         sync_claim: None,
         events_claim: None,
         sync_claim_first: None,
@@ -8548,7 +8581,7 @@ pub async fn run<P, C, F>(
                             let id = match result {
                                 Ok(id) => id,
                                 Err(e) => {
-                                    failed.push(e);
+                                    failed.push((job, e));
                                     continue;
                                 }
                             };
@@ -8560,8 +8593,17 @@ pub async fn run<P, C, F>(
                                 .as_ref()
                                 .is_some_and(|n| job.reads_number(&n.repo, n.number));
                         }
-                        for e in failed {
-                            s.prefetched(&Err::<(), _>(e));
+                        for (job, e) in failed {
+                            // A missing or refused PR is local. Auth, rate,
+                            // network and cache failures still pause the queue.
+                            if matches!(&e, Error::NotFound { .. } | Error::Host { .. })
+                                && !e.is_transient()
+                            {
+                                tracing::warn!(code = e.code().as_str(), "prefetch failed: {}", e.log_text());
+                                s.prefetch_retry.push((job, clock().saturating_add(ms(PREFETCH_RECHECK))));
+                            } else {
+                                s.prefetched(&Err::<(), _>(e));
+                            }
                         }
                         if open_changed {
                             s.show_open_pr().await;
