@@ -1906,6 +1906,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A new conflict now tints the PR's row and the PR view's Base line
+  (NEX-412). GitHub answers `mergeable: UNKNOWN` while it checks a
+  moved base, so a new conflict read MERGEABLE, UNKNOWN, CONFLICTING,
+  and neither step counted. A view now compares with the last known
+  answer for the same head; a push starts fresh.
 - `ngt pr status --sync` reads the PR's file list when the TUI stored a
   base drift read without it (NEX-417). Before, the stored read counted
   as fresh, and the record said `prs_touching: null` for up to 10

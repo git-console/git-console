@@ -34651,6 +34651,37 @@ mod change_tints {
         assert_eq!(Some(bg_of(&h, "failing (as of", 20)), red);
     }
 
+    /// NEX-412: GitHub answers UNKNOWN while it checks a moved base, so
+    /// a new conflict reads MERGEABLE, UNKNOWN, CONFLICTING. For one
+    /// head the Base line escalates at the conflict. With a push in
+    /// between, the conflict is the new head's first answer: no tint.
+    #[test]
+    fn a_conflict_after_unknown_tints_the_base_line() {
+        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        let read = |head: &str, m| {
+            let mut v = before();
+            let d = v.summary.details.as_mut().unwrap();
+            d.head_sha = Some(head.into());
+            d.mergeable = Some((m, NOW));
+            v
+        };
+        let t = toned();
+        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t)
+            .colour
+            .unwrap();
+        for (pushed, want) in [(false, red), (true, Color::Reset)] {
+            let mut h = Harness::themed(toned()).with(normal());
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Pr(Box::new(read("abc", Mergeable))));
+            h.drawn(120, 40);
+            let head = if pushed { "def" } else { "abc" };
+            h.app.update(&Update::Pr(Box::new(read(head, Unknown))));
+            h.drawn(120, 40);
+            h.app.update(&Update::Pr(Box::new(read(head, Conflicting))));
+            assert_eq!(bg_of(&h, "conflicts with", 20), want, "pushed: {pushed}");
+        }
+    }
+
     /// The PR view's first read with base drift (NEX-387): no conflict.
     fn drifted(m: ngt_core::drift::Moved) -> PrView {
         let mut v = before();
@@ -35034,6 +35065,76 @@ mod change_marks {
         h.app.update(&Update::Section(synced_again()));
         let buf = draw(&h);
         assert_eq!(buf[(0, row(&buf, "#4807"))].symbol(), "✦");
+    }
+
+    /// NEX-412: a new conflict through GitHub's UNKNOWN escalates the
+    /// list row too (MERGEABLE, UNKNOWN, CONFLICTING for one head). With
+    /// a push in between, only the push is a change: an update.
+    #[test]
+    fn a_conflict_after_unknown_escalates_the_row() {
+        use ngt_core::changes::Change;
+        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        let read = |head: &str, m| {
+            let mut v = normal();
+            let p = v.prs.iter_mut().find(|p| p.id.number == 1204).unwrap();
+            let d = p.details.as_mut().unwrap();
+            d.head_sha = Some(head.into());
+            d.mergeable = Some((m, NOW));
+            v
+        };
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        for (pushed, want) in [(false, at(Change::Escalation)), (true, at(Change::Update))] {
+            let mut h = Harness::themed(toned()).with(read("abc", Mergeable));
+            draw(&h);
+            let head = if pushed { "def" } else { "abc" };
+            h.app.update(&Update::Section(read(head, Unknown)));
+            draw(&h);
+            h.app.update(&Update::Section(read(head, Conflicting)));
+            let buf = draw(&h);
+            let y = row(&buf, "#1204");
+            assert_eq!(buf[(0, y)].symbol(), "✦", "pushed: {pushed}");
+            assert_eq!(buf[(10, y)].bg, want, "pushed: {pushed}");
+        }
+    }
+
+    /// Review of #596: a read the list does not compare (the first read
+    /// after another section) still records its answer. #1204 showed
+    /// MERGEABLE, then CONFLICTING after a switch, then UNKNOWN after
+    /// another switch: CONFLICTING again is no new conflict.
+    #[test]
+    fn a_read_after_another_section_records_its_conflict() {
+        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        let read = |m| {
+            let mut v = normal();
+            let p = v.prs.iter_mut().find(|p| p.id.number == 1204).unwrap();
+            let d = p.details.as_mut().unwrap();
+            d.head_sha = Some("abc".into());
+            d.mergeable = Some((m, NOW));
+            v
+        };
+        let away_and_back = |h: &mut Harness| {
+            h.press(KeyCode::Tab);
+            h.app
+                .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
+            h.press(KeyCode::BackTab);
+        };
+        let mut h = Harness::themed(toned()).with(read(Mergeable));
+        h.app.update(&Update::Section(read(Mergeable)));
+        draw(&h);
+        away_and_back(&mut h);
+        h.app.update(&Update::Section(read(Conflicting)));
+        draw(&h);
+        away_and_back(&mut h);
+        h.app.update(&Update::Section(read(Unknown)));
+        draw(&h);
+        h.app.update(&Update::Section(read(Conflicting)));
+        let buf = draw(&h);
+        assert_eq!(
+            buf[(0, row(&buf, "#1204"))].symbol(),
+            " ",
+            "no new conflict"
+        );
     }
 
     #[test]

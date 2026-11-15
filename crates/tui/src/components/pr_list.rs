@@ -309,6 +309,9 @@ pub struct PrListView {
     /// Their tints: why, and when the fade started (the first frame that
     /// drew the row; `None`: not drawn yet).
     tints: std::collections::HashMap<PrId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
+    /// The last known conflict answer of each row's head, across reads
+    /// (NEX-412): GitHub's UNKNOWN between two answers is skipped.
+    merges: ngt_core::changes::Merges,
     /// The last sync changed more rows than `TINTS_AT_MOST`: no tints; a
     /// chip counts the marks.
     burst: bool,
@@ -363,6 +366,7 @@ impl PrListView {
             marks: Default::default(),
             marks_shown: 0,
             tints: Default::default(),
+            merges: Default::default(),
             burst: false,
             hold: None,
             preview: super::preview::Preview::default(),
@@ -716,6 +720,7 @@ impl PrListView {
             self.marks.clear();
             self.marks_shown = 0;
             self.tints.clear();
+            self.merges.clear();
             self.burst = false;
             self.hold = None;
         }
@@ -752,9 +757,13 @@ impl PrListView {
                         .as_ref()
                         .is_some_and(|s| s.last_synced_at_ms.is_some()) =>
             {
-                ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get())
+                ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get(), &mut self.merges)
             }
-            _ => Vec::new(),
+            _ => {
+                // Not compared, but its answers stay known (NEX-412).
+                self.merges.keep(&view.prs);
+                Vec::new()
+            }
         };
         // Marks and tints of rows that left the list go too.
         let listed: std::collections::HashSet<&PrId> = view.prs.iter().map(|p| &p.id).collect();

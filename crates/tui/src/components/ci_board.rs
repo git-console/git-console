@@ -379,6 +379,8 @@ pub struct CiBoardView {
     /// founder 2026-11-02: the list's change marks, NEX-255).
     marks: std::collections::HashSet<Kept>,
     tints: std::collections::HashMap<Kept, (Change, Cell<Option<i64>>)>,
+    /// The last known conflict answer of each PR's head (NEX-412).
+    merges: ngt_core::changes::Merges,
     /// The last read changed more items than `TINTS_AT_MOST`.
     burst: bool,
     /// The first read on its way (NEX-259).
@@ -419,6 +421,7 @@ impl CiBoardView {
     /// newly red, which escalates. Nothing on a first read.
     fn note_changes(&mut self, board: &CiBoard) {
         let Some(old) = &self.board else {
+            self.merges.keep(board.mine.iter().map(|r| &r.pr));
             return;
         };
         // A read before its source had a whole sync is part of the first
@@ -436,6 +439,7 @@ impl CiBoardView {
                     old.mine.iter().map(|r| &r.pr),
                     board.mine.iter().map(|r| &r.pr),
                     self.now_ms.get(),
+                    &mut self.merges,
                 )
                 .into_iter()
                 .map(|(id, c)| (Kept::Pr(id, false), c)),
@@ -447,6 +451,9 @@ impl CiBoardView {
                     .filter(|q| !old.queue.iter().any(|o| o.pr.id == q.pr.id))
                     .map(|q| (Kept::Pr(q.pr.id.clone(), true), Change::Update)),
             );
+        } else {
+            // Not compared, but its answers stay known (NEX-412).
+            self.merges.keep(board.mine.iter().map(|r| &r.pr));
         }
         if old.landed_synced_at_ms.is_some() {
             changed.extend(
@@ -527,6 +534,7 @@ impl CiBoardView {
             passing: (0, 0),
             marks: Default::default(),
             tints: Default::default(),
+            merges: Default::default(),
             burst: false,
             wait: super::status::Wait::default(),
             widths: Widths::default(),

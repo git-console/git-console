@@ -518,6 +518,8 @@ pub struct NextView {
     /// founder 2026-11-02: the list's change marks, NEX-255).
     marks: std::collections::HashSet<ngt_proto::PrId>,
     tints: std::collections::HashMap<ngt_proto::PrId, (Change, Cell<Option<i64>>)>,
+    /// The last known conflict answer of each row's head (NEX-412).
+    merges: ngt_core::changes::Merges,
     /// The last read changed more rows than `TINTS_AT_MOST`.
     burst: bool,
     /// The first read on its way (NEX-259): nothing for 300 ms, then the
@@ -571,6 +573,7 @@ impl NextView {
     /// changes requested or a conflict. Nothing on a first read.
     fn note_changes(&mut self, shown: &Shown) {
         let Some(old) = &self.shown else {
+            self.merges.keep(shown.queue.rows.iter().map(|r| &r.pr));
             return;
         };
         // Before every search had a whole sync, a read is part of the
@@ -581,12 +584,15 @@ impl NextView {
             .iter()
             .all(|(_, s)| s.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some()));
         if !synced {
+            // Not compared, but its answers stay known (NEX-412).
+            self.merges.keep(shown.queue.rows.iter().map(|r| &r.pr));
             return;
         }
         let changed = ngt_core::changes::of(
             old.queue.rows.iter().map(|r| &r.pr),
             shown.queue.rows.iter().map(|r| &r.pr),
             self.now_ms.get(),
+            &mut self.merges,
         );
         let listed: std::collections::HashSet<&ngt_proto::PrId> =
             shown.queue.rows.iter().map(|r| &r.pr.id).collect();
@@ -752,6 +758,7 @@ impl NextView {
             now_ms: Cell::new(0),
             marks: Default::default(),
             tints: Default::default(),
+            merges: Default::default(),
             burst: false,
             wait: super::status::Wait::default(),
             asks: (0, 0, None),

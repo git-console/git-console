@@ -322,8 +322,14 @@ actionable.
   `ngt_core::changes::of` between two reads of one section. Tints need
   the full colour tier (`Theme::tint`); tests use `with_background`
   with both colours.
-  State keyed on `PrId` (marks, tints, picks) is cleared in the list's
-  `set_account`: two accounts on one host share a PR's ID (NEX-279).
+  State keyed on `PrId` (marks, tints, picks, `changes::Merges`) is
+  cleared in the list's `set_account`: two accounts on one host share
+  a PR's ID (NEX-279). A view that calls `changes::of` or `changes::pr`
+  keeps one `Merges` across its reads (NEX-412): GitHub's UNKNOWN sits
+  between two `mergeable` answers, and the read before alone loses the
+  known one. A read the view does not compare (a first read, another
+  section, a search not synced yet) goes through `Merges::keep`, or a
+  later compare meets an old answer (review of #596).
   Only marks on rows shown hold the order, count in the chip and keep
   a burst going (`marks_shown`, counted in `refilter`). The title row holds `sort updated`: a chip test
   looks for `✦`, not for the word.

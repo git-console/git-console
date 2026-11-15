@@ -453,6 +453,8 @@ pub struct PrDetailView {
     /// tint started (NEX-409): by the fact, never by its row. The first
     /// read of the view is no change (`loaded`).
     tints: std::collections::HashMap<changes::Fact, (Change, std::cell::Cell<Option<i64>>)>,
+    /// The last known conflict answer for the PR's head (NEX-412).
+    merges: changes::Merges,
     loaded: bool,
     /// The time of the last draw: what a read changed is judged then.
     now_ms: std::cell::Cell<i64>,
@@ -486,7 +488,7 @@ impl PrDetailView {
             detail: self.detail.as_ref(),
             landing: self.landing.as_ref(),
         };
-        let changed = changes::pr(old, new, self.now_ms.get());
+        let changed = changes::pr(old, new, self.now_ms.get(), &mut self.merges);
         for (fact, change) in changed {
             self.tints
                 .insert(fact, (change, std::cell::Cell::new(None)));
@@ -776,6 +778,7 @@ impl PrDetailView {
             seen_data: std::cell::Cell::new(None),
             seen_head: std::cell::RefCell::new(None),
             tints: std::collections::HashMap::new(),
+            merges: changes::Merges::default(),
             loaded: false,
             now_ms: std::cell::Cell::new(0),
         }
@@ -3793,7 +3796,12 @@ impl Component for PrDetailView {
                             detail: self.detail.as_ref(),
                             landing: self.landing.as_ref(),
                         };
-                        let changed = changes::pr(read(&old), read(&self.pr), self.now_ms.get());
+                        let changed = changes::pr(
+                            read(&old),
+                            read(&self.pr),
+                            self.now_ms.get(),
+                            &mut self.merges,
+                        );
                         for (fact, change) in changed {
                             self.tints
                                 .insert(fact, (change, std::cell::Cell::new(None)));

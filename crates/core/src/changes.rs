@@ -19,36 +19,102 @@ pub enum Change {
     Update,
 }
 
+/// The last known conflict answer of each PR, for its head (NEX-412).
+/// GitHub answers `mergeable: UNKNOWN` while it checks a moved base, so
+/// a new conflict reads MERGEABLE, UNKNOWN, CONFLICTING, and the read
+/// before the conflict knows nothing. A view keeps one of these across
+/// its reads: a read that does not know the answer compares with the
+/// last one known for the same head. A new head starts fresh: a push
+/// changes the answer. Only rows of the latest read are kept.
+#[derive(Debug, Default)]
+pub struct Merges(std::collections::HashMap<PrId, (String, bool)>);
+
+impl Merges {
+    /// Keep `conflict` for the PR's head, when both are known.
+    fn note(&mut self, id: &PrId, head: Option<&String>, conflict: Option<bool>) {
+        if let (Some(head), Some(c)) = (head, conflict) {
+            match self.0.get_mut(id) {
+                Some(kept) => *kept = (head.clone(), c),
+                None => {
+                    self.0.insert(id.clone(), (head.clone(), c));
+                }
+            }
+        }
+    }
+
+    /// The last known answer for this head.
+    fn was(&self, id: &PrId, head: Option<&String>) -> Option<bool> {
+        let (kept, c) = self.0.get(id)?;
+        (Some(kept) == head).then_some(*c)
+    }
+
+    /// Record a read the view does not compare (a first read, another
+    /// section, a search not synced yet): its known answers stay true
+    /// for the next read that is compared (review of #596).
+    pub fn keep<'a>(&mut self, rows: impl IntoIterator<Item = &'a PrSummary>) {
+        let mut listed = std::collections::HashSet::new();
+        for p in rows {
+            listed.insert(&p.id);
+            self.note(&p.id, head(p), conflict(p));
+        }
+        self.0.retain(|id, _| listed.contains(id));
+    }
+
+    /// Forget every PR: another account (NEX-279).
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// The rows of `new` that changed since `old`, a read of the same
 /// section, in `new`'s order. `now_ms` decides the CI shown, as the
-/// list does. By reference: a view's rows are never cloned for it.
+/// list does. `merges` holds the last known conflict answers across the
+/// view's reads (NEX-412). By reference: a view's rows are never cloned
+/// for it.
 pub fn of<'a>(
     old: impl IntoIterator<Item = &'a PrSummary>,
     new: impl IntoIterator<Item = &'a PrSummary>,
     now_ms: i64,
+    merges: &mut Merges,
 ) -> Vec<(PrId, Change)> {
     let before: std::collections::HashMap<&PrId, &PrSummary> =
         old.into_iter().map(|p| (&p.id, p)).collect();
-    new.into_iter()
+    let mut listed = std::collections::HashSet::new();
+    let out = new
+        .into_iter()
         .filter_map(|p| {
+            listed.insert(&p.id);
             let change = match before.get(&p.id) {
                 None => Some(Change::Update),
-                Some(o) => row(o, p, now_ms),
+                Some(o) => {
+                    merges.note(&o.id, head(o), conflict(o));
+                    row(o, p, now_ms, merges)
+                }
             };
+            merges.note(&p.id, head(p), conflict(p));
             change.map(|c| (p.id.clone(), c))
         })
-        .collect()
+        .collect();
+    merges.0.retain(|id, _| listed.contains(id));
+    out
 }
 
-fn row(old: &PrSummary, new: &PrSummary, now_ms: i64) -> Option<Change> {
+fn row(old: &PrSummary, new: &PrSummary, now_ms: i64, merges: &Merges) -> Option<Change> {
     let (Some(a), Some(b)) = (&old.details, &new.details) else {
         // Not read before, or not now: nothing to compare.
         return (new.comments_count > old.comments_count).then_some(Change::Update);
     };
-    if turned_red(a, b, now_ms) || changes_asked(a, b) || conflicts(old, new) {
+    // The read before, else the last answer known for this head.
+    let was = conflict(old).or_else(|| merges.was(&new.id, head(new)));
+    let conflicts = was == Some(false) && conflict(new) == Some(true);
+    if turned_red(a, b, now_ms) || changes_asked(a, b) || conflicts {
         return Some(Change::Escalation);
     }
     (pushed(a, b) || new.comments_count > old.comments_count).then_some(Change::Update)
+}
+
+fn head(p: &PrSummary) -> Option<&String> {
+    p.details.as_ref()?.head_sha.as_ref()
 }
 
 /// CI known and not red before, red now.
@@ -69,15 +135,15 @@ fn changes_asked(a: &PrDetailsView, b: &PrDetailsView) -> bool {
     changes(a.review_now()) == Some(false) && changes(b.review_now()) == Some(true)
 }
 
-/// An open PR that did not conflict, by a known state, conflicts now.
-fn conflicts(old: &PrSummary, new: &PrSummary) -> bool {
-    let conflict = |p: &PrSummary| match p.details.as_ref().and_then(|d| d.mergeable) {
+/// Whether the row's PR conflicts: `None` when not known (not read, or
+/// GitHub's UNKNOWN). Only an open PR conflicts.
+fn conflict(p: &PrSummary) -> Option<bool> {
+    match p.details.as_ref().and_then(|d| d.mergeable) {
         _ if p.state != PrState::Open => Some(false),
         Some((Mergeable::Conflicting, _)) => Some(true),
         Some((Mergeable::Mergeable, _)) => Some(false),
         _ => None,
-    };
-    conflict(old) == Some(false) && conflict(new) == Some(true)
+    }
 }
 
 /// Both heads known, and another now.
@@ -176,8 +242,14 @@ impl PrRead<'_> {
 /// moved, a change of the threads' counts, a review or a comment new to
 /// the view, and a PR newly in the merge queue are updates. Only facts
 /// known on both sides count; a healthy change (CI green, no conflict)
-/// changes only the glyph.
-pub fn pr(old: PrRead<'_>, new: PrRead<'_>, now_ms: i64) -> Vec<(Fact, Change)> {
+/// changes only the glyph. `merges` holds the last known conflict
+/// answer across the view's reads (NEX-412).
+pub fn pr(
+    old: PrRead<'_>,
+    new: PrRead<'_>,
+    now_ms: i64,
+    merges: &mut Merges,
+) -> Vec<(Fact, Change)> {
     let mut out = Vec::new();
     if old.pr.id != new.pr.id {
         return out;
@@ -201,7 +273,11 @@ pub fn pr(old: PrRead<'_>, new: PrRead<'_>, now_ms: i64) -> Vec<(Fact, Change)> 
         Some((Mergeable::Mergeable, _)) => Some(false),
         _ => None,
     };
-    if conflict(old) == Some(false) && conflict(new) == Some(true) {
+    // The read before, else the last answer known for this head.
+    merges.note(&old.pr.id, head(old.pr), conflict(old));
+    let was = conflict(old).or_else(|| merges.was(&new.pr.id, head(new.pr)));
+    merges.note(&new.pr.id, head(new.pr), conflict(new));
+    if was == Some(false) && conflict(new) == Some(true) {
         out.push((Fact::Base, Change::Escalation));
     }
     out.extend(merge(old, new));
@@ -430,7 +506,7 @@ mod tests {
             pr(8, Some(base())),
             pr(9, Some(base())),
         ];
-        let got: Vec<(u64, Change)> = of(&old, &new, NOW)
+        let got: Vec<(u64, Change)> = of(&old, &new, NOW, &mut Merges::default())
             .into_iter()
             .map(|(id, c)| (id.number, c))
             .collect();
@@ -674,7 +750,7 @@ mod tests {
                 landing: None,
             }
         }
-        let mut got = super::pr(read(old), read(new), NOW);
+        let mut got = super::pr(read(old), read(new), NOW, &mut Merges::default());
         got.sort_by_key(|(f, _)| format!("{f:?}"));
         got
     }
@@ -784,6 +860,7 @@ mod tests {
                 landing: None,
             },
             NOW,
+            &mut Merges::default(),
         );
         assert!(first.is_empty(), "a first detail read: {first:?}");
     }
@@ -917,6 +994,71 @@ mod tests {
         assert!(facts((&p, &cut), (&p, &left)).is_empty(), "not known");
     }
 
+    /// NEX-412: GitHub answers UNKNOWN while it checks a moved base. For
+    /// one head, MERGEABLE, UNKNOWN, CONFLICTING escalates at the
+    /// conflict, in the list (`of`) and in the PR view (`pr`). With a
+    /// push in between, the new head starts fresh: no escalation. A
+    /// view's memory keeps only the rows of its latest read.
+    #[test]
+    fn a_conflict_after_unknown_escalates_for_one_head() {
+        let row = |head: &str, m| {
+            let mut d = details(Some(CiState::Pending), None, head);
+            d.mergeable = Some((m, NOW));
+            pr(1, Some(d))
+        };
+        let (ok, unknown, conflict) = (
+            Mergeable::Mergeable,
+            Mergeable::Unknown,
+            Mergeable::Conflicting,
+        );
+        // The list.
+        let reads = |middle: &str| {
+            let mut merges = Merges::default();
+            let reads = [row("a", ok), row(middle, unknown), row(middle, conflict)];
+            let mut got = Vec::new();
+            for w in reads.windows(2) {
+                got.push(of(&w[..1], &w[1..], NOW, &mut merges));
+            }
+            got
+        };
+        let id = || pr(1, None).id;
+        assert_eq!(
+            reads("a"),
+            [vec![], vec![(id(), Change::Escalation)]],
+            "one head"
+        );
+        assert_eq!(
+            reads("b"),
+            [vec![(id(), Change::Update)], vec![]],
+            "a push in between: only the push"
+        );
+        // A row that left the read is forgotten.
+        let mut merges = Merges::default();
+        of(&[row("a", ok)], &[row("a", unknown)], NOW, &mut merges);
+        of(&[row("a", unknown)], &[pr(2, None)], NOW, &mut merges);
+        assert!(merges.0.is_empty(), "{merges:?}");
+
+        // The PR view.
+        let d = detail_read();
+        let view = |middle: &str| {
+            let mut merges = Merges::default();
+            let reads = [row("a", ok), row(middle, unknown), row(middle, conflict)];
+            let read = |p| PrRead {
+                pr: p,
+                detail: Some(&d),
+                landing: None,
+            };
+            let mut base = Vec::new();
+            for w in reads.windows(2) {
+                let got = super::pr(read(&w[0]), read(&w[1]), NOW, &mut merges);
+                base.push(got.contains(&(Fact::Base, Change::Escalation)));
+            }
+            base
+        };
+        assert_eq!(view("a"), [false, true], "one head");
+        assert_eq!(view("b"), [false, false], "a push in between");
+    }
+
     fn bad_ci() -> PrDetailsView {
         details(Some(CiState::Failure), None, "a")
     }
@@ -929,6 +1071,6 @@ mod tests {
         was.ci_known = false;
         let old = vec![pr(1, Some(was))];
         let new = vec![pr(1, Some(details(Some(CiState::Failure), None, "a")))];
-        assert!(of(&old, &new, NOW).is_empty());
+        assert!(of(&old, &new, NOW, &mut Merges::default()).is_empty());
     }
 }

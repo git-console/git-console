@@ -1909,8 +1909,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the same PR while the view is open; the view's first read marks
   nothing. The PR view tints the fact that changed, by what it is,
   never by its row: the PR's line (a push), CI (turned red), Review
-  (changes requested), Base (a new conflict, which tints every row of
-  the fact; new base drift alone is none), Merge (newly blocked: an
+  (changes requested), Base (a new conflict, also after GitHub's
+  UNKNOWN for the same head as the list, which tints every row of the
+  fact; new base drift alone is none), Merge (newly blocked: an
   escalation; newly queued: an update), the Journey (a new removal from
   the merge queue that the line shows as `left the queue`, so the PR is
   open and out of the queue now: an escalation, NEX-417; a stage known
@@ -1941,7 +1942,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   in front of them. The selected row is tinted over its selection
   tone. A change counts only between two reads of stored data (never on
   a first load, never from a fact not read before); a healthy change
-  changes only the glyph. Own code in `fx.rs`, not tachyonfx (evaluated at
+  changes only the glyph. A new conflict compares with the last known
+  answer for the same head (NEX-412): GitHub answers `mergeable:
+  UNKNOWN` while it checks a moved base, so MERGEABLE, UNKNOWN,
+  CONFLICTING escalates at the conflict. A new head starts fresh: a
+  push changes the answer. Own code in `fx.rs`, not tachyonfx (evaluated at
   the founder's request, 2026-11-01): a tint is a pure function of the time since
   the change, so a late frame, a scrolled row and the test clock agree,
   and the view knows the selection and where a row moved; the planned
