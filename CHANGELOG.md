@@ -1866,6 +1866,9 @@ tool copies the matching section into the GitHub release notes.
   rows. It waits before retrying. Account changes discard old wanted
   rows, and prefetch rate limits are stored for other processes. Shared
   host and cache failures still pause the queue (NEX-400).
+- Automatic selected-preview refresh failures now show a pinned warning.
+  Stored data and its age stay visible. A cache reread cannot hide a host
+  failure; successful refreshes clear the warning.
 - Cached Activity and Landed PR previews refresh after 30 seconds even
   when the PR timestamp, head and CI state stay the same. A changed failed
   check now appears without leaving and reopening the preview.

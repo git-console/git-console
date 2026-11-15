@@ -252,6 +252,12 @@ pub enum Update {
         message: String,
         from_host: bool,
     },
+    /// An automatic selected-preview host read ended. Cache reads do
+    /// not recover a failed host read unless complete newer facts arrive.
+    PreviewRefresh {
+        want: PrefetchWant,
+        error: Option<String>,
+    },
     /// Fetching this PR's detail failed. What the cache holds stays on
     /// screen with its age.
     DetailFailed {
@@ -663,6 +669,7 @@ impl Update {
             Self::PrMissing(_) => "PrMissing",
             Self::Preview { .. } => "Preview",
             Self::PreviewFailed { .. } => "PreviewFailed",
+            Self::PreviewRefresh { .. } => "PreviewRefresh",
             Self::PreviewNumber { .. } => "PreviewNumber",
             Self::PreviewNumberFailed { .. } => "PreviewNumberFailed",
             Self::DetailFailed { .. } => "DetailFailed",
@@ -6672,6 +6679,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true; // for an account no longer on screen
         }
+        self.preview_refresh(
+            &Prefetching {
+                want: PrefetchWant::Number {
+                    repo: pr.repo.clone(),
+                    number: pr.number,
+                },
+                id: result.as_ref().ok().map(|view| view.summary.id.clone()),
+            },
+            result.as_ref().err(),
+        )
+        .await;
         let u = match result {
             Ok(view) => Update::PreviewNumber {
                 pr,
@@ -6684,6 +6702,26 @@ impl<P: Provider + Send + Sync> Session<P> {
             },
         };
         self.send(u).await
+    }
+
+    /// Only the selected preview reports optional host work. A failed
+    /// neighbour must not put a warning on a different PR.
+    async fn preview_refresh(&self, job: &Prefetching, error: Option<&Error>) -> bool {
+        let want = match &self.preview {
+            Some(Previewing::Id(id)) if job.reads(id) => PrefetchWant::Id(id.clone()),
+            Some(Previewing::Number(pr)) if job.reads_number(&pr.repo, pr.number) => {
+                PrefetchWant::Number {
+                    repo: pr.repo.clone(),
+                    number: pr.number,
+                }
+            }
+            _ => return true,
+        };
+        self.send(Update::PreviewRefresh {
+            want,
+            error: error.map(ToString::to_string),
+        })
+        .await
     }
 
     /// Send the open PR as stored now.
@@ -8564,6 +8602,9 @@ pub async fn run<P, C, F>(
                         let results = match result {
                             Ok(results) => results,
                             Err(e) => {
+                                for job in &jobs {
+                                    s.preview_refresh(job, Some(&e)).await;
+                                }
                                 s.prefetched(&Err::<(), _>(e));
                                 Vec::new()
                             }
@@ -8578,6 +8619,7 @@ pub async fn run<P, C, F>(
                         let mut pane_changed = false;
                         let mut failed = Vec::new();
                         for (job, result) in jobs.into_iter().zip(results) {
+                            s.preview_refresh(&job, result.as_ref().err()).await;
                             let id = match result {
                                 Ok(id) => id,
                                 Err(e) => {

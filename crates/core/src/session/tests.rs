@@ -19993,8 +19993,22 @@ async fn selected_preview_refresh_obeys_account_hold_budget_and_focus() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_selected_preview_refresh_keeps_the_stored_detail() {
+    selected_preview_failure_is_reported_and_recovers(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_number_preview_refresh_is_reported_and_recovers() {
+    selected_preview_failure_is_reported_and_recovers(true).await;
+}
+
+async fn selected_preview_failure_is_reported_and_recovers(number: bool) {
     fresh_clock();
-    let (mut run, state, dir, read_at) = stable_preview_session("preview-refresh-failure").await;
+    let name = if number {
+        "preview-refresh-failure-number"
+    } else {
+        "preview-refresh-failure"
+    };
+    let (mut run, state, dir, read_at) = stable_preview_session(name).await;
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     cache
         .claim_sync(
@@ -20005,17 +20019,45 @@ async fn a_failed_selected_preview_refresh_keeps_the_stored_detail() {
         )
         .await
         .unwrap();
-    *state.details.lock().unwrap() = VecDeque::from([Err(Error::Network {
-        host: "github.com".into(),
-        message: "offline".into(),
-    })]);
-    run.send(Command::Preview(pr_id(1))).await;
-    run.until(|u| matches!(u, Update::Preview { .. })).await;
-    run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
-    detail_calls_reach(&state, 1, 32 * SEC).await;
+    let recovery = state.details.lock().unwrap().pop_front().unwrap();
+    *state.details.lock().unwrap() = VecDeque::from([
+        Err(Error::Network {
+            host: "github.com".into(),
+            message: "offline".into(),
+        }),
+        recovery,
+    ]);
+    let want = if number {
+        by_number("org/app", 1)
+    } else {
+        PrefetchWant::Id(pr_id(1))
+    };
+    run.send(if number {
+        Command::PreviewNumber(numbered(1))
+    } else {
+        Command::Preview(pr_id(1))
+    })
+    .await;
+    run.until(|u| matches!(u, Update::Preview { .. } | Update::PreviewNumber { .. }))
+        .await;
+    run.send(Command::Prefetch(vec![want.clone()])).await;
+    let failed = tokio::time::timeout(
+        32 * SEC,
+        run.until(|u| matches!(u, Update::PreviewRefresh { error: Some(_), .. })),
+    )
+    .await
+    .expect("selected refresh must report its failure");
+    assert!(
+        matches!(failed, Update::PreviewRefresh { want: w, error: Some(message) } if w == want && message.contains("offline"))
+    );
     tokio::time::sleep(10 * SEC).await;
-    let stored = cache.get_pr_preview(pr_id(1)).await.unwrap().unwrap();
-    let detail = stored.detail.unwrap();
+    let detail = cache
+        .get_pr_preview(pr_id(1))
+        .await
+        .unwrap()
+        .unwrap()
+        .detail
+        .unwrap();
     assert_eq!(detail.checks[0].name, "old failure");
     assert_eq!(
         detail.fetched_at_ms, read_at,
@@ -20024,8 +20066,23 @@ async fn a_failed_selected_preview_refresh_keeps_the_stored_detail() {
     assert_eq!(
         state.detail_calls.lock().unwrap().len(),
         1,
-        "failure keeps the existing retry backoff"
+        "failure keeps the retry backoff"
     );
+    let recovered = tokio::time::timeout(
+        61 * SEC,
+        run.until(|u| matches!(u, Update::PreviewRefresh { error: None, .. })),
+    )
+    .await
+    .expect("selected refresh must report recovery");
+    assert!(matches!(recovered, Update::PreviewRefresh { want: w, .. } if w == want));
+    run.until(|u| match u {
+        Update::Preview { pr: Some(p), .. } | Update::PreviewNumber { view: Some(p), .. } => p
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.checks[0].name == "another failure"),
+        _ => false,
+    })
+    .await;
     run.quit().await;
 }
 
@@ -20318,6 +20375,32 @@ async fn an_unavailable_prefetch_id_does_not_hold_nearby_rows() {
     assert_eq!(
         cache.get_pr_preview(pr_id(1)).await.unwrap().unwrap(),
         before
+    );
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_nearby_prefetch_failure_does_not_warn_the_selected_preview() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("preview-nearby-error", 2).await;
+    state
+        .details
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::NotFound {
+            what: "the pull request".into(),
+        }));
+    run.send(Command::Preview(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Preview { .. })).await;
+    run.send(Command::Prefetch(by_id([pr_id(2)]))).await;
+    detail_calls_reach(&state, 1, 5 * SEC).await;
+    tokio::time::sleep(SEC).await;
+    run.drain();
+    assert!(
+        !run.seen
+            .iter()
+            .any(|u| matches!(u, Update::PreviewRefresh { .. })),
+        "a neighbour is not the selected preview"
     );
     run.quit().await;
 }

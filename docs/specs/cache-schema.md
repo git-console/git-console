@@ -2434,6 +2434,16 @@ authentication, rate-limit and cache failures still pause the queue. A host that
 uses single reads for the rest of the connection. An auth, rate or network
 failure stops the batch; it does not start a round of smaller requests.
 
+An automatic selected-preview failure shows a pinned warning while the
+stored preview and its age stay visible. A failed nearby prefetch does
+not warn a different preview. Reading the same cached detail again does
+not clear a host failure. A successful host refresh clears it. A complete
+detail read stored by another process also clears it when its time is
+newer than the complete detail shown at failure. Without that earlier
+time, cached data alone cannot prove recovery. A newer summary alone
+does not prove recovery. The warning follows the selected PR and clears
+with the account's preview state.
+
 ### First-run section warming
 
 The TUI waits for a verified account and the visible section's load. When

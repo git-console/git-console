@@ -32777,6 +32777,105 @@ mod feed_preview {
     }
 
     #[test]
+    fn automatic_refresh_errors_survive_cache_rereads_and_recover() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = landed(200, 50, icons);
+            let pr = number("cli/cli", 14437);
+            let want = ngt_core::cache::PrefetchWant::Number {
+                repo: pr.repo.clone(),
+                number: pr.number,
+            };
+            answer(&mut h, pr.clone(), Some(long()));
+            h.app.update(&Update::PreviewRefresh {
+                want: want.clone(),
+                error: Some("offline\u{1b}[2J".into()),
+            });
+            let failed = h.screen(200, 50);
+            assert!(failed.contains("Refresh failed"), "{failed}");
+            assert!(
+                failed.contains("cannot read the PR from GitHub: offline [2J"),
+                "{failed}"
+            );
+            h.press(KeyCode::Char('J'));
+            let mut summary_only = long();
+            summary_only.summary.fetched_at_ms = NOW;
+            answer(&mut h, pr.clone(), Some(summary_only));
+            let reread = h.screen(120, 30);
+            assert!(
+                reread.contains("Refresh failed"),
+                "cached data is not host recovery: {reread}"
+            );
+            h.app.update(&Update::PreviewRefresh {
+                want: ngt_core::cache::PrefetchWant::Number {
+                    repo: "cli/cli".into(),
+                    number: 999,
+                },
+                error: None,
+            });
+            assert!(h.screen(200, 50).contains("Refresh failed"));
+            h.app.update(&Update::PreviewRefresh { want, error: None });
+            let recovered = h.screen(200, 50);
+            assert!(!recovered.contains("Refresh failed"), "{recovered}");
+        }
+    }
+
+    #[test]
+    fn first_cached_detail_after_a_host_failure_does_not_prove_recovery() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            for summary_only in [false, true] {
+                let mut h = landed_view::opened(icons);
+                h.screen(200, 50);
+                let pr = number("cli/cli", 14437);
+                assert_eq!(asked(&mut h), [Command::PreviewNumber(pr.clone())]);
+                if summary_only {
+                    let mut view: ngt_core::cache::PrPreview = merged().into();
+                    view.detail = None;
+                    h.app.update(&Update::PreviewNumber {
+                        pr: pr.clone(),
+                        view: Some(Box::new(view)),
+                    });
+                }
+                let want = PrefetchWant::Number {
+                    repo: pr.repo.clone(),
+                    number: pr.number,
+                };
+                h.app.update(&Update::PreviewRefresh {
+                    want: want.clone(),
+                    error: Some("offline".into()),
+                });
+                answer(&mut h, pr.clone(), Some(merged()));
+                let screen = h.screen(200, 50);
+                assert!(screen.contains("The refresh held the lock"), "{screen}");
+                assert!(
+                    screen.contains("Refresh failed"),
+                    "first cached detail has no recovery baseline: {screen}"
+                );
+                h.app.update(&Update::PreviewRefresh { want, error: None });
+                assert!(!h.screen(200, 50).contains("Refresh failed"));
+            }
+        }
+    }
+
+    #[test]
+    fn newer_complete_cached_detail_proves_refresh_recovery() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        let pr = number("cli/cli", 14437);
+        answer(&mut h, pr.clone(), Some(merged()));
+        h.app.update(&Update::PreviewRefresh {
+            want: PrefetchWant::Number {
+                repo: pr.repo.clone(),
+                number: pr.number,
+            },
+            error: Some("offline".into()),
+        });
+        assert!(h.screen(200, 50).contains("Refresh failed"));
+        let mut newer = merged();
+        newer.detail.as_mut().unwrap().fetched_at_ms = NOW;
+        answer(&mut h, pr, Some(newer));
+        assert!(!h.screen(200, 50).contains("Refresh failed"));
+    }
+
+    #[test]
     fn a_refresh_failure_preserves_scroll_through_recovery() {
         let mut h = landed(200, 34, IconSet::Unicode);
         answer(&mut h, number("cli/cli", 14437), Some(long()));
@@ -33226,6 +33325,25 @@ mod row_preview {
             asked(&mut h); // The live loop asks for preview data after each frame.
             assert_eq!(pane(&h.screen(200, 34)), before, "{}", v.name);
         }
+    }
+
+    #[test]
+    fn automatic_refresh_errors_are_keyed_for_id_previews() {
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        h.screen(200, 50);
+        let id = id_of("next", &asked(&mut h));
+        let want = PrefetchWant::Id(id.clone());
+        answer(&mut h, id.clone(), BODY);
+        h.app.update(&Update::PreviewRefresh {
+            want: want.clone(),
+            error: Some("offline".into()),
+        });
+        answer(&mut h, id.clone(), BODY);
+        let failed = h.screen(200, 50);
+        assert!(failed.contains("The refresh held the lock"));
+        assert!(failed.contains("Refresh failed"), "{failed}");
+        h.app.update(&Update::PreviewRefresh { want, error: None });
+        assert!(!h.screen(200, 50).contains("Refresh failed"));
     }
 
     #[test]

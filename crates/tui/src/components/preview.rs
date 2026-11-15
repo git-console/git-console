@@ -288,6 +288,8 @@ pub struct Preview {
     read: Option<(Key, Read)>,
     /// A failed refresh of that answer. Keep its successful data and age.
     error: Option<(Key, String)>,
+    /// A host failure survives rereads of the same cached complete detail.
+    refresh_error: Option<(Key, String, Option<i64>)>,
     /// What the pane last asked for, with its row's fetch time: a newer
     /// row reads again.
     sent: Option<(Key, i64)>,
@@ -321,6 +323,25 @@ pub struct Preview {
 impl Preview {
     /// Take the session's answer to a preview read.
     pub fn update(&mut self, event: &AppEvent) {
+        if let Update::PreviewRefresh { want, error } = event {
+            let key = match want {
+                ngt_core::cache::PrefetchWant::Id(id) => Key::Id(id.clone()),
+                ngt_core::cache::PrefetchWant::Number { repo, number } => Key::Number(PrNumber {
+                    repo: repo.clone(),
+                    number: *number,
+                }),
+            };
+            if self.asked(&key) {
+                let at = match self.stored(&key) {
+                    Some(Read::Stored(pr)) => pr.detail.as_ref().map(|d| d.fetched_at_ms),
+                    _ => None,
+                };
+                self.refresh_error = error
+                    .as_ref()
+                    .map(|why| (key, format!("cannot read the PR from GitHub: {why}"), at));
+            }
+            return;
+        }
         let (key, read) = match event {
             // A late answer for a row the user left must not take the
             // place of the selected row's (review of #424). Each view on
@@ -426,6 +447,18 @@ impl Preview {
                 return;
             }
         }
+        // A successful read by another process can recover the preview
+        // too. A changed summary alone proves nothing about full detail.
+        // Without a prior detail time, a first cache answer proves nothing.
+        if let (Some((failed, _, at)), Read::Stored(pr)) = (&self.refresh_error, &read)
+            && failed == &key
+            && pr
+                .detail
+                .as_ref()
+                .is_some_and(|d| at.is_some_and(|at| d.fetched_at_ms > at))
+        {
+            self.refresh_error = None;
+        }
         // Compare content, not fetch times: a refresh can keep the same
         // body, and changed facts can have the same timestamp.
         let previous = match (self.stored(&key), &read) {
@@ -466,6 +499,7 @@ impl Preview {
     pub fn clear(&mut self) {
         self.read = None;
         self.error = None;
+        self.refresh_error = None;
         self.sent = None;
         self.fetched = None;
         self.refresh = false;
@@ -588,11 +622,24 @@ impl Preview {
     /// Keep the read's age visible when a refresh fails. The error is
     /// host text; clean it at the same boundary as the other pane text.
     fn refresh_warning(&self, key: &Key, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
-        let Some((_, why)) = self.error.as_ref().filter(|(k, _)| k == key) else {
+        let host_error = self.refresh_error.as_ref().filter(|(k, _, _)| k == key);
+        let why = self
+            .error
+            .as_ref()
+            .filter(|(k, _)| k == key)
+            .map(|(_, why)| why)
+            .or_else(|| host_error.map(|(_, why, _)| why));
+        let Some(why) = why else {
             return Vec::new();
         };
         let at = match self.stored(key) {
-            Some(Read::Stored(v)) => Some(v.summary.fetched_at_ms),
+            Some(Read::Stored(v)) => Some(if host_error.is_some() {
+                v.detail.as_ref().map_or(v.summary.fetched_at_ms, |d| {
+                    d.fetched_at_ms.min(v.summary.fetched_at_ms)
+                })
+            } else {
+                v.summary.fetched_at_ms
+            }),
             Some(Read::Runs(r)) => r.synced_at_ms,
             _ => None,
         };

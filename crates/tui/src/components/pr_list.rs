@@ -1810,7 +1810,9 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
-            Update::Preview { .. } | Update::PreviewFailed { .. } => self.preview.update(event),
+            Update::PreviewRefresh { .. }
+            | Update::Preview { .. }
+            | Update::PreviewFailed { .. } => self.preview.update(event),
             // The account's choices (NEX-159): drafts and each section's
             // order, before its first section.
             Update::Prefs(prefs) => {

@@ -3039,7 +3039,8 @@ impl Component for LandedView {
                 self.finding = None;
                 self.note = Some(Message::failure(message.clone()));
             }
-            Update::PreviewNumber { .. }
+            Update::PreviewRefresh { .. }
+            | Update::PreviewNumber { .. }
             | Update::PreviewNumberFailed { .. }
             | Update::LandingRuns(_)
             | Update::LandingRunsFailed { .. } => self.preview.update(event),
