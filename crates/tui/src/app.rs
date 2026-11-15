@@ -451,6 +451,10 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ),
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         (i.hidden.into(), "code hides characters (diff, threads)"),
+        // NEX-387 (founder 2026-11-15): the PR view's `B` list. Two
+        // rows: one does not fit the help's column.
+        (i.mark.into(), "touch your files: same files as yours"),
+        (i.mark.into(), "touch your files: not a conflict check"),
         ("C R  M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
         // NEX-258: the diff's overview rail at the right edge.

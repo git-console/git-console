@@ -2984,6 +2984,72 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
     within_budget("pr view: key to frame", times);
 }
 
+/// NEX-387: the `B` list at its limit. The merged-PR store holds a
+/// repo's 30 days, up to 20 pages of 50 PRs a read; 2,000 PRs, each
+/// touching the PR's files, is past it. Moving, jumping and paging in the
+/// open list, and the Base row with it, fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
+    use ngt_core::drift::{Drift, DriftPr, Moved, Prs, Touch};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let checked: Vec<DriftPr> = (0..2_000u64)
+        .map(|i| DriftPr {
+            number: 10_000 + i,
+            title: format!("Rework the session store, part {i}: {}", "w".repeat(80)),
+            author: Some(format!("author-{}", i % 40)),
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: 1_790_000_000_000 - i as i64 * 60_000,
+            merge_oid: None,
+            touch: Touch::Yes(
+                (0..3)
+                    .map(|f| format!("src/a/deep/path/to/module_{f}/file_{i}.rs"))
+                    .collect(),
+            ),
+        })
+        .collect();
+    let mut pr = long_pr(queue::pr(0));
+    pr.drift = Some(Drift::Read(Box::new(Moved {
+        base: "main".into(),
+        tip_oid: "d".repeat(40),
+        merge_base_oid: "b".repeat(40),
+        merge_base_at_ms: Some(1_789_000_000_000),
+        read_at_ms: 1_790_000_000_000,
+        commits: 2_000,
+        first_parent: true,
+        host_commits: 2_400,
+        without_pr: Some(0),
+        prs: Prs {
+            total: Some(2_000),
+            not_known: None,
+            checked,
+            complete: true,
+            own_files: true,
+        },
+        failed: None,
+    })));
+    app.update(&ngt_core::session::Update::Pr(Box::new(pr)));
+    app.handle_key(KeyEvent::from(KeyCode::Char('B')));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("base moved list: key to frame", times);
+}
+
 /// NEX-73: the PR view at its limit (ADR 0017, #411: `EVERY_THREAD`
 /// threads of 50 comments, and 100 checks). Moving between threads (`n`), scrolling and jumping
 /// fit the frame budget.

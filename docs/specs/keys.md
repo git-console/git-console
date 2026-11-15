@@ -114,6 +114,7 @@ each one.
 | --- | --- | --- |
 | `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
+| `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. Offered when the Base line lists PRs (NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
 | `C` | list, PR | checks |

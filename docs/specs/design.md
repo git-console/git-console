@@ -1497,6 +1497,42 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (the mockup's own words): how many commits wait since the last
   release (`not released (3 commits since v2.101.4)`): the landed store
   does not count them per PR yet.
+- The Base line's second row (NEX-387; founder 2026-11-14, doc 59's
+  mockup A and its "Base-moved list" tab; words: founder 2026-11-15):
+  what landed on the base since the PR's merge base, under the
+  conflicts row's text.
+  ```
+   Base    ✓ no conflicts with main (as of 2m ago)
+           moved 34 commits, 12 PRs since your merge base · 2 touch your
+           files, 1 not sure · 3 not checked yet · B list
+  ```
+  Commits are first-parent commits from Landed's stored history; else
+  GitHub's count with `, merged branches' commits too`. `N touch your
+  files` in warn. When none does: `none touch your files` once every PR
+  is read, `none of 9 checked touch your files` while some are not, and
+  `none known to touch your files` when only some are not sure. `, N
+  not sure` counts PRs whose file list (or the PR's) is cut; `N not
+  checked yet` the merged PRs not read yet. "Touch" means the same
+  files, not a conflict check (the `?` help says so). Other states:
+  `not moved since your merge base`, `? base moved: not read yet`, `?
+  base moved: not known (read failed: rate limited)`, `· PRs not known
+  (merge base older than 30 days)`, `· PRs not known (base is not the
+  default branch)`, `· PRs not checked yet`, `· your file list not read
+  yet`, and `· last read failed 2m ago (rate limited)` in warn after
+  facts read before. The row says its age (`(as of 3h ago)`) when it is
+  older than the conflicts row's by more than a minute. `B list` shows
+  when there are PRs to list. `B` opens them in a box over the dimmed
+  view. Its title says what the count counts: `Base moved: main since
+  3f2a91c (4d ago) · 28 commits on main (GitHub: 197 behind) · 28 PRs
+  · 2 touch your files` for first parents, `197 commits, merged
+  branches' commits too` for GitHub's count. Touching PRs come first
+  with `✦` (the mark glyph, as the mockup; ascii `*`) and the first
+  shared file at the right (`+1` for more), then the not sure ones with
+  `?`, then the rest, newest first: number, merge age, author (`bot
+  renovate`), title. The last row: `⋯ 3 not checked yet · 22 commits
+  without a PR · ? not sure: a file list is cut`. A read that ends
+  while the box is open keeps it on its PR. Only the rows on screen are
+  built (2,000 PRs repaint in under 1 ms).
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
   its lines have been on screen from its first to its last without a gap,

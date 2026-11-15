@@ -86,6 +86,9 @@ pub struct Moved {
     /// `true`: first-parent commits from the stored chain. `false`:
     /// GitHub's count, merged branches' commits included.
     pub first_parent: bool,
+    /// GitHub's count (`behind_by`), merged branches' commits included:
+    /// `commits` when not `first_parent`.
+    pub host_commits: u64,
     /// First-parent commits that no PR landed; `None`: not known.
     pub without_pr: Option<u64>,
     pub prs: Prs,
@@ -331,6 +334,7 @@ pub fn moved(
         read_at_ms: facts.fetched_at_ms,
         commits,
         first_parent,
+        host_commits: facts.read.host_commits,
         without_pr,
         prs,
         failed,
@@ -410,6 +414,9 @@ pub struct Outcome {
     /// The host error that ended the read early; what came before it is
     /// stored.
     pub error: Option<crate::ErrorCode>,
+    /// With a rate limit: how long the host asked to wait. The caller
+    /// holds the account's reads that long (review of #580).
+    pub retry_after_secs: Option<u64>,
 }
 
 /// Read a PR's base drift from the host and store it: the merge base
@@ -429,6 +436,7 @@ pub async fn read<P: crate::provider::Provider>(
         pages: 0,
         complete: false,
         error: None,
+        retry_after_secs: None,
     };
     let repo = target.id.repo_db_id;
     let answer = provider
@@ -498,6 +506,12 @@ async fn failed(
     }
     let code = e.code();
     tracing::warn!("base drift read failed: {}", e.log_text());
+    if let Error::RateLimited {
+        retry_after_secs, ..
+    } = &e
+    {
+        out.retry_after_secs = Some(*retry_after_secs);
+    }
     cache
         .record_drift_failed(target.id.clone(), code.as_str(), started)
         .await?;

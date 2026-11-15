@@ -81,6 +81,10 @@ struct State {
     /// `branch_tip` answers (NEX-386), and the branches asked.
     branch_tips: Mutex<VecDeque<Result<Option<crate::origin::BranchTip>>>>,
     tips_asked: Mutex<Vec<String>>,
+    /// `branch_merge_base` answers (NEX-387), and the branches and heads
+    /// asked.
+    drift_bases: Mutex<VecDeque<Result<Option<crate::drift::MergeBase>>>>,
+    drift_asked: Mutex<Vec<(String, String)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
@@ -682,6 +686,21 @@ impl Provider for Fake {
         self.0.tips_asked.lock().unwrap().push(branch.to_owned());
         let next = self.0.branch_tips.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no branch tip answer".into())))
+    }
+
+    async fn branch_merge_base(
+        &self,
+        _repo_db_id: u64,
+        branch: &str,
+        head: &str,
+    ) -> Result<Option<crate::drift::MergeBase>> {
+        self.0
+            .drift_asked
+            .lock()
+            .unwrap()
+            .push((branch.to_owned(), head.to_owned()));
+        let next = self.0.drift_bases.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no merge base answer".into())))
     }
 
     async fn runs_for_head(
@@ -20188,4 +20207,122 @@ async fn prefetch_lookup_rechecks_a_competing_preview_read_by_number() {
         .await;
     assert_eq!(previewed_number(&u), Some((5, Some(5))));
     run.quit().await;
+}
+
+/// NEX-387: opening a PR reads its base drift after the detail, in the
+/// background, and shows the PR again with it. A background refresh of
+/// the detail does not read it again; `r` does. A failed read shows as
+/// not known, and the background tries again only after `DRIFT_RETRY`.
+#[tokio::test(start_paused = true)]
+async fn an_open_pr_reads_its_base_drift_after_the_detail() {
+    use crate::drift::{Drift, MergeBase};
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("drift").await;
+    let detail = || {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        d.pr = p;
+        Ok(d)
+    };
+    let base = MergeBase {
+        default_branch: "main".into(),
+        tip_oid: "d".repeat(40),
+        tip_at_ms: Some(1),
+        merge_base_oid: "b".repeat(40),
+        merge_base_at_ms: Some(1),
+        host_commits: 4,
+    };
+    for _ in 0..4 {
+        state.details.lock().unwrap().push_back(detail());
+    }
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(base.clone())));
+    run.send(Command::Open(pr_id(1))).await;
+    let read = run
+        .until(|u| matches!(u, Update::Pr(p) if matches!(p.drift, Some(Drift::Read(_)))))
+        .await;
+    let Update::Pr(p) = read else { unreachable!() };
+    let Some(Drift::Read(m)) = &p.drift else {
+        unreachable!()
+    };
+    // The merge base is older than the window: no PR search follows.
+    assert_eq!((m.commits, m.first_parent), (4, false));
+    let asked = || state.drift_asked.lock().unwrap().clone();
+    assert_eq!(asked(), [("main".to_owned(), "a".repeat(40))]);
+    // The detail's own refresh in the background: no new drift read.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(asked().len(), 1);
+    // `r` reads it again; this time it fails.
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 0,
+        }));
+    run.send(Command::Refresh).await;
+    let failed = run
+        .until(|u| {
+            matches!(u, Update::Pr(p) if matches!(&p.drift, Some(Drift::Read(m)) if m.failed.is_some()))
+        })
+        .await;
+    let Update::Pr(p) = failed else {
+        unreachable!()
+    };
+    let Some(Drift::Read(m)) = &p.drift else {
+        unreachable!()
+    };
+    assert_eq!(
+        m.failed.as_ref().map(|f| f.code.as_str()),
+        Some("rate_limited")
+    );
+    assert_eq!(m.commits, 4, "the facts read before stay");
+    assert_eq!(asked().len(), 2);
+}
+
+/// Review of #580: a rate limit met by the drift read binds the account,
+/// as for every other read: the session waits (an open reads no drift
+/// while it holds), and the wait is stored, so the sections and other
+/// processes wait too.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_on_the_drift_read_holds_the_account() {
+    use crate::drift::Drift;
+    fresh_clock();
+    let (mut run, state, dir) = open_session("drift-limit").await;
+    for _ in 0..4 {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        d.pr = p;
+        state.details.lock().unwrap().push_back(Ok(d));
+    }
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| {
+        matches!(u, Update::Pr(p) if matches!(&p.drift, Some(Drift::NotRead { failed: Some(_) })))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let held = cache
+        .schedule_state(Section::review_queue().key)
+        .await
+        .unwrap()
+        .next_allowed_at_ms;
+    assert!(held.is_some_and(|t| t >= clock() + 500_000), "{held:?}");
+    run.send(Command::Open(pr_id(1))).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(state.drift_asked.lock().unwrap().len(), 1, "held");
 }

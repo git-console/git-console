@@ -319,7 +319,10 @@ Controls:
   `drift` is in `untrusted_fields`) and the numbers of other PRs. The
   merged PRs it stores (titles, authors, file paths) are the `xray
   path` store's (rule 48), filled for a repo without a path read too;
-  the daily prune removes them as before. No new write.
+  the daily prune removes them as before. No new write. The PR view
+  shows them in the Base line's `B` list: other PRs' titles, authors and
+  file paths, cleaned (`text::clean`) and cut to their column; Enter and
+  `d` find a PR by its stored number only.
 - `ngt ci` and `ngt ci <PR>` (NEX-403) pass the CI board and a PR's
   stored checks to an agent: PR titles, authors, repo names, landed
   headlines, workflow and check names and each check's details URL. The

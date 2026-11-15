@@ -5033,6 +5033,7 @@ mod golden {
                 read_at_ms: 9,
                 commits: 197,
                 first_parent: false,
+                host_commits: 197,
                 without_pr: None,
                 prs: Prs {
                     total: Some(3),

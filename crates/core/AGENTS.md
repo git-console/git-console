@@ -826,3 +826,7 @@ actionable.
   slice for a repo with no path facts (the drift read found the
   default branch) and drops other branches' rows; the daily prune
   keeps the window of a repo with a `pr_base_drift` row.
+- A good section sync clears the stored rate-limit wait
+  (`record_section_fetch`). A session test that checks the stored wait
+  after `r` races the sync `r` starts: meet the limit on an open, which
+  starts no sync (review of #580, `a_rate_limit_on_the_drift_read_holds_the_account`).

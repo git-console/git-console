@@ -14,6 +14,7 @@ pub mod completion;
 pub mod diff;
 mod doc;
 pub mod doctor;
+mod drift;
 pub(crate) mod facets;
 mod feed;
 pub mod filter_line;

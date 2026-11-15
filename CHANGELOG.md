@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view's Base line says what landed on the base since the PR's
+  merge base (NEX-387): `moved 34 commits, 12 PRs since your merge base
+  · 2 touch your files · B list`. `B` lists those PRs, the ones that
+  changed the PR's files first; Enter opens one, `d` its diff. The PR
+  view reads it in the background after the PR's detail, on open and
+  `r`; a failed read keeps what was read before and says so, and a rate
+  limit it meets holds the account's reads, as other reads do. "Touch"
+  means the same files, not a conflict check.
 - `ngt pr status` records add `drift` (NEX-387): what landed on the
   PR's base branch since its merge base. The commits (the base's own,
   from the stored history of the default branch, or GitHub's count,

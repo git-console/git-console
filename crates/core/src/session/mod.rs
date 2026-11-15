@@ -69,6 +69,9 @@ pub struct Setup {
 /// The first event sync waits this long after connecting, so the section
 /// sync the user looks at goes first.
 const EVENTS_AFTER_CONNECT: Duration = Duration::from_secs(20);
+/// A failed base drift read of the open PR is read again in the
+/// background after this (NEX-387); `r` reads it at once.
+const DRIFT_RETRY: Duration = Duration::from_secs(300);
 
 /// A saved section: a host query with a title.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2081,6 +2084,8 @@ enum Done<P> {
     Searched(u64, PathBuf, Result<crate::search::Found>),
     /// The repo asked for, the cache read, and its paths (NEX-352).
     RepoPaths(String, PathBuf, Result<Option<(Vec<String>, bool)>>),
+    /// The open PR's base drift read (NEX-387), and the cache it wrote.
+    DriftRead(PrId, PathBuf, Result<crate::drift::Outcome>),
     /// The diff's `/` (NEX-296), for the search sent as its number.
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
@@ -5770,6 +5775,89 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
+    /// The open PR's base drift (NEX-387), read in the background lane:
+    /// after a detail read the user asked for (open, `r`), or when the
+    /// stored drift is not for the PR's head and base and no read of it
+    /// failed in the last `DRIFT_RETRY`. Not while a rate limit holds.
+    async fn read_open_drift<'a>(&self, user: bool) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let (id, _) = self.open_pr.clone()?;
+        let now = (self.clock)();
+        if self.backoff_until_ms.is_some_and(|until| until > now) {
+            return None;
+        }
+        let pr = match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => pr,
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!("cannot read the open PR's base drift: {}", e.log_text());
+                return None;
+            }
+        };
+        let target = crate::drift::Target::of(&pr.summary)?;
+        let wanted = match &pr.drift {
+            Some(crate::drift::Drift::NotRead { failed }) => {
+                user || failed
+                    .as_ref()
+                    .is_none_or(|f| f.at_ms + ms(DRIFT_RETRY) <= now)
+            }
+            Some(crate::drift::Drift::Read(_)) => user,
+            None => false,
+        };
+        if !wanted {
+            return None;
+        }
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result = crate::drift::read(&*provider, &cache, &target, clock).await;
+            Done::DriftRead(id, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// The open PR's base drift was read (NEX-387): show the PR again.
+    /// A host error is stored with the drift; only a cache error is here.
+    /// A rate limit binds the whole account: extend the wait and store it
+    /// for other processes, as the diff read ahead does (review of #580).
+    async fn drift_read(
+        &mut self,
+        id: PrId,
+        cache: PathBuf,
+        result: Result<crate::drift::Outcome>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        match result {
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "cannot store the base drift: {}",
+                e.log_text()
+            ),
+            Ok(crate::drift::Outcome {
+                retry_after_secs: Some(secs),
+                ..
+            }) => {
+                let until = (self.clock)().saturating_add(wait_ms(secs));
+                self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                if let Some((cache, _)) = &self.shown
+                    && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
+                {
+                    tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+                }
+            }
+            Ok(_) => {}
+        }
+        if self.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
+            self.show_open_pr().await
+        } else {
+            true
+        }
+    }
+
     /// The open PR's file list was read (NEX-173): show it, or say why
     /// it failed.
     async fn files_read(&self, id: PrId, cache: PathBuf, result: Result<()>) -> bool {
@@ -7075,6 +7163,10 @@ pub async fn run<P, C, F>(
     // The Viewed marks of the diff on screen; a newer read replaces one
     // still running (NEX-156).
     let mut viewed_pending: Option<Pending<'_, P>> = None;
+    // The open PR's base drift (NEX-387): one read at a time, for the PR
+    // it names; an open of another PR replaces it.
+    let mut drift_pending: Option<Pending<'_, P>> = None;
+    let mut drift_for: Option<PrId> = None;
     let mut events_pending: Option<Pending<'_, P>> = None;
     let events_progress = s.events_progress.clone();
     let mut warm_pending: Option<(PathBuf, String, Pending<'_, P>)> = None;
@@ -7998,6 +8090,7 @@ pub async fn run<P, C, F>(
                     | Done::PreviewFetched(..)
                     | Done::Searched(..)
                     | Done::RepoPaths(..)
+                    | Done::DriftRead(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
@@ -8312,6 +8405,14 @@ pub async fn run<P, C, F>(
                 };
                 alive && s.files_unread(unread).await
             },
+            done = async { drift_pending.as_mut().expect("guarded").await }, if drift_pending.is_some() => {
+                drift_pending = None;
+                drift_for = None;
+                match done {
+                    Done::DriftRead(id, cache, result) => s.drift_read(id, cache, result).await,
+                    _ => unreachable!("only drift reads run here"),
+                }
+            },
             done = async { viewed_pending.as_mut().expect("guarded").await }, if viewed_pending.is_some() => {
                 viewed_pending = None;
                 match done {
@@ -8362,6 +8463,11 @@ pub async fn run<P, C, F>(
                         // A new head wants its files (NEX-173).
                         if viewed_pending.is_none() {
                             viewed_pending = s.read_open_files().await;
+                        }
+                        // And what landed on its base (NEX-387).
+                        if read && open && drift_for.as_ref() != Some(&id) {
+                            drift_pending = s.read_open_drift(detail_for_user).await;
+                            drift_for = drift_pending.as_ref().map(|_| id.clone());
                         }
                         // And the tree on screen its commits (NEX-33).
                         if xray_pending.is_none() {

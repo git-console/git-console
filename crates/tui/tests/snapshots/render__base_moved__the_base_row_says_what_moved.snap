@@ -1,0 +1,18 @@
+---
+source: crates/tui/tests/render.rs
+expression: "base(&view(Drift::Read(Box::new(moved()))))"
+---
+80x24:
+ Base    ✓ no conflicts with main (as of 1m ago)
+         moved 34 commits, 12 PRs since your merge base · 2 touch your files, 1
+         not sure · 3 not checked yet · B list
+
+200x50:
+ Base    ✓ no conflicts with main (as of 1m ago)
+         moved 34 commits, 12 PRs since your merge base · 2 touch your
+         files, 1 not sure · 3 not checked yet · B list
+
+ascii 80x24:
+ Base    + no conflicts with main (as of 1m ago)
+         moved 34 commits, 12 PRs since your merge base · 2 touch your files, 1
+         not sure · 3 not checked yet · B list

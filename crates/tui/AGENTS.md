@@ -763,3 +763,8 @@ actionable.
   the view picks. Most PR view snapshots show this line: the shared
   `with_detail` fixture has journey facts (opened ready, no approval,
   no queue); `life.journey = None` is the "not read yet" state.
+
+- The `B` list (NEX-387, `components/drift.rs`) builds only the rows on
+  screen: building all 2,000 rows each frame took 5.7 ms median (0.4 ms
+  now). A popup over a long list does the same. `Memory<u64>` keeps its
+  place by PR number, so a PR that moved down stays chosen.

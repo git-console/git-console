@@ -233,6 +233,16 @@ const KEYS: &[Entry] = &[
         short: "x-ray",
     },
     crate::keys::COPY,
+    // NEX-387 (founder 2026-11-14): the PRs merged into the base since
+    // the PR's merge base. The Base line names it.
+    Entry {
+        keys: &[Key::char('B')],
+        hint: "B",
+        label: "base moved: PRs merged since the merge base",
+        priority: HELP_ONLY,
+        group: Group::GoTo,
+        short: "base moved",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -257,6 +267,7 @@ const CI: usize = 18;
 const MERGE: usize = 19;
 const CLOSE: usize = 20;
 const TREE: usize = 21;
+const BASE_MOVED: usize = 23;
 
 /// Cells of a fact's label with its spaces (` Updated `, the longest):
 /// every value starts in one column (NEX-294), as in the preview.
@@ -408,6 +419,12 @@ pub struct PrDetailView {
     overlap: Option<ngt_core::overlap::ForPr>,
     /// Why the last read of its file list failed (NEX-173).
     files_error: Option<String>,
+    /// What landed on its base since its merge base (NEX-387).
+    drift: Option<ngt_core::drift::Drift>,
+    /// `B`: the list of PRs since the merge base, when open.
+    drift_list: Option<super::drift::List>,
+    /// The PR the list last had chosen, by number (keep-position rule).
+    drift_memory: Memory<u64>,
     /// The user's last visit before this one (NEX-315): `None` until the
     /// session says, `Some(None)` for a first visit. What came after it
     /// is marked new; the mark stays for the whole visit. A view that
@@ -664,6 +681,9 @@ impl PrDetailView {
             outline: None,
             outline_memory: Memory::default(),
             overlap: None,
+            drift: None,
+            drift_list: None,
+            drift_memory: Memory::default(),
             files_error: None,
             opened: None,
             news: News::default(),
@@ -1371,6 +1391,7 @@ impl PrDetailView {
         if p.state == PrState::Open {
             lines.extend(self.merge_line(ctx, cols));
             lines.push(self.base_line(ctx));
+            lines.extend(self.drift_line(ctx, cols));
             lines.extend(self.shared_line(ctx, cols));
         }
         match &p.details {
@@ -2271,6 +2292,55 @@ impl PrDetailView {
             ));
         }
         Line::from(spans)
+    }
+
+    /// The Base fact's second row (NEX-387): what landed on the base
+    /// since the merge base, under the first row's text.
+    fn drift_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let Some(drift) = &self.drift else {
+            return Vec::new();
+        };
+        let conflicts_at =
+            ngt_core::merge::mergeable(&self.pr, self.detail.as_ref()).map(|(_, at)| at);
+        let mut line = super::drift::line(drift, conflicts_at, ctx);
+        line.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
+        hang(line, cols)
+    }
+
+    /// The PRs of the `B` list (NEX-387): touching ones first.
+    fn drift_rows(&self) -> &[ngt_core::drift::DriftPr] {
+        match &self.drift {
+            Some(ngt_core::drift::Drift::Read(m)) => &m.prs.checked,
+            _ => &[],
+        }
+    }
+
+    /// Keys while the `B` list is open: it takes every key.
+    fn drift_key(&mut self, key: KeyEvent) -> Action {
+        use super::drift::Step;
+        let Some(mut list) = self.drift_list.take() else {
+            return Action::None;
+        };
+        let prs = self.drift_rows();
+        let keep = list.choice.of(prs.len()).map(|i| (prs[i].number, i));
+        match list.key(&key, prs) {
+            Step::Open => {
+                self.drift_list = Some(list);
+                Action::Consumed
+            }
+            Step::Closed => {
+                if let Some((n, i)) = keep {
+                    self.drift_memory.keep(n, i);
+                }
+                Action::Consumed
+            }
+            Step::Go(number, goal) => {
+                if let Some((n, i)) = keep {
+                    self.drift_memory.keep(n, i);
+                }
+                super::drift::open(&self.pr.pr_ref.full_name, number, goal)
+            }
+        }
     }
 
     /// The Merge line (NEX-79): GitHub's merge state, and for a blocked
@@ -3331,6 +3401,7 @@ impl Component for PrDetailView {
                     || threads > 0
             }
             REPLY | RESOLVE => loaded && threads > 0,
+            BASE_MOVED => !self.drift_rows().is_empty(),
             _ => true,
         }
     }
@@ -3342,6 +3413,9 @@ impl Component for PrDetailView {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         if self.outline.is_some() {
             return self.outline_key(key);
+        }
+        if self.drift_list.is_some() {
+            return self.drift_key(key);
         }
         crate::keys::dispatch(self, key)
     }
@@ -3422,6 +3496,16 @@ impl Component for PrDetailView {
                 self.outline = Some(Filter::at(Choice::at(at)));
             }
             GOTO => return self.diff_at_thread(),
+            // The PR it last had chosen (keep-position rule).
+            BASE_MOVED => {
+                let at = self
+                    .drift_memory
+                    .find(self.drift_rows().iter().map(|p| p.number))
+                    .unwrap_or(0);
+                self.drift_list = Some(super::drift::List {
+                    choice: Choice::at(at),
+                });
+            }
             FULL => {
                 // Each thread keeps its rows for both states.
                 self.full = !self.full;
@@ -3468,6 +3552,19 @@ impl Component for PrDetailView {
                 self.since_review = view.since_review.clone();
                 self.landing = view.landing.clone();
                 self.overlap = view.overlap.clone();
+                // The open list stays on its PR, not its place: a new read
+                // sorts the rows again (keep-position rule, review of #580).
+                let chosen = self.drift_list.and_then(|l| {
+                    let rows = self.drift_rows();
+                    l.choice.of(rows.len()).map(|i| rows[i].number)
+                });
+                self.drift = view.drift.clone();
+                let at = chosen.and_then(|n| self.drift_rows().iter().position(|p| p.number == n));
+                if self.drift_rows().is_empty() {
+                    self.drift_list = None;
+                } else if let (Some(list), Some(at)) = (self.drift_list.as_mut(), at) {
+                    list.choice = Choice::at(at);
+                }
                 if view.files.is_some() {
                     self.files_error = None;
                 }
@@ -3645,6 +3742,10 @@ impl Component for PrDetailView {
         }
         if let Some(o) = &self.outline {
             self.render_outline(frame, area, ctx, o);
+        }
+        if let (Some(list), Some(ngt_core::drift::Drift::Read(m))) = (&self.drift_list, &self.drift)
+        {
+            list.render(frame, area, ctx, m);
         }
         // The PR's ref links to it (NEX-84).
         ctx.link(

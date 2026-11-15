@@ -30926,6 +30926,8 @@ mod shots {
                 h
             }),
             popup("facet picker", &|| keys(list(), &[KeyCode::Char('f')])),
+            // NEX-387: the PRs merged into the base since the merge base.
+            popup("base moved list", &base_moved::listed),
             popup("sort picker", &|| keys(list(), &[KeyCode::Char('s')])),
             popup("copy menu", &|| keys(list(), &[KeyCode::Char('y')])),
             popup("file filter", &|| {
@@ -37326,5 +37328,416 @@ mod tab_counts {
         );
         let line = tabs(&h, 60);
         assert!(line.contains(" 1  2  3  [4 Involved ?]  ── sort"), "{line}");
+    }
+}
+
+/// NEX-387 (founder 2026-11-14, doc 59 part c): the Base fact's second
+/// row says what landed on the base since the PR's merge base, and `B`
+/// lists those PRs, the ones that touch the PR's files first.
+mod base_moved {
+    use super::*;
+    use ngt_core::drift::{Drift, DriftPr, Failure, Moved, NotKnown, Prs, Touch};
+
+    fn merged(number: u64, ago: i64, author: &str, title: &str, touch: Touch) -> DriftPr {
+        DriftPr {
+            number,
+            title: title.into(),
+            author: Some(author.into()),
+            author_kind: if author == "renovate" {
+                ngt_proto::AuthorKind::Bot
+            } else {
+                ngt_proto::AuthorKind::User
+            },
+            merged_at_ms: NOW - ago,
+            merge_oid: None,
+            touch,
+        }
+    }
+
+    /// Mockup A: 34 commits, 12 PRs; 2 touch the PR's files, 1 may; 3
+    /// not checked yet; 22 commits without a PR.
+    fn moved() -> Moved {
+        let yes = |f: &str| Touch::Yes(vec![f.into()]);
+        Moved {
+            base: "main".into(),
+            tip_oid: "d".repeat(40),
+            merge_base_oid: "3f2a91c".to_owned() + &"0".repeat(33),
+            merge_base_at_ms: Some(NOW - 4 * DAY),
+            read_at_ms: NOW - MIN,
+            commits: 34,
+            first_parent: true,
+            host_commits: 197,
+            without_pr: Some(22),
+            prs: Prs {
+                total: Some(12),
+                not_known: None,
+                checked: vec![
+                    merged(
+                        4821,
+                        2 * HOUR,
+                        "lena-s",
+                        "Rework session store",
+                        yes("src/session.rs"),
+                    ),
+                    merged(
+                        4809,
+                        DAY,
+                        "ana-p",
+                        "Split the token cache",
+                        Touch::Yes(vec!["src/client.rs".into(), "src/cache.rs".into()]),
+                    ),
+                    merged(4830, 3 * HOUR, "mkoenig", "Move 300 fixtures", Touch::Maybe),
+                    merged(4818, 5 * HOUR, "ana-p", "Bump tokio", Touch::No),
+                    merged(
+                        4815,
+                        9 * HOUR,
+                        "renovate",
+                        "Update actions/checkout",
+                        Touch::No,
+                    ),
+                    merged(4801, 2 * DAY, "lena-s", "Fix the help text", Touch::No),
+                    merged(4799, 2 * DAY, "ana-p", "Log the retry", Touch::No),
+                    merged(4790, 3 * DAY, "jo", "Drop Node 18", Touch::No),
+                    merged(4788, 3 * DAY, "jo", "Speed up the list read", Touch::No),
+                ],
+                complete: false,
+                own_files: true,
+            },
+            failed: None,
+        }
+    }
+
+    fn view(drift: Drift) -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.summary.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.mergeable = Some((ngt_proto::Mergeable::Mergeable, NOW - MIN));
+        v.drift = Some(drift);
+        v
+    }
+
+    fn opened(icons: IconSet, v: &PrView) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(v.clone())));
+        h
+    }
+
+    /// The PR view with the `B` list open: a frame of `shots`.
+    pub(super) fn listed() -> Harness {
+        let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(moved()))));
+        h.press(KeyCode::Char('B'));
+        h
+    }
+
+    /// The Base rows: its label row and the rows under it.
+    fn rows(screen: &[String]) -> String {
+        let at = screen
+            .iter()
+            .position(|l| l.starts_with(" Base "))
+            .unwrap_or_else(|| panic!("no Base row\n{}", screen.join("\n")));
+        let mut out = vec![screen[at].clone()];
+        out.extend(
+            screen[at + 1..]
+                .iter()
+                .take_while(|l| l.len() > 9 && l.starts_with("         "))
+                .cloned(),
+        );
+        out.join("\n")
+    }
+
+    fn base(v: &PrView) -> String {
+        let at = |icons, w, h| rows(&facts_column(&opened(icons, v).screen(w, h)));
+        format!(
+            "80x24:\n{}\n\n200x50:\n{}\n\nascii 80x24:\n{}\n",
+            at(IconSet::Unicode, 80, 24),
+            at(IconSet::Unicode, 200, 50),
+            at(IconSet::Ascii, 80, 24),
+        )
+    }
+
+    /// The Base row's words as one text.
+    fn words(v: &PrView) -> String {
+        rows(&facts_column(&opened(IconSet::Unicode, v).screen(200, 50)))
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn the_base_row_says_what_moved() {
+        insta::assert_snapshot!(base(&view(Drift::Read(Box::new(moved())))));
+    }
+
+    /// Every state says what it knows, and why it does not know more:
+    /// never "0 PRs" for not known, never "no PR touches" without the
+    /// PR's own files.
+    #[test]
+    fn each_state_of_the_base_row() {
+        let with = |f: &dyn Fn(&mut Moved)| {
+            let mut m = moved();
+            f(&mut m);
+            words(&view(Drift::Read(Box::new(m))))
+        };
+        assert_eq!(
+            words(&view(Drift::NotRead { failed: None })),
+            "? base moved: not read yet"
+        );
+        assert_eq!(
+            words(&view(Drift::NotRead {
+                failed: Some(Failure {
+                    code: "rate_limited".into(),
+                    at_ms: NOW - MIN,
+                }),
+            })),
+            "? base moved: not known (read failed: rate limited)"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.commits = 0;
+                m.prs.checked.clear();
+                m.prs.total = Some(0);
+                m.prs.complete = true;
+            }),
+            "not moved since your merge base"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.commits = 952;
+                m.first_parent = false;
+                m.prs = Prs {
+                    total: None,
+                    not_known: Some(NotKnown::Old),
+                    checked: Vec::new(),
+                    complete: false,
+                    own_files: true,
+                };
+            }),
+            "moved 952 commits since your merge base, merged branches' commits too · PRs not known (merge base older than 30 days)"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.prs.total = None;
+                m.prs.not_known = Some(NotKnown::NotDefaultBranch);
+                m.prs.checked.clear();
+            }),
+            "moved 34 commits since your merge base · PRs not known (base is not the default branch)"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.prs.total = None;
+                m.prs.not_known = Some(NotKnown::NotChecked);
+            }),
+            "moved 34 commits since your merge base · PRs not checked yet · 2 touch your files, 1 not sure · B list"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.prs.own_files = false;
+                for p in &mut m.prs.checked {
+                    p.touch = Touch::NotKnown;
+                }
+            }),
+            "moved 34 commits, 12 PRs since your merge base · your file list not read yet · 3 not checked yet · B list"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.prs.total = Some(9);
+                m.prs.complete = true;
+                for p in &mut m.prs.checked {
+                    p.touch = Touch::No;
+                }
+                m.failed = Some(Failure {
+                    code: "network".into(),
+                    at_ms: NOW - 2 * MIN,
+                });
+                m.read_at_ms = NOW - 3 * HOUR;
+            }),
+            "moved 34 commits, 9 PRs since your merge base · none touch your files · B list · last read failed 2m ago (no connection) (as of 3h ago)"
+        );
+        // Review of #580: "none" only of the PRs read, while some are not
+        // read yet; with only cut lists among them, none is known.
+        assert_eq!(
+            with(&|m| {
+                for p in &mut m.prs.checked {
+                    p.touch = Touch::No;
+                }
+            }),
+            "moved 34 commits, 12 PRs since your merge base · none of 9 checked touch your files · 3 not checked yet · B list"
+        );
+        assert_eq!(
+            with(&|m| {
+                for p in &mut m.prs.checked {
+                    if matches!(p.touch, Touch::Yes(_)) {
+                        p.touch = Touch::No;
+                    }
+                }
+            }),
+            "moved 34 commits, 12 PRs since your merge base · none known to touch your files, 1 not sure · 3 not checked yet · B list"
+        );
+    }
+
+    /// `B` opens the list over the PR view; Esc closes it. It opens again
+    /// on the PR it was on (keep-position rule), by number: a PR that
+    /// moved down the list stays chosen.
+    #[test]
+    fn b_lists_the_prs_touching_first_and_keeps_its_place() {
+        let v = view(Drift::Read(Box::new(moved())));
+        let mut h = opened(IconSet::Unicode, &v);
+        h.press(KeyCode::Char('B'));
+        let screen = h.screen(80, 24);
+        insta::assert_snapshot!("base_moved_list_80x24", screen);
+        insta::assert_snapshot!("base_moved_list_200x50", h.screen(200, 50));
+        let mut ascii = opened(IconSet::Ascii, &v);
+        ascii.press(KeyCode::Char('B'));
+        insta::assert_snapshot!("base_moved_list_ascii", ascii.screen(80, 24));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("Base moved:"), "closed");
+        // A new read puts a PR above it: the list opens on #4830 still.
+        let mut m = moved();
+        m.prs.checked.insert(
+            0,
+            merged(
+                4840,
+                MIN,
+                "jo",
+                "New on top",
+                Touch::Yes(vec!["a.rs".into()]),
+            ),
+        );
+        h.app
+            .update(&Update::Pr(Box::new(view(Drift::Read(Box::new(m))))));
+        h.press(KeyCode::Char('B'));
+        let screen = h.screen(80, 24);
+        let chosen = screen
+            .lines()
+            .find(|l| l.contains("#4830"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(chosen.contains('›'), "{screen}");
+    }
+
+    /// Review of #580: a drift read that ends while the list is open sorts
+    /// the rows again; the list stays on its PR, and Enter opens it.
+    #[test]
+    fn the_open_list_stays_on_its_pr_when_a_read_sorts_it_again() {
+        let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(moved()))));
+        h.press(KeyCode::Char('B'));
+        h.press(KeyCode::Char('j'));
+        let mut m = moved();
+        m.prs.checked.insert(
+            0,
+            merged(
+                4840,
+                MIN,
+                "jo",
+                "New on top",
+                Touch::Yes(vec!["a.rs".into()]),
+            ),
+        );
+        h.app
+            .update(&Update::Pr(Box::new(view(Drift::Read(Box::new(m))))));
+        commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let found: Vec<u64> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, [4809]);
+    }
+
+    /// Review of #580 (founder 2026-11-15): the list's title says what
+    /// its count counts: first parents with GitHub's count beside, or
+    /// GitHub's count with merged branches' commits.
+    #[test]
+    fn the_list_title_says_what_the_count_counts() {
+        let title = |m: Moved| {
+            let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(m))));
+            h.press(KeyCode::Char('B'));
+            let screen = h.screen(200, 50);
+            screen
+                .lines()
+                .find(|l| l.contains("Base moved:"))
+                .unwrap_or_else(|| panic!("{screen}"))
+                .to_owned()
+        };
+        let first = title(moved());
+        assert!(
+            first.contains("34 commits on main (GitHub: 197 behind) · 12 PRs"),
+            "{first}"
+        );
+        let mut m = moved();
+        m.first_parent = false;
+        m.commits = 197;
+        let all = title(m);
+        assert!(
+            all.contains("197 commits, merged branches' commits too · 12 PRs"),
+            "{all}"
+        );
+    }
+
+    /// The `?` help says what "touch your files" means (founder
+    /// 2026-11-15).
+    #[test]
+    fn the_help_says_what_touch_means() {
+        let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(moved()))));
+        h.press(KeyCode::Char('?'));
+        for c in "touch your".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        let screen = h.screen(120, 40);
+        for line in [
+            "touch your files: same files as yours",
+            "touch your files: not a conflict check",
+        ] {
+            assert!(screen.contains(line), "{line}\n{screen}");
+        }
+    }
+
+    /// Enter finds the chosen PR by number and opens it, `d` its diff:
+    /// a merged PR may not be in the cache. The list closes.
+    #[test]
+    fn enter_and_d_find_the_chosen_pr() {
+        let v = view(Drift::Read(Box::new(moved())));
+        let finds = |h: &mut Harness| -> Vec<u64> {
+            commands_of(h)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Command::Find(ngt_core::grammar::PrTarget::Ref {
+                        full_name, number, ..
+                    }) => {
+                        assert_eq!(full_name, v.summary.pr_ref.full_name);
+                        Some(number)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        for key in [KeyCode::Enter, KeyCode::Char('d')] {
+            let mut h = opened(IconSet::Unicode, &v);
+            commands_of(&mut h);
+            h.press(KeyCode::Char('B'));
+            h.press(KeyCode::Char('j'));
+            h.press(key);
+            assert_eq!(finds(&mut h), [4809], "{key:?}");
+            assert!(!h.screen(80, 24).contains("Base moved:"), "{key:?}");
+        }
+    }
+
+    /// Without PRs read, `B` is not offered and does nothing.
+    #[test]
+    fn b_needs_prs_to_list() {
+        let mut m = moved();
+        m.prs.checked.clear();
+        let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(m))));
+        h.press(KeyCode::Char('B'));
+        assert!(!h.screen(80, 24).contains("Base moved:"));
     }
 }
