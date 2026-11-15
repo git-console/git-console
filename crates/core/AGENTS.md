@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Time preview SQL and parsing inside the reader for cost probes. Core
+  unit tests add a blocking reply wait to hold paused clocks; that wait
+  is not production reader work. Report 64 records repeated-read cost,
+  not key-to-preview latency.
 - CI-board and landing-run commands each have one pending cache read.
   Capture the board's scope, and check cache path and `built_for` before
   delivery. A view read must not hold command dispatch behind the reader.

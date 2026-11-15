@@ -16674,6 +16674,84 @@ async fn equal_fetch_times_still_store_changed_page_facts() {
     assert_eq!(details.mergeable.unwrap().0, Mergeable::Conflicting);
 }
 
+/// Run alone in an optimized build. This measures work; it sets no
+/// wall-time gate on a shared runner and makes no host requests.
+#[tokio::test]
+#[ignore = "local preview cost measurement; run with --profile bench"]
+#[allow(clippy::assertions_on_constants)]
+async fn repeated_preview_read_cost() {
+    assert!(!cfg!(debug_assertions), "use --profile bench");
+    const SAMPLES: usize = 200;
+    let rich = "## Stored facts\n\n- [ ] Check **the result** and [the source](https://example.com).\n\n<details>\n<summary>More facts</summary>\n\nA stored description with `code`.\n\n</details>\n\n";
+    for (case, bytes, checks, threads) in [
+        ("compact", 2_048usize, 20usize, 10usize),
+        ("long", 65_536, 100, 100),
+        ("many_checks", 65_536, 2_000, 100),
+    ] {
+        let dir = Dir::new(&format!("preview-read-cost-{case}"));
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let body = rich.repeat(bytes / rich.len());
+        let checks = (0..checks)
+            .map(|n| check(&format!("run:{n}"), "FAILURE"))
+            .collect();
+        let threads = (0..threads)
+            .map(|n| thread(&format!("T{n}"), false, &[n as u64 + 1]))
+            .collect();
+        let mut d = detail(checks, threads);
+        d.pr = on_base(1, 1, HEAD_A, "main", 10);
+        d.pr.body = body.clone();
+        cache.record_pr_detail(200, d).await.unwrap();
+        let expected = cache.get_pr_preview(id(1, 1)).await.unwrap().unwrap();
+        let body_bytes = body.len();
+        let check_count = expected.detail.as_ref().unwrap().checks.len();
+        let thread_count = expected.detail.as_ref().unwrap().threads.len();
+        // Time inside the real reader. Core tests add a blocking wait
+        // around reader replies to hold the paused clock; exclude that
+        // test-only handoff, as well as session and terminal latency.
+        let (parse_ns, id_ns, number_ns) = cache
+            .read(move |conn| {
+                let key = id(1, 1);
+                let host = Host::github_com();
+                let mut parse_ns = Vec::with_capacity(SAMPLES);
+                let mut id_ns = Vec::with_capacity(SAMPLES);
+                let mut number_ns = Vec::with_capacity(SAMPLES);
+                for _ in 0..20 {
+                    std::hint::black_box(crate::markdown::Doc::parse(&body));
+                    std::hint::black_box(read::get_pr_preview(conn, &host, &key)?.unwrap());
+                }
+                for _ in 0..SAMPLES {
+                    let began = std::time::Instant::now();
+                    let parsed = std::hint::black_box(crate::markdown::Doc::parse(
+                        std::hint::black_box(&body),
+                    ));
+                    parse_ns.push(began.elapsed().as_nanos() as u64);
+                    assert_eq!(parsed, *expected.doc);
+                    let began = std::time::Instant::now();
+                    let by_id = read::get_pr_preview(conn, &host, &key)?.unwrap();
+                    id_ns.push(began.elapsed().as_nanos() as u64);
+                    assert_eq!(by_id, expected, "a measured read must keep every fact");
+                    let began = std::time::Instant::now();
+                    let found = read::find_pr(conn, &host, "org/repo1", 1)?.unwrap();
+                    let by_number = read::get_pr_preview(conn, &host, &found)?.unwrap();
+                    number_ns.push(began.elapsed().as_nanos() as u64);
+                    assert_eq!(by_number, expected);
+                }
+                Ok((parse_ns, id_ns, number_ns))
+            })
+            .await
+            .unwrap();
+        println!(
+            "PREVIEW_COST {}",
+            serde_json::json!({
+                "case": case, "body_bytes": body_bytes,
+                "checks": check_count,
+                "threads": thread_count,
+                "parse_ns": parse_ns, "id_ns": id_ns, "number_ns": number_ns,
+            })
+        );
+    }
+}
+
 /// NEX-387: base drift as stored. With the stored chain of the default
 /// branch holding the merge base and the tip: first-parent commits, the
 /// PRs that landed them and the commits without one. A merge base off
