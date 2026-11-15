@@ -41,3 +41,10 @@ actionable.
   fixed flag puts it in `command` with the words. The "too large" hint names only optional
   arguments: a required one (`xray_path`'s `repo`) asks for nothing
   less.
+- A tool with no paging argument keeps its result small in core
+  (NEX-416): `ci_checks` lists at most 20 running checks and stops at
+  `agent::NEEDS_LOOK_MAX_BYTES`; `ci` cuts its rows at
+  `agent::BOARD_MAX_BYTES`. Each cut is counted in a `*left_out`
+  field. Cap a count only with a byte budget behind it: the review of
+  #594 found 300 cancelled checks uncapped. Size tests use pytorch-like check names
+  (`checks_detail` in `agent.rs`) and the MCP JSON shape (`json_bytes`).

@@ -1685,6 +1685,13 @@ pub struct CiMeta {
     pub branches_unknown: usize,
     /// The stalest landed sync of my world; `null`: a repo never synced.
     pub landed_synced_at_ms: Option<i64>,
+    /// My PRs of the board not listed (NEX-416): `--json` and `--ndjson`
+    /// keep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so
+    /// that it fits an MCP result. Past that size each PR lists at most
+    /// `agent::BOARD_CHECKS_CUT` checks; if the rows are still too
+    /// large, the last PRs in the board's order are not listed. `ngt ci
+    /// <PR>` gives one PR's checks.
+    pub mine_left_out: usize,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -1715,7 +1722,8 @@ pub struct CheckFacts {
     pub url: Option<String>,
 }
 
-/// One of my open PRs whose CI fails, runs or waits for approval.
+/// One of my open PRs whose CI fails, runs or waits: for a maintainer's
+/// approval of its workflows, or for a required check to report.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct CiPr {
     pub id: String,
@@ -1729,7 +1737,8 @@ pub struct CiPr {
     /// The PR's head now; `null`: not known.
     pub head: Option<String>,
     /// Its CI, as `pr list` gives it: `failure` or `error` (failing),
-    /// `pending` (running) or `expected` (workflows wait for approval).
+    /// `pending` (running) or `expected` (waiting: workflows wait for
+    /// approval, or a required check has not reported yet).
     pub ci: &'static str,
     /// Workflows on the head that wait for a maintainer's approval;
     /// `null`: not read.
@@ -1738,7 +1747,9 @@ pub struct CiPr {
     pub facts_read_at_ms: Option<i64>,
     /// The checks that need a look (failing, running, unknown or
     /// cancelled), worst first, from its last detail read, at most
-    /// `agent::BOARD_CHECKS` of them. `"unknown"`: no detail read yet.
+    /// `agent::BOARD_CHECKS` of them (`agent::BOARD_CHECKS_CUT` on a
+    /// board over `agent::BOARD_MAX_BYTES`, see `meta.mine_left_out`).
+    /// `"unknown"`: no detail read yet.
     /// `[]`: that read showed none.
     pub checks: OrUnknown<Vec<CheckFacts>>,
     /// Checks that need a look beyond those in `checks` (NEX-404): `ngt
@@ -1852,6 +1863,14 @@ pub struct CiChecksMeta {
     /// `--needs-look` (NEX-404): only the checks that need a look are
     /// printed; `counts` still counts every check.
     pub needs_look: bool,
+    /// Checks that need a look but were not printed (NEX-416), so that a
+    /// large PR's checks fit an MCP result: with `--needs-look`, at most
+    /// `agent::NEEDS_LOOK_RUNNING` running checks are printed, and the
+    /// list stops after `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in
+    /// its order (failing, running, unknown, cancelled; then by name).
+    /// Per state: `counts.<state>` less the printed checks of that state.
+    /// `0` without `--needs-look`: every check is printed.
+    pub left_out: usize,
     /// The newest run of each check, by state, printed or not.
     pub counts: CheckCounts,
     pub untrusted_fields: Untrusted,

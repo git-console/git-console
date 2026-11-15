@@ -4161,6 +4161,35 @@ pub const UNTRUSTED_CI: &[&str] = &[
 /// the board too large for an MCP result. The TUI shows 5.
 pub const BOARD_CHECKS: usize = 10;
 
+/// The checks a board row lists at most when the board's rows pass
+/// [`BOARD_MAX_BYTES`] (NEX-416): the TUI's number.
+pub const BOARD_CHECKS_CUT: usize = 5;
+
+/// The JSON bytes the rows of `ngt ci --json` hold at most (NEX-416):
+/// past it, each PR lists [`BOARD_CHECKS_CUT`] checks, then the last PRs
+/// go, counted in `meta.mine_left_out`. The rest of an MCP result's 64
+/// KiB is room for `meta` and `end`. Measured with pytorch-like checks:
+/// 15 red PRs with 10 checks each were 62 KB, 20 were 82 KB.
+pub const BOARD_MAX_BYTES: usize = 48 * 1024;
+
+/// The running checks `ngt ci <PR> --needs-look` lists at most (NEX-416):
+/// 400 running pytorch checks were 171,754 bytes, over an MCP result's
+/// 64 KiB. `meta.left_out` counts the rest.
+pub const NEEDS_LOOK_RUNNING: usize = 20;
+
+/// The JSON bytes the check rows of `ngt ci <PR> --needs-look` hold at
+/// most (NEX-416), after [`NEEDS_LOOK_RUNNING`]: the list stops at the
+/// first check past it, and `meta.left_out` counts the rest. 300
+/// cancelled checks of a cancelled 400-job run were about 131 KB.
+pub const NEEDS_LOOK_MAX_BYTES: usize = 48 * 1024;
+
+/// The bytes `rows` take in `--json` output: each row and a comma.
+fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
+    rows.iter()
+        .map(|row| serde_json::to_vec(row).map_or(0, |v| v.len()) + 1)
+        .sum()
+}
+
 /// Fields of `ngt ci <PR>` that hold host text.
 pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url"];
 
@@ -4190,16 +4219,19 @@ fn checks_stale(head: Option<&str>, checks_head: Option<&str>) -> bool {
 
 /// `ngt ci`: the CI board's parts as records, in the board's order: my
 /// PRs (failing, running, waiting), red default branches, branches green
-/// only after a re-run, my PRs in a merge queue.
+/// only after a re-run, my PRs in a merge queue. `max_bytes` (machine
+/// output, NEX-416): the JSON bytes its rows hold at most; past it each
+/// PR lists [`BOARD_CHECKS_CUT`] checks, then the last PRs go, counted in
+/// `meta.mine_left_out`.
 pub fn ci_board_records(
     account: &str,
     board: &crate::ci::CiBoard,
     now_ms: i64,
     vis: &Visibility,
+    max_bytes: Option<usize>,
 ) -> Vec<Value> {
     use crate::records::CiRecord as C;
-    let mut rows = Vec::new();
-    for row in &board.mine {
+    let pr_row = |row: &crate::ci::BoardRow, at_most: usize| {
         let pr = &row.pr;
         let details = pr.details.as_ref();
         let head = details.and_then(|d| d.head_sha.clone());
@@ -4207,10 +4239,10 @@ pub fn ci_board_records(
         let look = detail.map(|d| {
             let (sorted, _) = crate::checks::worst_first(&d.checks, d.events_known);
             let look: Vec<_> = sorted.into_iter().filter(|(o, _)| o.needs_look()).collect();
-            let left_out = look.len().saturating_sub(BOARD_CHECKS);
+            let left_out = look.len().saturating_sub(at_most);
             let shown = look
                 .into_iter()
-                .take(BOARD_CHECKS)
+                .take(at_most)
                 .map(|(o, c)| check_facts(o, c))
                 .collect::<Vec<_>>();
             (shown, left_out)
@@ -4218,7 +4250,7 @@ pub fn ci_board_records(
         let checks_left_out = look.as_ref().map(|(_, n)| *n);
         let checks = look.map_or(OrUnknown::UNKNOWN, |(shown, _)| OrUnknown::Known(shown));
         let checks_head = detail.and_then(|d| d.head_sha.clone());
-        rows.push(C::Pr(Box::new(r::CiPr {
+        C::Pr(Box::new(r::CiPr {
             id: pr.id.to_string(),
             repo: clean(&pr.pr_ref.full_name),
             number: pr.id.number,
@@ -4238,8 +4270,14 @@ pub fn ci_board_records(
             checks_at_ms: detail.map(|d| d.checks_at_ms),
             updated_at_ms: pr.updated_at_ms,
             trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
-        })));
-    }
+        }))
+    };
+    let mut prs: Vec<C> = board
+        .mine
+        .iter()
+        .map(|row| pr_row(row, BOARD_CHECKS))
+        .collect();
+    let mut rest = Vec::new();
     let reds = board.red.iter().map(|b| ("red", b));
     let retried = board.retried.iter().map(|b| ("passed_on_retry", b));
     for (state, b) in reds.chain(retried) {
@@ -4248,7 +4286,7 @@ pub fn ci_board_records(
             crate::ci::RedSince::Commit { oid, at_ms } => (Some(oid.clone()), *at_ms),
             crate::ci::RedSince::NoGreenSince(_) | crate::ci::RedSince::Unknown => (None, None),
         };
-        rows.push(C::Branch(Box::new(r::CiBranch {
+        rest.push(C::Branch(Box::new(r::CiBranch {
             repo: clean(&tip.repo),
             state,
             tip: tip.oid.clone(),
@@ -4268,7 +4306,7 @@ pub fn ci_board_records(
         })));
     }
     for q in &board.queue {
-        rows.push(C::Queue(r::CiQueue {
+        rest.push(C::Queue(r::CiQueue {
             id: q.pr.id.to_string(),
             repo: clean(&q.pr.pr_ref.full_name),
             number: q.pr.id.number,
@@ -4280,6 +4318,28 @@ pub fn ci_board_records(
             trust: Trust::host_text(vis.of_id(q.pr.id.repo_db_id)),
         }));
     }
+    // NEX-416: an MCP result holds 64 KiB. Cut the checks first, as the
+    // TUI does, then the last PRs; never fail the whole board.
+    let mut mine_left_out = 0;
+    if let Some(max) = max_bytes {
+        let bytes = rows_bytes::<C>;
+        let fixed = bytes(&rest);
+        if fixed + bytes(&prs) > max {
+            prs = board
+                .mine
+                .iter()
+                .map(|row| pr_row(row, BOARD_CHECKS_CUT))
+                .collect();
+            let mut total = fixed + bytes(&prs);
+            while total > max {
+                let Some(last) = prs.pop() else { break };
+                total -= bytes(std::slice::from_ref(&last));
+                mine_left_out += 1;
+            }
+        }
+    }
+    let mut rows = prs;
+    rows.extend(rest);
     let trust = Trust::strictest(rows.iter().map(|row| match row {
         C::Pr(p) => p.trust,
         C::Branch(b) => b.trust,
@@ -4303,6 +4363,7 @@ pub fn ci_board_records(
         branches: board.branches,
         branches_unknown: board.branches_unknown,
         landed_synced_at_ms: board.landed_synced_at_ms,
+        mine_left_out,
         untrusted_fields: UNTRUSTED_CI,
         trust,
     })];
@@ -4346,8 +4407,53 @@ pub fn ci_checks_records(
     }
     if needs_look {
         sorted.retain(|(o, _)| o.needs_look());
+        // NEX-416: at most `NEEDS_LOOK_RUNNING` running checks, in the
+        // list's order.
+        let mut running = 0;
+        sorted.retain(|(o, _)| {
+            if *o != Outcome::Running {
+                return true;
+            }
+            running += 1;
+            running <= NEEDS_LOOK_RUNNING
+        });
     }
-    let count = sorted.len();
+    let mut checks: Vec<C> = sorted
+        .into_iter()
+        .map(|(o, c)| {
+            let f = check_facts(o, c);
+            C::Check(Box::new(r::CiCheck {
+                name: f.name,
+                workflow: f.workflow,
+                event: f.event,
+                kind: f.kind,
+                state: f.state,
+                status: f.status,
+                conclusion: f.conclusion,
+                started_at_ms: f.started_at_ms,
+                completed_at_ms: f.completed_at_ms,
+                url: f.url,
+                trust,
+            }))
+        })
+        .collect();
+    let mut left_out = 0;
+    if needs_look {
+        // NEX-416: then the list stops at `NEEDS_LOOK_MAX_BYTES`, so that
+        // many cancelled or failing checks fit an MCP result too.
+        let mut total = 0;
+        let fit = checks
+            .iter()
+            .take_while(|c| {
+                total += rows_bytes(std::slice::from_ref(*c));
+                total <= NEEDS_LOOK_MAX_BYTES
+            })
+            .count();
+        checks.truncate(fit);
+        let look = counts.failing + counts.running + counts.unknown + counts.cancelled;
+        left_out = look - checks.len();
+    }
+    let count = checks.len();
     let mut out = vec![C::Meta(Box::new(r::CiChecksMeta {
         schema: SCHEMA,
         command: "ci checks",
@@ -4366,26 +4472,12 @@ pub fn ci_checks_records(
         replaced,
         waiting: row.and_then(|r| r.waiting),
         needs_look,
+        left_out,
         counts,
         untrusted_fields: UNTRUSTED_CI_CHECKS,
         trust,
     }))];
-    for (o, c) in sorted {
-        let f = check_facts(o, c);
-        out.push(C::Check(Box::new(r::CiCheck {
-            name: f.name,
-            workflow: f.workflow,
-            event: f.event,
-            kind: f.kind,
-            state: f.state,
-            status: f.status,
-            conclusion: f.conclusion,
-            started_at_ms: f.started_at_ms,
-            completed_at_ms: f.completed_at_ms,
-            url: f.url,
-            trust,
-        })));
-    }
+    out.extend(checks);
     out.push(C::End(r::OneEnd {
         count,
         more: false,
@@ -4931,6 +5023,20 @@ mod golden {
     /// (#194970: 159 check records were 65,624 bytes). The JSON a tool
     /// returns must stay under an MCP result's 64 KiB.
     fn big_detail(failing: usize) -> crate::cache::PrDetailView {
+        checks_detail(400, |i| {
+            (
+                "COMPLETED",
+                Some(if i < failing { "FAILURE" } else { "SUCCESS" }),
+            )
+        })
+    }
+
+    /// `n` pytorch-like checks; `state` gives each one's status and
+    /// conclusion.
+    fn checks_detail(
+        n: usize,
+        state: impl Fn(usize) -> (&'static str, Option<&'static str>),
+    ) -> crate::cache::PrDetailView {
         use crate::cache::{CheckKind, CheckRecord, PrDetailView};
         let check = |i: usize| CheckRecord {
             key: format!("run:{}", 54_987_654_000u64 + i as u64),
@@ -4941,10 +5047,10 @@ mod golden {
             ),
             workflow: Some("pull".into()),
             event: Some("pull_request".into()),
-            status: Some("COMPLETED".into()),
-            conclusion: Some(if i < failing { "FAILURE" } else { "SUCCESS" }.into()),
+            status: Some(state(i).0.into()),
+            conclusion: state(i).1.map(Into::into),
             started_at_ms: Some(1_794_585_629_000),
-            completed_at_ms: Some(1_794_585_688_000),
+            completed_at_ms: state(i).1.map(|_| 1_794_585_688_000),
             url: Some(format!(
                 "https://github.com/pytorch/pytorch/actions/runs/19234567890/job/{}",
                 54_987_654_000u64 + i as u64
@@ -4957,8 +5063,8 @@ mod golden {
             pr_updated_at_ms: None,
             checks_at_ms: 9,
             head_sha: Some("a".repeat(40)),
-            checks: (0..400).map(check).collect(),
-            checks_total: 400,
+            checks: (0..n).map(check).collect(),
+            checks_total: n as u64,
             check_medians: Vec::new(),
             events_known: true,
             merge: None,
@@ -5010,6 +5116,151 @@ mod golden {
         assert_eq!(all[0]["counts"], look[0]["counts"], "the same counts");
     }
 
+    /// NEX-416: while a large PR's CI runs, `--needs-look` lists every
+    /// failing check but at most `NEEDS_LOOK_RUNNING` running ones, and
+    /// counts the rest: 400 running checks were 171,754 bytes, over an
+    /// MCP result's cap; 150 queued ones 64,006, just under it.
+    #[test]
+    fn needs_look_lists_some_running_checks_of_a_big_pr() {
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let running = checks_detail(403, |i| match i {
+            0..3 => ("COMPLETED", Some("FAILURE")),
+            _ => ("IN_PROGRESS", None),
+        });
+        let queued = checks_detail(150, |_| ("QUEUED", None));
+        for (detail, failing, running) in [(running, 3, 400), (queued, 0, 150)] {
+            let look = ci_checks_records("me@github.com", &pr, &detail, true, 10, &vis);
+            assert!(json_bytes(&look) < RESULT_MAX, "{}", json_bytes(&look));
+            let states: Vec<&str> = look[1..look.len() - 1]
+                .iter()
+                .map(|c| c["state"].as_str().unwrap())
+                .collect();
+            let listed = |s: &str| states.iter().filter(|x| **x == s).count();
+            assert_eq!(listed("failing"), failing);
+            assert_eq!(listed("running"), NEEDS_LOOK_RUNNING);
+            assert_eq!(look[0]["counts"]["running"], running);
+            assert_eq!(look[0]["left_out"], running - NEEDS_LOOK_RUNNING);
+            assert_eq!(look.last().unwrap()["count"], failing + NEEDS_LOOK_RUNNING);
+            // Without `--needs-look` every check is listed.
+            let all = ci_checks_records("me@github.com", &pr, &detail, false, 10, &vis);
+            assert_eq!(all[0]["left_out"], 0);
+            assert_eq!(all.len(), failing + running + 2);
+        }
+    }
+
+    /// NEX-416 (review of #594): `--needs-look` also stops at
+    /// `NEEDS_LOOK_MAX_BYTES` of check rows, in the list's order, and
+    /// `meta.left_out` counts every check it did not print: a cancelled
+    /// 400-job run (300 cancelled checks, about 131 KB), 150 failing
+    /// checks with long names, 100 failing and 20 running checks.
+    #[test]
+    fn needs_look_stops_at_a_byte_budget_and_counts_the_rest() {
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let cancelled = checks_detail(400, |i| {
+            (
+                "COMPLETED",
+                Some(if i < 300 { "CANCELLED" } else { "SUCCESS" }),
+            )
+        });
+        let mut long = checks_detail(150, |_| ("COMPLETED", Some("FAILURE")));
+        for c in &mut long.checks {
+            c.name = format!("{} {}", c.name, "x".repeat(250))[..250].to_owned();
+        }
+        let mixed = checks_detail(120, |i| match i {
+            0..100 => ("COMPLETED", Some("FAILURE")),
+            _ => ("IN_PROGRESS", None),
+        });
+        for (name, detail, look_total) in [
+            ("cancelled", cancelled, 300),
+            ("long names", long, 150),
+            ("mixed", mixed, 120),
+        ] {
+            let look = ci_checks_records("me@github.com", &pr, &detail, true, 10, &vis);
+            let rows = &look[1..look.len() - 1];
+            assert!(
+                json_bytes(&look) < RESULT_MAX,
+                "{name}: {}",
+                json_bytes(&look)
+            );
+            assert!(
+                rows_bytes(rows) <= NEEDS_LOOK_MAX_BYTES,
+                "{name}: {}",
+                rows_bytes(rows)
+            );
+            let left_out = look[0]["left_out"].as_u64().unwrap() as usize;
+            assert!(left_out > 0, "{name}");
+            assert_eq!(rows.len() + left_out, look_total, "{name}");
+            assert_eq!(look.last().unwrap()["count"], rows.len(), "{name}");
+            // The rows are the first ones of the whole list, in its order.
+            let all = ci_checks_records("me@github.com", &pr, &detail, false, 10, &vis);
+            assert_eq!(rows, &all[1..=rows.len()], "{name}");
+        }
+    }
+
+    /// NEX-416: a board of many red PRs keeps its rows under
+    /// `BOARD_MAX_BYTES`: 10 PRs list `BOARD_CHECKS` checks each; 20 PRs
+    /// (82 KB before) list `BOARD_CHECKS_CUT`; with more, the last PRs
+    /// are counted in `mine_left_out`, never dropped in silence. People
+    /// (no budget) get every PR.
+    #[test]
+    fn a_board_of_many_red_prs_stays_under_the_result_cap() {
+        use crate::ci::{BoardRow, CiBoard};
+        let board = |n: u64| CiBoard {
+            mine: (1..=n)
+                .map(|i| BoardRow {
+                    pr: summary(i, true),
+                    ci: ngt_proto::CiState::Failure,
+                    detail: Some(big_detail(400)),
+                })
+                .collect(),
+            mine_total: n as usize,
+            ..CiBoard::default()
+        };
+        let vis = Visibility::default();
+        let checks = |r: &Value| r["checks"].as_array().unwrap().len();
+        for (n, per_pr) in [
+            (10, BOARD_CHECKS),
+            (20, BOARD_CHECKS_CUT),
+            (60, BOARD_CHECKS_CUT),
+        ] {
+            let all = ci_board_records("me@github.com", &board(n), 10, &vis, None);
+            let records =
+                ci_board_records("me@github.com", &board(n), 10, &vis, Some(BOARD_MAX_BYTES));
+            assert!(
+                json_bytes(&records) < RESULT_MAX,
+                "{n}: {}",
+                json_bytes(&records)
+            );
+            let rows = &records[1..records.len() - 1];
+            assert!(rows.iter().all(|r| checks(r) == per_pr), "{n}");
+            assert!(rows.iter().all(|r| r["checks_left_out"] == 400 - per_pr));
+            let left_out = records[0]["mine_left_out"].as_u64().unwrap();
+            assert_eq!(rows.len() as u64 + left_out, n, "{n}");
+            assert_eq!(left_out > 0, n == 60, "{n}");
+            // The board's order: the last PRs go.
+            let numbers: Vec<u64> = rows.iter().map(|r| r["number"].as_u64().unwrap()).collect();
+            assert_eq!(numbers, (1..=rows.len() as u64).collect::<Vec<_>>());
+            assert_eq!(all.len() as u64, n + 2);
+            assert_eq!(all[0]["mine_left_out"], 0);
+            assert!(
+                all[1..all.len() - 1]
+                    .iter()
+                    .all(|r| checks(r) == BOARD_CHECKS)
+            );
+        }
+        assert!(
+            json_bytes(&ci_board_records(
+                "me@github.com",
+                &board(20),
+                10,
+                &vis,
+                None
+            )) > RESULT_MAX
+        );
+    }
+
     /// NEX-404: one PR with 400 failing checks lists `BOARD_CHECKS` of
     /// them on the board and counts the rest, so the board stays under
     /// an MCP result's cap; it never hides the whole board.
@@ -5025,7 +5276,13 @@ mod golden {
             mine_total: 1,
             ..CiBoard::default()
         };
-        let records = ci_board_records("me@github.com", &board, 10, &Visibility::default());
+        let records = ci_board_records(
+            "me@github.com",
+            &board,
+            10,
+            &Visibility::default(),
+            Some(BOARD_MAX_BYTES),
+        );
         assert!(
             json_bytes(&records) < RESULT_MAX,
             "{}",
@@ -6081,7 +6338,7 @@ mod golden {
                 outside: 0,
                 mine_outside: 0,
             };
-            out.extend(ci_board_records("me@github.com", &board, 10, &vis));
+            out.extend(ci_board_records("me@github.com", &board, 10, &vis, None));
             for needs_look in [false, true] {
                 out.extend(ci_checks_records(
                     "me@github.com",

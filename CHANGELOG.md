@@ -1906,6 +1906,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt ci <PR> --needs-look` and the MCP tool `ci_checks` print at most
+  20 running checks and at most 48 KiB of checks, and count the rest in
+  `meta.left_out` (NEX-416). While a large PR's CI ran, every running
+  check was printed: 400 were 171,754 bytes, and the MCP tool was
+  refused for its size; 300 cancelled checks were about 131 KB.
+- `ngt ci --json` and the MCP tool `ci` keep the board under 48 KiB
+  (NEX-416): past that size each PR lists 5 checks, then the last PRs
+  are counted in `meta.mine_left_out` (`ngt pr list --mine` lists
+  them). 20 red PRs were 82 KB, over an
+  MCP result's 64 KiB. The human board says `and N more: ngt ci <PR>`
+  when a PR has more checks than it lists; it dropped them with no sign.
 - Without a token, a read whose last account's cache is gone, or is
   from another ngt version, now says the token is missing (auth, exit 3)
   with the `gh auth login` hint, as a read with no account does

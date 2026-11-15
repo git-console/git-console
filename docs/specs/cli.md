@@ -858,9 +858,12 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   name is `usage`.
 - **`ci`** (NEX-403) prints the TUI's CI board from the cache, by the
   same core read: `pr` records for my open PRs whose CI fails, runs or
-  waits for approval (failing first; `checks` lists the checks that need
-  a look, worst first, as the last detail read gave them, at most 10:
-  `checks_left_out` counts the rest, which `ci <PR>` lists (NEX-404);
+  waits (`ci: expected`: workflows wait for approval, or a required
+  check has not reported yet; failing first; `checks` lists the checks
+  that need a look, worst first, as the last detail read gave them, at
+  most 10: `checks_left_out` counts the rest, which `ci <PR>` lists
+  (NEX-404), and the human board says `and N more: ngt ci <PR>`
+  (NEX-416);
   `"unknown"` when no detail was read, and `checks_stale` says they are
   for an older commit than `head`), `branch` records for the default branches of my
   world that are red now (`state: red`, red the longest first) or that
@@ -870,7 +873,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   settled CI in `meta.branches_unknown`: never listed, never passing.
   `--sync` reads what `r` on the board reads: `next --sync`'s searches
   and details, then my world as `landed --sync` does. `--after`,
-  `--fields` and `--limit` are refused (2). Schema: `ngt schema ci`.
+  `--fields` and `--limit` are refused (2). `--json` and `--ndjson`
+  keep the rows under 48 KiB of JSON, so that the board fits an MCP
+  result (NEX-416): past that size each PR lists at most 5 checks (the
+  TUI's number); if the rows are still too large, the last PRs in the
+  board's order are not listed and `meta.mine_left_out` counts them.
+  `ngt pr list --mine --ndjson` lists all my open PRs with their CI,
+  those too. Human output lists every PR. Schema: `ngt schema ci`.
 - **`ci <PR>`** (NEX-403) prints the PR's stored checks, as the TUI's
   checks view shows them: one `check` record for the newest run of each
   check, worst first, then by name. `state` is ngt's word (`failing`,
@@ -886,7 +895,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   the checks that need a look (failing, running, unknown, cancelled),
   as the board lists them; `meta.needs_look` says so, and
   `meta.counts` (`failing`, `running`, `unknown`, `cancelled`,
-  `passing`, `skipped`) counts every check either way. `ci --needs-look`
+  `passing`, `skipped`) counts every check either way. With
+  `--needs-look` (NEX-416), so that a large PR's checks fit an MCP
+  result, at most 20 running checks are printed, and the list stops
+  after 48 KiB of check rows, in its order (failing, running, unknown,
+  cancelled; then by name). `meta.left_out` counts every check that
+  needs a look and was not printed; per state, it is `meta.counts`
+  less the printed checks of that state. Human output says them per
+  state after "not listed". `ci <PR>` without `--needs-look` prints
+  every check. `ci --needs-look`
   without a PR is `usage` (2); the TUI's bar says it is for the shell.
   Schema: `ngt schema ci checks`.
 - **`sync`** (NEX-92) reads the host: each configured section, then my
@@ -1078,9 +1095,13 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   limit is refused, and the refusal says to run the ngt command in a
   shell. `ci_checks` runs `ngt ci <PR> --needs-look` (NEX-404, founder
   2026-11-15): only the checks that need a look, with `meta.counts`
-  for all, so a PR with hundreds of passing checks fits; it is refused
-  only when its checks that need a look do not fit. `ci` lists at most
-  10 checks per PR; it is refused only when many PRs fail at once.
+  for all, so a PR with hundreds of passing checks fits. It prints at
+  most 20 running checks and at most 48 KiB of check rows, and counts
+  the rest in `meta.left_out` (NEX-416): the number of checks never
+  makes it refused. `ci` lists at most 10 checks per PR; on a board
+  over 48 KiB, 5 per PR, then it leaves out the last PRs and counts
+  them in `meta.mine_left_out` (NEX-416); `ngt pr list --mine
+  --ndjson` lists them with their CI.
 - **Errors** are results with `isError: true` and one text block: the
   CLI's error line `{"error":{"code","message","remediation"}}`. Where
   the CLI's `remediation` names a flag, the tool's names the argument: a

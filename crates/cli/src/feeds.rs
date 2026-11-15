@@ -1593,7 +1593,9 @@ pub async fn ci_board(out: OutputMode, src: &Source) -> Result<String> {
         )
         .await?;
     let vis = src.cache.visibility().await?;
-    let records = agent::ci_board_records(&src.account, &board, src.now_ms, &vis);
+    // NEX-416: machine output fits an MCP result; people get every PR.
+    let max_bytes = (out != OutputMode::Human).then_some(agent::BOARD_MAX_BYTES);
+    let records = agent::ci_board_records(&src.account, &board, src.now_ms, &vis, max_bytes);
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -1653,6 +1655,14 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
                 ));
                 for c in r["checks"].as_array().into_iter().flatten() {
                     lines.push(format!("    {}", check_human(c)));
+                }
+                // NEX-416: as the TUI's board says "and N more".
+                if let Some(n) = r["checks_left_out"].as_u64().filter(|n| *n > 0) {
+                    lines.push(format!(
+                        "    and {n} more: ngt ci {}#{}",
+                        text(&r["repo"]),
+                        r["number"]
+                    ));
                 }
             }
             Some("branch") => {
@@ -1784,15 +1794,32 @@ pub async fn ci_checks(
     }
     if needs_look {
         let c = &meta["counts"];
-        let others = ["passing", "skipped"]
-            .iter()
-            .filter_map(|k| {
-                c[*k]
-                    .as_u64()
-                    .filter(|n| *n > 0)
-                    .map(|n| format!("{n} {k}"))
-            })
-            .collect::<Vec<_>>();
+        // NEX-416: per state, `counts` less the printed checks: the
+        // checks that need a look past the running cap or the byte budget,
+        // then every passing and skipped one.
+        let printed = |state: &str| {
+            records
+                .iter()
+                .filter(|r| r["type"] == "check" && r["state"] == state)
+                .count() as u64
+        };
+        let others = [
+            "failing",
+            "running",
+            "unknown",
+            "cancelled",
+            "passing",
+            "skipped",
+        ]
+        .iter()
+        .filter_map(|k| {
+            c[*k]
+                .as_u64()
+                .map(|n| n.saturating_sub(printed(k)))
+                .filter(|n| *n > 0)
+                .map(|n| format!("{n} {k}"))
+        })
+        .collect::<Vec<_>>();
         if !others.is_empty() {
             notes.push(format!("not listed: {}", others.join(", ")));
         }
@@ -2485,6 +2512,39 @@ mod tests {
         assert!(
             out.starts_with("o/r#8  Fix  [waiting · checks read 1h ago]"),
             "{out}"
+        );
+    }
+
+    /// NEX-416: a PR with more checks than the board lists says how many
+    /// more and where to see them, as the TUI's board says "and N more";
+    /// before, the human board dropped them with no sign.
+    #[test]
+    fn ci_says_how_many_checks_it_left_out() {
+        let check = |name: &str| {
+            serde_json::json!({ "name": name, "workflow": "pull", "state": "failing",
+                "status": "COMPLETED", "conclusion": "FAILURE" })
+        };
+        let records = vec![
+            serde_json::json!({ "type": "meta", "mine_total": 2, "mine_unknown": 0,
+                "branches": 0, "branches_unknown": 0, "mine_synced_at_ms": NOW - HOUR,
+                "landed_synced_at_ms": NOW - HOUR }),
+            serde_json::json!({ "type": "pr", "repo": "o/r", "number": 8, "title": "Fix",
+                "ci": "failure", "checks": [check("test (1)"), check("test (2)")],
+                "checks_left_out": 398, "checks_at_ms": NOW - HOUR }),
+            serde_json::json!({ "type": "pr", "repo": "o/r", "number": 9, "title": "Docs",
+                "ci": "failure", "checks": [check("lint")], "checks_left_out": 0,
+                "checks_at_ms": NOW - HOUR }),
+            serde_json::json!({ "type": "end", "count": 2 }),
+        ];
+        assert_eq!(
+            ci_board_human(&records, NOW, "me@github.com"),
+            "o/r#8  Fix  [failing · checks read 1h ago]\n\
+             \x20   failing  test (1) · pull\n\
+             \x20   failing  test (2) · pull\n\
+             \x20   and 398 more: ngt ci o/r#8\n\
+             o/r#9  Docs  [failing · checks read 1h ago]\n\
+             \x20   failing  lint · pull\n\
+             2 of 2 open PRs of mine fail, run or wait (0 not known) · 0 of 0 default branches red (0 not known) · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
         );
     }
 

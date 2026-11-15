@@ -142,8 +142,12 @@ ngt sync      --ndjson
   --sync` does not); it reads again after 10 minutes.
 - **What is red in my work?** `ngt ci --ndjson --sync`: the TUI's CI
   board. `pr` records are the user's open PRs whose CI fails, runs or
-  waits for approval, each with the checks that need a look (`checks`;
-  `"unknown"`: not read, `checks_stale: true`: for an older commit).
+  waits, each with the checks that need a look (`checks`; `"unknown"`:
+  not read, `checks_stale: true`: for an older commit;
+  `checks_left_out`: more, which `ngt ci OWNER/NAME#N` lists).
+  `meta.mine_left_out` counts PRs a very large board did not list:
+  `ngt pr list --mine --ndjson` lists all the user's open PRs with
+  their CI.
   `branch` records are default branches red now (`state: red`) or green
   only after a re-run; `queue` records are PRs in a merge queue. PRs and
   branches whose CI ngt does not know are only counted
@@ -153,8 +157,9 @@ ngt sync      --ndjson
   (`failing`, `running`, `unknown`, `cancelled`, `passing`, `skipped`)
   and GitHub's own `status` and `conclusion`. `meta.checks_complete:
   false` means GitHub's list was cut. On a PR with hundreds of checks,
-  add `--needs-look`: only the checks that need a look, and
-  `meta.counts` for all. For why a check failed, run `ngt ci failures`.
+  add `--needs-look`: only the checks that need a look (at most 20
+  running ones and 48 KiB of checks: `meta.left_out` counts the rest),
+  and `meta.counts` for all. For why a check failed, run `ngt ci failures`.
 - **Why did CI fail?** `ngt ci failures OWNER/NAME#N --ndjson`: each
   failed check with the log lines around its errors, and annotations on
   code, inside 32 KB. Fix what the windows show; a `job` with `log:

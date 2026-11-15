@@ -235,6 +235,13 @@ Alternatives:
   `checks_left_out`. The default `tools/list` holds 20,470 bytes,
   under a 20 KB cap (20,480); the `--allow-writes` form holds 22,187
   bytes, under a 22 KB cap (22,528).
+- NEX-416 (2026-11-15) kept both tools under `RESULT_MAX_BYTES`
+  without a new argument, so `tools/list` did not grow: `ci_checks`
+  lists at most 20 running checks and 48 KiB of check rows
+  (`meta.left_out`; 400 running checks were 171,754 bytes, 300
+  cancelled ones about 131 KB), and the board's JSON rows stay under 48
+  KiB: 5 checks per PR, then the last PRs, counted in
+  `meta.mine_left_out` (20 red PRs were 82 KB).
 
 ## Work limits (2026-11-04)
 

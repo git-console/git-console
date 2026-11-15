@@ -143,6 +143,7 @@ expression: v
     "landed_synced_at_ms": null,
     "mine_complete": true,
     "mine_error": null,
+    "mine_left_out": 0,
     "mine_synced_at_ms": "[time]",
     "mine_total": 3,
     "mine_unknown": 1,

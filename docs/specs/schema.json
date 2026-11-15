@@ -3090,6 +3090,12 @@
                 "null"
               ]
             },
+            "mine_left_out": {
+              "description": "My PRs of the board not listed (NEX-416): `--json` and `--ndjson`\nkeep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so\nthat it fits an MCP result. Past that size each PR lists at most\n`agent::BOARD_CHECKS_CUT` checks; if the rows are still too\nlarge, the last PRs in the board's order are not listed. `ngt ci\n<PR>` gives one PR's checks.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "mine_synced_at_ms": {
               "description": "The last good sync of my open PRs (`next`'s author search);\n`null`: never synced.",
               "format": "int64",
@@ -3142,13 +3148,14 @@
             "branches",
             "branches_unknown",
             "landed_synced_at_ms",
+            "mine_left_out",
             "untrusted_fields",
             "trust"
           ],
           "type": "object"
         },
         "CiPr": {
-          "description": "One of my open PRs whose CI fails, runs or waits for approval.",
+          "description": "One of my open PRs whose CI fails, runs or waits: for a maintainer's\napproval of its workflows, or for a required check to report.",
           "properties": {
             "author": {
               "type": [
@@ -3162,7 +3169,7 @@
             },
             "checks": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "The checks that need a look (failing, running, unknown or\ncancelled), worst first, from its last detail read, at most\n`agent::BOARD_CHECKS` of them. `\"unknown\"`: no detail read yet.\n`[]`: that read showed none."
+              "description": "The checks that need a look (failing, running, unknown or\ncancelled), worst first, from its last detail read, at most\n`agent::BOARD_CHECKS` of them (`agent::BOARD_CHECKS_CUT` on a\nboard over `agent::BOARD_MAX_BYTES`, see `meta.mine_left_out`).\n`\"unknown\"`: no detail read yet.\n`[]`: that read showed none."
             },
             "checks_at_ms": {
               "description": "When the checks were read; `null`: no detail.",
@@ -3200,7 +3207,7 @@
               "type": "boolean"
             },
             "ci": {
-              "description": "Its CI, as `pr list` gives it: `failure` or `error` (failing),\n`pending` (running) or `expected` (workflows wait for approval).",
+              "description": "Its CI, as `pr list` gives it: `failure` or `error` (failing),\n`pending` (running) or `expected` (waiting: workflows wait for\napproval, or a required check has not reported yet).",
               "type": "string"
             },
             "draft": {
@@ -3790,6 +3797,12 @@
                 "null"
               ]
             },
+            "left_out": {
+              "description": "Checks that need a look but were not printed (NEX-416), so that a\nlarge PR's checks fit an MCP result: with `--needs-look`, at most\n`agent::NEEDS_LOOK_RUNNING` running checks are printed, and the\nlist stops after `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in\nits order (failing, running, unknown, cancelled; then by name).\nPer state: `counts.<state>` less the printed checks of that state.\n`0` without `--needs-look`: every check is printed.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "needs_look": {
               "description": "`--needs-look` (NEX-404): only the checks that need a look are\nprinted; `counts` still counts every check.",
               "type": "boolean"
@@ -3859,6 +3872,7 @@
             "replaced",
             "waiting",
             "needs_look",
+            "left_out",
             "counts",
             "untrusted_fields",
             "trust"
