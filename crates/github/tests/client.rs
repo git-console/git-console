@@ -10939,8 +10939,10 @@ mod drift_store {
             assert_eq!(out.error, Some(*code), "{name}");
             let after = read_of(moved(&cache, &target).await);
             assert_eq!(after.prs, before.prs, "{name}");
+            // The commits are fresh: only the PRs' read failed (NEX-410).
+            assert_eq!(after.failed, None, "{name}");
             assert_eq!(
-                after.failed.map(|f| f.code),
+                after.prs_failed.map(|f| f.code),
                 Some(code.as_str().to_owned()),
                 "{name}"
             );

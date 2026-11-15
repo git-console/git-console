@@ -778,7 +778,7 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
         }
     };
     let mut tries = 0;
-    let pr = loop {
+    loop {
         let pr = read_pr(provider, cache, &full_name, number, clock).await?;
         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
         // A merged or closed PR says UNKNOWN for good (NEX-180).
@@ -786,18 +786,36 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
             || pr.summary.state != ngt_proto::PrState::Open
             || tries >= crate::merge::RETRIES
         {
-            break pr;
+            return Ok(());
         }
         tries += 1;
         tokio::time::sleep(crate::merge::RETRY).await;
-    };
+    }
+}
+
+/// `pr status --sync`: `fetch_pr`, then the PR's base drift (NEX-387).
+/// Only this command reads drift in the shell: `:next`'s sync, writes
+/// and `ci rerun` read PRs through `fetch_pr` alone (NEX-410).
+pub async fn fetch_pr_status<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    fetch_pr(provider, cache, target, clock).await?;
+    let id = find_pr(cache, target).await?.ok_or_else(not_stored)?;
+    let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
     read_drift(provider, cache, &pr, clock).await
 }
 
-/// Read an open PR's base drift (NEX-387): its file list for its head
-/// when the cache holds none, then the merge base and the PRs merged
-/// since. A host error is stored with the drift and logged; it does not
-/// fail the command, whose record then says what is known.
+/// Read an open PR's base drift (NEX-387): its whole file list for its
+/// head when the cache holds none or a cut one (the PR view's rule,
+/// NEX-410), then the merge base and the PRs merged since. Not when a
+/// read for the same head and base is younger than
+/// `drift::FRESH_MS`, and not while a stored rate limit holds the
+/// account; a limit it meets is stored for every process. A host error
+/// is stored with the drift and logged; it does not fail the command,
+/// whose record then says what is known.
 pub async fn read_drift<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -807,25 +825,75 @@ pub async fn read_drift<P: crate::provider::Provider>(
     let Some(target) = crate::drift::Target::of(&pr.summary) else {
         return Ok(());
     };
-    if pr.files.is_none() {
-        let started = clock();
-        match provider
-            .pr_files(std::slice::from_ref(&pr.node_id), started)
-            .await
-        {
-            Ok(lists) => {
-                cache.record_pr_files(lists).await?;
-            }
-            Err(e) => tracing::warn!("PR file list not read: {}", e.log_text()),
+    // Only a whole read is fresh: one whose merged PRs failed, or were
+    // not all read (a low budget, the page cap), is read again at once
+    // (review of #582).
+    if let Some(crate::drift::Drift::Read(m)) = &pr.drift
+        && m.read_at_ms + crate::drift::FRESH_MS > clock()
+        && m.prs_failed.is_none()
+        && (m.prs.complete
+            || m.prs
+                .not_known
+                .is_some_and(|w| w != crate::drift::NotKnown::NotChecked))
+    {
+        tracing::info!("base drift: the stored read is fresh");
+        return Ok(());
+    }
+    if crate::events::rate_limit_held(cache, clock)
+        .await?
+        .is_some()
+    {
+        tracing::info!("base drift not read: a rate limit holds the account");
+        return held_back(cache, &target, clock).await;
+    }
+    if crate::session::files_wanted(pr)
+        && let Err(e) =
+            crate::session::read_viewed_and_files(provider, cache, &pr.summary.id, clock).await
+    {
+        if e.code() == crate::ErrorCode::Cache {
+            return Err(e);
+        }
+        tracing::warn!("PR file list not read: {}", e.log_text());
+        // A limit binds the account: store it and ask nothing more.
+        if e.code() == crate::ErrorCode::RateLimited {
+            crate::events::hold_rate_limit(cache, &e, clock).await;
+            return held_back(cache, &target, clock).await;
         }
     }
     let out = crate::drift::read(provider, cache, &target, clock).await?;
+    if let Some(secs) = out.retry_after_secs {
+        let limit = crate::Error::RateLimited {
+            host: cache.account().host.to_string(),
+            retry_after_secs: secs,
+        };
+        crate::events::hold_rate_limit(cache, &limit, clock).await;
+    }
     tracing::info!(
         pages = out.pages,
         complete = out.complete,
         error = out.error.map(crate::ErrorCode::as_str),
         "base drift read for a command"
     );
+    Ok(())
+}
+
+/// A drift read a rate limit held back: stored as a failed read of this
+/// head and base (`rate_limited`), so the record says why it is not
+/// newer (review of #582). The facts read before stay.
+async fn held_back(
+    cache: &crate::cache::Cache,
+    target: &crate::drift::Target,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    cache
+        .record_drift_failed(
+            target.id.clone(),
+            crate::ErrorCode::RateLimited.as_str(),
+            clock(),
+            &target.head_oid,
+            &target.base_ref,
+        )
+        .await?;
     Ok(())
 }
 
@@ -1448,6 +1516,11 @@ fn known_or<T>(v: Option<T>) -> OrUnknown<T> {
     v.map_or(OrUnknown::UNKNOWN, OrUnknown::Known)
 }
 
+/// PRs a `drift` record lists in `touching` and in `may_touch` at most
+/// (NEX-410): a busy base would push the status out of `agent-context`
+/// and grow the MCP result toward its cap.
+pub const DRIFT_LISTED: usize = 20;
+
 /// The `drift` of a `pr status` record (NEX-387).
 fn drift_record(pr: &crate::cache::PrView) -> OrUnknown<r::Drift> {
     let Some(crate::drift::Drift::Read(m)) = &pr.drift else {
@@ -1455,8 +1528,14 @@ fn drift_record(pr: &crate::cache::PrView) -> OrUnknown<r::Drift> {
     };
     let name = &pr.summary.pr_ref.full_name;
     let refs = |it: &mut dyn Iterator<Item = &crate::drift::DriftPr>| -> Vec<String> {
-        it.map(|p| clean(&format!("{name}#{}", p.number))).collect()
+        it.take(DRIFT_LISTED)
+            .map(|p| clean(&format!("{name}#{}", p.number)))
+            .collect()
     };
+    // Without the PR's own files no count is known (review of #582).
+    let total = |n: usize| m.prs.own_files.then_some(n as u64);
+    let prs_touching = total(m.prs.touching().count());
+    let may_touch_total = total(m.prs.may_touch().count());
     let touching = refs(&mut m.prs.touching());
     OrUnknown::Known(r::Drift {
         base: clean(&m.base),
@@ -1474,11 +1553,13 @@ fn drift_record(pr: &crate::cache::PrView) -> OrUnknown<r::Drift> {
         prs_unknown_reason: m.prs.not_known.map(crate::drift::NotKnown::as_str),
         checked_prs: m.prs.checked.len() as u64,
         complete: m.prs.complete,
-        prs_touching: m.prs.own_files.then_some(touching.len() as u64),
+        prs_touching,
         touching,
         may_touch: refs(&mut m.prs.may_touch()),
+        may_touch_total,
         read_at_ms: m.read_at_ms,
-        error: m.failed.as_ref().map(|f| f.code.clone()),
+        error: m.failed.as_ref().map(|f| clean(&f.code)),
+        prs_error: m.prs_failed.as_ref().map(|f| clean(&f.code)),
     })
 }
 
@@ -4433,6 +4514,123 @@ mod golden {
     use crate::search::{CommitHit, Found, Part, Snippet};
     use ngt_proto::{Host, PrId, PrRef, PrState};
 
+    /// NEX-410: a busy base lists at most `DRIFT_LISTED` PRs in each
+    /// list, with the totals; the status section of `agent-context`
+    /// stays in at its smallest budget.
+    #[test]
+    fn a_large_drift_keeps_the_status_in_agent_context() {
+        use crate::drift::{Drift, DriftPr, Moved, Prs, Touch};
+        let pr = |n: u64, touch: Touch| DriftPr {
+            number: n,
+            title: "t".into(),
+            author: None,
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: 5,
+            merge_oid: None,
+            touch,
+        };
+        let mut checked: Vec<DriftPr> = (0..2_000)
+            .map(|n| pr(100_000 + n, Touch::Yes(vec!["src/a.rs".into()])))
+            .collect();
+        checked.extend((0..500).map(|n| pr(200_000 + n, Touch::Maybe)));
+        let view = PrView {
+            drift: Some(Drift::Read(Box::new(Moved {
+                base: "main".into(),
+                tip_oid: "d".repeat(40),
+                merge_base_oid: "a".repeat(40),
+                merge_base_at_ms: Some(3),
+                read_at_ms: 9,
+                commits: 2_500,
+                first_parent: true,
+                host_commits: 2_500,
+                without_pr: Some(0),
+                prs: Prs {
+                    total: Some(2_500),
+                    not_known: None,
+                    checked,
+                    complete: true,
+                    own_files: true,
+                },
+                failed: None,
+                prs_failed: None,
+            }))),
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        };
+        let vis = Visibility::default();
+        let rec = pr_status(&view, 10, &vis);
+        let d = &rec["drift"];
+        assert_eq!(d["touching"].as_array().unwrap().len(), DRIFT_LISTED);
+        assert_eq!(d["may_touch"].as_array().unwrap().len(), DRIFT_LISTED);
+        // `prs_touching` counts every touching PR; one field, not two
+        // (review of #582).
+        assert_eq!(d["prs_touching"], 2_000);
+        assert_eq!(d["may_touch_total"], 500);
+        assert!(d.get("touching_total").is_none(), "{d}");
+        // Without the PR's own files no count is known: null, never 0.
+        let mut blind = view.clone();
+        if let Some(Drift::Read(m)) = blind.drift.as_mut() {
+            m.prs.own_files = false;
+            for p in &mut m.prs.checked {
+                p.touch = Touch::NotKnown;
+            }
+        }
+        let rec = pr_status(&blind, 10, &vis);
+        let d = &rec["drift"];
+        assert_eq!(
+            (&d["prs_touching"], &d["may_touch_total"]),
+            (&serde_json::Value::Null, &serde_json::Value::Null),
+            "{d}"
+        );
+        let doc = crate::context::build(
+            &crate::context::Inputs {
+                account: "me@github.com",
+                pr: &view,
+                xray: &crate::xray::Stored::default(),
+                failures: None,
+                now_ms: 10,
+                vis: &vis,
+            },
+            &crate::context::Options {
+                format: crate::context::Format::Json,
+                max_bytes: crate::context::MIN_MAX_BYTES,
+                trusted_only: false,
+                include_hidden: false,
+                nonce: "n0".into(),
+            },
+        )
+        .unwrap();
+        let crate::context::Document::Records(records) = doc else {
+            panic!("records")
+        };
+        let end = records.last().unwrap();
+        let left_out: Vec<&str> = end["left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s.as_str())
+            .collect();
+        assert!(!left_out.contains(&"status"), "{left_out:?}");
+        let status = records
+            .iter()
+            .find(|r| r["type"] == "status")
+            .expect("the status record is in");
+        let listed = status
+            .pointer("/drift/touching")
+            .or_else(|| status.pointer("/status/drift/touching"))
+            .and_then(|v| v.as_array())
+            .map(Vec::len);
+        assert_eq!(listed, Some(DRIFT_LISTED), "{status}");
+    }
+
     fn summary(number: u64, details: bool) -> PrSummary {
         PrSummary {
             id: PrId {
@@ -5050,6 +5248,7 @@ mod golden {
                     code: "rate_limited".into(),
                     at_ms: 10,
                 }),
+                prs_failed: None,
             })));
             out.push(pr_status(&drift, 10, &vis));
             // Review of #579: a first read failed (the base branch is

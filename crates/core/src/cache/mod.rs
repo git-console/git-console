@@ -1078,9 +1078,24 @@ impl Cache {
 
     /// A failed base drift read (NEX-387). See
     /// [`write::record_drift_failed`].
-    pub async fn record_drift_failed(&self, id: PrId, code: &str, at_ms: i64) -> Result<bool> {
+    pub async fn record_drift_failed(
+        &self,
+        id: PrId,
+        code: &str,
+        at_ms: i64,
+        head: &str,
+        base: &str,
+    ) -> Result<bool> {
+        let (code, head, base) = (code.to_owned(), head.to_owned(), base.to_owned());
+        self.call(move |conn| write::record_drift_failed(conn, &id, &code, at_ms, (&head, &base)))
+            .await
+    }
+
+    /// A failed read of the merged PRs after a good compare (NEX-410).
+    /// See [`write::record_drift_prs_failed`].
+    pub async fn record_drift_prs_failed(&self, id: PrId, code: &str, at_ms: i64) -> Result<bool> {
         let code = code.to_owned();
-        self.call(move |conn| write::record_drift_failed(conn, &id, &code, at_ms))
+        self.call(move |conn| write::record_drift_prs_failed(conn, &id, &code, at_ms))
             .await
     }
 

@@ -565,6 +565,11 @@ CREATE TABLE pr_base_drift (
   host_commits INTEGER,                  -- GitHub's `behind_by`: merged branches too
   fetched_at_ms INTEGER,                 -- when the last good read started
   error TEXT, error_at_ms INTEGER);      -- the last failed read: its code and start
+-- Schema step 73 (NEX-410): which read a failure belongs to, rule 71.
+ALTER TABLE pr_base_drift ADD COLUMN error_head_oid TEXT;  -- the head and base the
+ALTER TABLE pr_base_drift ADD COLUMN error_base_ref TEXT;  --   failed compare was for
+ALTER TABLE pr_base_drift ADD COLUMN prs_error TEXT;       -- a failed read of the merged
+ALTER TABLE pr_base_drift ADD COLUMN prs_error_at_ms INTEGER;  -- PRs after good facts
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -653,7 +658,8 @@ read.
 Schema step 72 (NEX-387) adds a PR's base drift (`pr_base_drift`):
 the last good read of its base branch's tip and its merge base with the
 PR's head, and the last failed read; rule 71 says how it is written and
-read.
+read. Schema step 73 (NEX-410) keeps the head and base a failed compare
+was for, and a failed read of the merged PRs apart from it.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -1996,9 +2002,16 @@ only when the stored field of its own direction is 0.
       the tip: it is the base at the PR's last update (NEX-386).
     - A good read replaces the stored facts unless those are from a
       later read (a clock step aside), and clears a failure stored
-      before it. A failed read stores its error code and start and keeps
-      the facts; a failure older than the facts is not shown. A branch
-      or head GitHub does not have is `not_found`.
+      before it. A failed compare stores its error code, start, head and
+      base (step 73) and keeps the facts; a failure older than the facts
+      is not shown, nor one for another head or base (after a push it
+      neither shows nor holds the new head's read), nor one stored
+      before step 73. A failed read of the merged PRs after a good
+      compare is stored apart (`prs_error`): the commit facts stay
+      fresh. A branch or head GitHub does not have is `not_found`.
+    - Readers (NEX-410): the TUI's open PR view, and `pr status --sync`
+      only in the shell. `:next`'s sync, writes and `ci rerun` read the
+      PR without it.
     - Facts for another head or base than the PR row's are not shown:
       not read yet. Only an open PR has a drift.
     - Commits: when the landed sync walks the base (`landed_sync.branch`)

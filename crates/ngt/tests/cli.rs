@@ -4975,6 +4975,8 @@ mod mcp {
         assert!(gh.mutations().is_empty());
         let before = cached(&mut c);
         assert_eq!(before["meta"]["command"], "pr status", "{before}");
+        // NEX-410: a write reads the PR, never its base drift.
+        assert_eq!(before["items"][0]["drift"], "unknown", "{before}");
 
         // A changed text, then a moved head: plan_stale, nothing sent.
         let e = error_line(&c.call(
@@ -5005,7 +5007,6 @@ mod mcp {
             v["meta"]["synced_at_ms"] = "[time]".into();
             v["items"][0]["checked_at_ms"] = "[time]".into();
             v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
-            v["items"][0]["drift"]["read_at_ms"] = "[time]".into();
             v
         };
         assert_eq!(times(&fresh), times(&before), "the rows are unchanged");
@@ -5065,6 +5066,7 @@ mod mcp {
             !asked.contains(&"other"),
             "a request the fake does not know: {asked:?}"
         );
+        assert!(!asked.contains(&"compare"), "a write read drift: {asked:?}");
         assert_eq!(asked.iter().filter(|k| **k == "mutation").count(), 1);
 
         let (status, lines, stderr) = c.finish();

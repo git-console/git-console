@@ -16886,12 +16886,12 @@ async fn base_drift_counts_the_chain_and_keeps_the_newer_read() {
     );
     assert_eq!(moved().await.merge_base_oid, o('a'));
     cache
-        .record_drift_failed(id.clone(), "host", 4_500)
+        .record_drift_failed(id.clone(), "host", 4_500, &o('e'), "main")
         .await
         .unwrap();
     assert_eq!(moved().await.failed, None);
     cache
-        .record_drift_failed(id.clone(), "rate_limited", 6_000)
+        .record_drift_failed(id.clone(), "rate_limited", 6_000, &o('e'), "main")
         .await
         .unwrap();
     let failed = moved().await.failed.unwrap();
@@ -16916,13 +16916,41 @@ async fn base_drift_counts_the_chain_and_keeps_the_newer_read() {
         (m.prs.total, m.prs.not_known),
         (None, Some(crate::drift::NotKnown::NotChecked))
     );
-    // A new head: the facts are for the old one.
+    // A failed read of the merged PRs after a good compare is the PRs'
+    // own (NEX-410): the commit facts stay fresh and show no failure.
+    cache
+        .record_drift_prs_failed(id.clone(), "rate_limited", 7_000)
+        .await
+        .unwrap();
+    let m = moved().await;
+    assert_eq!(m.failed, None);
+    assert_eq!(
+        m.prs_failed.map(|f| (f.code, f.at_ms)),
+        Some(("rate_limited".to_owned(), 7_000))
+    );
+    // A failed compare of the old head, then a new head: the failure is
+    // the old head's (NEX-410), so the new head is not read yet, with no
+    // failure that would hold its read.
+    cache
+        .record_drift_failed(id.clone(), "host", 7_500, &o('e'), "main")
+        .await
+        .unwrap();
     cache
         .record_section_page("s".into(), 8_000, vec![mine(&o('f'))])
         .await
         .unwrap();
     let stored = cache.get_pr(id.clone()).await.unwrap().unwrap().drift;
     assert_eq!(stored, Some(Drift::NotRead { failed: None }));
+    // A failure of the new head's own read shows.
+    cache
+        .record_drift_failed(id.clone(), "not_found", 8_500, &o('f'), "main")
+        .await
+        .unwrap();
+    let stored = cache.get_pr(id.clone()).await.unwrap().unwrap().drift;
+    let Some(Drift::NotRead { failed: Some(f) }) = stored else {
+        panic!("{stored:?}")
+    };
+    assert_eq!(f.code, "not_found");
 }
 
 /// NEX-387: base drift fills the merged-PR store of `:xray path` without

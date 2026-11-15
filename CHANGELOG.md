@@ -1860,6 +1860,20 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Base drift is read only by `pr status --sync` and the TUI's PR view
+  (NEX-410). `:next`'s sync, `ngt next --sync`, `ngt ci --sync`, review
+  writes and `ci rerun` read it no more: a `:next` refresh cost up to
+  600 GraphQL points and 60 REST calls. `pr status --sync` reads it
+  again only after 10 minutes, not while a rate limit holds the
+  account, and stores a limit it meets. It reads the PR's whole file
+  list as the PR view does, so a PR with more than 100 files no longer
+  shows nearly every merged PR as `may_touch`. `touching` and
+  `may_touch` list at most 20 each; `prs_touching` and the new
+  `may_touch_total` count them all (`null` when the PR's own files are
+  not read). A failed read of the merged PRs is `prs_error`
+  ("PRs: last read failed" in the TUI), not a failed read of the
+  commits; an old head's failure no longer shows after a push or holds
+  the new head's read.
 - Refreshing a large diff takes less work. Syntax colours follow their
   files when the file order changes.
 - An unavailable PR no longer blocks automatic preview reads for nearby

@@ -8300,50 +8300,62 @@ fn base_drift(
         return Ok(None);
     };
     type Row = (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<String>,
-        Option<i64>,
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+        (
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        ),
+        (Option<String>, Option<i64>, Option<String>, Option<String>),
+        (Option<String>, Option<i64>),
     );
     let row: Option<Row> = conn
         .prepare_cached(
             "SELECT head_oid, base_ref, default_branch, tip_oid, tip_at_ms, merge_base_oid,
-                    merge_base_at_ms, host_commits, fetched_at_ms, error, error_at_ms
+                    merge_base_at_ms, host_commits, fetched_at_ms, error, error_at_ms,
+                    error_head_oid, error_base_ref, prs_error, prs_error_at_ms
              FROM pr_base_drift WHERE pr_pk = ?1",
         )
         .and_then(|mut s| {
             s.query_row([pk], |r| {
                 Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
+                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
+                    (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?),
+                    (r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?),
+                    (r.get(13)?, r.get(14)?),
                 ))
             })
             .optional()
         })
         .map_err(|e| Error::cache("read base drift", e))?;
-    let Some((head, base, default, tip, tip_at, mb, mb_at, commits, fetched, error, error_at)) =
-        row
+    let Some((
+        (head, base, default, tip),
+        (tip_at, mb, mb_at, commits, fetched),
+        (error, error_at, error_head, error_base),
+        (prs_error, prs_error_at),
+    )) = row
     else {
         return Ok(Some(Drift::NotRead { failed: None }));
     };
+    // A failure is for the head and base it asked about (NEX-410): one
+    // for an older head is not this head's, nor is one stored before
+    // ngt kept the head.
     let failure = error
         .zip(error_at)
+        .filter(|_| {
+            error_head.as_deref() == Some(target.head_oid.as_str())
+                && error_base.as_deref() == Some(target.base_ref.as_str())
+        })
+        .map(|(code, at_ms)| Failure { code, at_ms });
+    let prs_failure = prs_error
+        .zip(prs_error_at)
         .map(|(code, at_ms)| Failure { code, at_ms });
     let facts = match (head, base, default, tip, mb, commits, fetched) {
         (
@@ -8390,9 +8402,9 @@ fn base_drift(
         known: own.is_some(),
         complete: own.is_some_and(crate::files::FileList::complete),
     };
-    Ok(Some(Drift::Read(Box::new(crate::drift::moved(
-        &facts, chain, window, stored, own, failed,
-    )))))
+    let mut moved = crate::drift::moved(&facts, chain, window, stored, own, failed);
+    moved.prs_failed = prs_failure.filter(|f| f.at_ms >= facts.fetched_at_ms);
+    Ok(Some(Drift::Read(Box::new(moved))))
 }
 
 /// The stored first-parent chain from the merge base to the tip, when

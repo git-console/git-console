@@ -30,6 +30,11 @@ const DAY_MS: i64 = 24 * 3_600_000;
 /// 30 days (founder decision 2026-11-14).
 pub const WINDOW_MS: i64 = 30 * DAY_MS;
 
+/// `pr status --sync` reads drift again only when the stored read is
+/// older than this (NEX-410): an agent that asks each minute costs two
+/// REST calls and a search page each time otherwise.
+pub const FRESH_MS: i64 = 10 * 60_000;
+
 /// What the host said about a PR's head and its base branch now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeBase {
@@ -94,6 +99,9 @@ pub struct Moved {
     pub prs: Prs,
     /// A later read failed; these facts are from the read before.
     pub failed: Option<Failure>,
+    /// The read of the merged PRs failed after these facts were read
+    /// (NEX-410): the commits are fresh, the PRs partial.
+    pub prs_failed: Option<Failure>,
 }
 
 /// Why the PRs since the merge base are not known.
@@ -338,6 +346,7 @@ pub fn moved(
         without_pr,
         prs,
         failed,
+        prs_failed: None,
     }
 }
 
@@ -446,12 +455,18 @@ pub async fn read<P: crate::provider::Provider>(
         Ok(Some(read)) => read,
         Ok(None) => {
             cache
-                .record_drift_failed(target.id.clone(), "not_found", started)
+                .record_drift_failed(
+                    target.id.clone(),
+                    "not_found",
+                    started,
+                    &target.head_oid,
+                    &target.base_ref,
+                )
                 .await?;
             out.error = Some(crate::ErrorCode::NotFound);
             return Ok(out);
         }
-        Err(e) => return failed(cache, target, e, started, out).await,
+        Err(e) => return failed(cache, target, e, started, out, Part::Whole).await,
     };
     let facts = Facts {
         head_oid: target.head_oid.clone(),
@@ -490,8 +505,16 @@ pub async fn read<P: crate::provider::Provider>(
             out.complete = read.complete;
             Ok(out)
         }
-        Err(e) => failed(cache, target, e, started, out).await,
+        Err(e) => failed(cache, target, e, started, out, Part::Prs).await,
     }
+}
+
+/// What a failed read leaves unknown (NEX-410).
+enum Part {
+    /// The compare: the facts are from the read before, if any.
+    Whole,
+    /// The merged PRs, after a good compare: the facts are fresh.
+    Prs,
 }
 
 async fn failed(
@@ -500,6 +523,7 @@ async fn failed(
     e: Error,
     started: i64,
     mut out: Outcome,
+    part: Part,
 ) -> Result<Outcome> {
     if e.code() == crate::ErrorCode::Cache {
         return Err(e);
@@ -512,9 +536,24 @@ async fn failed(
     {
         out.retry_after_secs = Some(*retry_after_secs);
     }
-    cache
-        .record_drift_failed(target.id.clone(), code.as_str(), started)
-        .await?;
+    match part {
+        Part::Whole => {
+            cache
+                .record_drift_failed(
+                    target.id.clone(),
+                    code.as_str(),
+                    started,
+                    &target.head_oid,
+                    &target.base_ref,
+                )
+                .await?;
+        }
+        Part::Prs => {
+            cache
+                .record_drift_prs_failed(target.id.clone(), code.as_str(), started)
+                .await?;
+        }
+    }
     out.error = Some(code);
     Ok(out)
 }

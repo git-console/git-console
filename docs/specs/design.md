@@ -1519,7 +1519,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (merge base older than 30 days)`, `· PRs not known (base is not the
   default branch)`, `· PRs not checked yet`, `· your file list not read
   yet`, and `· last read failed 2m ago (rate limited)` in warn after
-  facts read before. The row says its age (`(as of 3h ago)`) when it is
+  facts read before; `· PRs: last read failed 1m ago (rate limited)` when only the read of the merged PRs failed after fresh commit facts (NEX-410). The row says its age (`(as of 3h ago)`) when it is
   older than the conflicts row's by more than a minute. `B list` shows
   when there are PRs to list. `B` opens them in a box over the dimmed
   view. Its title says what the count counts: `Base moved: main since

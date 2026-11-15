@@ -750,22 +750,37 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `checked_prs` of them are read with their files; `complete` when all
   are. `touching` (`owner/repo#n`) changed a file the PR changes;
   `may_touch` share no listed file but a file list is cut (theirs, or
-  the PR's: they may touch it); `prs_touching` is `null` when the PR's
-  own file list is not read. `error` is the code of a later read that
-  failed (`rate_limited`, `auth`, `network`, `host`, `not_found`: the
-  branch or head is gone); the fields are from the read before.
+  the PR's: they may touch it). Each lists at most 20, newest first;
+  `prs_touching` and `may_touch_total` count them all (NEX-410), and
+  both are `null` when the PR's own file list is not read.
+  `error` is the code of a later read of the compare that failed
+  (`rate_limited`, `auth`, `network`, `host`, `not_found`: the branch
+  or head is gone); the fields are from the read before. `prs_error`
+  is the code of a read of the merged PRs that failed after these
+  facts: the commits are fresh, the PRs those read before. A failure
+  is kept for the head and base it was for: after a push, the old
+  head's failure is gone.
   `drift_error` says why `drift` is `"unknown"` when its last read
   failed (the same codes; `null`: not read yet, or `drift` is known).
   No commit since the merge base is `prs: 0`, `complete: true`.
-  With `--sync`, after the detail: the PR's file list when the cache
-  has none for its head (1 point), GitHub's compare of the base branch
-  and the head (REST, page 2: about 0.7 s, no GraphQL point) and the
-  repo's default branch (REST), then the PRs merged into the default
-  branch since the merge base, at most 30 days, with their first 100
-  files: the merged-PR store of `xray path` (1 point per 50 PRs, at
-  most 20 pages; only while the GraphQL budget keeps a tenth of the
-  hour's points; what is stored stays). A failure of these reads does
-  not fail the command: the record says `error`.
+  Only `pr status --sync` reads drift (NEX-410): `agent-context
+  --sync`, `next --sync`, `ci --sync`, the writes and `ci rerun` read
+  the PR without it. After the detail it reads the PR's whole file list
+  when the cache has none or a cut one for its head (as the TUI's PR
+  view, up to 3,000 files), GitHub's compare of the base branch and the
+  head (REST, page 2: about 0.7 s, no GraphQL point) and the repo's
+  default branch (REST), then the PRs merged into the default branch
+  since the merge base, at most 30 days, with their first 100 files:
+  the merged-PR store of `xray path` (1 point per 50 PRs, at most 20
+  pages; only while the GraphQL budget keeps a tenth of the hour's
+  points; what is stored stays). It reads drift again only when the
+  stored read for the head and base is older than 10 minutes or did not
+  read all the merged PRs, and not while a stored rate limit holds the
+  account. A rate limit it meets, also on the file list, is stored for
+  every process, and it asks nothing more. A read a limit held back is
+  stored as failed with `rate_limited`: `error` (or `drift_error` when
+  nothing was read before) says so. A failure of these reads does not fail the
+  command: the record says `error` or `prs_error`.
 - **`agent-context <PR>`** (NEX-236) prints one bounded document for an
   agent's first call on a PR, built from the records of `pr status`, `pr
   threads` (unresolved threads), `ci failures`, `xray pr` (commits and

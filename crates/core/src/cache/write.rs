@@ -4592,8 +4592,16 @@ pub(super) fn record_drift(
                host_commits = excluded.host_commits, fetched_at_ms = excluded.fetched_at_ms,
                error = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
                             THEN NULL ELSE pr_base_drift.error END,
+               error_head_oid = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
+                                     THEN NULL ELSE pr_base_drift.error_head_oid END,
+               error_base_ref = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
+                                     THEN NULL ELSE pr_base_drift.error_base_ref END,
                error_at_ms = CASE WHEN pr_base_drift.error_at_ms <= excluded.fetched_at_ms
-                                  THEN NULL ELSE pr_base_drift.error_at_ms END
+                                  THEN NULL ELSE pr_base_drift.error_at_ms END,
+               prs_error = CASE WHEN pr_base_drift.prs_error_at_ms <= excluded.fetched_at_ms
+                                THEN NULL ELSE pr_base_drift.prs_error END,
+               prs_error_at_ms = CASE WHEN pr_base_drift.prs_error_at_ms <= excluded.fetched_at_ms
+                                      THEN NULL ELSE pr_base_drift.prs_error_at_ms END
              WHERE pr_base_drift.fetched_at_ms IS NULL
                 OR excluded.fetched_at_ms >= pr_base_drift.fetched_at_ms
                 OR pr_base_drift.fetched_at_ms > excluded.fetched_at_ms + ?11",
@@ -4618,8 +4626,44 @@ pub(super) fn record_drift(
 }
 
 /// A PR's base drift read that failed (NEX-387): `code` is the error's
-/// code. The facts read before stay; an older failure gives way.
+/// code, for the head and base it asked about (NEX-410). The facts read
+/// before stay; an older failure gives way.
 pub(super) fn record_drift_failed(
+    conn: &mut Connection,
+    id: &PrId,
+    code: &str,
+    at_ms: i64,
+    (head, base): (&str, &str),
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(false);
+    };
+    let written = tx
+        .execute(
+            "INSERT INTO pr_base_drift (pr_pk, error, error_at_ms, error_head_oid, error_base_ref)
+             VALUES (?1, ?2, ?3, ?5, ?6)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               error = excluded.error, error_at_ms = excluded.error_at_ms,
+               error_head_oid = excluded.error_head_oid,
+               error_base_ref = excluded.error_base_ref
+             WHERE pr_base_drift.error_at_ms IS NULL
+                OR excluded.error_at_ms >= pr_base_drift.error_at_ms
+                OR pr_base_drift.error_at_ms > excluded.error_at_ms + ?4",
+            params![pk, code, at_ms, CLOCK_STEP_MS, head, base],
+        )
+        .map_err(|e| Error::cache("store a base drift failure", e))?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit a base drift failure", e))?;
+    Ok(written > 0)
+}
+
+/// A read of the merged PRs that failed after a good compare (NEX-410):
+/// the commit facts stay fresh; only the PRs are partial. Stored only
+/// with facts, and an older failure gives way.
+pub(super) fn record_drift_prs_failed(
     conn: &mut Connection,
     id: &PrId,
     code: &str,
@@ -4633,16 +4677,14 @@ pub(super) fn record_drift_failed(
     };
     let written = tx
         .execute(
-            "INSERT INTO pr_base_drift (pr_pk, error, error_at_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT (pr_pk) DO UPDATE SET
-               error = excluded.error, error_at_ms = excluded.error_at_ms
-             WHERE pr_base_drift.error_at_ms IS NULL
-                OR excluded.error_at_ms >= pr_base_drift.error_at_ms
-                OR pr_base_drift.error_at_ms > excluded.error_at_ms + ?4",
+            "UPDATE pr_base_drift SET prs_error = ?2, prs_error_at_ms = ?3
+             WHERE pr_pk = ?1 AND head_oid IS NOT NULL
+               AND (prs_error_at_ms IS NULL OR ?3 >= prs_error_at_ms
+                    OR prs_error_at_ms > ?3 + ?4)",
             params![pk, code, at_ms, CLOCK_STEP_MS],
         )
-        .map_err(|e| Error::cache("store a base drift failure", e))?;
+        .map_err(|e| Error::cache("store a merged PRs failure", e))?;
     tx.commit()
-        .map_err(|e| Error::cache("commit a base drift failure", e))?;
+        .map_err(|e| Error::cache("commit a merged PRs failure", e))?;
     Ok(written > 0)
 }

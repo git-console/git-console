@@ -107,6 +107,17 @@ pub fn line(drift: &Drift, conflicts_at: Option<i64>, ctx: &Ctx<'_>) -> Line<'st
             t.warn,
         ));
     }
+    // Only the PRs' read failed (NEX-410): the commits are fresh.
+    if let Some(f) = &m.prs_failed {
+        spans.push(Span::styled(
+            format!(
+                " · PRs: last read failed {} ({})",
+                ago(ctx.now_ms, f.at_ms),
+                failure(&f.code)
+            ),
+            t.warn,
+        ));
+    }
     if conflicts_at.is_none_or(|at| m.read_at_ms + 60_000 < at) {
         spans.push(Span::styled(
             format!(" (as of {})", ago(ctx.now_ms, m.read_at_ms)),

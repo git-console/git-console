@@ -770,16 +770,25 @@ pub struct Drift {
     /// Of the checked PRs, those that changed a file the PR changes;
     /// `null`: the PR's own files are not read for its head.
     pub prs_touching: Option<u64>,
-    /// Those PRs, as `owner/repo#number`.
+    /// Those PRs, as `owner/repo#number`: at most 20, newest first
+    /// (NEX-410); `prs_touching` counts them all.
     pub touching: Vec<String>,
     /// Checked PRs that share no listed file, but a file list (theirs or
-    /// this PR's) is cut: they may touch its files.
+    /// this PR's) is cut: they may touch its files. At most 20, newest
+    /// first.
     pub may_touch: Vec<String>,
+    /// How many PRs `may_touch` holds without the cap; `null` as
+    /// `prs_touching`: the PR's own files are not read for its head.
+    pub may_touch_total: Option<u64>,
     /// When the merge base was read.
     pub read_at_ms: i64,
     /// A later read failed with this error code; the fields are from the
     /// read before. `null`: no failure since.
     pub error: Option<String>,
+    /// The read of the merged PRs failed after these facts were read
+    /// (NEX-410): its error code. The commits are fresh; the PRs are
+    /// those read before. `null`: no such failure.
+    pub prs_error: Option<String>,
 }
 
 /// A PR's journey (NEX-384): each stage in order. A wait is the time

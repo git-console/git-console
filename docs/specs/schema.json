@@ -1233,11 +1233,20 @@
               ]
             },
             "may_touch": {
-              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files.",
+              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files. At most 20, newest\nfirst.",
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "may_touch_total": {
+              "description": "How many PRs `may_touch` holds without the cap; `null` as\n`prs_touching`: the PR's own files are not read for its head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "merge_base": {
               "description": "The best common ancestor of the tip and the PR's head.",
@@ -1257,6 +1266,13 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "prs_error": {
+              "description": "The read of the merged PRs failed after these facts were read\n(NEX-410): its error code. The commits are fresh; the PRs are\nthose read before. `null`: no such failure.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -1282,7 +1298,7 @@
               "type": "integer"
             },
             "touching": {
-              "description": "Those PRs, as `owner/repo#number`.",
+              "description": "Those PRs, as `owner/repo#number`: at most 20, newest first\n(NEX-410); `prs_touching` counts them all.",
               "items": {
                 "type": "string"
               },
@@ -1304,8 +1320,10 @@
             "prs_touching",
             "touching",
             "may_touch",
+            "may_touch_total",
             "read_at_ms",
-            "error"
+            "error",
+            "prs_error"
           ],
           "type": "object"
         },
@@ -8450,11 +8468,20 @@
               ]
             },
             "may_touch": {
-              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files.",
+              "description": "Checked PRs that share no listed file, but a file list (theirs or\nthis PR's) is cut: they may touch its files. At most 20, newest\nfirst.",
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "may_touch_total": {
+              "description": "How many PRs `may_touch` holds without the cap; `null` as\n`prs_touching`: the PR's own files are not read for its head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "merge_base": {
               "description": "The best common ancestor of the tip and the PR's head.",
@@ -8474,6 +8501,13 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "prs_error": {
+              "description": "The read of the merged PRs failed after these facts were read\n(NEX-410): its error code. The commits are fresh; the PRs are\nthose read before. `null`: no such failure.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -8499,7 +8533,7 @@
               "type": "integer"
             },
             "touching": {
-              "description": "Those PRs, as `owner/repo#number`.",
+              "description": "Those PRs, as `owner/repo#number`: at most 20, newest first\n(NEX-410); `prs_touching` counts them all.",
               "items": {
                 "type": "string"
               },
@@ -8521,8 +8555,10 @@
             "prs_touching",
             "touching",
             "may_touch",
+            "may_touch_total",
             "read_at_ms",
-            "error"
+            "error",
+            "prs_error"
           ],
           "type": "object"
         },

@@ -20864,3 +20864,283 @@ async fn a_rate_limit_on_the_drift_read_holds_the_account() {
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert_eq!(state.drift_asked.lock().unwrap().len(), 1, "held");
 }
+
+/// NEX-410: only `pr status --sync` reads base drift. `:next`'s sync
+/// and a review write read the PR with no compare. `pr status --sync`
+/// reads the PR's whole file list when a cut one is stored (the PR
+/// view's rule), then the drift once; again within `drift::FRESH_MS` it
+/// asks nothing. A rate limit the drift read meets is stored for the
+/// account, and the next read asks nothing while it holds.
+#[tokio::test(start_paused = true)]
+async fn only_pr_status_sync_reads_base_drift() {
+    use crate::review::{WriteContext, WriteKind};
+    fresh_clock();
+    let dir = Dir::new("drift-only-status");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let mine = || {
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        p
+    };
+    let detail = || {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr = mine();
+        Ok(d)
+    };
+    let asked = || state.drift_asked.lock().unwrap().len();
+    // `:next`'s sync with details: one PR to read.
+    for prs in [vec![], vec![], vec![mine()]] {
+        state.answers.lock().unwrap().push_back(found(prs));
+    }
+    state.by_number.lock().unwrap().push_back(detail());
+    crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true)
+        .await
+        .unwrap();
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 1);
+    assert_eq!(asked(), 0, ":next's sync reads no drift");
+    // A review write's dry run reads the PR, and no drift.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    state.contexts.lock().unwrap().push_back(Ok(WriteContext {
+        head_oid: "a".repeat(40),
+        ..WriteContext::default()
+    }));
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let comment = crate::writes::Request {
+        kind: WriteKind::Comment,
+        thread: None,
+        login: None,
+        body: Some("Looks good.".into()),
+    };
+    crate::writes::run(&Fake(state.clone()), &cache, &target, &comment, None, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 0, "a write reads no drift");
+    // A cut file list is stored: `pr status --sync` reads the whole one.
+    let file = |p: &str| crate::files::ChangedFile {
+        path: p.into(),
+        additions: 1,
+        deletions: 1,
+        change: None,
+    };
+    let list = |n: usize, total: u64| crate::files::FileList {
+        head_oid: "a".repeat(40),
+        base_ref: "main".into(),
+        files: (0..n).map(|i| file(&format!("f{i}.rs"))).collect(),
+        total,
+        fetched_at_ms: clock(),
+    };
+    cache
+        .record_pr_files(vec![("PR_1".into(), list(100, 150))])
+        .await
+        .unwrap();
+    state
+        .viewed
+        .lock()
+        .unwrap()
+        .push_back(Ok(crate::diff::ViewedFiles {
+            head_oid: "a".repeat(40),
+            files: Vec::new(),
+            complete: true,
+            fetched_at_ms: clock(),
+        }));
+    state
+        .viewed_lists
+        .lock()
+        .unwrap()
+        .push_back(Some(list(150, 150)));
+    let base = crate::drift::MergeBase {
+        default_branch: "main".into(),
+        tip_oid: "d".repeat(40),
+        tip_at_ms: Some(1),
+        merge_base_oid: "b".repeat(40),
+        merge_base_at_ms: Some(1),
+        host_commits: 4,
+    };
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(base.clone())));
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 1);
+    assert_eq!(
+        state.viewed_calls.load(Ordering::SeqCst),
+        1,
+        "the whole list"
+    );
+    let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+    assert_eq!(pr.files.as_ref().map(|f| f.files.len()), Some(150));
+    // Fresh: no second read.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 1, "fresh");
+    // Later, a rate limit: stored, and the next read asks nothing.
+    tokio::time::sleep(Duration::from_millis(crate::drift::FRESH_MS as u64 + 1_000)).await;
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 2);
+    assert!(
+        cache
+            .world_hold()
+            .await
+            .unwrap()
+            .is_some_and(|t| t > clock() + 500_000),
+        "the limit is stored"
+    );
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    let _ = crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock).await;
+    assert_eq!(asked(), 2, "held");
+}
+
+/// Review of #582: `pr status --sync` and its limits.
+/// - A rate limit on the PR's file list stores the hold and asks
+///   nothing more: no compare.
+/// - Under a stored hold, the record says the read was held back
+///   (`rate_limited`), not "not read".
+/// - A fresh read whose merged-PR read failed is read again at once:
+///   the 10 minutes hold only a whole read.
+#[tokio::test(start_paused = true)]
+async fn pr_status_sync_stops_at_a_limit_and_retries_a_partial_read() {
+    fresh_clock();
+    let dir = Dir::new("drift-limits");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let detail = || {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        d.pr = p;
+        Ok(d)
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let asked = || state.drift_asked.lock().unwrap().len();
+    let status = || {
+        let cache = cache.clone();
+        async move {
+            let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+            crate::agent::pr_status(&pr, clock(), &Default::default())
+        }
+    };
+    // A stored hold: nothing is asked, and the record says why.
+    cache.hold_events(clock() + 600_000).await.unwrap();
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    let _ = crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock).await;
+    assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(asked(), 0);
+    assert_eq!(status().await["drift_error"], "rate_limited");
+    tokio::time::sleep(Duration::from_secs(700)).await;
+    // The whole file list meets a rate limit: held, and no compare.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    state
+        .viewed
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 0, "no compare after the limit");
+    assert!(
+        cache
+            .world_hold()
+            .await
+            .unwrap()
+            .is_some_and(|t| t > clock())
+    );
+    // Held: the record says why it was not read.
+    assert_eq!(status().await["drift_error"], "rate_limited");
+    // The hold ends. The compare is good, the merged PRs' read fails.
+    tokio::time::sleep(Duration::from_secs(700)).await;
+    let base = crate::drift::MergeBase {
+        default_branch: "main".into(),
+        tip_oid: "d".repeat(40),
+        tip_at_ms: Some(clock() - 1_000),
+        merge_base_oid: "b".repeat(40),
+        merge_base_at_ms: Some(clock() - 60_000),
+        host_commits: 4,
+    };
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .extend([Ok(Some(base.clone())), Ok(Some(base))]);
+    state
+        .viewed
+        .lock()
+        .unwrap()
+        .push_back(Ok(crate::diff::ViewedFiles {
+            head_oid: "a".repeat(40),
+            files: Vec::new(),
+            complete: true,
+            fetched_at_ms: clock(),
+        }));
+    state.viewed_lists.lock().unwrap().push_back(None);
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 1);
+    let d = status().await["drift"].clone();
+    assert!(d["prs_error"].is_string(), "{d}");
+    // Within the 10 minutes, the partial read is read again.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 2, "a partial read is read again");
+}

@@ -3029,6 +3029,7 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
             own_files: true,
         },
         failed: None,
+        prs_failed: None,
     })));
     app.update(&ngt_core::session::Update::Pr(Box::new(pr)));
     app.handle_key(KeyEvent::from(KeyCode::Char('B')));

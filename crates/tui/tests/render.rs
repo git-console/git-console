@@ -37522,6 +37522,7 @@ mod base_moved {
                 own_files: true,
             },
             failed: None,
+            prs_failed: None,
         }
     }
 
@@ -37675,6 +37676,16 @@ mod base_moved {
                 m.read_at_ms = NOW - 3 * HOUR;
             }),
             "moved 34 commits, 9 PRs since your merge base · none touch your files · B list · last read failed 2m ago (no connection) (as of 3h ago)"
+        );
+        // NEX-410: only the PRs' read failed; the commits are fresh.
+        assert_eq!(
+            with(&|m| {
+                m.prs_failed = Some(Failure {
+                    code: "rate_limited".into(),
+                    at_ms: NOW - MIN,
+                });
+            }),
+            "moved 34 commits, 12 PRs since your merge base · 2 touch your files, 1 not sure · 3 not checked yet · B list · PRs: last read failed 1m ago (rate limited)"
         );
         // Review of #580: "none" only of the PRs read, while some are not
         // read yet; with only cut lists among them, none is known.

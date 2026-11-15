@@ -138,7 +138,8 @@ ngt sync      --ndjson
   PRs that changed the PR's files: rebase or check those first.
   `may_touch` is not "does not touch"; `prs: null` says why
   (`prs_unknown_reason`); `complete: false` means some PRs are not
-  checked yet.
+  checked yet. Only `ngt pr status --sync` reads it (`agent-context
+  --sync` does not); it reads again after 10 minutes.
 - **What is red in my work?** `ngt ci --ndjson --sync`: the TUI's CI
   board. `pr` records are the user's open PRs whose CI fails, runs or
   waits for approval, each with the checks that need a look (`checks`;

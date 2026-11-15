@@ -283,8 +283,13 @@ pub async fn source(
                 );
             }
             ngt_cli::Fetch::Pr(target) => {
-                ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
-                    .await?;
+                ngt_core::agent::fetch_pr_status(
+                    &c.provider,
+                    &c.cache,
+                    target,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
                 tracing::info!("PR detail read for a command");
             }
             _ => {

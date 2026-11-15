@@ -1543,7 +1543,7 @@ async fn read_files<P: Provider>(
 /// Read a PR's Viewed marks and its whole file list, and store both
 /// (NEX-156, NEX-173). A list the pages did not give whole is left as
 /// stored.
-async fn read_viewed_and_files<P: Provider>(
+pub(crate) async fn read_viewed_and_files<P: Provider>(
     provider: &P,
     cache: &Cache,
     id: &PrId,
@@ -1567,7 +1567,7 @@ async fn read_viewed_and_files<P: Provider>(
 /// The open PR wants its whole file list (NEX-173): it is open, its head
 /// and base are known, and no list for them is stored, or a cut one that
 /// a read of every page could make longer.
-fn files_wanted(pr: &PrView) -> bool {
+pub(crate) fn files_wanted(pr: &PrView) -> bool {
     let known = pr
         .summary
         .details

@@ -1899,6 +1899,22 @@ CREATE TABLE pr_base_drift (
   CHECK (fetched_at_ms IS NOT NULL OR error IS NOT NULL)
 ) STRICT;
 "#,
+    // Step 73 (NEX-410): which read a failure belongs to. A failed
+    // compare is for the head and base it asked about: a failure for
+    // another head is not shown and does not hold the read of the new
+    // head. A failed read of the merged PRs after a good compare is the
+    // PRs' own (`prs_error`): the commit facts are fresh. A failure
+    // stored before has no head: not shown.
+    r#"
+ALTER TABLE pr_base_drift ADD COLUMN error_head_oid TEXT
+  CHECK (error_head_oid IS NULL OR (error IS NOT NULL AND length(error_head_oid) IN (40, 64)));
+ALTER TABLE pr_base_drift ADD COLUMN error_base_ref TEXT
+  CHECK (error_base_ref IS NULL OR (error_head_oid IS NOT NULL AND error_base_ref <> ''));
+ALTER TABLE pr_base_drift ADD COLUMN prs_error TEXT
+  CHECK (prs_error IS NULL OR (prs_error <> '' AND head_oid IS NOT NULL));
+ALTER TABLE pr_base_drift ADD COLUMN prs_error_at_ms INTEGER
+  CHECK ((prs_error IS NULL) = (prs_error_at_ms IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
