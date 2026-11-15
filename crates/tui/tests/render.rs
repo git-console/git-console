@@ -1802,6 +1802,43 @@ mod journey_line {
         insta::assert_snapshot!(journey(&queued()));
     }
 
+    /// NEX-411: an open PR that GitHub took out of the merge queue says
+    /// when it left and why, in warn, as GitHub shows it; never "queued"
+    /// or "in queue" as if it still waits there, and the track has no
+    /// queue mark. The reason is host text: cleaned and cut.
+    #[test]
+    fn a_pr_that_left_the_queue_says_so() {
+        let mut v = queued();
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        let facts = life.journey.as_mut().unwrap();
+        facts.items.push(item(
+            ItemKind::Unqueued {
+                reason: Some(format!("checks failed\u{1b}[2J {}", "x".repeat(60))),
+            },
+            NOW - 5 * MIN,
+        ));
+        facts.items_total = 3;
+        insta::assert_snapshot!(journey(&v));
+        let words = words(&v, 200);
+        assert!(
+            words.contains("approved +1d · left the queue 5m ago (checks failed"),
+            "{words}"
+        );
+        for gone in ["queued +", "in queue", "\u{1b}"] {
+            assert!(!words.contains(gone), "{gone}: {words}");
+        }
+        // One accent mark: the first review's; the queue's is gone.
+        let track = |v: &PrView| {
+            rows(&screen_of(IconSet::Unicode, v, 200, 50))
+                .lines()
+                .next()
+                .unwrap()
+                .matches('◉')
+                .count()
+        };
+        assert_eq!((track(&queued()), track(&v)), (2, 1));
+    }
+
     #[test]
     fn a_draft() {
         insta::assert_snapshot!(journey(&draft()));
@@ -38007,16 +38044,18 @@ mod base_moved {
         )
     }
 
-    /// The Base row's words as one text.
+    /// The Base row's drift words as one text: what follows the
+    /// conflicts part (NEX-411: one row).
     fn words(v: &PrView) -> String {
-        rows(&facts_column(&opened(IconSet::Unicode, v).screen(200, 50)))
-            .lines()
-            .skip(1)
-            .collect::<Vec<_>>()
-            .join(" ")
+        let all = rows(&facts_column(&opened(IconSet::Unicode, v).screen(200, 50)))
             .split_whitespace()
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" ");
+        all.strip_prefix("Base ✓ no conflicts with main (as of 1m ago)")
+            .unwrap_or_else(|| panic!("{all}"))
+            .trim_start()
+            .trim_start_matches("· ")
+            .to_owned()
     }
 
     #[test]
@@ -38042,10 +38081,11 @@ mod base_moved {
             words(&view(Drift::NotRead {
                 failed: Some(Failure {
                     code: "rate_limited".into(),
-                    at_ms: NOW - MIN,
+                    at_ms: NOW - 2 * MIN,
                 }),
             })),
-            "? base moved: not known (read failed: rate limited)"
+            "? base moved: not known (read failed 2m ago: rate limited)",
+            "NEX-411: a failed first read says when it failed"
         );
         assert_eq!(
             with(&|m| {
@@ -38054,7 +38094,22 @@ mod base_moved {
                 m.prs.total = Some(0);
                 m.prs.complete = true;
             }),
-            "not moved since your merge base"
+            "",
+            "NEX-411: nothing extra when the base did not move"
+        );
+        assert_eq!(
+            with(&|m| {
+                m.commits = 0;
+                m.prs.checked.clear();
+                m.prs.total = Some(0);
+                m.prs.complete = true;
+                m.failed = Some(Failure {
+                    code: "network".into(),
+                    at_ms: NOW - 2 * MIN,
+                });
+                m.read_at_ms = NOW - 3 * HOUR;
+            }),
+            "not moved since your merge base (as of 3h ago) · last read failed 2m ago (no connection)"
         );
         assert_eq!(
             with(&|m| {
@@ -38068,7 +38123,7 @@ mod base_moved {
                     own_files: true,
                 };
             }),
-            "moved 952 commits since your merge base, merged branches' commits too · PRs not known (merge base older than 30 days)"
+            "moved 952 commits, merged branches' commits too · PRs not known (merge base older than 30 days)"
         );
         assert_eq!(
             with(&|m| {
@@ -38076,14 +38131,14 @@ mod base_moved {
                 m.prs.not_known = Some(NotKnown::NotDefaultBranch);
                 m.prs.checked.clear();
             }),
-            "moved 34 commits since your merge base · PRs not known (base is not the default branch)"
+            "moved 34 commits · PRs not known (base is not the default branch)"
         );
         assert_eq!(
             with(&|m| {
                 m.prs.total = None;
                 m.prs.not_known = Some(NotKnown::NotChecked);
             }),
-            "moved 34 commits since your merge base · PRs not checked yet · 2 touch your files, 1 not sure · B list"
+            "moved 34 commits · PRs not checked yet · 2 touch your files, 1 not sure · B"
         );
         assert_eq!(
             with(&|m| {
@@ -38092,7 +38147,7 @@ mod base_moved {
                     p.touch = Touch::NotKnown;
                 }
             }),
-            "moved 34 commits, 12 PRs since your merge base · your file list not read yet · 3 not checked yet · B list"
+            "moved 12 PRs · your file list not read yet · 3 not checked yet · B"
         );
         assert_eq!(
             with(&|m| {
@@ -38107,7 +38162,7 @@ mod base_moved {
                 });
                 m.read_at_ms = NOW - 3 * HOUR;
             }),
-            "moved 34 commits, 9 PRs since your merge base · none touch your files · B list · last read failed 2m ago (no connection) (as of 3h ago)"
+            "moved 9 PRs (as of 3h ago) · none touch your files · B · last read failed 2m ago (no connection)"
         );
         // NEX-410: only the PRs' read failed; the commits are fresh.
         assert_eq!(
@@ -38117,7 +38172,7 @@ mod base_moved {
                     at_ms: NOW - MIN,
                 });
             }),
-            "moved 34 commits, 12 PRs since your merge base · 2 touch your files, 1 not sure · 3 not checked yet · B list · PRs: last read failed 1m ago (rate limited)"
+            "moved 12 PRs · 2 touch your files, 1 not sure · 3 not checked yet · B · PRs: last read failed 1m ago (rate limited)"
         );
         // Review of #580: "none" only of the PRs read, while some are not
         // read yet; with only cut lists among them, none is known.
@@ -38127,7 +38182,7 @@ mod base_moved {
                     p.touch = Touch::No;
                 }
             }),
-            "moved 34 commits, 12 PRs since your merge base · none of 9 checked touch your files · 3 not checked yet · B list"
+            "moved 12 PRs · none of 9 checked touch your files · 3 not checked yet · B"
         );
         assert_eq!(
             with(&|m| {
@@ -38137,7 +38192,7 @@ mod base_moved {
                     }
                 }
             }),
-            "moved 34 commits, 12 PRs since your merge base · none known to touch your files, 1 not sure · 3 not checked yet · B list"
+            "moved 12 PRs · none known to touch your files, 1 not sure · 3 not checked yet · B"
         );
     }
 
@@ -38158,7 +38213,7 @@ mod base_moved {
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Esc);
-        assert!(!h.screen(80, 24).contains("Base moved:"), "closed");
+        assert!(!h.screen(80, 24).contains("touch your files ·"), "closed");
         // A new read puts a PR above it: the list opens on #4830 still.
         let mut m = moved();
         m.prs.checked.insert(
@@ -38225,13 +38280,15 @@ mod base_moved {
             let screen = h.screen(200, 50);
             screen
                 .lines()
-                .find(|l| l.contains("Base moved:"))
+                .find(|l| l.contains("since 3f2a91c"))
                 .unwrap_or_else(|| panic!("{screen}"))
                 .to_owned()
         };
         let first = title(moved());
         assert!(
-            first.contains("34 commits on main (GitHub: 197 behind) · 12 PRs"),
+            first.contains(
+                "12 PRs · 2 touch your files · 34 commits (GitHub: 197) · since 3f2a91c, 4d ago"
+            ),
             "{first}"
         );
         let mut m = moved();
@@ -38239,9 +38296,170 @@ mod base_moved {
         m.commits = 197;
         let all = title(m);
         assert!(
-            all.contains("197 commits, merged branches' commits too · 12 PRs"),
+            all.contains("12 PRs · 2 touch your files · 197 commits, merged branches' commits too"),
             "{all}"
         );
+    }
+
+    /// NEX-411 (founder 2026-11-15): drift shares the Base row. At 80x24
+    /// the mockup's drift takes 2 rows with the conflicts part (3
+    /// before), and a row breaks between parts: the next starts with the
+    /// dot (the Journey rule), never inside "2 touch your files".
+    #[test]
+    fn drift_shares_the_base_row_and_breaks_between_parts() {
+        let v = view(Drift::Read(Box::new(moved())));
+        for (icons, w, h) in [
+            (IconSet::Unicode, 80, 24),
+            (IconSet::Unicode, 200, 50),
+            (IconSet::Ascii, 80, 24),
+        ] {
+            let rows = rows(&facts_column(&opened(icons, &v).screen(w, h)));
+            let rows: Vec<&str> = rows.lines().collect();
+            assert_eq!(rows.len(), 2, "{w}x{h}: {rows:#?}");
+            assert!(rows[0].contains("no conflicts with main"), "{rows:#?}");
+            for row in &rows[1..] {
+                assert!(row.trim_start().starts_with("· "), "{w}x{h}: {row}");
+            }
+            for part in ["2 touch your files, 1 not sure", "3 not checked yet"] {
+                assert!(rows.iter().any(|r| r.contains(part)), "{part}: {rows:#?}");
+            }
+        }
+        // A base that did not move adds nothing: the row is as without
+        // drift.
+        let mut m = moved();
+        m.commits = 0;
+        m.prs.checked.clear();
+        m.prs.total = Some(0);
+        let screen = |v: &PrView| facts_column(&opened(IconSet::Unicode, v).screen(80, 24));
+        let mut without = view(Drift::NotRead { failed: None });
+        without.drift = None;
+        assert_eq!(
+            rows(&screen(&view(Drift::Read(Box::new(m))))),
+            rows(&screen(&without))
+        );
+    }
+
+    /// NEX-411: at 80 columns the list's title keeps its counts (they
+    /// come first), and its last row is cut with the ellipsis. A bot is
+    /// `(renovate)`, as in the PR list and the Journey line.
+    #[test]
+    fn the_list_keeps_its_counts_at_80_columns() {
+        let screen = listed().screen(80, 24);
+        let line = |has: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(has))
+                .unwrap_or_else(|| panic!("{has}\n{screen}"))
+                .to_owned()
+        };
+        assert!(
+            line("┌").contains("12 PRs · 2 touch your files · 34 commits"),
+            "{screen}"
+        );
+        let foot = line("22 commits without a PR");
+        assert!(foot.contains("⋯│"), "{foot}");
+        assert!(line("#4815").contains("(renovate)"), "{screen}");
+        assert!(!screen.contains("bot renovate"), "{screen}");
+    }
+
+    /// NEX-411: `/` in the list, as in checks and overlap (NEX-389): it
+    /// keeps the PRs whose number, author, title or shared file holds the
+    /// text, counts what it hides, and stays on its PR. Typed letters go
+    /// to the filter (`q` does not close); Esc clears the filter, then
+    /// closes. Enter opens the PR the filter shows.
+    #[test]
+    fn slash_filters_the_list_and_keeps_its_place() {
+        let mut h = listed();
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('/'));
+        for c in "a-pq".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Backspace);
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("/a-p (3 of 9)"), "{screen}");
+        for gone in ["#4821", "#4830", "#4801"] {
+            assert!(!screen.contains(gone), "{gone}\n{screen}");
+        }
+        // It stayed on #4809, the row it was on.
+        let chosen = screen
+            .lines()
+            .find(|l| l.contains("│›"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(chosen.contains("#4809"), "{screen}");
+        // A shared file and a number match too.
+        h.press(KeyCode::Char('/'));
+        for _ in 0..3 {
+            h.press(KeyCode::Backspace);
+        }
+        for c in "session.rs".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("(1 of 9)") && screen.contains("#4821"),
+            "{screen}"
+        );
+        commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let found: Vec<u64> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, [4821]);
+        // A read that ends under the filter: the filter reads the new
+        // rows, and the list stays on its PR (NEX-411).
+        let mut h = listed();
+        h.press(KeyCode::Char('/'));
+        for c in "a-p".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('j'));
+        let mut m = moved();
+        m.prs.checked.insert(
+            0,
+            merged(
+                4840,
+                MIN,
+                "ana-p",
+                "New on top",
+                Touch::Yes(vec!["a.rs".into()]),
+            ),
+        );
+        h.app
+            .update(&Update::Pr(Box::new(view(Drift::Read(Box::new(m))))));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("/a-p (4 of 10)"), "{screen}");
+        let shown: Vec<&str> = screen
+            .lines()
+            .filter(|l| l.contains('│'))
+            .filter_map(|l| l.split('#').nth(1)?.get(..4))
+            .collect();
+        assert_eq!(shown, ["4840", "4809", "4818", "4799"], "{screen}");
+        let chosen = screen
+            .lines()
+            .find(|l| l.contains("│›"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(chosen.contains("#4818"), "{screen}");
+        let mut h = listed();
+        h.press(KeyCode::Char('/'));
+        h.press(KeyCode::Char('q'));
+        assert!(h.screen(80, 24).contains("No PR matches /q"), "q is typed");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("#4821") && !screen.contains("/q"),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("#4821"), "closed");
     }
 
     /// The `?` help says what "touch your files" means (founder

@@ -1468,7 +1468,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   person yet (bot +9h)`), `no GitHub approval` (muted; with only a
   bot's: `no approval by a person (bot +2h)`), `not queued`, and
   `draft` for a draft. A repo can approve by labels, so it is never
-  "not approved". It ends with `in queue 18m` (pending) while it is in
+  "not approved". An open PR that GitHub took out of the merge queue
+  says `left the queue 5m ago (checks failed)` in warn in the queue's
+  place (NEX-411): GitHub's reason, cleaned and cut to 32 cells, as
+  GitHub shows it; the track has no queue mark then. It ends with `in
+  queue 18m` (pending) while it is in
   the merge queue (the current entry's time; `pr status` gives the sum
   of every entry), then `last commit 2m ago` from the stored head
   commit's date, left out when that is not known; the Updated line says
@@ -1497,41 +1501,49 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (the mockup's own words): how many commits wait since the last
   release (`not released (3 commits since v2.101.4)`): the landed store
   does not count them per PR yet.
-- The Base line's second row (NEX-387; founder 2026-11-14, doc 59's
-  mockup A and its "Base-moved list" tab; words: founder 2026-11-15):
-  what landed on the base since the PR's merge base, under the
-  conflicts row's text.
+- Base drift on the Base line (NEX-387; founder 2026-11-14, doc 59's
+  mockup A and its "Base-moved list" tab; words: founder 2026-11-15;
+  one line: founder 2026-11-15, NEX-411): what landed on the base since
+  the PR's merge base, after the conflicts part, in the same line.
   ```
-   Base    ✓ no conflicts with main (as of 2m ago)
-           moved 34 commits, 12 PRs since your merge base · 2 touch your
-           files, 1 not sure · 3 not checked yet · B list
+   Base    ✓ no conflicts with main (as of 2m ago) · moved 12 PRs
+           · 2 touch your files, 1 not sure · 3 not checked yet · B
   ```
-  Commits are first-parent commits from Landed's stored history; else
-  GitHub's count with `, merged branches' commits too`. `N touch your
+  When the base did not move, the line shows nothing more. The line
+  breaks between parts, as the Journey line: the next row starts with
+  the dot. `moved 12 PRs` counts the PRs merged since the merge base;
+  when they are not known, the commits: first-parent commits from
+  Landed's stored history (`moved 34 commits`), else GitHub's count
+  with `, merged branches' commits too`. `N touch your
   files` in warn. When none does: `none touch your files` once every PR
   is read, `none of 9 checked touch your files` while some are not, and
   `none known to touch your files` when only some are not sure. `, N
   not sure` counts PRs whose file list (or the PR's) is cut; `N not
   checked yet` the merged PRs not read yet. "Touch" means the same
   files, not a conflict check (the `?` help says so). Other states:
-  `not moved since your merge base`, `? base moved: not read yet`, `?
-  base moved: not known (read failed: rate limited)`, `· PRs not known
-  (merge base older than 30 days)`, `· PRs not known (base is not the
-  default branch)`, `· PRs not checked yet`, `· your file list not read
-  yet`, and `· last read failed 2m ago (rate limited)` in warn after
-  facts read before; `· PRs: last read failed 1m ago (rate limited)` when only the read of the merged PRs failed after fresh commit facts (NEX-410). The row says its age (`(as of 3h ago)`) when it is
-  older than the conflicts row's by more than a minute. `B list` shows
-  when there are PRs to list. `B` opens them in a box over the dimmed
-  view. Its title says what the count counts: `Base moved: main since
-  3f2a91c (4d ago) · 28 commits on main (GitHub: 197 behind) · 28 PRs
-  · 2 touch your files` for first parents, `197 commits, merged
+  `? base moved: not read yet`, `? base moved: not known (read failed 2m
+  ago: rate limited)`, `PRs not known (merge base older than 30 days)`, `PRs
+  not known (base is not the default branch)`, `PRs not checked yet`,
+  `your file list not read yet`, and `last read failed 2m ago (rate
+  limited)` in warn after facts read before (then also for a base that
+  did not move: `not moved since your merge base`); `PRs: last read
+  failed 1m ago (rate limited)` when only the read of the merged PRs
+  failed after fresh commit facts (NEX-410). The moved part says its
+  age (`moved 9 PRs (as of 3h ago)`) when it is older than the
+  conflicts part's by more than a minute. `B` shows when there are PRs
+  to list. `B` opens them in a box over the dimmed view. Its title puts
+  the counts first, so they show at 80 columns: `12 PRs · 2 touch your
+  files · 34 commits (GitHub: 197) · since 3f2a91c, 4d ago` for first
+  parents (GitHub's behind count in brackets), `197 commits, merged
   branches' commits too` for GitHub's count. Touching PRs come first
   with `✦` (the mark glyph, as the mockup; ascii `*`) and the first
   shared file at the right (`+1` for more), then the not sure ones with
-  `?`, then the rest, newest first: number, merge age, author (`bot
-  renovate`), title. The last row: `⋯ 3 not checked yet · 22 commits
-  without a PR · ? not sure: a file list is cut`. A read that ends
-  while the box is open keeps it on its PR. Only the rows on screen are
+  `?`, then the rest, newest first: number, merge age, author (a bot
+  `(renovate)`, as the PR list), title. The last row: `⋯ 3 not checked
+  yet · 22 commits without a PR · ? not sure: a file list is cut`, cut
+  with the ellipsis. `/` filters the box as the checks' `/` (NEX-411):
+  its row at the bottom counts what it hides. A read that ends while
+  the box is open keeps it on its PR. Only the rows on screen are
   built (2,000 PRs repaint in under 1 ms).
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once

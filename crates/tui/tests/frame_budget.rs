@@ -2987,7 +2987,8 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
 /// NEX-387: the `B` list at its limit. The merged-PR store holds a
 /// repo's 30 days, up to 20 pages of 50 PRs a read; 2,000 PRs, each
 /// touching the PR's files, is past it. Moving, jumping and paging in the
-/// open list, and the Base row with it, fit the frame budget.
+/// open list, and the Base row with it, fit the frame budget; so do its
+/// `/` filter and a read that ends under it (NEX-411).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
@@ -3031,7 +3032,8 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
         failed: None,
         prs_failed: None,
     })));
-    app.update(&ngt_core::session::Update::Pr(Box::new(pr)));
+    let arrive = ngt_core::session::Update::Pr(Box::new(pr));
+    app.update(&arrive);
     app.handle_key(KeyEvent::from(KeyCode::Char('B')));
     let keys = [
         KeyCode::Char('j'),
@@ -3049,6 +3051,14 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
         })
         .collect();
     within_budget("base moved list: key to frame", times);
+    // NEX-411: its `/`, and a read that ends under the filter.
+    filter_budget(
+        "base moved list",
+        &mut app,
+        &mut term,
+        ("part 1999", "#11999"),
+        &arrive,
+    );
 }
 
 /// NEX-73: the PR view at its limit (ADR 0017, #411: `EVERY_THREAD`

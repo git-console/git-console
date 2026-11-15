@@ -274,6 +274,9 @@ const BASE_MOVED: usize = 23;
 /// every value starts in one column (NEX-294), as in the preview.
 const LABEL_W: usize = 9;
 
+/// Cells of GitHub's reason for a queue removal at most (NEX-411).
+const REASON_W: usize = 32;
+
 /// A fact's label, faint, `LABEL_W` cells wide.
 fn label(name: &str, t: &crate::Theme) -> Span<'static> {
     Span::styled(format!(" {name:<w$} ", w = LABEL_W - 2), t.faint)
@@ -1479,13 +1482,7 @@ impl PrDetailView {
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
             lines.extend(self.tinted(&changes::Fact::Merge, self.merge_line(ctx, cols), cols, ctx));
-            lines.extend(self.tinted(
-                &changes::Fact::Base,
-                hang(self.base_line(ctx), cols),
-                cols,
-                ctx,
-            ));
-            lines.extend(self.drift_line(ctx, cols));
+            lines.extend(self.tinted(&changes::Fact::Base, self.base_rows(ctx, cols), cols, ctx));
             lines.extend(self.shared_line(ctx, cols));
         }
         match &p.details {
@@ -1851,7 +1848,14 @@ impl PrDetailView {
         // Merged, and its release waits: the track runs on to now.
         let waits = merged_pr && release.state == State::None;
 
-        // The track: a mark per stage that happened at a known time.
+        // An open PR that entered the queue and is not in it now: the
+        // last removal took it out (NEX-411).
+        let left = (open && j.in_queue_since_ms == Some(None))
+            .then(|| j.removals.as_ref()?.last())
+            .flatten();
+
+        // The track: a mark per stage that happened at a known time; not
+        // the queue's for a PR that left it.
         let ci_mark = match j.ci {
             Some(Ci::Fail) => (t.icons.bad, t.alert),
             Some(Ci::Cancelled) => (t.icons.none, t.muted),
@@ -1869,6 +1873,7 @@ impl PrDetailView {
             .stages
             .iter()
             .filter(|s| s.state == State::Done)
+            .filter(|s| !(s.kind == Kind::Queued && left.is_some()))
             .filter_map(|s| Some((s.at_ms?.max(start), mark(s.kind))))
             .collect();
         if let Some(at) = closed_at {
@@ -2022,14 +2027,24 @@ impl PrDetailView {
             _ => {}
         }
 
-        // The merge queue: an open PR says it is not in one.
+        // The merge queue: an open PR says it is not in one, or when it
+        // left it and why (NEX-411; GitHub's reason is host text).
         let queued = j.stage(Kind::Queued);
-        match queued.state {
-            State::Done => parts.push(Part::Said(stage("queued", queued.wait))),
-            State::None if open => {
+        match (queued.state, left) {
+            (State::Done, Some(r)) => {
+                let why = r.reason.as_deref().map_or(String::new(), |w| {
+                    format!(" ({})", fit(w, REASON_W, t.icons.ellipsis).trim_end())
+                });
+                parts.push(Part::Said(vec![Span::styled(
+                    format!("left the queue {}{why}", ago(ctx.now_ms, r.at_ms)),
+                    t.warn,
+                )]));
+            }
+            (State::Done, None) => parts.push(Part::Said(stage("queued", queued.wait))),
+            (State::None, _) if open => {
                 parts.push(Part::Said(vec![Span::styled("not queued", t.muted)]))
             }
-            State::Unknown(why) => not_known(&mut parts, "queued", why, String::new()),
+            (State::Unknown(why), _) => not_known(&mut parts, "queued", why, String::new()),
             _ => {}
         }
 
@@ -2168,14 +2183,9 @@ impl PrDetailView {
             }
         }
 
-        // Rows break between stages, so a stage stays with its wait, and
-        // the next row starts with the dot, as in the mockup; a stage
-        // longer than a row wraps by words.
-        let room = cols.saturating_sub(LABEL_W).max(10);
-        let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new()];
-        let mut used = 0;
-        for part in parts {
-            let spans = match part {
+        let parts = parts
+            .into_iter()
+            .map(|part| match part {
                 Part::Said(spans) => spans,
                 Part::NotKnown(names, why, note) => vec![
                     Span::styled(t.icons.unknown, t.muted),
@@ -2184,27 +2194,10 @@ impl PrDetailView {
                         t.muted,
                     ),
                 ],
-            };
-            let w: usize = spans.iter().map(|s| width(&s.content)).sum();
-            if used > 0 && used + 3 + w > room {
-                rows.push(vec![Span::raw("· ")]);
-                used = 2;
-            } else if used > 0 {
-                rows.last_mut()
-                    .expect("one row at least")
-                    .push(Span::raw(" · "));
-                used += 3;
-            }
-            rows.last_mut().expect("one row at least").extend(spans);
-            used += w;
-        }
+            })
+            .collect();
         let mut out = vec![Line::from(track)];
-        for row in rows.into_iter().filter(|r| !r.is_empty()) {
-            out.extend(wrap_line(&Line::from(row), room).into_iter().map(|mut l| {
-                l.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
-                l
-            }));
-        }
+        out.extend(labelled_rows(Span::raw(" ".repeat(LABEL_W)), parts, cols));
         out
     }
 
@@ -2361,7 +2354,9 @@ impl PrDetailView {
     /// Conflicts with the base branch (NEX-160), from GitHub's
     /// `mergeable` for the head. "No conflicts" only from GitHub's own
     /// answer for this head; still checking or not read is unknown.
-    fn base_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+    /// Base drift follows in the same row (NEX-387, NEX-411: founder
+    /// 2026-11-15), only when the base moved or its state is not known.
+    fn base_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let base = self
             .pr
@@ -2388,31 +2383,18 @@ impl PrDetailView {
                 (t.icons.ok, t.good, format!("no conflicts with {base}"))
             }
         };
-        let mut spans = vec![
-            label("Base", t),
-            Span::styled(glyph, style),
-            Span::raw(format!(" {words}")),
-        ];
+        let mut first = vec![Span::styled(glyph, style), Span::raw(format!(" {words}"))];
         if let Some((_, at)) = mergeable {
-            spans.push(Span::styled(
+            first.push(Span::styled(
                 format!(" (as of {})", ago(ctx.now_ms, at)),
                 t.muted,
             ));
         }
-        Line::from(spans)
-    }
-
-    /// The Base fact's second row (NEX-387): what landed on the base
-    /// since the merge base, under the first row's text.
-    fn drift_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
-        let Some(drift) = &self.drift else {
-            return Vec::new();
-        };
-        let conflicts_at =
-            ngt_core::merge::mergeable(&self.pr, self.detail.as_ref()).map(|(_, at)| at);
-        let mut line = super::drift::line(drift, conflicts_at, ctx);
-        line.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
-        hang(line, cols)
+        let mut parts = vec![first];
+        if let Some(drift) = &self.drift {
+            parts.extend(super::drift::parts(drift, mergeable.map(|(_, at)| at), ctx));
+        }
+        labelled_rows(label("Base", t), parts, cols)
     }
 
     /// The PRs of the `B` list (NEX-387): touching ones first.
@@ -2430,7 +2412,7 @@ impl PrDetailView {
             return Action::None;
         };
         let prs = self.drift_rows();
-        let keep = list.choice.of(prs.len()).map(|i| (prs[i].number, i));
+        let keep = list.chosen(prs).map(|i| (prs[i].number, i));
         match list.key(&key, prs) {
             Step::Open => {
                 self.drift_list = Some(list);
@@ -2983,6 +2965,46 @@ fn under_label(
     hang(line, cols)
 }
 
+/// A fact's parts in rows under its label (NEX-385, NEX-411): rows
+/// break between parts, so a part stays whole, and the next row starts
+/// with the dot, as in the Journey mockup; a part longer than a row
+/// wraps by words. `lead` leads the first row (a label, or spaces).
+fn labelled_rows(
+    lead: Span<'static>,
+    parts: Vec<Vec<Span<'static>>>,
+    cols: usize,
+) -> Vec<Line<'static>> {
+    let room = cols.saturating_sub(LABEL_W).max(10);
+    let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new()];
+    let mut used = 0;
+    for spans in parts.into_iter().filter(|p| !p.is_empty()) {
+        let w: usize = spans.iter().map(|s| width(&s.content)).sum();
+        if used > 0 && used + 3 + w > room {
+            rows.push(vec![Span::raw("· ")]);
+            used = 2;
+        } else if used > 0 {
+            rows.last_mut()
+                .expect("one row at least")
+                .push(Span::raw(" · "));
+            used += 3;
+        }
+        rows.last_mut().expect("one row at least").extend(spans);
+        used += w;
+    }
+    let mut lead = Some(lead);
+    let mut out = Vec::new();
+    for row in rows.into_iter().filter(|r| !r.is_empty()) {
+        for mut l in wrap_line(&Line::from(row), room) {
+            let first = lead
+                .take()
+                .unwrap_or_else(|| Span::raw(" ".repeat(LABEL_W)));
+            l.spans.insert(0, first);
+            out.push(l);
+        }
+    }
+    out
+}
+
 /// A line too wide for `cols` in rows that start under its text: its
 /// first span (a fact's label, a section's head) leads the first row,
 /// spaces as wide the others; a line of one span hangs under its own
@@ -3527,7 +3549,11 @@ impl Component for PrDetailView {
     }
 
     fn typing(&self) -> bool {
-        self.outline.is_some()
+        self.outline.is_some() || self.drift_list.as_ref().is_some_and(|l| l.typing())
+    }
+
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.drift_list.as_ref().and_then(|l| l.typing_hints())
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -3541,13 +3567,16 @@ impl Component for PrDetailView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
-        match self.outline.as_mut() {
-            Some(o) => {
-                o.paste(text);
-                Action::Consumed
-            }
-            None => Action::None,
+        if let Some(o) = self.outline.as_mut() {
+            o.paste(text);
+            return Action::Consumed;
         }
+        if let Some(mut list) = self.drift_list.take() {
+            list.paste(text, self.drift_rows());
+            self.drift_list = Some(list);
+            return Action::Consumed;
+        }
+        Action::None
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
@@ -3622,9 +3651,7 @@ impl Component for PrDetailView {
                     .drift_memory
                     .find(self.drift_rows().iter().map(|p| p.number))
                     .unwrap_or(0);
-                self.drift_list = Some(super::drift::List {
-                    choice: Choice::at(at),
-                });
+                self.drift_list = Some(super::drift::List::at(at));
             }
             FULL => {
                 // Each thread keeps its rows for both states.
@@ -3674,16 +3701,17 @@ impl Component for PrDetailView {
                 self.overlap = view.overlap.clone();
                 // The open list stays on its PR, not its place: a new read
                 // sorts the rows again (keep-position rule, review of #580).
-                let chosen = self.drift_list.and_then(|l| {
+                let chosen = self.drift_list.as_ref().and_then(|l| {
                     let rows = self.drift_rows();
-                    l.choice.of(rows.len()).map(|i| rows[i].number)
+                    l.chosen(rows).map(|i| rows[i].number)
                 });
                 self.drift = view.drift.clone();
-                let at = chosen.and_then(|n| self.drift_rows().iter().position(|p| p.number == n));
                 if self.drift_rows().is_empty() {
                     self.drift_list = None;
-                } else if let (Some(list), Some(at)) = (self.drift_list.as_mut(), at) {
-                    list.choice = Choice::at(at);
+                } else if let Some(mut list) = self.drift_list.take() {
+                    // The filter reads the new rows too (NEX-411).
+                    list.refresh(self.drift_rows(), chosen);
+                    self.drift_list = Some(list);
                 }
                 if view.files.is_some() {
                     self.files_error = None;

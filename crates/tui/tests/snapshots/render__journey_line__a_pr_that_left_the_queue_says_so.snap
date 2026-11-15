@@ -1,0 +1,21 @@
+---
+source: crates/tui/tests/render.rs
+expression: journey(&v)
+---
+80x24:
+ Journey ◦──◦────────────────────────────◉──────────────☑
+         ready +5h · first review +2d (bot +9h) · approved +1d
+         · left the queue 5m ago (checks failed [2J xxxxxxxxxxxxx⋯)
+         · last commit 2m ago
+
+200x50:
+ Journey ◦──◦────────────────────────────◉──────────────☑
+         ready +5h · first review +2d (bot +9h) · approved +1d
+         · left the queue 5m ago (checks failed [2J xxxxxxxxxxxxx⋯)
+         · last commit 2m ago
+
+ascii 80x24:
+ Journey o--o----------------------------*--------------a
+         ready +5h · first review +2d (bot +9h) · approved +1d
+         · left the queue 5m ago (checks failed [2J xxxxxxxxxxxxx~)
+         · last commit 2m ago

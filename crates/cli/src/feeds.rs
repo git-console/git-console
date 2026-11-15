@@ -1628,7 +1628,7 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
             Some("pr") => {
                 let state = match r["ci"].as_str() {
                     Some("failure" | "error") => "failing",
-                    Some("expected") => "waits for approval",
+                    Some("expected") => "waiting",
                     _ => "running",
                 };
                 let read = match (&r["checks"], ago(&r["checks_at_ms"])) {
@@ -2430,6 +2430,25 @@ mod tests {
              \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
              248 more commits: --after x1.2.cc\n\
              commits read 1h ago · threads read 2h ago · the PR has a newer head or base: run with --sync · me@github.com"
+        );
+    }
+
+    /// NEX-411: GitHub's `EXPECTED` is "waiting", as the TUI's CI board
+    /// says: a required check that has not reported yet is expected too,
+    /// not only a workflow that waits for approval.
+    #[test]
+    fn ci_says_waiting_for_an_expected_check() {
+        let records = vec![
+            serde_json::json!({ "type": "meta", "mine_total": 1, "mine_unknown": 0,
+                "branches": 0, "branches_unknown": 0, "mine_synced_at_ms": NOW - HOUR,
+                "landed_synced_at_ms": NOW - HOUR }),
+            serde_json::json!({ "type": "pr", "repo": "o/r", "number": 8, "title": "Fix",
+                "ci": "expected", "checks": [], "checks_at_ms": NOW - HOUR }),
+        ];
+        let out = ci_board_human(&records, NOW, "me@github.com");
+        assert!(
+            out.starts_with("o/r#8  Fix  [waiting · checks read 1h ago]"),
+            "{out}"
         );
     }
 

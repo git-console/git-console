@@ -23,8 +23,8 @@ tool copies the matching section into the GitHub release notes.
   only their glyph; a new approval still tints its reviewer's row, as
   any new review does.
 - The PR view's Base line says what landed on the base since the PR's
-  merge base (NEX-387): `moved 34 commits, 12 PRs since your merge base
-  · 2 touch your files · B list`. `B` lists those PRs, the ones that
+  merge base (NEX-387): `moved 12 PRs · 2 touch your files · B`
+  (NEX-411). `B` lists those PRs, the ones that
   changed the PR's files first; Enter opens one, `d` its diff. The PR
   view reads it in the background after the PR's detail, on open and
   `r`; a failed read keeps what was read before and says so, and a rate
@@ -1159,6 +1159,18 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The PR view's Base line holds base drift in the same line (NEX-411,
+  founder 2026-11-15): `✓ no conflicts with main · moved 12 PRs · 2
+  touch your files · B`, and nothing more when the base did not move.
+  The line breaks between parts, as the Journey line. A failed first
+  read says when it failed (`read failed 2m ago: rate limited`). The `B` list's
+  title puts its counts first, so they show at 80 columns, its last
+  row ends with the ellipsis when it is cut, a bot is `(renovate)` as
+  in the PR list, and `/` filters it as in the checks view.
+- `ngt ci` says `waiting` for GitHub's `EXPECTED` CI state, as the
+  TUI's CI board does (NEX-411): a required check that has not
+  reported yet is expected too, not only a workflow that waits for
+  approval.
 - The PR view's Life line is now the Journey line (NEX-385, layout A
   of the mockup the founder chose). A track marks each stage of the PR
   at its time, and under it each stage says its wait since the stage
@@ -1875,6 +1887,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The Journey line of an open PR that GitHub took out of the merge
+  queue no longer says `queued` and `in queue` (NEX-411): it says `left
+  the queue 5m ago (reason)` in warn, and its track has no queue mark.
 - An unavailable PR no longer blocks automatic preview reads for nearby
   rows (NEX-400). A missing PR, one the host refuses with HTTP 4xx, or
   one its organization keeps from the token (SAML SSO, OAuth app

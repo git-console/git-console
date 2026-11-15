@@ -781,3 +781,9 @@ actionable.
   screen: building all 2,000 rows each frame took 5.7 ms median (0.4 ms
   now). A popup over a long list does the same. `Memory<u64>` keeps its
   place by PR number, so a PR that moved down stays chosen.
+  Its `/` (NEX-411) indexes `List::shown` into the PRs: `List::chosen`
+  gives the PR's index in the whole list, which `Memory` keeps. A new
+  read calls `List::refresh`, which reads the texts again.
+- A fact made of parts (Journey, Base with drift; NEX-411) wraps with
+  `labelled_rows`: rows break between parts and start with `·`. Give
+  it parts, not one line: `hang` breaks inside a part.
