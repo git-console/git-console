@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `/` in the job log shows only the lines that hold a text (NEX-413),
+  as the diff's `/` shows only the hunks with a match: one literal text
+  with smart case, the matches marked, and a row at the bottom that
+  counts the lines shown (`/panic (4 of 2913)`). A new text puts its
+  first match on top, as in the diff. `n`/`N` still go to
+  the next and previous error, among the lines shown. Esc shows the
+  whole log again, with the same line on top. A log of 110,000 lines
+  filters within the frame budget.
 - `ngt mcp` has the tools `pr_show` (a PR's description, reviews and
   newest comments), `xray_path` (a path's open PRs, merged PRs, owners
   and who knows it), `ci` (the CI board) and `ci_checks` (a PR's

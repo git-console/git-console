@@ -3637,7 +3637,23 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
         text.push_str(&format!("2026-09-24T10:02:31.0200000Z {line}\n"));
         i += 1;
     }
-    job_log_budget(text);
+    // NEX-413: `/` over every row; `pkg12` keeps a few hundred.
+    job_log_budget(text, Some(("pkg12", "pkg12")));
+}
+
+/// NEX-413: the most rows 4 MiB can hold: each line only its time and a
+/// few words, about 110,000 rows. `/` compares each on every key.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_filter_key_in_a_log_of_short_lines_repaints_within_budget() {
+    let _serial = serial();
+    let mut text = String::with_capacity(4 * 1024 * 1024);
+    let mut i = 0;
+    while text.len() < 4 * 1024 * 1024 - 200 {
+        text.push_str(&format!("2026-09-24T10:02:31.0200000Z ok {i}\n"));
+        i += 1;
+    }
+    job_log_budget(text, Some(("ok 4", "ok 4")));
 }
 
 /// CI can print a large JSON value or minified source on one line. The
@@ -3646,7 +3662,9 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_long_log_line_repaints_within_budget() {
     let _serial = serial();
-    job_log_budget("x".repeat(4 * 1024 * 1024));
+    // NEX-413 review: `/x` matches each of its 4 million chars; the
+    // search takes one step per row, not one per match.
+    job_log_budget("x".repeat(4 * 1024 * 1024), Some(("x", "x")));
 }
 
 /// NEX-146: one non-ASCII character before the screen's edge, as a test
@@ -3656,14 +3674,16 @@ fn a_keystroke_in_a_long_log_line_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_long_unicode_log_line_repaints_within_budget() {
     let _serial = serial();
-    job_log_budget(format!("✓ {}", "x".repeat(4 * 1024 * 1024)));
-    job_log_budget("🚀".repeat(1024 * 1024));
-    job_log_budget("界面".repeat(700 * 1024));
+    job_log_budget(format!("✓ {}", "x".repeat(4 * 1024 * 1024)), None);
+    job_log_budget("🚀".repeat(1024 * 1024), None);
+    job_log_budget("界面".repeat(700 * 1024), None);
     let line = format!("✓ {}\n", "x".repeat(100 * 1024));
-    job_log_budget(line.repeat(41));
+    job_log_budget(line.repeat(41), None);
 }
 
-fn job_log_budget(text: String) {
+/// The log of `text` opened, then each key timed; with `filter` (the
+/// text typed, a text the screen shows with it), `/` too (NEX-413).
+fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
     let checks = vec![ngt_core::cache::CheckRecord {
@@ -3758,6 +3778,13 @@ fn job_log_budget(text: String) {
     eprintln!("log view: arrival first {first_arrival:?}");
     within_budget("log view: arrival", arrivals);
     within_budget("log view: key to frame", times);
+    if let Some(filter) = filter {
+        let arrive = ngt_core::session::Update::JobLog {
+            job_id: 9,
+            log: rows,
+        };
+        filter_budget("log view", &mut app, &mut term, filter, &arrive);
+    }
 }
 
 /// The most a read gives a PR (NEX-261): 3 issues, each closed by 10

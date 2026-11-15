@@ -17592,6 +17592,195 @@ mod ci_view {
         assert!(h.screen(80, 24).contains("error 3 of 3"), "N wraps around");
     }
 
+    /// The log with `/` and `text` typed; `enter` leaves the input.
+    fn log_filtered(icons: IconSet, text: &str, enter: bool) -> Harness {
+        let mut h = with_log(icons, job_log(0));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, text);
+        if enter {
+            h.press(KeyCode::Enter);
+        }
+        h
+    }
+
+    /// NEX-413: `/` shows only the lines that hold the text, and the row
+    /// at the bottom counts what it hides.
+    #[test]
+    fn log_filter_80x24() {
+        insta::assert_snapshot!(log_filtered(IconSet::Unicode, "goroutine", true).screen(80, 24));
+    }
+
+    #[test]
+    fn log_filter_200x50() {
+        insta::assert_snapshot!(log_filtered(IconSet::Unicode, "goroutine", true).screen(200, 50));
+    }
+
+    #[test]
+    fn log_filter_ascii_80x24() {
+        insta::assert_snapshot!(log_filtered(IconSet::Ascii, "goroutine", true).screen(80, 24));
+    }
+
+    /// While the text is typed, the input has the keys: `n`, `t` and `q`
+    /// are letters of it.
+    #[test]
+    fn log_filter_typing_80x24() {
+        insta::assert_snapshot!(log_filtered(IconSet::Unicode, "ent", false).screen(80, 24));
+    }
+
+    /// The lines that hold the text, and nothing else; the matches are
+    /// marked as the diff's (NEX-296). Smart case, as every `/`.
+    #[test]
+    fn slash_in_the_log_shows_the_lines_with_a_match() {
+        let mut h = log_filtered(IconSet::Unicode, "goroutine", true);
+        let screen = h.screen(80, 24);
+        let rows: Vec<&str> = screen.lines().collect();
+        let body: Vec<&str> = rows[4..rows.len() - 2].to_vec();
+        assert_eq!(
+            body.iter().filter(|r| r.contains("goroutine")).count(),
+            6,
+            "{screen}"
+        );
+        assert!(
+            body.iter()
+                .all(|r| r.contains("goroutine") || r.trim_matches([' ', '"']).is_empty()),
+            "{screen}"
+        );
+        assert!(screen.contains("/goroutine (6 of 29)"), "{screen}");
+        let painted = in_colour(|| log_filtered(IconSet::Unicode, "goroutine", true));
+        let back = painted.drawn(80, 24);
+        let buf = back.buffer();
+        let y = rows.iter().position(|r| r.contains("goroutine 0")).unwrap() as u16;
+        let row: String = (0..80).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+        let x = row[..row.find("goroutine").unwrap()].chars().count() as u16;
+        assert!(
+            (x..x + 9).all(|x| buf[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::UNDERLINED)),
+            "the match is marked"
+        );
+        assert!(
+            !buf[(x + 10, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::UNDERLINED),
+            "the rest is not"
+        );
+        // An upper-case letter makes case matter.
+        h.press(KeyCode::Char('/'));
+        for _ in 0.."goroutine".len() {
+            h.press(KeyCode::Backspace);
+        }
+        type_text(&mut h, "Goroutine");
+        let none = h.screen(80, 24);
+        assert!(
+            none.contains("No line matches /Goroutine. Esc clears the filter."),
+            "{none}"
+        );
+        assert!(!none.contains("goroutine 0"), "{none}");
+    }
+
+    /// The diff's rule (NEX-296): a new text puts its first match on top,
+    /// wherever the log was. The job opens at its first error, below the
+    /// matches; each key, a backspace too, starts again from the first.
+    #[test]
+    fn a_new_filter_text_puts_the_first_match_on_top() {
+        let mut h = with_log(IconSet::Unicode, job_log(0));
+        let top = |s: &str| s.lines().nth(4).unwrap_or_default().to_owned();
+        let opened = h.screen(80, 12);
+        assert!(!opened.contains("Fetching object 0 of 12"), "{opened}");
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "object 1");
+        let screen = h.screen(80, 12);
+        assert!(top(&screen).contains("Fetching object 1 of 12"), "{screen}");
+        assert!(screen.contains("object 11 of 12"), "{screen}");
+        assert!(!screen.contains("object 2 of 12"), "{screen}");
+        h.press(KeyCode::Backspace);
+        let screen = h.screen(80, 12);
+        assert!(top(&screen).contains("Fetching object 0 of 12"), "{screen}");
+    }
+
+    /// While `/` hides the error the view went to, the header does not
+    /// name it: it counts the log's errors (NEX-413 review). An error it
+    /// shows keeps its number.
+    #[test]
+    fn a_hidden_error_is_not_named_in_the_header() {
+        let h = log_filtered(IconSet::Unicode, "goroutine", true);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("29 lines · 3 errors marked"), "{screen}");
+        assert!(!screen.contains("error 1 of 3"), "{screen}");
+        let h = log_filtered(IconSet::Unicode, "FAIL", true);
+        assert!(h.screen(80, 24).contains("error 1 of 3"));
+    }
+
+    /// Esc shows the whole log again, with the line that was on top still
+    /// on top; the filter's line goes.
+    #[test]
+    fn esc_in_the_log_keeps_the_line_on_top() {
+        let mut h = with_log(IconSet::Unicode, job_log(0));
+        let top = |s: &str| s.lines().nth(4).unwrap_or_default().to_owned();
+        let _ = h.screen(80, 12);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "object");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 12);
+        assert!(top(&screen).contains("Fetching object 0 of 12"), "{screen}");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(80, 12);
+        assert!(top(&screen).contains("Fetching object 2 of 12"), "{screen}");
+        assert!(!screen.contains("Run actions/checkout"), "{screen}");
+        h.press(KeyCode::Esc);
+        let back = h.screen(80, 12);
+        assert!(top(&back).contains("Fetching object 2 of 12"), "{back}");
+        assert!(!back.contains("/object"), "{back}");
+        // The whole log again: `g` reaches the lines `/` hid.
+        h.press(KeyCode::Char('g'));
+        assert!(h.screen(80, 12).contains("Run actions/checkout"));
+        // A second Esc leaves the log.
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("29 lines"));
+    }
+
+    /// `n`/`N` keep their meaning and go between the errors `/` shows:
+    /// `es` shows the first and the last error, not the panic.
+    #[test]
+    fn n_in_a_filtered_log_goes_between_the_errors_shown() {
+        let mut h = log_filtered(IconSet::Unicode, "es", true);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("error 1 of 3"), "{screen}");
+        assert!(!screen.contains("panic"), "{screen}");
+        h.press(KeyCode::Char('n'));
+        assert!(h.screen(80, 24).contains("error 3 of 3"));
+        h.press(KeyCode::Char('n'));
+        assert!(h.screen(80, 24).contains("error 1 of 3"), "n wraps around");
+        h.press(KeyCode::Char('N'));
+        assert!(h.screen(80, 24).contains("error 3 of 3"), "N wraps around");
+        // A filter that shows no error offers no `n`.
+        h.press(KeyCode::Char('/'));
+        h.press(KeyCode::Backspace);
+        h.press(KeyCode::Backspace);
+        type_text(&mut h, "Fetching");
+        h.press(KeyCode::Enter);
+        assert!(!offers(&mut h, "n/N", "next/previous error"));
+        h.press(KeyCode::Esc);
+        assert!(offers(&mut h, "n/N", "next/previous error"));
+    }
+
+    /// A log read again (`r`) keeps the filter, on the new rows: this
+    /// read starts one line later, so every row moves up by one.
+    #[test]
+    fn a_log_read_again_keeps_the_filter() {
+        let mut h = log_filtered(IconSet::Unicode, "goroutine", true);
+        h.press(KeyCode::Char('r'));
+        h.app.update(&Update::JobLog {
+            job_id: 6,
+            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(1))),
+        });
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("/goroutine (6 of 28)"), "{screen}");
+        assert!(screen.contains("goroutine 0 [running]"), "{screen}");
+        assert!(!screen.contains("Process completed"), "{screen}");
+    }
+
     /// A job that passed opens at its end: its marked lines can be quoted
     /// text, such as a PR body a workflow prints (seen on cli/cli#14544).
     #[test]

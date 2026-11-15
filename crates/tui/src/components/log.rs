@@ -4,7 +4,11 @@
 //! "exit code 1". Any other job's log opens at its end: its marked lines
 //! can be quoted text (a PR body a workflow prints), not a failure.
 //! `n`/`N` go between errors, `t` shows the lines' times, `G` goes to the
-//! end. At most the log's last 4 MiB are read; the header says what was
+//! end. `/` (NEX-413) shows only the lines that hold a text, as the
+//! diff's `/` shows only the hunks with a match: one literal text with
+//! smart case; `n`/`N` then go between the errors it shows, and Esc
+//! shows the whole log again with the same line on top. At most the
+//! log's last 4 MiB are read; the header says what was
 //! left out. A job that still runs has no log yet, and it says so. From a
 //! landing's runs (NEX-290) it names the commit and the run, not a PR.
 
@@ -16,6 +20,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ngt_core::cache::CheckRecord;
 use ngt_core::ci_log::{Kind, LogRows};
+use ngt_core::complete::Values;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -23,8 +28,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::status::NOT_KNOWN;
-use super::text::{clean, fit, visible, wrap_line};
+use super::text::{clean, fit, visible, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -113,6 +119,24 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "browser",
     },
+    // NEX-413: the diff's `/`, one literal text: log lines hold `::`,
+    // `-` and `:`, which are no terms here.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 1,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
     crate::keys::COPY,
 ];
 
@@ -124,6 +148,8 @@ const ENDS: usize = 4;
 const SIDEWAYS: usize = 5;
 const READ: usize = 6;
 const BROWSE: usize = 7;
+const FILTER: usize = 8;
+const CLEAR: usize = 9;
 
 /// Cells a sideways step moves.
 const SIDE_STEP: usize = 8;
@@ -161,6 +187,14 @@ pub struct LogView {
     times: bool,
     page: Cell<usize>,
     tz: TimeZone,
+    /// The `/` filter (NEX-413).
+    query: Option<filter_line::Literal>,
+    /// While `/` filters: the rows that hold its text, in order. `top`
+    /// and `ends_at` then count these rows, not the log's.
+    shown: Option<Vec<usize>>,
+    /// While `/` filters: the errors it shows, as indexes into
+    /// `log.errors`, in order. `n`/`N` go between these.
+    shown_errors: Vec<usize>,
 }
 
 impl LogView {
@@ -200,11 +234,131 @@ impl LogView {
             times: false,
             page: Cell::new(20),
             tz,
+            query: None,
+            shown: None,
+            shown_errors: Vec::new(),
         }
     }
 
+    /// The rows the view shows: those `/` keeps, else the whole log's.
     fn rows(&self) -> usize {
-        self.log.as_ref().map_or(0, |l| l.rows.len())
+        match &self.shown {
+            Some(shown) => shown.len(),
+            None => self.log.as_ref().map_or(0, |l| l.rows.len()),
+        }
+    }
+
+    /// The log row at place `at` of the rows shown.
+    fn row_at(&self, at: usize) -> Option<usize> {
+        match &self.shown {
+            Some(shown) => shown.get(at).copied(),
+            None => Some(at).filter(|&r| r < self.log.as_ref().map_or(0, |l| l.rows.len())),
+        }
+    }
+
+    /// The place of log row `row` among the rows shown; for a row `/`
+    /// hides, the place of the next row it shows.
+    fn place_of(&self, row: usize) -> usize {
+        match &self.shown {
+            Some(shown) => shown.partition_point(|&r| r < row),
+            None => row,
+        }
+    }
+
+    /// The log row on top of the screen, as the last frame drew it.
+    fn row_on_top(&self) -> Option<usize> {
+        let top = match self.ends_at {
+            Some(row) => self.top_ending_at(row, self.page.get().max(1)),
+            None => self.top,
+        };
+        self.row_at(top.min(self.rows().saturating_sub(1)))
+    }
+
+    /// Filter the rows again (NEX-413), by the diff's rule (NEX-296): a
+    /// new text puts its first match on top; with no filter (Esc), the
+    /// line on top stays on top. Core made the log's texts off the UI
+    /// loop; a key searches them once (`LogRows::rows_with`).
+    fn refilter(&mut self) {
+        let on_top = self.row_on_top();
+        self.shown = None;
+        self.shown_errors.clear();
+        let text = self
+            .query
+            .as_ref()
+            .filter(|q| !q.applied().is_empty())
+            .map(FilterLine::text);
+        if let (Some(text), Some(log)) = (text, &self.log) {
+            let shown = log.rows_with(text);
+            self.shown_errors = log
+                .errors
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| shown.binary_search(e).is_ok())
+                .map(|(i, _)| i)
+                .collect();
+            self.shown = Some(shown);
+        }
+        self.ends_at = None;
+        self.top = match (&self.shown, on_top) {
+            (None, Some(row)) => row,
+            _ => 0,
+        };
+        self.scroll_to(self.top);
+    }
+
+    /// A step of the `/` filter: filter again when its text changed.
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        match step {
+            filter_line::Step::Changed => self.refilter(),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.refilter();
+            }
+            // No cursor here: ↑ and ↓ scroll, as `k` and `j`.
+            filter_line::Step::Move(code) => {
+                self.settle();
+                if code == KeyCode::Up {
+                    self.scroll_to(self.top.saturating_sub(1));
+                } else {
+                    self.scroll_to(self.top + 1);
+                }
+            }
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
+    /// Keys move from where the view is; the last frame knew the height.
+    fn settle(&mut self) {
+        if let Some(row) = self.ends_at.take() {
+            self.top = self.top_ending_at(row, self.page.get().max(1));
+        }
+    }
+
+    /// The errors `n`/`N` go between: those `/` shows, else all, as
+    /// indexes into `log.errors`.
+    fn errors_shown(&self) -> usize {
+        match &self.shown {
+            Some(_) => self.shown_errors.len(),
+            None => self.log.as_ref().map_or(0, |l| l.errors.len()),
+        }
+    }
+
+    /// The `k`th error `n`/`N` go between, as an index into `log.errors`.
+    fn error_shown(&self, k: usize) -> usize {
+        match &self.shown {
+            Some(_) => self.shown_errors[k],
+            None => k,
+        }
+    }
+
+    /// The place of error `i` (an index into `log.errors`) among the
+    /// errors `n`/`N` go between; for an error `/` hides, the next one's.
+    fn error_place(&self, i: usize) -> usize {
+        match &self.shown {
+            Some(_) => self.shown_errors.partition_point(|&e| e < i),
+            None => i,
+        }
     }
 
     fn last_top(&self) -> usize {
@@ -234,36 +388,24 @@ impl LogView {
             return;
         };
         self.at_error = Some(i);
+        let at = self.place_of(row);
         if log.only_exit_code(row) {
-            self.ends_at = Some(row);
+            self.ends_at = Some(at);
         } else {
             self.ends_at = None;
-            self.scroll_to(row.saturating_sub(ABOVE));
+            self.scroll_to(at.saturating_sub(ABOVE));
         }
     }
 
-    /// Where a new log opens: a failed job's first error, else the end.
+    /// Where a new log opens: a failed job's first error (the first one
+    /// `/` shows), else the end.
     fn place(&mut self) {
         let failed = ngt_core::checks::outcome(&self.check) == ngt_core::checks::Outcome::Failed;
-        match self
-            .log
-            .as_ref()
-            .and_then(|l| l.first_error)
-            .filter(|_| failed)
-        {
-            Some(row) => {
-                if let Some(i) = self
-                    .log
-                    .as_ref()
-                    .and_then(|l| l.errors.iter().position(|&e| e == row))
-                {
-                    self.go_to_error(i);
-                }
-            }
-            None => {
-                self.at_error = None;
-                self.ends_at = Some(usize::MAX);
-            }
+        if failed && self.errors_shown() > 0 {
+            self.go_to_error(self.error_shown(0));
+        } else {
+            self.at_error = None;
+            self.ends_at = Some(usize::MAX);
         }
     }
 
@@ -314,7 +456,12 @@ impl LogView {
         let Some(log) = &self.log else {
             return out;
         };
-        let errors = match (log.errors.len(), self.at_error) {
+        // While `/` hides the error the view went to, the header does not
+        // name it (NEX-413).
+        let at_error = self
+            .at_error
+            .filter(|i| self.shown.is_none() || self.shown_errors.binary_search(i).is_ok());
+        let errors = match (log.errors.len(), at_error) {
             (0, _) => "no error marked".to_owned(),
             (n, Some(i)) => format!("error {} of {n}", i + 1),
             (n, None) => format!("{n} errors marked"),
@@ -333,6 +480,66 @@ impl LogView {
         }
         out.push(Line::from(spans));
         out
+    }
+
+    /// `text` (a row's text from char `left`, as `visible` cuts it) in
+    /// `room` cells, as `fit` puts it, with the `/` filter's matches
+    /// marked (NEX-413), by the diff's rule and in its style. A match cut
+    /// by the screen's edge is not marked.
+    fn marked(
+        &self,
+        text: &str,
+        room: usize,
+        style: ratatui::style::Style,
+        ctx: &Ctx<'_>,
+    ) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        let fitted = fit(text, room, t.icons.ellipsis);
+        let query = self.query.as_ref().map(FilterLine::text).unwrap_or("");
+        if self.shown.is_none() || query.trim().is_empty() {
+            return vec![Span::styled(fitted, style)];
+        }
+        // The chars `fit` keeps of `text`: all of it, or those before the
+        // ellipsis.
+        let kept = if width(text) <= room {
+            text.chars().count()
+        } else {
+            let room = room.saturating_sub(width(t.icons.ellipsis));
+            let mut used = 0;
+            text.chars()
+                .take_while(|c| {
+                    used += width(c.encode_utf8(&mut [0; 4]));
+                    used <= room
+                })
+                .count()
+        };
+        let end = fitted
+            .char_indices()
+            .nth(kept)
+            .map_or(fitted.len(), |(b, _)| b);
+        let marks = ngt_core::diff::find::marks_in(query, &fitted[..end]);
+        if marks.is_empty() {
+            return vec![Span::styled(fitted, style)];
+        }
+        let bytes: Vec<usize> = fitted[..end]
+            .char_indices()
+            .map(|(b, _)| b)
+            .chain([end])
+            .collect();
+        let byte = |c: u32| bytes.get(c as usize).copied().unwrap_or(end);
+        let mut spans = Vec::new();
+        let mut from = 0;
+        for (a, b) in marks {
+            let (a, b) = (byte(a).max(from), byte(b).max(from));
+            spans.push(Span::styled(fitted[from..a].to_owned(), style));
+            spans.push(Span::styled(
+                fitted[a..b].to_owned(),
+                style.patch(t.matched),
+            ));
+            from = b;
+        }
+        spans.push(Span::styled(fitted[from..].to_owned(), style));
+        spans
     }
 
     fn row_line(&self, i: usize, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
@@ -365,7 +572,7 @@ impl LogView {
         }
         spans.push(Span::styled(format!("{mark} "), style));
         let shown = visible(&row.text, self.left, room);
-        spans.push(Span::styled(fit(shown, room, t.icons.ellipsis), style));
+        spans.extend(self.marked(shown, room, style, ctx));
         Line::from(spans)
     }
 }
@@ -420,20 +627,49 @@ impl Component for LogView {
         KEYS
     }
 
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &Values::default());
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
+    }
+
     fn available(&self, index: usize) -> bool {
         match index {
-            ERRORS => self.log.as_ref().is_some_and(|l| !l.errors.is_empty()),
-            SCROLL | PAGE | ENDS | SIDEWAYS | TIMES => self.log.is_some(),
+            ERRORS => self.errors_shown() > 0,
+            SCROLL | PAGE | ENDS | SIDEWAYS | TIMES | FILTER => self.log.is_some(),
+            CLEAR => self.query.is_some(),
             _ => true,
         }
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
-        // Keys move from where the view is; the last frame knew the height.
-        if let Some(row) = self.ends_at.take() {
-            self.top = self.top_ending_at(row, page);
-        }
+        self.settle();
         match (index, key.code) {
             (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
                 self.scroll_to(self.top.saturating_sub(1))
@@ -443,17 +679,34 @@ impl Component for LogView {
             (PAGE, _) => self.scroll_to(self.top + page),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
             (ENDS, _) => self.ends_at = Some(usize::MAX),
+            // Among the errors `/` shows (NEX-413), as landed's `n` goes
+            // among the rows shown.
             (ERRORS, code) => {
-                let n = self.log.as_ref().map_or(0, |l| l.errors.len());
+                let n = self.errors_shown();
                 if n > 0 {
-                    let next = match (self.at_error, code) {
-                        (Some(i), KeyCode::Char('N')) => (i + n - 1) % n,
-                        (Some(i), _) => (i + 1) % n,
-                        (None, KeyCode::Char('N')) => n - 1,
-                        (None, _) => 0,
+                    let back = code == KeyCode::Char('N');
+                    let next = match self.at_error {
+                        Some(i) => {
+                            // The place of the error the view went to, or
+                            // of the next one shown when `/` hides it.
+                            let at = self.error_place(i);
+                            let here = at < n && self.error_shown(at) == i;
+                            match (back, here) {
+                                (true, _) => (at + n - 1) % n,
+                                (false, true) => (at + 1) % n,
+                                (false, false) => at % n,
+                            }
+                        }
+                        None if back => n - 1,
+                        None => 0,
                     };
-                    self.go_to_error(next);
+                    self.go_to_error(self.error_shown(next));
                 }
+            }
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                self.query = None;
+                self.refilter();
             }
             (TIMES, _) => self.times = !self.times,
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
@@ -514,6 +767,10 @@ impl Component for LogView {
                 self.ends_at = None;
                 self.error = None;
                 self.not_ready = false;
+                // A filter stays on a log read again (`r`).
+                if self.query.is_some() {
+                    self.refilter();
+                }
                 self.place();
             }
             Update::JobLogFailed {
@@ -540,6 +797,28 @@ impl Component for LogView {
         let [top, body] =
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
+        let t = ctx.theme;
+        // The filter's row at the bottom, as the checks' (NEX-389): what
+        // it hides is always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                let total = self.log.as_ref().map_or(0, |l| l.rows.len());
+                q.render_row(frame, row, t, &Values::default(), (self.rows(), total));
+                body
+            }
+            _ => body,
+        };
+        if let (Some(q), Some(0)) = (&self.query, self.shown.as_ref().map(Vec::len)) {
+            self.page.set(usize::from(body.height).max(1));
+            let text = format!(
+                "   No line matches /{}. Esc clears the filter.",
+                clean(q.text())
+            );
+            frame.render_widget(Line::styled(text, t.muted), body);
+            return;
+        }
         let height = usize::from(body.height);
         // A page that grew leaves no empty space below the last row.
         let last = self.rows().saturating_sub(height.max(1));
@@ -550,6 +829,7 @@ impl Component for LogView {
         self.page.set(height.max(1));
         let lines: Vec<Line> = (first..self.rows())
             .take(height)
+            .filter_map(|at| self.row_at(at))
             .map(|i| self.row_line(i, usize::from(body.width), ctx))
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

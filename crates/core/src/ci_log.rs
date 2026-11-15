@@ -36,6 +36,9 @@ pub struct LogRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRows {
     pub rows: Vec<LogRow>,
+    /// The rows' texts for the view's `/` (NEX-413), made here, off the
+    /// UI loop.
+    texts: Texts,
     /// Rows that show an error: marked ones and a few well-known markers
     /// of test and build tools.
     pub errors: Vec<usize>,
@@ -102,8 +105,10 @@ impl LogRows {
             rows.pop();
         }
         let first_error = errors.first().copied();
+        let texts = Texts::new(&rows);
         Self {
             rows,
+            texts,
             errors,
             first_error,
             total: log.total,
@@ -112,7 +117,100 @@ impl LogRows {
     }
 }
 
+/// Every row's text after the one before, each with a `\n` after it,
+/// as shown and in lower case: `/` searches the whole log once per key.
+/// A search per row set up its searcher once per row: with a 50-char
+/// text, 30,000 rows took 8 ms. Lower case is made one char at a time,
+/// as `diff::find` marks matches: a final `Σ` is `σ` in both.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Texts {
+    shown: String,
+    lower: String,
+    /// Where each row starts in `shown`, and in `lower`: lower case can
+    /// change a char's length.
+    shown_at: Vec<usize>,
+    lower_at: Vec<usize>,
+}
+
+impl Texts {
+    fn new(rows: &[LogRow]) -> Self {
+        let len = rows.iter().map(|r| r.text.len() + 1).sum();
+        let mut t = Self {
+            shown: String::with_capacity(len),
+            lower: String::with_capacity(len),
+            shown_at: Vec::with_capacity(rows.len()),
+            lower_at: Vec::with_capacity(rows.len()),
+        };
+        for r in rows {
+            t.shown_at.push(t.shown.len());
+            t.shown.push_str(&r.text);
+            t.shown.push('\n');
+            t.lower_at.push(t.lower.len());
+            if r.text.is_ascii() {
+                let from = t.lower.len();
+                t.lower.push_str(&r.text);
+                t.lower[from..].make_ascii_lowercase();
+            } else {
+                for c in r.text.chars() {
+                    t.lower.extend(c.to_lowercase());
+                }
+            }
+            t.lower.push('\n');
+        }
+        t
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The matches `rows_with` visited: a test bounds them by the rows.
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl LogRows {
+    /// The rows whose text holds `query`, in order (NEX-413): one literal
+    /// text with smart case, the rule of every `/` (`filter::case_matters`,
+    /// as `filter::Query` reads a literal line). A text of spaces only is
+    /// no filter: it keeps every row.
+    pub fn rows_with(&self, query: &str) -> Vec<usize> {
+        if query.trim().is_empty() {
+            return (0..self.rows.len()).collect();
+        }
+        // A row holds no newline: such a text would only match across rows.
+        if query.contains('\n') {
+            return Vec::new();
+        }
+        let (hay, at, needle) = if crate::filter::case_matters(query) {
+            (&self.texts.shown, &self.texts.shown_at, query.to_owned())
+        } else {
+            (
+                &self.texts.lower,
+                &self.texts.lower_at,
+                query.to_lowercase(),
+            )
+        };
+        let mut out = Vec::new();
+        let mut row = 0;
+        let mut from = 0;
+        // One search per row with a match: after a match, the search goes
+        // on at the next row, so a long row of matches is one step.
+        while let Some(found) = hay[from..].find(needle.as_str()) {
+            #[cfg(test)]
+            STEPS.with(|s| s.set(s.get() + 1));
+            let b = from + found;
+            // Matches come in order: walk the rows with them.
+            while at.get(row + 1).is_some_and(|&next| next <= b) {
+                row += 1;
+            }
+            out.push(row);
+            match at.get(row + 1) {
+                Some(&next) => from = next,
+                None => break,
+            }
+        }
+        out
+    }
+
     /// The runner's closing error, which says only that a step failed
     /// ("Process completed with exit code 1."). Its cause is the output
     /// above it.
@@ -228,6 +326,52 @@ mod tests {
             "tabs as 4 spaces, no CR"
         );
         assert!(log.errors.is_empty() && log.first_error.is_none());
+    }
+
+    /// NEX-413: `/` finds the rows that hold a text, with smart case,
+    /// in the text as shown (colour codes gone), and never across rows.
+    #[test]
+    fn rows_with_a_text_follow_the_slash_rule() {
+        let log = rows(
+            "Run Tests\nÜBER Straße\n\u{1b}[31mRED\u{1b}[0m tests\nno match\n",
+            0,
+        );
+        assert_eq!(log.rows_with("tests"), [0, 2], "any case");
+        assert_eq!(log.rows_with("Tests"), [0], "smart case");
+        assert_eq!(log.rows_with("über"), [1], "lower case past ASCII");
+        assert_eq!(log.rows_with("ÜBER S"), [1]);
+        assert_eq!(log.rows_with("red tests"), [2], "no colour code");
+        assert_eq!(log.rows_with("31m"), Vec::<usize>::new());
+        assert_eq!(log.rows_with("tests\nü"), Vec::<usize>::new());
+        assert_eq!(log.rows_with("s\nü"), Vec::<usize>::new());
+        assert_eq!(log.rows_with("e"), [0, 1, 2], "each row once");
+        assert_eq!(log.rows_with(" "), [0, 1, 2, 3], "no filter");
+        // The end of one row and the start of the next are not one text.
+        assert_eq!(log.rows_with("testsü"), Vec::<usize>::new());
+    }
+
+    /// One lower-case rule with the marks (`diff::find`): one char at a
+    /// time, so a final Σ is σ in both, and the row the filter keeps has
+    /// its match marked.
+    #[test]
+    fn rows_lower_case_as_the_marks_do() {
+        let log = rows("ΟΔΟΣ\nother\n", 0);
+        assert!(!crate::diff::find::marks_in("οδοσ", "ΟΔΟΣ").is_empty());
+        assert_eq!(log.rows_with("οδοσ"), [0]);
+    }
+
+    /// Work per key is bounded by the rows, not the matches: a 4 MiB
+    /// line of one letter is one row and one step, not four million.
+    #[test]
+    fn one_row_with_many_matches_is_one_step() {
+        let log = rows(&format!("{}\nx\n", "x".repeat(100_000)), 0);
+        STEPS.with(|s| s.set(0));
+        assert_eq!(log.rows_with("x"), [0, 1]);
+        assert!(
+            STEPS.with(std::cell::Cell::get) <= 2,
+            "{}",
+            STEPS.with(std::cell::Cell::get)
+        );
     }
 
     /// The runner's own error line is often only "exit code 1"; the log

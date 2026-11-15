@@ -768,6 +768,16 @@ actionable.
   `Query::cast` per row allocates. A key relays the rows only; group or
   count the data in `update`. `filter_budget` in `frame_budget.rs` times
   a view's `/` at its limit.
+- The job log's `/` (NEX-413) searches core's joined texts once per key
+  (`LogRows::rows_with`), not each row: `str::contains` sets up its
+  searcher on each call, and a 50-char text took 8 ms on 30,000 rows.
+  After a match it goes on at the next row: `/x` on a 4 MiB line of
+  `x` visited 4 million matches. A new text puts the first match on
+  top, as the diff's `take_found`; only Esc keeps the line on top.
+  While it filters, `top` and `ends_at` count the rows shown
+  (`row_at`, `place_of`), and `n`/`N` go between `shown_errors`.
+  `typed_filter` keeps the typed text across rounds (`pkg12pkg12…`): a
+  cost that grows with the text's length shows in its later rounds.
 
 - The PR view's Journey line (NEX-385) draws core's `journey::of`, the
   same stages `pr status` prints. A new stage or wait goes into core;
