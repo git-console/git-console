@@ -4,7 +4,8 @@
 //! first load is no change. A healthy change (CI turned green, approved)
 //! changes the glyph only and is no change here.
 
-use crate::cache::PrSummary;
+use crate::cache::{CheckKind, CheckRecord, PrDetailView, PrDetailsView, PrSummary, ReviewRecord};
+use crate::checks::Outcome;
 use crate::ci::CiNow;
 use crate::review::ReviewNow;
 use ngt_proto::{CiState, Mergeable, PrId, PrState, ReviewDecision};
@@ -44,29 +45,246 @@ fn row(old: &PrSummary, new: &PrSummary, now_ms: i64) -> Option<Change> {
         // Not read before, or not now: nothing to compare.
         return (new.comments_count > old.comments_count).then_some(Change::Update);
     };
+    if turned_red(a, b, now_ms) || changes_asked(a, b) || conflicts(old, new) {
+        return Some(Change::Escalation);
+    }
+    (pushed(a, b) || new.comments_count > old.comments_count).then_some(Change::Update)
+}
+
+/// CI known and not red before, red now.
+fn turned_red(a: &PrDetailsView, b: &PrDetailsView, now_ms: i64) -> bool {
     let red = |ci: CiNow| matches!(ci, CiNow::Known(Some(CiState::Failure | CiState::Error)));
-    let ci_known = |ci: CiNow| matches!(ci, CiNow::Known(_));
     let (ci_a, ci_b) = (a.ci(now_ms), b.ci(now_ms));
+    matches!(ci_a, CiNow::Known(_)) && !red(ci_a) && red(ci_b)
+}
+
+/// No change requested before, by a known review state; one now.
+fn changes_asked(a: &PrDetailsView, b: &PrDetailsView) -> bool {
     let changes = |r: ReviewNow| match r {
         ReviewNow::Decision(ReviewDecision::ChangesRequested) => Some(true),
         ReviewNow::NoDecision(o) => Some(o.changes_requested > 0),
         ReviewNow::Decision(_) => Some(false),
         ReviewNow::Unknown => None,
     };
+    changes(a.review_now()) == Some(false) && changes(b.review_now()) == Some(true)
+}
+
+/// An open PR that did not conflict, by a known state, conflicts now.
+fn conflicts(old: &PrSummary, new: &PrSummary) -> bool {
     let conflict = |p: &PrSummary| match p.details.as_ref().and_then(|d| d.mergeable) {
         _ if p.state != PrState::Open => Some(false),
         Some((Mergeable::Conflicting, _)) => Some(true),
         Some((Mergeable::Mergeable, _)) => Some(false),
         _ => None,
     };
-    let escalated = (ci_known(ci_a) && !red(ci_a) && red(ci_b))
-        || changes(a.review_now()) == Some(false) && changes(b.review_now()) == Some(true)
-        || conflict(old) == Some(false) && conflict(new) == Some(true);
-    if escalated {
-        return Some(Change::Escalation);
+    conflict(old) == Some(false) && conflict(new) == Some(true)
+}
+
+/// Both heads known, and another now.
+fn pushed(a: &PrDetailsView, b: &PrDetailsView) -> bool {
+    matches!((&a.head_sha, &b.head_sha), (Some(x), Some(y)) if x != y)
+}
+
+/// A check by what makes runs the same check (`checks::same`), owned:
+/// a re-run or a new push keeps it, as the checks view keeps its row.
+pub type CheckId = (CheckKind, String, Option<String>, Option<String>);
+
+pub fn check_id(c: &CheckRecord) -> CheckId {
+    let (kind, name, workflow, event) = crate::checks::same(c);
+    (
+        kind,
+        name.to_owned(),
+        workflow.map(str::to_owned),
+        event.map(str::to_owned),
+    )
+}
+
+/// The checks of `new` that changed, against `seen`: each check read
+/// since the view opened, by `check_id`, with its outcome at its latest
+/// read (NEX-409). A new head lists its checks over time, and a check
+/// can leave a read and come back: only a check never seen is new (an
+/// update). One that failed since a known state escalates. While no
+/// check was seen, a read marks nothing, as a first read. `seen` takes
+/// in `new`.
+pub fn checks(
+    seen: &mut std::collections::HashMap<CheckId, Outcome>,
+    new: &[(Outcome, &CheckRecord)],
+) -> Vec<(CheckId, Change)> {
+    let first = seen.is_empty();
+    let mut out = Vec::new();
+    for (o, c) in new {
+        let id = check_id(c);
+        let change = match seen.get(&id) {
+            None => Some(Change::Update),
+            Some(Outcome::Failed | Outcome::Unknown) => None,
+            Some(_) if *o == Outcome::Failed => Some(Change::Escalation),
+            Some(_) => None,
+        };
+        seen.insert(id.clone(), *o);
+        if let Some(change) = change.filter(|_| !first) {
+            out.push((id, change));
+        }
     }
-    let pushed = matches!((&a.head_sha, &b.head_sha), (Some(x), Some(y)) if x != y);
-    (pushed || new.comments_count > old.comments_count).then_some(Change::Update)
+    out
+}
+
+/// A fact of the PR view (NEX-409), by what it is, never by its row.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Fact {
+    /// The PR's line, which names the head.
+    Head,
+    Merge,
+    Base,
+    Review,
+    Ci,
+    Journey,
+    /// The threads' counts.
+    Threads,
+    /// A reviewer's row, by login.
+    Reviewer(String),
+    /// A conversation comment, by its database ID.
+    Comment(u64),
+}
+
+/// One read of a PR, as the PR view shows it.
+#[derive(Clone, Copy)]
+pub struct PrRead<'a> {
+    pub pr: &'a PrSummary,
+    pub detail: Option<&'a PrDetailView>,
+    pub landing: Option<&'a crate::landed::PrLanding>,
+}
+
+impl PrRead<'_> {
+    fn journey(&self, now_ms: i64) -> Option<crate::journey::Journey> {
+        let life = self.detail?.life.as_ref()?;
+        Some(crate::journey::of(&crate::journey::Input {
+            created_at_ms: self.pr.created_at_ms,
+            state: self.pr.state,
+            author: self.pr.author_login.as_deref(),
+            life: Some(life),
+            landing: self.landing,
+            base: self.pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
+            now_ms,
+        }))
+    }
+}
+
+/// The facts of the PR view that changed between two reads of one PR
+/// (NEX-409), by the list's rules (`of`): CI turned red, changes
+/// requested, a new conflict or a PR newly blocked escalate; a push, a
+/// stage of the journey that came or moved, a change of the threads'
+/// counts, a review or a comment new to the view, and a PR newly in the
+/// merge queue are updates. Only facts known on both sides count; a
+/// healthy change (CI green, no conflict) changes only the glyph.
+pub fn pr(old: PrRead<'_>, new: PrRead<'_>, now_ms: i64) -> Vec<(Fact, Change)> {
+    let mut out = Vec::new();
+    if old.pr.id != new.pr.id {
+        return out;
+    }
+    if let (Some(a), Some(b)) = (&old.pr.details, &new.pr.details) {
+        if pushed(a, b) {
+            out.push((Fact::Head, Change::Update));
+        }
+        if turned_red(a, b, now_ms) {
+            out.push((Fact::Ci, Change::Escalation));
+        }
+        if changes_asked(a, b) {
+            out.push((Fact::Review, Change::Escalation));
+        }
+    }
+    // The Base line shows `merge::mergeable`: the row's, else the
+    // detail's.
+    let conflict = |r: PrRead<'_>| match crate::merge::mergeable(r.pr, r.detail) {
+        _ if r.pr.state != PrState::Open => Some(false),
+        Some((Mergeable::Conflicting, _)) => Some(true),
+        Some((Mergeable::Mergeable, _)) => Some(false),
+        _ => None,
+    };
+    if conflict(old) == Some(false) && conflict(new) == Some(true) {
+        out.push((Fact::Base, Change::Escalation));
+    }
+    out.extend(merge(old, new));
+    // The detail's facts: only between two detail reads.
+    let (Some(a), Some(b)) = (old.detail, new.detail) else {
+        return out;
+    };
+    if let (Some(x), Some(y)) = (old.journey(now_ms), new.journey(now_ms)) {
+        use crate::journey::State;
+        let done = |s: &crate::journey::Stage| (s.state == State::Done).then_some(s.at_ms);
+        // Only a stage known before: one not known then (not read, or
+        // landed data still to come) is no change when it becomes known.
+        let known = |s: &crate::journey::Stage| matches!(s.state, State::Done | State::None);
+        let moved = y.stages.iter().any(|s| {
+            let was = x.stage(s.kind);
+            known(was) && done(s).is_some() && done(s) != done(was)
+        });
+        if moved {
+            out.push((Fact::Journey, Change::Update));
+        }
+    }
+    let counts = |d: &PrDetailView| {
+        let open = d.threads.iter().filter(|t| !t.is_resolved).count();
+        let outdated = d.threads.iter().filter(|t| t.is_outdated).count();
+        (open, d.threads.len() - open, outdated)
+    };
+    let new_thread = b
+        .threads
+        .iter()
+        .any(|t| !a.threads.iter().any(|o| o.node_id == t.node_id));
+    if counts(a) != counts(b) || new_thread {
+        out.push((Fact::Threads, Change::Update));
+    }
+    let asks = |r: &ReviewRecord| r.state == "CHANGES_REQUESTED";
+    let shown = a.reviews_shown();
+    for r in b.reviews_shown() {
+        let Some(login) = &r.author_login else {
+            continue;
+        };
+        let was = shown
+            .iter()
+            .find(|o| o.author_login.as_ref() == Some(login));
+        let change = match was {
+            Some(o) if o.state == r.state && o.submitted_at_ms == r.submitted_at_ms => continue,
+            Some(o) if asks(r) && !asks(o) => Change::Escalation,
+            None if asks(r) => Change::Escalation,
+            _ => Change::Update,
+        };
+        out.push((Fact::Reviewer(login.clone()), change));
+    }
+    if let (Some(x), Some(y)) = (&a.conversation, &b.conversation) {
+        // A comment older than every one read before was cut, not new.
+        let oldest = x.comments.iter().map(|c| c.created_at_ms).min();
+        out.extend(
+            y.comments
+                .iter()
+                .filter(|c| {
+                    // None read before: new only if GitHub had none.
+                    oldest.map_or(x.total == 0, |o| c.created_at_ms >= o)
+                        && !x.comments.iter().any(|o| o.db_id == c.db_id)
+                })
+                .map(|c| (Fact::Comment(c.db_id), Change::Update)),
+        );
+    }
+    out
+}
+
+/// The merge line (`merge::of`): blocked now, from a known verdict that
+/// was not, escalates; in the merge queue now, from one that was not, is
+/// an update.
+fn merge(old: PrRead<'_>, new: PrRead<'_>) -> Option<(Fact, Change)> {
+    use crate::merge::Verdict;
+    let (was, _) = crate::merge::of(old.pr, old.detail);
+    let (now, _) = crate::merge::of(new.pr, new.detail);
+    let known = |v: &Verdict| matches!(v, Verdict::Ready | Verdict::Blocked | Verdict::InQueue(_));
+    if !known(&was) {
+        return None;
+    }
+    match (&was, &now) {
+        (Verdict::Blocked, _) | (Verdict::InQueue(_), Verdict::InQueue(_)) => None,
+        (_, Verdict::Blocked) => Some((Fact::Merge, Change::Escalation)),
+        (_, Verdict::InQueue(_)) => Some((Fact::Merge, Change::Update)),
+        _ => None,
+    }
 }
 
 /// The landed commits of `new` that changed since `old`, a read of the
@@ -107,7 +325,6 @@ pub fn landed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::PrDetailsView;
     use crate::overlap::tests::summary;
 
     const NOW: i64 = 1_790_000_000_000;
@@ -286,6 +503,313 @@ mod tests {
             ]
         );
         assert!(landed(&[], &new, NOW).is_empty(), "a first read");
+    }
+
+    fn check(name: &str, status: &str, conclusion: Option<&str>) -> CheckRecord {
+        CheckRecord {
+            key: format!("run:{}", name.len()),
+            kind: CheckKind::Run,
+            name: name.into(),
+            workflow: Some("ci".into()),
+            event: Some("pull_request".into()),
+            status: Some(status.into()),
+            conclusion: conclusion.map(str::to_owned),
+            started_at_ms: None,
+            completed_at_ms: None,
+            url: None,
+        }
+    }
+
+    /// NEX-409: a check that failed since a known state escalates, a
+    /// check never seen is an update, by what makes it the same check: a
+    /// re-run with a new key is the same row. Passing, running again, a
+    /// failure from a state not known, a check that comes back, and
+    /// reads before any check was seen are none.
+    #[test]
+    fn check_changes_are_new_failures_and_new_checks() {
+        fn ran(c: &[CheckRecord]) -> Vec<(Outcome, CheckRecord)> {
+            c.iter()
+                .map(|c| (crate::checks::outcome(c), c.clone()))
+                .collect()
+        }
+        fn refs(v: &[(Outcome, CheckRecord)]) -> Vec<(Outcome, &CheckRecord)> {
+            v.iter().map(|(o, c)| (*o, c)).collect()
+        }
+        let names = |got: Vec<(CheckId, Change)>| -> Vec<(String, Change)> {
+            got.into_iter()
+                .map(|((_, name, ..), c)| (name, c))
+                .collect()
+        };
+        let mut seen = std::collections::HashMap::new();
+        assert!(checks(&mut seen, &[]).is_empty(), "no checks yet");
+        let old = ran(&[
+            check("build", "IN_PROGRESS", None),
+            check("lint", "COMPLETED", Some("FAILURE")),
+            check("test", "IN_PROGRESS", None),
+            check("odd", "COMPLETED", Some("SOMETHING_NEW")),
+            check("deploy", "IN_PROGRESS", None),
+        ]);
+        assert!(checks(&mut seen, &refs(&old)).is_empty(), "a first list");
+        // `deploy` leaves a read and comes back: not new.
+        assert!(checks(&mut seen, &refs(&old[..4])).is_empty());
+        let mut rerun = check("build", "COMPLETED", Some("FAILURE"));
+        rerun.key = "run:99".into();
+        let new = ran(&[
+            rerun,
+            check("lint", "IN_PROGRESS", None),
+            check("test", "COMPLETED", Some("SUCCESS")),
+            check("odd", "COMPLETED", Some("FAILURE")),
+            check("docs", "QUEUED", None),
+            check("deploy", "IN_PROGRESS", None),
+        ]);
+        assert_eq!(
+            names(checks(&mut seen, &refs(&new))),
+            [
+                ("build".into(), Change::Escalation),
+                ("docs".into(), Change::Update)
+            ]
+        );
+    }
+
+    fn detail_read() -> PrDetailView {
+        PrDetailView {
+            base_oid: None,
+            fetched_at_ms: NOW,
+            pr_updated_at_ms: None,
+            checks_at_ms: NOW,
+            head_sha: Some("a".repeat(40)),
+            ci_state: None,
+            checks: Vec::new(),
+            check_medians: Vec::new(),
+            checks_total: 0,
+            events_known: true,
+            merge: Some(crate::merge::MergeFacts {
+                state: Some("CLEAN".into()),
+                mergeable: Some("MERGEABLE".into()),
+                queue: None,
+                rules: None,
+                below: None,
+            }),
+            reviews: Vec::new(),
+            opinions: None,
+            requested_reviewers: Vec::new(),
+            requested_total: 0,
+            threads: Vec::new(),
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: None,
+            stack_layers: None,
+            conversation: Some(crate::cache::Conversation {
+                comments: vec![comment(1, NOW - 10)],
+                total: 1,
+            }),
+            life: Some(crate::life::Life {
+                merged_at_ms: None,
+                closed_at_ms: None,
+                reviews: Vec::new(),
+                reviews_total: 0,
+                journey: Some(crate::life::JourneyFacts::default()),
+            }),
+        }
+    }
+
+    fn comment(db_id: u64, at: i64) -> crate::cache::ConversationComment {
+        crate::cache::ConversationComment {
+            db_id,
+            author_login: Some("sam".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: String::new(),
+            created_at_ms: at,
+            minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    fn review(who: &str, state: &str, at: i64) -> ReviewRecord {
+        ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: state.into(),
+            submitted_at_ms: Some(at),
+            body: None,
+        }
+    }
+
+    fn thread(id: &str, resolved: bool) -> crate::cache::ThreadRecord {
+        crate::cache::ThreadRecord {
+            node_id: id.into(),
+            path: "a.rs".into(),
+            line: Some(1),
+            original_line: Some(1),
+            start_line: None,
+            diff_side: None,
+            is_resolved: resolved,
+            is_outdated: false,
+            comments: Vec::new(),
+            comments_total: 0,
+            viewer_can_resolve: None,
+            viewer_can_unresolve: None,
+        }
+    }
+
+    fn facts(
+        old: (&PrSummary, &PrDetailView),
+        new: (&PrSummary, &PrDetailView),
+    ) -> Vec<(Fact, Change)> {
+        fn read<'a>((pr, d): (&'a PrSummary, &'a PrDetailView)) -> PrRead<'a> {
+            PrRead {
+                pr,
+                detail: Some(d),
+                landing: None,
+            }
+        }
+        let mut got = super::pr(read(old), read(new), NOW);
+        got.sort_by_key(|(f, _)| format!("{f:?}"));
+        got
+    }
+
+    /// NEX-409: the PR view's facts change by the list's rules. A push,
+    /// a stage that came, a new thread, a review and a comment new to
+    /// the view are updates; red CI, changes requested, a conflict and a
+    /// PR newly blocked escalate. The same read, a healthy change and
+    /// another PR are none.
+    #[test]
+    fn pr_facts_change_by_the_lists_rules() {
+        use CiState::{Failure, Pending, Success};
+        let base = || details(Some(Pending), Some(ReviewDecision::ReviewRequired), "a");
+        let (p0, d0) = (pr(1, Some(base())), detail_read());
+        assert!(facts((&p0, &d0), (&p0, &d0)).is_empty(), "the same read");
+
+        // Healthy: CI green, approved. The glyph changes; no tint.
+        let p1 = pr(
+            1,
+            Some(details(Some(Success), Some(ReviewDecision::Approved), "a")),
+        );
+        assert!(facts((&p0, &d0), (&p1, &d0)).is_empty(), "healthy");
+
+        // Escalations from the row: red CI, changes requested, conflict.
+        let mut bad = details(Some(Failure), Some(ReviewDecision::ChangesRequested), "a");
+        bad.mergeable = Some((Mergeable::Conflicting, NOW));
+        let p2 = pr(1, Some(bad));
+        let mut d2 = detail_read();
+        d2.merge.as_mut().unwrap().state = Some("DIRTY".into());
+        assert_eq!(
+            facts((&p0, &d0), (&p2, &d2)),
+            [
+                (Fact::Base, Change::Escalation),
+                (Fact::Ci, Change::Escalation),
+                (Fact::Merge, Change::Escalation),
+                (Fact::Review, Change::Escalation),
+            ]
+        );
+
+        // Updates from the detail: a stage that came (approved), a new
+        // thread, a new review and a new comment; a push.
+        let p3 = pr(
+            1,
+            Some(details(
+                Some(Pending),
+                Some(ReviewDecision::ReviewRequired),
+                "b",
+            )),
+        );
+        let mut d3 = detail_read();
+        d3.head_sha = Some("b".repeat(40));
+        d3.life
+            .as_mut()
+            .unwrap()
+            .journey
+            .as_mut()
+            .unwrap()
+            .approvals = vec![review("lena", "APPROVED", NOW - 5)];
+        d3.threads = vec![thread("T1", false)];
+        d3.threads_total = 1;
+        d3.reviews = vec![
+            review("lena", "APPROVED", NOW - 5),
+            review("kim", "CHANGES_REQUESTED", NOW - 4),
+        ];
+        d3.conversation
+            .as_mut()
+            .unwrap()
+            .comments
+            .push(comment(2, NOW - 1));
+        // A comment older than every one read before was cut, not new.
+        d3.conversation
+            .as_mut()
+            .unwrap()
+            .comments
+            .push(comment(3, NOW - 99));
+        assert_eq!(
+            facts((&p0, &d0), (&p3, &d3)),
+            [
+                (Fact::Comment(2), Change::Update),
+                (Fact::Head, Change::Update),
+                (Fact::Journey, Change::Update),
+                (Fact::Reviewer("kim".into()), Change::Escalation),
+                (Fact::Reviewer("lena".into()), Change::Update),
+                (Fact::Threads, Change::Update),
+            ]
+        );
+        // A thread resolved changes the counts.
+        let mut d4 = d3.clone();
+        d4.threads = vec![thread("T1", true)];
+        assert_eq!(
+            facts((&p3, &d3), (&p3, &d4)),
+            [(Fact::Threads, Change::Update)]
+        );
+
+        // Another PR, and a first detail read, change nothing.
+        let other = pr(2, Some(bad_ci()));
+        assert!(facts((&p0, &d0), (&other, &d0)).is_empty(), "another PR");
+        let first = super::pr(
+            PrRead {
+                pr: &p0,
+                detail: None,
+                landing: None,
+            },
+            PrRead {
+                pr: &p0,
+                detail: Some(&d3),
+                landing: None,
+            },
+            NOW,
+        );
+        assert!(first.is_empty(), "a first detail read: {first:?}");
+    }
+
+    /// Review of #584: a stage that was not known is no change when it
+    /// becomes known (a detail stored before the journey was read, or
+    /// landed data that comes later); the first comment on a PR with
+    /// none is new.
+    #[test]
+    fn a_stage_not_known_before_is_no_change_and_a_first_comment_is() {
+        let p = pr(1, Some(details(Some(CiState::Pending), None, "a")));
+        let mut was = detail_read();
+        was.life.as_mut().unwrap().journey = None;
+        was.conversation = Some(crate::cache::Conversation {
+            comments: Vec::new(),
+            total: 0,
+        });
+        let mut now = detail_read();
+        now.life
+            .as_mut()
+            .unwrap()
+            .journey
+            .as_mut()
+            .unwrap()
+            .approvals = vec![review("lena", "APPROVED", NOW - 5)];
+        now.conversation = Some(crate::cache::Conversation {
+            comments: vec![comment(7, NOW - 1)],
+            total: 1,
+        });
+        assert_eq!(
+            facts((&p, &was), (&p, &now)),
+            [(Fact::Comment(7), Change::Update)]
+        );
+    }
+
+    fn bad_ci() -> PrDetailsView {
+        details(Some(CiState::Failure), None, "a")
     }
 
     /// CI that was not known turning red is no escalation: it was not

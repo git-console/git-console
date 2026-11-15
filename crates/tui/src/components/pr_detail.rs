@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{
     ConversationComment, PrDetailView as Detail, PrSummary, ReviewRecord, ThreadRecord,
 };
+use ngt_core::changes::{self, Change, PrRead};
 use ngt_core::checks::Outcome;
 use ngt_core::landed::PrLanding;
 use ngt_core::markdown::{BodiesCode, HiddenCode};
@@ -445,6 +446,13 @@ pub struct PrDetailView {
     /// as the visit when the view leaves (`saves`).
     seen_data: std::cell::Cell<Option<i64>>,
     seen_head: std::cell::RefCell<Option<String>>,
+    /// The facts a read changed while the view is open, and when each
+    /// tint started (NEX-409): by the fact, never by its row. The first
+    /// read of the view is no change (`loaded`).
+    tints: std::collections::HashMap<changes::Fact, (Change, std::cell::Cell<Option<i64>>)>,
+    loaded: bool,
+    /// The time of the last draw: what a read changed is judged then.
+    now_ms: std::cell::Cell<i64>,
 }
 
 /// What the PR view draws and since when (NEX-315): it counts as seen
@@ -465,6 +473,76 @@ impl PrDetailView {
     fn changed(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
     }
+
+    /// Tint the facts that changed from `old` to what the view shows now
+    /// (NEX-409, `changes::pr`). A new change of a fact starts its tint
+    /// again.
+    fn note_changes(&mut self, old: PrRead<'_>) {
+        let new = PrRead {
+            pr: &self.pr,
+            detail: self.detail.as_ref(),
+            landing: self.landing.as_ref(),
+        };
+        let changed = changes::pr(old, new, self.now_ms.get());
+        for (fact, change) in changed {
+            self.tints
+                .insert(fact, (change, std::cell::Cell::new(None)));
+        }
+    }
+
+    /// A read brought `fact` while the view is open (NEX-409): a review
+    /// or a comment says `new` for the rest of the visit, as one since
+    /// the last visit does.
+    fn came(&self, fact: &changes::Fact) -> bool {
+        self.tints.contains_key(fact)
+    }
+
+    /// Tints start at the first frame after their read (NEX-409).
+    fn start_tints(&self, now_ms: i64) {
+        for (_, since) in self.tints.values() {
+            if since.get().is_none() {
+                since.set(Some(now_ms));
+            }
+        }
+    }
+
+    /// The next step of any tint that runs: the cached rows hold the
+    /// tints of one step.
+    fn tint_step(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        self.tints
+            .values()
+            .filter_map(|(change, since)| {
+                crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+            })
+            .min()
+    }
+
+    /// `rows` of `fact` with its change tint now (NEX-409), each filled
+    /// to `cols` cells, so the tint covers the row as the list's does.
+    fn tinted(
+        &self,
+        fact: &changes::Fact,
+        rows: Vec<Line<'static>>,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> Vec<Line<'static>> {
+        let colour = self.tints.get(fact).and_then(|(change, since)| {
+            crate::fx::tint(*change, since.get()?, ctx.now_ms, None, ctx.theme).colour
+        });
+        let Some(colour) = colour else {
+            return rows;
+        };
+        rows.into_iter()
+            .map(|mut row| {
+                let w = row.width();
+                if w < cols {
+                    row.push_span(Span::raw(" ".repeat(cols - w)));
+                }
+                let style = row.style.bg(colour);
+                row.style(style)
+            })
+            .collect()
+    }
 }
 
 type Rows = std::rc::Rc<Vec<Line<'static>>>;
@@ -479,6 +557,8 @@ struct HeadKey {
     second: i64,
     /// The wait label's step: it can change within a second.
     wait: i64,
+    /// The next step of a change tint (NEX-409): each step builds again.
+    tint: Option<i64>,
 }
 
 /// The cached rows (`build_head`), wrapped at their column's width.
@@ -692,6 +772,9 @@ impl PrDetailView {
             dwell: std::cell::RefCell::new(None),
             seen_data: std::cell::Cell::new(None),
             seen_head: std::cell::RefCell::new(None),
+            tints: std::collections::HashMap::new(),
+            loaded: false,
+            now_ms: std::cell::Cell::new(0),
         }
     }
 }
@@ -1267,6 +1350,7 @@ impl PrDetailView {
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
             wait: self.wait.step(ctx.now_ms),
+            tint: self.tint_step(ctx.now_ms, ctx.theme),
         };
         let cached = self
             .head_cache
@@ -1366,31 +1450,41 @@ impl PrDetailView {
         };
         // Messages and how fresh the detail is are in the app's header
         // (NEX-157): nothing above the title comes and goes.
-        let title = vec![
-            Line::styled(format!(" {}", clean(&p.title)), t.title),
-            // The head the user sees, as the write confirmation names it
-            // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
-            Line::styled(
-                format!(
-                    " {} · {state} · by {}{}",
-                    p.pr_ref,
-                    clean(&author),
-                    p.details
-                        .as_ref()
-                        .and_then(|d| d.head_sha.as_deref())
-                        .map_or(String::new(), |h| format!(
-                            " · head {}",
-                            h.chars().take(12).collect::<String>()
-                        ))
-                ),
-                t.muted,
+        let title_cols = if c.two() { c.both() } else { width };
+        let mut title = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
+        // The head the user sees, as the write confirmation names it
+        // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
+        let pr_line = Line::styled(
+            format!(
+                " {} · {state} · by {}{}",
+                p.pr_ref,
+                clean(&author),
+                p.details
+                    .as_ref()
+                    .and_then(|d| d.head_sha.as_deref())
+                    .map_or(String::new(), |h| format!(
+                        " · head {}",
+                        h.chars().take(12).collect::<String>()
+                    ))
             ),
-        ];
+            t.muted,
+        );
+        title.extend(self.tinted(
+            &changes::Fact::Head,
+            wrap_line(&pr_line, title_cols),
+            title_cols,
+            ctx,
+        ));
         let mut lines = vec![self.size_line(ctx), self.areas_line(ctx), Line::raw("")];
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
-            lines.extend(self.merge_line(ctx, cols));
-            lines.push(self.base_line(ctx));
+            lines.extend(self.tinted(&changes::Fact::Merge, self.merge_line(ctx, cols), cols, ctx));
+            lines.extend(self.tinted(
+                &changes::Fact::Base,
+                hang(self.base_line(ctx), cols),
+                cols,
+                ctx,
+            ));
             lines.extend(self.drift_line(ctx, cols));
             lines.extend(self.shared_line(ctx, cols));
         }
@@ -1430,12 +1524,16 @@ impl PrDetailView {
                         None,
                     ),
                 };
-                lines.push(Line::from(vec![
-                    label("Review", t),
-                    Span::styled(g, s),
-                    Span::raw(words),
-                ]));
-                lines.extend(split);
+                let mut review = hang(
+                    Line::from(vec![
+                        label("Review", t),
+                        Span::styled(g, s),
+                        Span::raw(words),
+                    ]),
+                    cols,
+                );
+                review.extend(split.into_iter().flat_map(|l| hang(l, cols)));
+                lines.extend(self.tinted(&changes::Fact::Review, review, cols, ctx));
                 // A kept state shows when it was seen (NEX-75). Where
                 // waiting workflows make it differ from GitHub's rollup,
                 // say what GitHub says (NEX-89).
@@ -1464,11 +1562,12 @@ impl PrDetailView {
                         (t.ci(None), format!(" not known ({})", why.words()))
                     }
                 };
-                lines.push(Line::from(vec![
+                let ci = Line::from(vec![
                     label("CI", t),
                     Span::styled(glyph.0, glyph.1),
                     Span::raw(words),
-                ]));
+                ]);
+                lines.extend(self.tinted(&changes::Fact::Ci, hang(ci, cols), cols, ctx));
                 lines.extend(self.stack_line(d, ctx));
             }
         }
@@ -1496,7 +1595,9 @@ impl PrDetailView {
         lines.extend(self.looked_line(ctx));
         // NEX-385 (founder 2026-11-14, layout A): the PR's journey, under
         // its facts, where the Life line was (NEX-263).
-        lines.extend(self.journey_lines(ctx, cols));
+        let journey = self.journey_lines(ctx, cols);
+        let journey = journey.into_iter().flat_map(|l| hang(l, cols)).collect();
+        lines.extend(self.tinted(&changes::Fact::Journey, journey, cols, ctx));
         // Each fact wraps under its text, not under its label.
         let lines: Vec<Line<'static>> = lines.into_iter().flat_map(|l| hang(l, cols)).collect();
         let rule = Line::styled(
@@ -1559,16 +1660,17 @@ impl PrDetailView {
         // stops where the content ends (NEX-55). The facts and the detail
         // are wrapped already (`hang`): they are moved, not wrapped again.
         let wrapped = |lines: &[Line<'_>], cols| std::rc::Rc::new(wrap_all(lines, cols));
-        let mut title = title;
         let mut head_of_threads = Vec::new();
         if c.two() {
             title.push(Line::raw(""));
         } else if threads.is_some() {
             head_of_threads.push(Line::raw(""));
         }
-        head_of_threads.extend(threads);
+        head_of_threads.extend(threads.into_iter().flat_map(|l| {
+            self.tinted(&changes::Fact::Threads, wrap_line(&l, c.text), c.text, ctx)
+        }));
         Built {
-            title: wrapped(&title, if c.two() { c.both() } else { width }),
+            title: wrapped(&title, title_cols),
             facts: std::rc::Rc::new(lines),
             gap: wrapped(&[gap], c.text),
             head: wrapped(&head, c.text),
@@ -1623,7 +1725,10 @@ impl PrDetailView {
             let when = ago(ctx.now_ms, comment.created_at_ms);
             let code = self.code.comments.get(&comment.db_id);
             let code = code.map_or(&[][..], Vec::as_slice);
-            let new = self.is_new(Some(comment.created_at_ms), comment.author_login.as_deref());
+            // New since the last visit, or come while the view is open
+            // (NEX-409): the word says so also without colour.
+            let new = self.is_new(Some(comment.created_at_ms), comment.author_login.as_deref())
+                || self.came(&changes::Fact::Comment(comment.db_id));
             let head =
                 |when: &str| wrap_all(&comment_head(comment, code, self.full, when, new, t), cols);
             let built = match slot.take().filter(|s| s.key == key) {
@@ -1641,7 +1746,10 @@ impl PrDetailView {
                 },
             };
             let built = slot.insert(built);
-            out.extend(built.head.iter().chain(&built.rest).cloned());
+            // NEX-409: a comment new to the view.
+            let fact = changes::Fact::Comment(comment.db_id);
+            out.extend(self.tinted(&fact, built.head.clone(), cols, ctx));
+            out.extend(built.rest.iter().cloned());
         }
         out
     }
@@ -2485,7 +2593,10 @@ impl PrDetailView {
                 state: clean(&r.state).to_lowercase().replace('_', " "),
                 mark: review_mark(&r.state, t),
                 when: r.submitted_at_ms.map_or(String::new(), |at| ago(now, at)),
-                new: self.is_new(r.submitted_at_ms, r.author_login.as_deref()),
+                new: self.is_new(r.submitted_at_ms, r.author_login.as_deref())
+                    || r.author_login
+                        .as_ref()
+                        .is_some_and(|login| self.came(&changes::Fact::Reviewer(login.clone()))),
             })
             .chain(d.requested_reviewers.iter().map(|n| ReviewRow {
                 who: clean(n),
@@ -2543,8 +2654,16 @@ impl PrDetailView {
             });
             (key, texts.collect())
         }));
-        for (row, text) in rows.iter().zip(texts.iter()) {
-            out.extend(hung(line(row)));
+        for ((row, text), r) in rows.iter().zip(texts.iter()).zip(&shown) {
+            let head = hung(line(row));
+            match &r.author_login {
+                // NEX-409: a review new to the view, by its reviewer.
+                Some(login) => {
+                    let fact = changes::Fact::Reviewer(login.clone());
+                    out.extend(self.tinted(&fact, head, cols, ctx));
+                }
+                None => out.extend(head),
+            }
             out.extend(text.iter().cloned());
         }
         out.extend(opinions_cut.into_iter().flat_map(hung));
@@ -3257,7 +3376,7 @@ impl Component for PrDetailView {
 
     /// The wait label's next step, while the description or the detail
     /// is on its way (NEX-255).
-    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+    fn next_frame_ms(&self, now_ms: i64, theme: &crate::theme::Theme) -> Option<i64> {
         let waits = self.body.is_none() || (self.detail.is_none() && self.detail_error.is_none());
         let label = (waits && !self.missing)
             .then(|| self.wait.next_frame_ms(now_ms))
@@ -3269,7 +3388,8 @@ impl Component for PrDetailView {
             .as_ref()
             .filter(|d| !d.done)
             .map(|d| d.since_ms + super::diff::SEEN_AFTER_MS);
-        label.into_iter().chain(seen).min()
+        let tint = self.tint_step(now_ms, theme);
+        label.into_iter().chain(seen).chain(tint).min()
     }
 
     /// The time away was not on screen: the detail counts as seen only
@@ -3547,10 +3667,10 @@ impl Component for PrDetailView {
         self.changed();
         match event {
             Update::Pr(view) if view.summary.id == self.pr.id => {
-                self.pr = view.summary.clone();
+                let old_pr = std::mem::replace(&mut self.pr, view.summary.clone());
                 self.node_id = Some(view.node_id.clone());
                 self.since_review = view.since_review.clone();
-                self.landing = view.landing.clone();
+                let old_landing = std::mem::replace(&mut self.landing, view.landing.clone());
                 self.overlap = view.overlap.clone();
                 // The open list stays on its PR, not its place: a new read
                 // sorts the rows again (keep-position rule, review of #580).
@@ -3589,7 +3709,15 @@ impl Component for PrDetailView {
                     .get(self.thread)
                     .filter(|_| self.picked)
                     .map(|th| th.node_id.clone());
-                self.detail = view.detail.clone();
+                let old_detail = std::mem::replace(&mut self.detail, view.detail.clone());
+                if self.loaded {
+                    self.note_changes(PrRead {
+                        pr: &old_pr,
+                        detail: old_detail.as_ref(),
+                        landing: old_landing.as_ref(),
+                    });
+                }
+                self.loaded = true;
                 self.detail_data = self.detail.as_ref().map(ngt_core::seen::data_of);
                 self.count_news();
                 self.thread_order = thread_order(self.detail.as_ref());
@@ -3630,7 +3758,21 @@ impl Component for PrDetailView {
             // A fresher list row for this PR replaces the fields (not the body).
             Update::Section(v) => {
                 if let Some(fresh) = v.prs.iter().find(|p| p.id == self.pr.id) {
-                    self.pr = fresh.clone();
+                    let old = std::mem::replace(&mut self.pr, fresh.clone());
+                    if self.loaded {
+                        // The same detail on both sides: only the row's
+                        // facts can change.
+                        let read = |pr| PrRead {
+                            pr,
+                            detail: self.detail.as_ref(),
+                            landing: self.landing.as_ref(),
+                        };
+                        let changed = changes::pr(read(&old), read(&self.pr), self.now_ms.get());
+                        for (fact, change) in changed {
+                            self.tints
+                                .insert(fact, (change, std::cell::Cell::new(None)));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -3643,6 +3785,8 @@ impl Component for PrDetailView {
     /// stops once its last row is on screen. The thread keys and Enter
     /// act on the text column's threads, as in one column.
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        self.now_ms.set(ctx.now_ms);
+        self.start_tints(ctx.now_ms);
         let cols = usize::from(area.width.max(1));
         let c = Columns::of(cols);
         // A resize across the threshold keeps the place: `scroll` alone
@@ -3956,6 +4100,11 @@ mod tests {
             let mut v = v;
             v.update(&Update::Pr(Box::new(two.clone())));
             let shown = rows(&v, &kanagawa, 90, NOW);
+            // Bob's review came while the view was open: it says `new`
+            // (NEX-409), which a view that never drew cannot know.
+            let new = format!(", {:?}", Span::styled(" · new", kanagawa.new));
+            assert!(shown.iter().any(|r| r.contains("bob") && r.contains(&new)));
+            let shown: Vec<String> = shown.iter().map(|r| r.replace(&new, "")).collect();
             assert_eq!(shown, fresh(&two, &kanagawa, 90));
             assert!(shown.iter().any(|r| r.contains("bob says")), "{full}");
             assert!(shown.iter().any(|r| r.contains("An edited")), "{full}");

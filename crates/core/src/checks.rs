@@ -81,6 +81,20 @@ pub fn raw(c: &CheckRecord) -> String {
     }
 }
 
+/// What makes two runs the same check (NEX-89): its kind, name,
+/// workflow and event. A re-run or a new push gives a new run of the same
+/// check; the run's key changes, this does not.
+pub type Same<'a> = (CheckKind, &'a str, Option<&'a str>, Option<&'a str>);
+
+pub fn same(c: &CheckRecord) -> Same<'_> {
+    (
+        c.kind,
+        c.name.as_str(),
+        c.workflow.as_deref(),
+        c.event.as_deref(),
+    )
+}
+
 /// The newest check of each kind, and how many older ones it replaced
 /// (NEX-89). A workflow started again for the same commit (by a label,
 /// a re-run or `concurrency`) leaves its older runs in the host's list;
@@ -95,15 +109,9 @@ pub fn newest(checks: &[CheckRecord], events: bool) -> (Vec<&CheckRecord>, usize
     if !events {
         return (checks.iter().collect(), 0);
     }
-    type Key<'a> = (CheckKind, &'a str, Option<&'a str>, Option<&'a str>);
-    let mut best: HashMap<Key<'_>, &CheckRecord> = HashMap::new();
+    let mut best: HashMap<Same<'_>, &CheckRecord> = HashMap::new();
     for c in checks {
-        let key = (
-            c.kind,
-            c.name.as_str(),
-            c.workflow.as_deref(),
-            c.event.as_deref(),
-        );
+        let key = same(c);
         match best.get(&key) {
             Some(old) if order(old) >= order(c) => {}
             _ => {
@@ -113,15 +121,7 @@ pub fn newest(checks: &[CheckRecord], events: bool) -> (Vec<&CheckRecord>, usize
     }
     let kept: Vec<&CheckRecord> = checks
         .iter()
-        .filter(|c| {
-            let key = (
-                c.kind,
-                c.name.as_str(),
-                c.workflow.as_deref(),
-                c.event.as_deref(),
-            );
-            best.get(&key).is_some_and(|b| std::ptr::eq(*b, *c))
-        })
+        .filter(|c| best.get(&same(c)).is_some_and(|b| std::ptr::eq(*b, *c)))
         .collect();
     let replaced = checks.len() - kept.len();
     (kept, replaced)

@@ -7,6 +7,21 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view and the checks view tint what a read changed while they
+  are open (NEX-409), as the lists do (NEX-255). The PR view tints the
+  fact that changed: the PR's line after a push, the CI line when CI
+  turns red, the Review line when changes are requested, the Base line
+  on a new conflict, the Merge line when the PR is newly blocked or
+  queued, the Journey when a known stage comes or moves, the threads'
+  counts, and a review or a comment new to the view, which also says
+  `new` for the rest of the visit (so without colour too). The checks
+  view tints and marks (`✦`, ascii `*`) a check that failed since, or
+  that it never showed before; the mark stays until the cursor reaches
+  the check. More than 8 changed checks give a `✦ N new` count instead
+  of tints. The view's first read tints nothing. When CI turns green or
+  GitHub's decision becomes approved, the CI and Review lines change
+  only their glyph; a new approval still tints its reviewer's row, as
+  any new review does.
 - The PR view's Base line says what landed on the base since the PR's
   merge base (NEX-387): `moved 34 commits, 12 PRs since your merge base
   · 2 touch your files · B list`. `B` lists those PRs, the ones that

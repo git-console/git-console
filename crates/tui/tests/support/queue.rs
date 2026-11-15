@@ -217,9 +217,20 @@ pub fn app_with_100_threads_arrived() -> (App, Sink) {
 #[allow(dead_code)]
 pub fn app_with_every_review() -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
-    use ngt_core::cache::{Opinionated, PrDetailView, PrView, ReviewRecord};
     let (mut app, mut term) = app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.update(&Update::Pr(Box::new(every_review_view())));
+    // `b`: every comment whole, its code blocks counted.
+    app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
+}
+
+/// The first PR's view with every review at its limit
+/// (`app_with_every_review`).
+#[allow(dead_code)]
+pub fn every_review_view() -> ngt_core::cache::PrView {
+    use ngt_core::cache::{Opinionated, PrDetailView, PrView, ReviewRecord};
     let review = |i: u64, state: &str, body: Option<String>| ReviewRecord {
         author_login: Some(format!("reviewer-{i}")),
         author_kind: ngt_proto::AuthorKind::User,
@@ -309,11 +320,7 @@ pub fn app_with_every_review() -> (App, Sink) {
     };
     // Found off the UI loop, as the cache read does.
     view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
-    app.update(&Update::Pr(Box::new(view)));
-    // `b`: every comment whole, its code blocks counted.
-    app.handle_key(KeyEvent::from(KeyCode::Char('b')));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    (app, term)
+    view
 }
 
 /// The threads of the PR view at its limit, each of 50 comments: 7,500,

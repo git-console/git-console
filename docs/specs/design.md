@@ -1891,6 +1891,31 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   and a default branch newly red (an escalation). The mark goes when
   the row is chosen; more than 8 at once give the `✦ N new` count
   instead of tints. `:next` keeps its lanes' order.
+- Built in the PR view and the checks view too (NEX-409), with the
+  list's rules (`changes::pr`, `changes::checks`), between two reads of
+  the same PR while the view is open; the view's first read marks
+  nothing. The PR view tints the fact that changed, by what it is,
+  never by its row: the PR's line (a push), CI (turned red), Review
+  (changes requested), Base (a new conflict), Merge (newly blocked:
+  an escalation; newly queued: an update), the Journey (a stage known
+  before came or moved; one not known before, such as landed data that
+  comes later, is none), the threads' counts, a reviewer's row (a new
+  or changed review; changes requested escalate) and a conversation
+  comment new to the view (also the first one). The tint fills the row
+  to its column's width. Its fade starts at the first frame after the
+  read. The PR view has no `✦` marks: its facts say their state in
+  words, and a review or comment that came while the view is open says
+  `new` for the rest of the visit, as one since the last visit does
+  (NEX-315), so the change shows without colour too. The checks view marks and tints
+  a check by what makes runs the same check (kind, name, workflow,
+  event; `checks::same`): a re-run keeps its row's tint. A check that
+  failed from a known state escalates; a check the view never showed
+  since it opened is an update (a new head lists its checks over time,
+  and a check that leaves a read and comes back is not new); reads
+  before any check was seen are none. The cursor stays on its check
+  across a re-run. Its mark is `✦` in
+  the cursor cell until the cursor reaches the check; more than 8 at
+  once give the `✦ N new` count on the CHECKS line instead of tints.
 - Built (NEX-255, part 1) in the PR list: the static mark is `✦`
   (ascii `*`; `●` is East Asian Ambiguous) in the cursor cell, until the
   row is selected; the tint and fade below; the "N updated" chip; the

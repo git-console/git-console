@@ -34238,6 +34238,436 @@ mod row_preview {
 }
 
 /// NEX-255: change marks and fades in the PR list.
+/// NEX-409: the PR view and the checks view tint what a read changed
+/// while they are open, by the list's rules (NEX-255).
+mod change_tints {
+    use super::*;
+    use ngt_core::changes::Change;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::style::Color;
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    /// Each row's text, and under it a row of its tints: `E` the
+    /// escalation's, `U` the update's, `*` another background.
+    fn tints(h: &Harness, w: u16, rows: u16) -> String {
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let (e, u) = (at(Change::Escalation), at(Change::Update));
+        let buf = h.drawn(w, rows).buffer().clone();
+        let mut out = String::new();
+        for y in 0..rows {
+            let text: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+            let marks: String = (0..w)
+                .map(|x| match buf[(x, y)].bg {
+                    Color::Reset => '.',
+                    bg if Some(bg) == e => 'E',
+                    bg if Some(bg) == u => 'U',
+                    _ => '*',
+                })
+                .collect();
+            out.push_str(text.trim_end());
+            out.push('\n');
+            if !marks.trim_end_matches('.').is_empty() {
+                out.push_str(marks.trim_end_matches('.'));
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// The row that holds `text`, and its background at column `x`.
+    fn bg_of(h: &Harness, text: &str, x: u16) -> Color {
+        let buf = h.drawn(120, 40).buffer().clone();
+        let y = (0..buf.area.height)
+            .find(|&y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap_or_else(|| panic!("no row with {text}"));
+        buf[(x, y)].bg
+    }
+
+    /// The PR view's first read: CI still running.
+    fn before() -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.details.as_mut().unwrap().ci_state = Some(CiState::Pending);
+        v
+    }
+
+    /// A later read: CI turned red, a push, and a new thread.
+    fn after() -> PrView {
+        let mut v = before();
+        let row = v.summary.details.as_mut().unwrap();
+        row.ci_state = Some(CiState::Failure);
+        row.head_sha = Some("def".into());
+        let d = v.detail.as_mut().unwrap();
+        let mut thread = d.threads[0].clone();
+        thread.node_id = "T_3".into();
+        d.threads.push(thread);
+        d.threads_total = 3;
+        // A new review.
+        d.reviews.push(ReviewRecord {
+            author_login: Some("kim-r".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: "COMMENTED".into(),
+            submitted_at_ms: Some(NOW - MIN),
+            body: None,
+        });
+        v
+    }
+
+    fn pr_view(theme: Theme) -> Harness {
+        let mut h = Harness::themed(theme).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(before())));
+        h
+    }
+
+    /// The view's first read tints nothing; a later read tints the facts
+    /// it changed (red CI as an escalation, the push and the threads as
+    /// updates), not the others, and each fades back to the normal
+    /// style. A read of another PR changes nothing.
+    #[test]
+    fn a_read_tints_the_pr_facts_it_changed_then_they_fade() {
+        let mut h = pr_view(toned());
+        let calm = bg_of(&h, "running (as of", 20);
+        assert_eq!(calm, Color::Reset, "a first read tints nothing");
+        assert_eq!(bg_of(&h, "head abc", 20), Color::Reset);
+
+        // Another PR's read is no change here.
+        let mut other = after();
+        other.summary = queue()[2].clone();
+        h.app.update(&Update::Pr(Box::new(other)));
+        assert_eq!(bg_of(&h, "running (as of", 20), Color::Reset);
+
+        h.app.update(&Update::Pr(Box::new(after())));
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        assert_eq!(bg_of(&h, "failing (as of", 20), at(Change::Escalation));
+        assert_eq!(bg_of(&h, "head def", 20), at(Change::Update));
+        assert_eq!(bg_of(&h, "THREADS", 4), at(Change::Update));
+        // The row's end is tinted too, not only its text.
+        assert_eq!(bg_of(&h, "failing (as of", 70), at(Change::Escalation));
+        assert_eq!(bg_of(&h, "Review", 20), Color::Reset, "unchanged");
+        assert_eq!(bg_of(&h, "kim-r", 10), at(Change::Update), "a new review");
+        assert_eq!(bg_of(&h, "lena-s", 10), Color::Reset, "an old review");
+        // Frames come through the hold, for its steps.
+        h.app.set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS - 1);
+        h.drawn(120, 40);
+        assert_eq!(
+            h.app.next_frame_ms(),
+            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS),
+            "a frame for the update's next step"
+        );
+
+        // Each step of the fade draws anew, also within one second: the
+        // cached rows hold one step's tints.
+        let step = ngt_tui::fx::FADE_MS / ngt_tui::fx::STEPS;
+        h.app.set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS + step + 1);
+        let one = bg_of(&h, "head def", 20);
+        h.app
+            .set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS + 2 * step + 1);
+        let two = bg_of(&h, "head def", 20);
+        assert!(one != two && two != Color::Reset, "{one:?} {two:?}");
+
+        h.app
+            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+        assert_eq!(bg_of(&h, "failing (as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "head def", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "THREADS", 4), Color::Reset);
+        assert_eq!(h.app.next_frame_ms(), None, "no frame after the fades");
+    }
+
+    /// The view's first read is no change, though it differs from the
+    /// list's row the view opened with: CI red, another head.
+    #[test]
+    fn the_first_read_tints_nothing() {
+        let mut list = normal();
+        list.prs[0] = before().summary;
+        let mut h = Harness::themed(toned()).with(list);
+        h.press(KeyCode::Enter);
+        h.drawn(120, 40);
+        h.app.update(&Update::Pr(Box::new(after())));
+        assert_eq!(bg_of(&h, "failing (as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "head def", 20), Color::Reset);
+    }
+
+    /// A list's read can bring the PR's row first: CI that turned red
+    /// there tints the CI line too.
+    #[test]
+    fn a_list_read_tints_the_pr_view_too() {
+        let mut h = pr_view(toned());
+        h.drawn(120, 40);
+        let mut list = normal();
+        let row = list.prs.iter_mut().find(|p| p.id.number == 4812).unwrap();
+        *row = before().summary;
+        row.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+        h.app.update(&Update::Section(list));
+        let t = toned();
+        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t).colour;
+        assert_eq!(Some(bg_of(&h, "failing (as of", 20)), red);
+    }
+
+    #[test]
+    fn pr_view_tinted_80x24() {
+        let mut h = pr_view(toned());
+        h.drawn(80, 24);
+        h.app.update(&Update::Pr(Box::new(after())));
+        insta::assert_snapshot!(tints(&h, 80, 24));
+    }
+
+    #[test]
+    fn pr_view_tinted_200x50() {
+        let mut h = pr_view(toned());
+        h.drawn(200, 50);
+        h.app.update(&Update::Pr(Box::new(after())));
+        insta::assert_snapshot!(tints(&h, 200, 50));
+    }
+
+    /// Without colour (or in ascii) a tint never shows: the facts say
+    /// their state in words.
+    #[test]
+    fn pr_view_without_colour_shows_no_tint() {
+        let mut h = pr_view(Theme::new(IconSet::Ascii, false));
+        h.drawn(80, 24);
+        h.app.update(&Update::Pr(Box::new(after())));
+        let buf = h.drawn(80, 24).buffer().clone();
+        assert!(buf.content.iter().all(|c| c.bg == Color::Reset));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Review of #584: without colour, a review or a comment that came
+    /// while the view is open says `new`, as one since the last visit
+    /// does (NEX-315).
+    #[test]
+    fn without_colour_a_review_or_comment_that_came_says_new() {
+        let mut first = before();
+        first.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
+            comments: Vec::new(),
+            total: 0,
+        });
+        let mut h = Harness::themed(Theme::new(IconSet::Ascii, false)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(first.clone())));
+        h.drawn(120, 60);
+        let mut next = after();
+        next.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
+            comments: vec![ngt_core::cache::ConversationComment {
+                db_id: 77,
+                author_login: Some("sam-q".into()),
+                author_kind: ngt_proto::AuthorKind::User,
+                body: "Looks good now.".into(),
+                created_at_ms: NOW - MIN,
+                minimized: false,
+                minimized_reason: None,
+            }],
+            total: 1,
+        });
+        h.app.update(&Update::Pr(Box::new(next)));
+        let screen = h.screen(120, 60);
+        let line = |who: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(who))
+                .unwrap_or_else(|| panic!("no {who}\n{screen}"))
+                .to_owned()
+        };
+        assert!(line("kim-r").contains("· new"), "{screen}");
+        assert!(line("sam-q").contains("· new"), "{screen}");
+        assert!(!line("lena-s  ").contains("· new"), "{screen}");
+    }
+
+    /// Review of #584: checks a new head lists over time are not new
+    /// when they come back: [build, deploy], then [build], then both
+    /// marks nothing. A check never seen is new, also after a read with
+    /// no checks.
+    #[test]
+    fn a_check_that_comes_back_is_not_new() {
+        let mut h = checks_view(toned());
+        let mut fewer = super::ci_view::detail();
+        let d = fewer.detail.as_mut().unwrap();
+        d.checks.retain(|c| c.name != "build");
+        d.checks_total -= 1;
+        h.app.update(&Update::Pr(Box::new(fewer)));
+        h.app
+            .update(&Update::Pr(Box::new(super::ci_view::detail())));
+        let screen = tints(&h, 120, 30);
+        assert!(!screen.contains('✦'), "{screen}");
+        // A read with no checks, then a check never seen.
+        let mut none = super::ci_view::detail();
+        none.detail.as_mut().unwrap().checks.clear();
+        h.app.update(&Update::Pr(Box::new(none)));
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        let screen = tints(&h, 120, 30);
+        let docs = screen.lines().find(|l| l.contains("docs")).unwrap();
+        assert!(docs.starts_with('✦'), "{screen}");
+    }
+
+    /// Review of #584: a re-run gives a check a new run key; the cursor
+    /// stays on the check, and another check's mark stays.
+    #[test]
+    fn a_rerun_keeps_the_cursor_and_the_marks() {
+        let mut h = checks_view(toned());
+        // The cursor on `test (macos)`.
+        h.press(KeyCode::Char('j'));
+        // A new failing check sorts first and is marked.
+        let mut next = super::ci_view::detail();
+        let d = next.detail.as_mut().unwrap();
+        let mut lint = d.checks.iter().find(|c| c.key == "run:6").unwrap().clone();
+        lint.key = "run:8".into();
+        lint.name = "a-lint".into();
+        d.checks.push(lint);
+        h.app.update(&Update::Pr(Box::new(next.clone())));
+        // `test (macos)` runs again: a new key.
+        let d = next.detail.as_mut().unwrap();
+        d.checks.iter_mut().find(|c| c.key == "run:3").unwrap().key = "run:9".into();
+        h.app.update(&Update::Pr(Box::new(next)));
+        let screen = tints(&h, 120, 30);
+        let line = |name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap()
+                .to_owned()
+        };
+        assert!(line("test (macos)").starts_with('›'), "{screen}");
+        assert!(line("a-lint").starts_with('✦'), "{screen}");
+    }
+
+    /// The checks view's first read: `ci_view::detail()`.
+    fn checks_view(theme: Theme) -> Harness {
+        let mut h = Harness::themed(theme).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app
+            .update(&Update::Pr(Box::new(super::ci_view::detail())));
+        h
+    }
+
+    /// A later read: `test (macos)` failed, in a new run (a new key),
+    /// and `docs` is new.
+    fn checks_after() -> PrView {
+        let mut v = super::ci_view::detail();
+        let d = v.detail.as_mut().unwrap();
+        let macos = d.checks.iter_mut().find(|c| c.key == "run:3").unwrap();
+        macos.key = "run:7".into();
+        macos.status = Some("COMPLETED".into());
+        macos.conclusion = Some("FAILURE".into());
+        let mut docs = macos.clone();
+        docs.key = "run:8".into();
+        docs.name = "docs".into();
+        docs.status = Some("QUEUED".into());
+        docs.conclusion = None;
+        d.checks.push(docs);
+        d.checks_total += 1;
+        v
+    }
+
+    /// The checks view tints and marks the checks a read changed, by
+    /// the check, not its row: `test (macos)` moves up among the
+    /// failures and keeps its tint. The mark stays until the check is
+    /// chosen; the tint fades.
+    #[test]
+    fn a_read_marks_and_tints_the_checks_it_changed() {
+        let mut h = checks_view(toned());
+        let first = h.screen(120, 30);
+        assert!(!first.contains('✦'), "a first read marks nothing\n{first}");
+        assert_eq!(h.app.next_frame_ms(), None);
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        assert_eq!(bg_of(&h, "test (macos)", 10), at(Change::Escalation));
+        assert_eq!(bg_of(&h, "docs", 10), at(Change::Update));
+        assert_eq!(bg_of(&h, "build", 10), Color::Reset, "unchanged");
+        let screen = tints(&h, 120, 30);
+        let line = |name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap()
+                .to_owned()
+        };
+        assert!(line("test (macos)").starts_with("✦ ✗"), "{screen}");
+        assert!(line("docs").starts_with("✦"), "{screen}");
+        assert!(line("build").starts_with("  "), "{screen}");
+        assert_eq!(
+            h.app.next_frame_ms(),
+            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS)
+        );
+        h.app
+            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+        assert_eq!(bg_of(&h, "test (macos)", 10), Color::Reset);
+        assert_eq!(h.app.next_frame_ms(), None, "no frame after the fades");
+        // The cursor on `test (macos)` sees it; its mark goes, and
+        // stays gone when the cursor leaves.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('k'));
+        let seen = tints(&h, 120, 30);
+        let macos = seen.lines().find(|l| l.contains("test (macos)")).unwrap();
+        assert!(!macos.contains('✦'), "{seen}");
+    }
+
+    /// More than 8 changed checks: no tints, a count of the marks.
+    #[test]
+    fn many_changed_checks_get_a_count_not_tints() {
+        let mut h = checks_view(toned());
+        let mut v = super::ci_view::detail();
+        let d = v.detail.as_mut().unwrap();
+        let first = d.checks[0].clone();
+        for i in 0..9 {
+            let mut c = first.clone();
+            c.key = format!("run:{}", 100 + i);
+            c.name = format!("new job {i}");
+            d.checks.push(c);
+        }
+        d.checks_total = d.checks.len() as u64;
+        h.app.update(&Update::Pr(Box::new(v)));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("· ✦ 9 new"), "{screen}");
+        assert_eq!(bg_of(&h, "new job 3", 10), Color::Reset);
+        assert_eq!(h.app.next_frame_ms(), None);
+    }
+
+    #[test]
+    fn checks_view_tinted_80x24() {
+        let mut h = checks_view(toned());
+        h.drawn(80, 24);
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        insta::assert_snapshot!(tints(&h, 80, 24));
+    }
+
+    #[test]
+    fn checks_view_tinted_200x50() {
+        let mut h = checks_view(toned());
+        h.drawn(200, 50);
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        insta::assert_snapshot!(tints(&h, 200, 50));
+    }
+
+    /// Without colour, in ascii: the marks show (`*`), no tint.
+    #[test]
+    fn checks_view_ascii_marks_without_colour() {
+        let mut h = checks_view(Theme::new(IconSet::Ascii, false));
+        h.drawn(80, 24);
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        let buf = h.drawn(80, 24).buffer().clone();
+        assert!(buf.content.iter().all(|c| c.bg == Color::Reset));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+}
+
 mod change_marks {
     use super::*;
     use ngt_tui::theme::{Background, Colours};

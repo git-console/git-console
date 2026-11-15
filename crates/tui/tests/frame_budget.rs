@@ -3143,6 +3143,50 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     }
 }
 
+/// NEX-409: the PR view with every review at its limit, as a new read
+/// turns CI red and brings a new review and 8 new comments, in the full
+/// colour tier: each frame of their tints' fade builds the rows above
+/// the threads again.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_pr_view_with_fading_facts_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_every_review();
+    app.set_background(
+        Some(ngt_tui::theme::Background::Dark),
+        Some(ngt_tui::theme::Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        }),
+    );
+    let mut view = queue::every_review_view();
+    view.summary.details.as_mut().unwrap().ci_state = Some(ngt_proto::CiState::Pending);
+    app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    view.summary.details.as_mut().unwrap().ci_state = Some(ngt_proto::CiState::Failure);
+    let d = view.detail.as_mut().unwrap();
+    let mut review = d.reviews[0].clone();
+    review.author_login = Some("reviewer-new".into());
+    d.reviews.push(review);
+    let c = d.conversation.as_mut().unwrap();
+    for (i, comment) in c.comments.iter_mut().rev().take(8).enumerate() {
+        comment.db_id = 9_000 + i as u64;
+        comment.created_at_ms = queue::NOW + i as i64;
+    }
+    c.total += 8;
+    app.update(&ngt_core::session::Update::Pr(Box::new(view)));
+    // The CI line is tinted: else the gate times no tint.
+    let mut shown = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    shown.draw(|f| app.render(f)).unwrap();
+    let buf = shown.backend().buffer();
+    let tinted = (0..50).any(|y| {
+        let row: String = (0..200).map(|x| buf[(x, y)].symbol()).collect();
+        row.contains("failing (as of") && buf[(2, y)].bg != ratatui::style::Color::Reset
+    });
+    assert!(tinted, "the CI line is tinted");
+    fading("pr view: fading facts", &mut app, &mut term);
+}
+
 /// NEX-31: the CI view at its limit: 2,000 checks (20 pages of 100, the
 /// most a detail fetch stores) in 20 workflows. Their arrival, which
 /// groups and sorts them on the UI loop, and every key fit the budget.
@@ -3230,7 +3274,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     within_budget("ci view: arrival", arrivals);
     within_budget("ci view: key to frame", times);
     // NEX-389: `/` at the same limit.
-    let arrive = ngt_core::session::Update::Pr(Box::new(view));
+    let arrive = ngt_core::session::Update::Pr(Box::new(view.clone()));
     filter_budget(
         "ci view",
         &mut app,
@@ -3238,6 +3282,49 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         ("job 1", "job 1 ("),
         &arrive,
     );
+    // NEX-409: 8 checks fail in a new read, in the full colour tier:
+    // each frame of their tints' fade, with keys between. The `/` filter
+    // stays: the 8 are among the rows it shows.
+    app.set_background(
+        Some(ngt_tui::theme::Background::Dark),
+        Some(ngt_tui::theme::Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        }),
+    );
+    let mut failed = view;
+    let d = failed.detail.as_mut().unwrap();
+    let shown = |c: &ngt_core::cache::CheckRecord| {
+        c.name.starts_with("job 1")
+            && c.workflow.as_deref() == Some("Workflow 0")
+            && c.conclusion.as_deref() == Some("SUCCESS")
+    };
+    for c in d.checks.iter_mut().filter(|c| shown(c)).take(8) {
+        c.conclusion = Some("FAILURE".into());
+    }
+    app.update(&ngt_core::session::Update::Pr(Box::new(failed)));
+    // The top: the first group, where the 8 now fail.
+    app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+    fading("ci view: fading checks", &mut app, &mut term);
+}
+
+/// Frames every 100 ms through the hold and the fade of the tints a read
+/// started (NEX-409), with keys between: each fits the budget, and no
+/// frame is due after.
+fn fading(what: &str, app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+    let start_ms = queue::NOW;
+    draw_synced(term, |f| app.render_linked(f)).unwrap();
+    assert!(app.next_frame_ms().is_some(), "{what}: the tints run");
+    let keys = [KeyCode::Char('j'), KeyCode::Char('k')];
+    let mut times = Vec::new();
+    for i in 0..40 {
+        app.set_now(start_ms + i * 100);
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(keys[i as usize % 2]));
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    within_budget(what, times);
 }
 
 /// NEX-32: `:search` at its limit: 200 PR hits, each with a long snippet,

@@ -327,6 +327,12 @@ actionable.
   Only marks on rows shown hold the order, count in the chip and keep
   a burst going (`marks_shown`, counted in `refilter`). The title row holds `sort updated`: a chip test
   looks for `✦`, not for the word.
+- The PR view's tints (NEX-409) are drawn into its cached rows
+  (`build_head`): `HeadKey::tint` holds the next tint step, so each
+  step builds the rows again, also within one second. A `Paragraph`
+  puts a line's style only on cells with text: `tinted` pads each row
+  to its column's width. A tint test reads cells by text, not by row
+  index; `screen()` quotes each line.
 - "Reading …" labels come from `status::Wait` (NEX-255): blank for
   300 ms after the first frame that draws them. A test that looks for
   the label draws with `Harness::waited`. A view that keeps rows in a

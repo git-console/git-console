@@ -1,0 +1,30 @@
+---
+source: crates/tui/tests/render.rs
+expression: "tints(&h, 80, 24)"
+---
+ ngt · Needs my review › #4812                                   STALE · 1m ago
+ Fix token refresh race in session middleware
+ org/api-gateway#4812 · open · by mkoenig · head def
+UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU
+ Size    ? not known (not read for this head yet)
+ Areas   ? not known (files not read for this head yet)
+
+ Merge   ? not known (not read for this head yet)
+ Base    ? not known (not read for this head yet)
+ Shared  ? not known (files not read for this head yet)
+ Review  ◦ review required (as of 2m ago)
+ CI      ✗ failing (as of 2m ago)
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+ Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
+ Journey ◦──────────────────────────────────────────────◉
+         first review +4d (bot +9h) · no GitHub approval · not queued
+         · last commit 2m ago
+ ──────────────────────────────────────────────────────────────────────────────
+ DESCRIPTION
+ Adds a mutex around the refresh.
+
+ CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of 1m ago
+   ✗ test (linux)    failing    CI  2m ago
+   ◉ test (macos)    running    CI  started 2m ago
+   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)
+ j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys

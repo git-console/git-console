@@ -9,6 +9,7 @@ use std::cell::Cell;
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detail, PrSummary};
+use ngt_core::changes::{Change, CheckId};
 use ngt_core::checks::Outcome;
 use ngt_core::complete::Values;
 use ngt_core::session::{Command, Update};
@@ -182,7 +183,20 @@ pub struct CiView {
     /// Per check in `checks`: its group's title, and what `/` reads.
     groups: Vec<String>,
     searched: Vec<filter_line::Searched>,
+    /// Checks a new read changed, not chosen yet, and their tints
+    /// (NEX-409: the list's change marks, NEX-255), by the check, never
+    /// by the row.
+    marks: std::collections::HashSet<CheckId>,
+    tints: std::collections::HashMap<CheckId, (Change, Cell<Option<i64>>)>,
+    /// The last read changed more checks than `TINTS_AT_MOST`.
+    burst: bool,
+    /// Every check read since the view opened, with its latest outcome
+    /// (`changes::checks`): a check that comes back is not new.
+    seen: std::collections::HashMap<CheckId, Outcome>,
 }
+
+/// More changed checks than this at once: no tints, a count (doc 39 §10).
+const TINTS_AT_MOST: usize = 8;
 
 /// The fixed columns of a check row: its state, duration and when.
 const WORD: usize = 10;
@@ -262,14 +276,67 @@ impl CiView {
             passing: (0, 0),
             groups: Vec::new(),
             searched: Vec::new(),
+            marks: std::collections::HashSet::new(),
+            tints: std::collections::HashMap::new(),
+            burst: false,
+            seen: std::collections::HashMap::new(),
         }
+    }
+
+    /// What a new read of the checks changed (NEX-409), by
+    /// `changes::checks`: nothing before a check was seen.
+    fn note_changes(&mut self) {
+        let now: Vec<(Outcome, &CheckRecord)> = self.checks.iter().map(|(o, c)| (*o, c)).collect();
+        let changed = ngt_core::changes::checks(&mut self.seen, &now);
+        let listed: std::collections::HashSet<CheckId> = self
+            .checks
+            .iter()
+            .map(|(_, c)| ngt_core::changes::check_id(c))
+            .collect();
+        self.marks.retain(|k| listed.contains(k));
+        self.tints.retain(|k, _| listed.contains(k));
+        let tinted = changed.len() <= TINTS_AT_MOST;
+        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        for (id, change) in changed {
+            if tinted {
+                self.tints.insert(id.clone(), (change, Cell::new(None)));
+            }
+            self.marks.insert(id);
+        }
+        self.chosen_is_seen();
+    }
+
+    /// The chosen check is seen: its mark goes; its tint fades on
+    /// (NEX-255).
+    fn chosen_is_seen(&mut self) {
+        if let Some(id) = self.chosen().map(ngt_core::changes::check_id) {
+            self.marks.remove(&id);
+        }
+        if self.marks.is_empty() {
+            self.burst = false;
+        }
+    }
+
+    /// A check's tint now, from the first frame that draws it.
+    fn tint_now(
+        &self,
+        id: &CheckId,
+        under: Option<ratatui::style::Color>,
+        ctx: &Ctx<'_>,
+    ) -> Option<ratatui::style::Color> {
+        let (change, since) = self.tints.get(id)?;
+        let start = since.get().unwrap_or_else(|| {
+            since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        crate::fx::tint(*change, start, ctx.now_ms, under, ctx.theme).colour
     }
 
     /// Group the newest checks by workflow; a group with a worse check
     /// comes first. Keeps the cursor on the same check if it is still
     /// there.
     fn build(&mut self) {
-        let keep = self.chosen().map(|c| c.key.clone());
+        let keep = self.chosen().map(ngt_core::changes::check_id);
         let Some(d) = &self.detail else {
             return;
         };
@@ -337,7 +404,7 @@ impl CiView {
     /// filter; a group with none goes. The filter hides rows only: the
     /// counts and facts stay on every check. The cursor stays on check
     /// `keep` while it shows.
-    fn refilter(&mut self, keep: Option<String>) {
+    fn refilter(&mut self, keep: Option<CheckId>) {
         let q = filter_line::literal(self.query.as_ref());
         self.rows.clear();
         let mut shown = 0;
@@ -357,9 +424,11 @@ impl CiView {
         self.passing = (shown, self.checks.len());
         let at = keep
             .and_then(|k| {
-                self.rows
-                    .iter()
-                    .position(|r| matches!(r, Row::Check(i) if self.checks[*i].1.key == k))
+                // By what makes it the same check: a re-run's key differs.
+                let k = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref());
+                self.rows.iter().position(|r| {
+                    matches!(r, Row::Check(i) if ngt_core::checks::same(&self.checks[*i].1) == k)
+                })
             })
             .unwrap_or(0);
         self.select(at, true);
@@ -380,10 +449,12 @@ impl CiView {
     /// while it shows.
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
         match step {
-            filter_line::Step::Changed => self.refilter(self.chosen().map(|c| c.key.clone())),
+            filter_line::Step::Changed => {
+                self.refilter(self.chosen().map(ngt_core::changes::check_id))
+            }
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.refilter(self.chosen().map(|c| c.key.clone()));
+                self.refilter(self.chosen().map(ngt_core::changes::check_id));
             }
             filter_line::Step::Move(KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
@@ -419,6 +490,7 @@ impl CiView {
                 .or_else(|| (to..=last).find(check))
         };
         self.sel = near.unwrap_or(0);
+        self.chosen_is_seen();
         let page = self.page.get().max(1);
         if self.sel < self.top {
             // Show the group's title with its first check.
@@ -459,14 +531,15 @@ impl CiView {
         let row = self.pr.details.as_ref();
         let shown: Vec<(Outcome, &CheckRecord)> =
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
-        out.push(checks::summary_line(
-            &shown,
-            self.replaced,
-            d,
-            row,
-            ctx.now_ms,
-            t,
-        ));
+        let mut summary = checks::summary_line(&shown, self.replaced, d, row, ctx.now_ms, t);
+        // NEX-409: a read changed too many checks to tint them.
+        if self.burst && !self.marks.is_empty() {
+            summary.push_span(Span::styled(
+                format!(" · {} {} new", t.icons.mark, self.marks.len()),
+                t.new,
+            ));
+        }
+        out.push(summary);
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
         out.extend(checks::cut_note(
@@ -522,7 +595,7 @@ impl CiView {
 
     /// `c`: the columns (`columns`). From `BARS_FROM` columns, after the
     /// duration: a bar of the time against `scale` and the check's median
-    /// (NEX-263). `chosen`: the row starts with the cursor.
+    /// (NEX-263). `lead`: the first cell, the cursor or a change's mark.
     #[allow(clippy::too_many_arguments)]
     fn check_line(
         o: Outcome,
@@ -530,7 +603,7 @@ impl CiView {
         time: (Option<i64>, Option<CheckMedian>),
         scale: i64,
         cols: Columns,
-        chosen: bool,
+        lead: Span<'static>,
         ctx: &Ctx<'_>,
     ) -> Line<'static> {
         let t = ctx.theme;
@@ -553,9 +626,9 @@ impl CiView {
         // "› ✗ " then name, state, duration, when, and the event if room:
         // the cursor in the first cell, as in the list (NEX-288).
         let (bars, event_w, name_w) = (cols.bars, cols.event, cols.name);
-        let cursor = if chosen { t.icons.cursor } else { " " };
         let mut spans = vec![
-            Span::styled(format!("{cursor} "), t.accent),
+            lead,
+            Span::styled(" ", t.accent),
             Span::styled(glyph, style),
             Span::raw(" "),
             Span::raw(fit(&clean(&c.name), name_w, ell)),
@@ -600,11 +673,18 @@ impl Component for CiView {
     }
 
     /// The wait label's next step, while the first read is on its way
-    /// (NEX-255).
-    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
-        (self.detail.is_none() && self.error.is_none() && !self.missing)
+    /// (NEX-255), and a tint's next step (NEX-409).
+    fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        let wait = (self.detail.is_none() && self.error.is_none() && !self.missing)
             .then(|| self.wait.next_frame_ms(now_ms))
-            .flatten()
+            .flatten();
+        self.tints
+            .values()
+            .filter_map(|(change, since)| {
+                crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+            })
+            .chain(wait)
+            .min()
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -773,7 +853,7 @@ impl Component for CiView {
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.refilter(self.chosen().map(|c| c.key.clone()));
+                self.refilter(self.chosen().map(ngt_core::changes::check_id));
             }
             // The run the chosen job belongs to; the app asks before sending.
             (RERUN, _) => {
@@ -828,6 +908,7 @@ impl Component for CiView {
                 self.error = None;
                 self.missing = false;
                 self.build();
+                self.note_changes();
             }
             Update::DetailFailed { id, message, .. } if *id == self.pr.id => {
                 self.error = Some(message.clone());
@@ -911,12 +992,32 @@ impl Component for CiView {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
                     let chosen = at == self.sel;
-                    let line = Self::check_line(*o, check, time, self.scale, c, chosen, ctx);
-                    if chosen {
-                        ctx.select_row(body, at - top_row);
-                        line.style(t.selected)
+                    // A row's check by what makes it the same check,
+                    // only while a change is marked or tinted.
+                    let changed = !self.marks.is_empty() || !self.tints.is_empty();
+                    let id = changed.then(|| ngt_core::changes::check_id(check));
+                    // The cursor in the first cell, as in the list; else
+                    // the mark of a change not seen yet (NEX-409).
+                    let lead = if chosen {
+                        Span::styled(t.icons.cursor, t.accent)
+                    } else if id.as_ref().is_some_and(|id| self.marks.contains(id)) {
+                        Span::styled(t.icons.mark, t.new)
                     } else {
-                        line
+                        Span::styled(" ", t.accent)
+                    };
+                    let line = Self::check_line(*o, check, time, self.scale, c, lead, ctx);
+                    let (line, under) = if chosen {
+                        ctx.select_row(body, at - top_row);
+                        (line.style(t.selected), t.selected.bg)
+                    } else {
+                        (line, None)
+                    };
+                    match id.and_then(|id| self.tint_now(&id, under, ctx)) {
+                        Some(colour) => {
+                            let style = line.style.bg(colour);
+                            line.style(style)
+                        }
+                        None => line,
                     }
                 }
             })
