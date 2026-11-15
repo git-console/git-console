@@ -2,14 +2,11 @@
 
 <h1>ngt</h1>
 
-**What waits on you, what is red, and what landed.<br>Across all your GitHub repos, in the terminal.**
+**A terminal UI and CLI for your GitHub pull requests.<br>What waits on you, what is red, and what landed, across all your repos.**
 
 [Quick start](#quick-start) · [What it does](#what-waits-on-you) · [For agents](#ask-from-your-agent) · [How it compares](#how-ngt-compares) · [Changelog](CHANGELOG.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/hero-dark.gif">
-  <img alt="ngt: the review queue, the reason each PR waits on you, one PR, its diff with threads, what landed on main, what is red, and search" src="docs/demo/media/hero-light.gif" width="900">
-</picture>
+<img alt="ngt: the review queue, the reason each PR waits on you, one PR, its diff with threads, what landed on main, what is red, and search" src="docs/demo/media/hero-dark.gif" width="900">
 
 <sub><kbd>:next</kbd> what waits on you · <kbd>⏎</kbd> open · <kbd>d</kbd> diff · <kbd>L</kbd> landed · <kbd>:ci</kbd> what is red · <kbd>:search</kbd> search. Demo data.</sub>
 
@@ -28,8 +25,8 @@ it says "unknown". It never guesses.
   with its CI and the first release that holds it. When main is red:
   since when, and the first landing that failed after the last green
   run.
-- **Fast and true.** From a warm cache the first frame is on screen
-  15 to 20 ms after start, and a key reaches the screen in under 5 ms
+- **Fast, and honest about old data.** From a warm cache the first
+  frame is on screen 15 to 20 ms (median) after start, and a key reaches the screen in under 5 ms
   at p95 (release build, Apple silicon, October 2026;
   [measurements](docs/research/engineering/32-system-performance-and-reliability-review.md)).
   Old data says how old it is.
@@ -43,8 +40,10 @@ it says "unknown". It never guesses.
 
 Until the first release, build from source. You need
 [rustup](https://rustup.rs/) (it gets the Rust version that
-`rust-toolchain.toml` pins), a C compiler and the
-[GitHub CLI](https://cli.github.com/).
+`rust-toolchain.toml` pins; open a new terminal after you install it),
+a C compiler (on macOS: `xcode-select --install`) and the
+[GitHub CLI](https://cli.github.com/). The first build takes about
+5 minutes.
 
 ```sh
 git clone https://github.com/torbenlabs97/next-gen-tui && cd next-gen-tui
@@ -53,11 +52,27 @@ gh auth login   # once: ngt takes the token from gh
 ngt
 ```
 
+From the first release on: a shell installer, and binaries with
+checksums for macOS, Linux and Windows. To run a checkout without
+installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
+
 `ngt` opens your PR sections: GitHub searches such as "Needs my
 review" and "My PRs". `:next` is the queue of what waits on you. `?`
 shows every key in the view you are in, `q` goes back (and quits at
 the list), and `ngt doctor` checks the setup. ngt needs no config file
-and no Nerd Font.
+and no Nerd Font. The first start fetches from GitHub: the lists fill
+in seconds, `:landed` within a minute.
+
+The keys to start with:
+
+| Key | Does |
+|---|---|
+| `:` | the command bar and palette, with completion: `:next`, `:landed`, `:ci`, `:search`, `:activity`, `:theme` |
+| `/` | filter the list (`author:lena ci:fail fix`) |
+| `⏎` `esc` | open, back |
+| `d` `C` | the diff, the checks |
+| `T` | in a PR, the x-ray: each version of the PR and where each thread was written |
+| `?` | every key, in the view you are in |
 
 ## What waits on you
 
@@ -69,10 +84,7 @@ see its checks, reviews and threads, and what is new since you last
 looked. This works after a force push too. `T` shows each version of
 the PR and where each thread was written.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/next-dark.gif">
-  <img alt="The :next queue in lanes with a reason per PR, then one PR, then its versions in the x-ray" src="docs/demo/media/next-light.gif" width="900">
-</picture>
+<img alt="The :next queue in lanes with a reason per PR, then one PR, then its versions in the x-ray" src="docs/demo/media/next-dark.gif" width="900">
 
 ## What landed, and when main turned red
 
@@ -87,10 +99,7 @@ to the next landing whose CI failed. `C` opens its workflow runs, and
 Enter opens the failed job's log at its first error. `:ci` shows
 everything that is red in your work.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/landed-dark.gif">
-  <img alt="The landed feed with a red main branch, the runs of the first red landing, and the failed job's log at its first error" src="docs/demo/media/landed-light.gif" width="900">
-</picture>
+<img alt="The landed feed with a red main branch, the runs of the first red landing, and the failed job's log at its first error" src="docs/demo/media/landed-dark.gif" width="900">
 
 ## Review without the browser
 
@@ -99,16 +108,13 @@ under its line. `n` and `N` go to the open threads. From 160 columns the
 diff is side by side. You can approve, comment, reply, resolve, merge
 and re-run. ngt shows each write and sends it only after you confirm.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/review-dark.gif">
-  <img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-light.gif" width="900">
-</picture>
+<img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
 
 ## Ask from your agent
 
 The CLI takes the same commands as the TUI's `:` bar. It prints JSON
 when piped, with stable IDs, and `ngt schema` prints the JSON Schema of every
-record. `ngt mcp` serves the same commands to coding agents as MCP
+record. `ngt mcp` serves the agent commands to coding agents as MCP
 tools, read-only unless you allow writes. Text from GitHub (titles,
 comments, logs) is tagged untrusted.
 
@@ -117,8 +123,8 @@ once, or run `ngt sync`, first. `ci failures`, `watch pr` and the writes
 read GitHub.
 
 ```sh
-# What waits on me, and why
-ngt next | jq -r '.items[] | "\(.repo)#\(.number)  \(.lane)  \([.reasons[].code] | join(","))"'
+# What waits on me, and why (needs jq)
+ngt next | jq -r '.items[] | select(.snoozed|not) | "\(.repo)#\(.number)  \(.lane)  \([.reasons[].code] | join(","))"'
 
 # What landed in the last day, with its CI (red streaks in meta.red_streaks)
 ngt landed
@@ -143,32 +149,25 @@ you ask for, so an agent waits on one command. See
   account's GitHub host. With several accounts, pick one with
   `--account login@host`.
 - **Terminals.** ngt works from 80×24, without a Nerd Font, and without
-  colour (`NO_COLOR`). Source builds run on macOS and Linux; the Windows
+  colour (`NO_COLOR`). It runs on macOS and Linux; on Windows the
   tests run each week.
 - **Data.** The config is in `~/.config/ngt`, the cache in
   `~/.cache/ngt`, and logs in `~/.local/state/ngt`. `ngt --help` names
   the variables that move them.
 - **Uninstall.** `cargo uninstall ngt`, then delete those three folders.
-- **Problems.** `ngt doctor` checks the setup and says what is wrong.
-  Report a bug in a GitHub issue.
-
-The keys to start with:
-
-| Key | Does |
-|---|---|
-| `:` | the command bar and palette, with completion: `:next`, `:landed`, `:ci`, `:search`, `:activity`, `:theme` |
-| `/` | filter the list (`author:lena ci:fail fix`) |
-| `⏎` `esc` | open, back |
-| `d` `C` `T` | the diff, the checks, the x-ray of a PR |
-| `?` | every key, in the view you are in |
-
-From the first release on: a shell installer, and binaries with
-checksums for macOS, Linux and Windows. To run a checkout without
-installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
+  If you ran `ngt skill install`, also delete `~/.claude/skills/ngt` and
+  `~/.agents/skills/ngt`; if you added the MCP server, run
+  `claude mcp remove ngt`.
+- **Problems.** `ngt doctor` checks the setup and says what is wrong;
+  `ngt doctor --online` also asks GitHub for each token's scopes. An
+  org's PRs missing: authorize the token for the org's SSO, or run
+  `gh auth refresh --scopes repo`. `:landed` empty: wait for the first
+  sync, or add repos under `[changes] repos`. Report a bug in a GitHub
+  issue.
 
 ## How ngt compares
 
-| | ngt | [gh-dash] | [GitHub's PR dashboard][pulls] | [GitHub MCP server][mcp] |
+| | ngt | [gh-dash] | [github.com][pulls] (PR dashboard) | [GitHub MCP server][mcp] |
 |---|---|---|---|---|
 | PRs across all your repos | ✓ in lanes | ✓ sections | ✓ sections | through search tools |
 | A reason per PR | ✓ | – (the section only) | – (the section only) | – |
@@ -182,8 +181,7 @@ installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
 
 Checked against each tool's documentation on 2026-11-14. Use gh-dash
 for one dashboard of PRs and issues; its notifications view has GitHub's
-reason filter. lazygit and gitui work on your local repository; ngt does
-not touch it.
+reason filter.
 
 [gh-dash]: https://www.gh-dash.dev/
 [pulls]: https://github.blog/changelog/2026-07-09-new-pull-requests-dashboard-is-now-generally-available/
@@ -211,19 +209,19 @@ not touch it.
 github.com, GHE.com and GitHub Enterprise Server, through the accounts
 `gh auth` knows. Each week CI checks every GraphQL query ngt sends
 against the schemas of github.com, GHE.com and each supported GitHub
-Enterprise Server. ngt is not yet tested on a live GitHub Enterprise
-Server. Other code hosts come later through a provider protocol.
+Enterprise Server. Other code hosts come later through a provider protocol.
 
-Not in scope: local git (lazygit and gitui do that well), deployment
+Not in scope: local git (lazygit and gitui do that well; ngt does not
+touch your repository), deployment
 control, AI review, and a paid tier.
 
 ## How it is built
 
 One person builds ngt with coding agents (Claude Code and Codex). Each
-pull request runs the tests and lints in CI. The speed gates run on
-pull requests that change the render path, the cache or sync, and daily
-on main: a cold start under 100 ms from the cache and a key to the
-screen under 16 ms are tests, not goals. The contribution rules in
+pull request runs the tests and lints in CI. The speed gates run daily
+on main, and on pull requests labelled `speed` (those that change the
+render path, the cache or sync): a start from a warm cache under 100 ms
+(median) and a key to the screen under 16 ms are tests, not goals. The contribution rules in
 [CONTRIBUTING.md](CONTRIBUTING.md) apply to agents too. Decisions are in
 [docs/adr](docs/adr/).
 

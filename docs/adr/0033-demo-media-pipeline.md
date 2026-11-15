@@ -33,6 +33,13 @@ real account, repo or person.
 - **GIFs in the repo.** The README shows `docs/demo/media/*.gif`,
   1800 px wide (shown at 900), each well under GitHub's 10 MB limit.
   GitHub does not autoplay an MP4 in a README, so the README uses GIFs.
+- **One dark GIF per film, in a plain `<img>`** (amended 2026-11-15).
+  The README first chose a light or a dark GIF with `<picture>` and
+  `prefers-color-scheme`. GitHub passes a `<picture>` through
+  unprocessed, with its relative paths, and the GitHub iOS and Android
+  apps did not show those GIFs. A plain `<img>` is rewritten and linked
+  as any README image, and gets GitHub's pause button. The films draw
+  their own backdrop, so the dark film fits a light page.
   Videos stay out of git.
 
 ## Consequences

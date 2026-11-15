@@ -179,7 +179,9 @@ async function main() {
   const scale = Number(value("scale", flag("gif") ? 1.5 : 1));
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
   page.on("console", (m) => m.type() === "error" && console.error("page:", m.text()));
-  const modes = value("mode", "dark,light").split(",");
+  // Dark only by default: the README shows one GIF per film (see
+  // docs/demo/README.md). `--mode light` or `--mode dark,light` for more.
+  const modes = value("mode", "dark").split(",");
   const fps = Number(value("fps", flag("gif") ? 15 : 30));
   const extra = value("extra", "");
   await mkdir(join(OUT, "media"), { recursive: true });

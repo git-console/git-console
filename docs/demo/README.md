@@ -45,7 +45,8 @@ node record.mjs social --mp4 --mode dark
 node record.mjs social --mp4 --mode dark --extra format=vertical
 ```
 
-`--publish` copies the GIFs to `media/`, which the README shows. Videos
+`--publish` copies the GIFs to `media/`, which the README shows. The
+films record dark unless you pass `--mode light` (or `dark,light`). Videos
 and frames stay in `out/` (not in git). Record again after each change
 to a view the films show, and after the rename (NEX-7).
 
@@ -71,6 +72,12 @@ Add `&nocaptions` or `&nokeys` to see a film without them.
 - Hold each screen long enough to read: 2.5 to 3.5 s for a view, more
   for a busy one. Readers' most common complaint about demo GIFs is
   "too fast".
+- The README shows each film once, dark, in a plain `<img>` with a
+  repo-relative `src`. No `<picture>` with a light and a dark source:
+  GitHub rewrites and links a plain `<img>` (and adds its pause button
+  for animated images) but passes a `<picture>` through as written, and
+  its iOS and Android apps did not show those GIFs. The films draw their
+  own backdrop, so a dark film reads on a light page too.
 - Keep each README GIF well under 10 MB (GitHub's limit). Check the
   sizes after `--publish`.
 - The words in `HANDS` (the shell and agent screens) show only what the
