@@ -2436,11 +2436,18 @@ the cache; the row must also be first in the wanted prefetch list.
 The 300-per-hour prefetch cap counts PRs, including starts later cancelled,
 not HTTP batches. Dwell, presence, account scope, rate reserve and backoff
 still apply, including stored account holds from other processes. A failed
-refresh keeps the detail and its read time. A missing or refused PR waits
-60 seconds before another automatic attempt. Other wanted PRs can read
-while it waits. Repository name case does not bypass this delay. The
-session forgets these delays and the old wanted rows when the account
-or its cache generation changes. A new view must ask for its own rows.
+refresh keeps the detail and its read time. A missing PR, one the host
+refuses with HTTP 4xx, or one its organization keeps from the token
+(SAML SSO, OAuth app restrictions) is read once: it is not read again
+while the view's wishes name it, in any case of its repository name,
+and other wanted PRs read meanwhile (NEX-400). A denied PR in a batch
+fails only its row; the other PRs of the batch are read one by one. A
+PR whose read failed with another host error (an unexpected answer, a
+query the host stopped) is read again after 1, then 5, then 30 minutes.
+A wish list that no longer names a failed PR forgets the failure, so a
+later wish reads it again. The session
+forgets these failures and the old wanted rows when the account or its
+cache generation changes. A new view must ask for its own rows.
 A rate limit found by any prefetch is stored as an account hold before
 the result returns, so other processes and sections wait too. Network, server,
 authentication, rate-limit and cache failures still pause the queue. A host that stops a costly batch

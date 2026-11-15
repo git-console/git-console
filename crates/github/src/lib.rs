@@ -253,16 +253,16 @@ impl Provider for GitHub {
                             },
                             Err(e) => Err(e),
                         };
-                        if row
-                            .as_ref()
-                            .is_err_and(|e| e.stops_all() || e.is_transient())
-                        {
+                        if row.as_ref().is_err_and(ngt_core::provider::stops_batch) {
                             return Err(row.expect_err("checked"));
                         }
                         rows.push(row);
                     }
                     return Ok(rows);
                 }
+                // An organization keeps one of them from the token: read
+                // them one by one, so only its row fails (NEX-400).
+                Err(e) if e.is_org_denial() => {}
                 Err(e) if e.stops_all() || e.is_transient() => return Err(e),
                 Err(e) if client::asked_too_much(&e) => {
                     self.detail_singles.store(true, Ordering::Relaxed);
@@ -276,10 +276,7 @@ impl Provider for GitHub {
         let mut rows = Vec::with_capacity(ids.len());
         for id in ids {
             let row = self.pr_detail(id).await;
-            if row
-                .as_ref()
-                .is_err_and(|e| e.stops_all() || e.is_transient())
-            {
+            if row.as_ref().is_err_and(ngt_core::provider::stops_batch) {
                 return Err(row.expect_err("checked"));
             }
             rows.push(row);

@@ -1875,6 +1875,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An unavailable PR no longer blocks automatic preview reads for nearby
+  rows (NEX-400). A missing PR, one the host refuses with HTTP 4xx, or
+  one its organization keeps from the token (SAML SSO, OAuth app
+  restrictions) is read once and not again while the view wants it; it
+  was read once a minute. A denied PR in a batch of stored PRs fails
+  only its own row: the batch reads the others. A PR whose read failed
+  with another host error (an unexpected answer, a stopped query) is
+  read again after 1, then 5, then 30 minutes. Account changes discard
+  old wanted rows, and prefetch rate limits are stored for other
+  processes. A refused token, rate limits, network, server and cache
+  failures still pause the queue. The checks view's 80x24 footer shows
+  `/ filter`. The skill says that `base_state: green` can also mean the
+  base fixed it after the PR branched.
 - Base drift is read only by `pr status --sync` and the TUI's PR view
   (NEX-410). `:next`'s sync, `ngt next --sync`, `ngt ci --sync`, review
   writes and `ci rerun` read it no more: a `:next` refresh cost up to
@@ -1891,10 +1904,6 @@ tool copies the matching section into the GitHub release notes.
   the new head's read.
 - Refreshing a large diff takes less work. Syntax colours follow their
   files when the file order changes.
-- An unavailable PR no longer blocks automatic preview reads for nearby
-  rows. It waits before retrying. Account changes discard old wanted
-  rows, and prefetch rate limits are stored for other processes. Shared
-  host and cache failures still pause the queue (NEX-400).
 - Automatic selected-preview refresh failures now show a pinned warning.
   Stored data and its age stay visible. A cache reread cannot hide a host
   failure; successful refreshes clear the warning.

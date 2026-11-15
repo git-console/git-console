@@ -102,12 +102,13 @@ const KEYS: &[Entry] = &[
         short: "re-run",
     },
     // NEX-389: the list's `/`, one literal text as the diff's: a check's
-    // name holds `/`, `:` and `(`.
+    // name holds `/`, `:` and `(`. Before `R` in a narrow footer, as k9s
+    // puts `/` first (NEX-400).
     Entry {
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: 2,
+        priority: 1,
         group: Group::View,
         short: "filter",
     },

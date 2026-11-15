@@ -400,10 +400,8 @@ impl Provider for Fake {
         let mut rows = Vec::new();
         for id in ids {
             let row = self.pr_detail(id).await;
-            if row
-                .as_ref()
-                .is_err_and(|e| e.stops_all() || e.is_transient())
-            {
+            // As every provider (`provider::stops_batch`).
+            if row.as_ref().is_err_and(crate::provider::stops_batch) {
                 return Err(row.err().unwrap());
             }
             rows.push(row);
@@ -20296,11 +20294,181 @@ async fn an_unavailable_prefetch_number_does_not_hold_nearby_rows() {
         1,
         "repo case does not bypass the retry delay"
     );
-    by_number_calls_reach(&state, 2, Duration::from_secs(65)).await;
+    // Still wanted: not read again, also after a minute (NEX-400).
+    tokio::time::sleep(Duration::from_secs(65)).await;
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 1, "read again");
+    // The view leaves #5, then wants it again: it is read again.
+    run.send(Command::Prefetch(vec![by_number("org/app", 2)]))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    by_number_calls_reach(&state, 2, Duration::from_secs(5)).await;
     run.send(Command::PreviewNumber(numbered(5))).await;
     run.until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
         .await;
     assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_2"]);
+    run.quit().await;
+}
+
+/// NEX-400 follow-up: a dead PR wanted by number is read once while the
+/// view wants it, not once a minute: over ten minutes of syncs the
+/// session reads #5 once, then #6. An organization that keeps one PR
+/// from the token (SAML SSO, OAuth app restrictions) is a dead PR here
+/// too: the token works, and the rows behind it are read.
+#[tokio::test(start_paused = true)]
+async fn a_dead_pr_wanted_by_number_is_read_once() {
+    fresh_clock();
+    let denied = || Error::Auth {
+        message: "an organization on github.com requires SAML single sign-on for this token".into(),
+        remediation: "Run `gh auth refresh`, then authorize the organization in the browser."
+            .into(),
+    };
+    for (name, error) in [
+        (
+            "missing",
+            Error::NotFound {
+                what: "Could not resolve to a PullRequest with the number of 5.".into(),
+            },
+        ),
+        ("denied", denied()),
+    ] {
+        let (mut run, state, _dir) = open_session(&format!("prefetch-dead-{name}")).await;
+        state
+            .by_number
+            .lock()
+            .unwrap()
+            .extend([Err(error), Ok(detail_of(6, "SUCCESS"))]);
+        run.send(Command::Prefetch(vec![
+            by_number("org/app", 5),
+            by_number("org/app", 6),
+        ]))
+        .await;
+        for _ in 0..20 {
+            run.sync_done().await;
+        }
+        let calls: Vec<u64> = state
+            .by_number_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(calls, [5, 6], "{name}");
+        run.quit().await;
+    }
+}
+
+/// NEX-400 (review of #590): a stored PR its organization keeps from the
+/// token, read by ID in a batch with a good one. The good PR is stored,
+/// the denied one is read once, and the queue never pauses for it.
+#[tokio::test(start_paused = true)]
+async fn a_denied_pr_wanted_by_id_is_read_once_and_its_batch_goes_on() {
+    fresh_clock();
+    let (mut run, state, dir) = prefetch_session("prefetch-denied-id", 3).await;
+    // PR 1 is current: the wish's first row needs no read, so PRs 2 and 3
+    // are read in one batch.
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache
+        .record_pr_detail(clock(), detail_of(1, "SUCCESS"))
+        .await
+        .unwrap();
+    state
+        .details
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::org_denial(
+            "on github.com requires SAML single sign-on for this token",
+            "Run `gh auth refresh`, then authorize the organization in the browser.".into(),
+        )));
+    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2), pr_id(3)])))
+        .await;
+    for _ in 0..20 {
+        run.sync_done().await;
+    }
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_2", "PR_3"]);
+    assert!(
+        cache
+            .get_pr(pr_id(3))
+            .await
+            .unwrap()
+            .unwrap()
+            .detail
+            .is_some(),
+        "the good PR of the batch is stored"
+    );
+    run.quit().await;
+}
+
+/// NEX-400 (review of #590): a host error that may pass (GraphQL
+/// "Something went wrong", a stopped query) does not stop the row for
+/// the whole view: it is read again after 1 min, then 5 min more. An
+/// HTTP 4xx is the PR's own: read once.
+#[tokio::test(start_paused = true)]
+async fn a_host_error_of_one_pr_is_read_again_after_a_growing_wait() {
+    fresh_clock();
+    let host = |message: &str| Error::Host {
+        host: "github.com".into(),
+        message: message.into(),
+    };
+    let (mut run, state, _dir) = open_session("prefetch-host-error").await;
+    let wrong = || host("Something went wrong while executing your query.");
+    state.by_number.lock().unwrap().extend([
+        Err(wrong()),
+        Ok(detail_of(6, "SUCCESS")),
+        Err(wrong()),
+        Err(wrong()),
+        Err(wrong()),
+    ]);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("org/app", 6),
+    ]))
+    .await;
+    let start = clock();
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    by_number_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    let first = clock();
+    by_number_calls_reach(&state, 3, Duration::from_secs(150)).await;
+    let second = clock();
+    assert!(second - first >= 59_000, "{} ms", second - first);
+    by_number_calls_reach(&state, 4, Duration::from_secs(400)).await;
+    assert!(clock() - second >= 299_000, "{} ms", clock() - second);
+    while clock() - start < 10 * 60_000 {
+        run.sync_done().await;
+    }
+    let calls: Vec<u64> = state
+        .by_number_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    assert_eq!(calls, [5, 6, 5, 5], "the third wait is 30 min");
+    run.quit().await;
+
+    // HTTP 4xx: the PR's own, read once.
+    let (mut run, state, _dir) = open_session("prefetch-host-4xx").await;
+    state.by_number.lock().unwrap().extend([
+        Err(host("HTTP 422: the PR cannot be read")),
+        Ok(detail_of(6, "SUCCESS")),
+    ]);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("org/app", 6),
+    ]))
+    .await;
+    for _ in 0..20 {
+        run.sync_done().await;
+    }
+    let calls: Vec<u64> = state
+        .by_number_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    assert_eq!(calls, [5, 6]);
     run.quit().await;
 }
 

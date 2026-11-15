@@ -12,6 +12,7 @@
 //!   the `<org>` organization has enabled OAuth App access restrictions…".
 
 use ngt_core::Error;
+use ngt_core::error::ORG_DENIAL;
 use ngt_core::provider::Hidden;
 use ngt_proto::Host;
 use reqwest::header::HeaderMap;
@@ -80,7 +81,7 @@ impl Denied {
     pub fn words(&self, host: &Host) -> (String, String) {
         match self {
             Self::Sso { url } => (
-                format!("an organization on {host} requires SAML single sign-on for this token"),
+                format!("{ORG_DENIAL}on {host} requires SAML single sign-on for this token"),
                 match url {
                     Some(u) => format!(
                         "Authorize the token in the browser (the link works for 1 hour): {u}"
@@ -92,7 +93,7 @@ impl Denied {
                 },
             ),
             Self::OAuthApp { org } => (
-                "an organization blocks the GitHub CLI app (OAuth app access restrictions)".into(),
+                format!("{ORG_DENIAL}blocks the GitHub CLI app (OAuth app access restrictions)"),
                 format!(
                     "Ask an owner of {} to approve GitHub CLI, or set GH_TOKEN to a personal access token.",
                     org.as_ref()
@@ -102,18 +103,45 @@ impl Denied {
         }
     }
 
-    /// The error when nothing of the answer can be used.
+    /// The error when nothing of the answer can be used: an
+    /// organization's denial (`Error::org_denial`), never a refused token.
     pub fn error(&self, host: &Host) -> Error {
         let (message, remediation) = self.words(host);
-        Error::Auth {
-            message,
-            remediation,
-        }
+        let what = message
+            .strip_prefix(ORG_DENIAL)
+            .expect("built with ORG_DENIAL");
+        Error::org_denial(what, remediation)
     }
 
     /// `count` rows kept from the token, for a search that keeps the rest.
     pub fn hidden(&self, host: &Host, count: u64) -> Hidden {
         let (why, hint) = self.words(host);
         Hidden { count, why, hint }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEX-400: core passes over a PR an organization keeps from the
+    /// token by `Error::is_org_denial`, which reads these words. A
+    /// refused token is no such denial: it still stops every read.
+    #[test]
+    fn both_denials_are_org_denials_and_a_refused_token_is_not() {
+        let host = Host::parse("github.com").unwrap();
+        for denied in [
+            Denied::Sso { url: None },
+            Denied::OAuthApp {
+                org: Some("acme".into()),
+            },
+        ] {
+            assert!(denied.error(&host).is_org_denial(), "{denied:?}");
+        }
+        let refused = Error::Auth {
+            message: "the token was refused".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        };
+        assert!(!refused.is_org_denial());
     }
 }

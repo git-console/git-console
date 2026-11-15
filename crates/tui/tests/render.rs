@@ -29842,7 +29842,9 @@ fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
         for _ in 0..3 {
             h.press(KeyCode::Char('j'));
         }
-        blanked(&with, &keys(&h, w, rows), &["enter log", "R re-run"]);
+        // `R` gives its 80x24 footer cell to `/` (NEX-400).
+        let gone = [&["enter log"][..], large(&["R re-run"])].concat();
+        blanked(&with, &keys(&h, w, rows), &gone);
     }
 }
 

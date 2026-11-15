@@ -13,6 +13,14 @@ use crate::{Error, Result};
 /// Maximum complete PR details in one background request.
 pub const DETAIL_BATCH: usize = 3;
 
+/// A detail read's failure that stops the rest of its batch: a refused
+/// token, a rate limit, a network or server failure. An organization
+/// that keeps one PR from a working token (`Error::org_denial`) stops
+/// only that row (NEX-400): the other PRs of the batch still read.
+pub fn stops_batch(e: &Error) -> bool {
+    (e.stops_all() && !e.is_org_denial()) || e.is_transient()
+}
+
 /// Who waits for a host request (NEX-154). A provider sends one request
 /// per lane at a time: a `User` request never waits for a `Background`
 /// one (NEX-169). The default is `Background`.
@@ -278,11 +286,16 @@ pub trait Provider {
     ) -> impl Future<Output = Result<SearchResult>> + Send;
 
     /// One PR with its checks, reviews and review threads, by the host's
-    /// node ID for the PR.
+    /// node ID for the PR. A PR that an organization keeps from a working
+    /// token (SSO, app restrictions) is `Error::org_denial`, never a bare
+    /// `Auth`: a bare `Auth` means the token itself is refused, and it
+    /// stops every read (NEX-400).
     fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
     /// Complete details in request order, at most three IDs. Each row can
-    /// fail on its own. A request failure stops the batch. Providers that
+    /// fail on its own. A request failure stops the batch
+    /// ([`stops_batch`]); an organization's denial of one PR
+    /// (`Error::org_denial`) is an error of its row only. Providers that
     /// cannot batch keep the serial path.
     fn pr_details(
         &self,
@@ -303,10 +316,7 @@ pub trait Provider {
             let mut rows = Vec::with_capacity(reads.len());
             for read in reads {
                 let row = read.await;
-                if row
-                    .as_ref()
-                    .is_err_and(|e| e.stops_all() || e.is_transient())
-                {
+                if row.as_ref().is_err_and(stops_batch) {
                     return Err(row.expect_err("checked"));
                 }
                 rows.push(row);

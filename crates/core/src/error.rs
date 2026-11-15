@@ -235,6 +235,10 @@ pub fn damaged(e: &rusqlite::Error) -> bool {
     )
 }
 
+/// How an `Auth` error an organization's policy gave starts: the token
+/// works, one organization keeps its data from it (`Error::is_org_denial`).
+pub const ORG_DENIAL: &str = "an organization ";
+
 impl Error {
     /// A blocking task that did not finish, in fixed words (NEX-212): a
     /// `JoinError`'s text holds a panic's message, which can quote host
@@ -257,6 +261,25 @@ impl Error {
             }
             _ => false,
         }
+    }
+
+    /// The `Auth` error of an organization that keeps data from a working
+    /// token (SAML single sign-on, OAuth app access restrictions, NEX-63):
+    /// "an organization " and then `what`. Every provider builds such a
+    /// denial with it, so `is_org_denial` knows it (NEX-400).
+    pub fn org_denial(what: &str, remediation: String) -> Self {
+        Self::Auth {
+            message: format!("{ORG_DENIAL}{what}"),
+            remediation,
+        }
+    }
+
+    /// An organization keeps this data from a working token: SAML single
+    /// sign-on or OAuth app access restrictions (NEX-63), built with
+    /// [`Error::org_denial`]. A refused or revoked token is no such
+    /// denial. Other data of the account still reads.
+    pub fn is_org_denial(&self) -> bool {
+        matches!(self, Self::Auth { message, .. } if message.starts_with(ORG_DENIAL))
     }
 
     /// A network failure or a server error (HTTP 5xx): the host may

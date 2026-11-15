@@ -161,7 +161,9 @@ ngt sync      --ndjson
   ask for one job's detail with a larger `--max-bytes`, or read the
   job's `url`. Fix only what the PR caused: `base_state: red` means the
   same job fails on the base branch too (not the PR's doing);
-  `green`, that it passes there; `not_run` or `unknown`, that ngt
+  `green`, that it passes on the base tip (the PR's failure, a flaky
+  test, or the base fixed it after the PR branched: merge the base
+  first); `not_run` or `unknown`, that ngt
   cannot compare (never read them as green). `push_range` names the
   push where the job turned red (`first_red`) and the last green one.
   A flaky test may pass on a re-run (`ngt ci rerun`, after the user

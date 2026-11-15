@@ -1899,6 +1899,34 @@ fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
     s
 }
 
+/// Waits before a PR whose read failed with a host error that is not
+/// known to be its own (an unexpected answer, a query GitHub stopped) is
+/// read again: then 5 min, then 30 min (NEX-400).
+const PREFETCH_RETRY: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(30 * 60),
+];
+
+/// A wish whose PR read failed for that PR alone (NEX-400).
+#[derive(Debug, Clone)]
+struct FailedPrefetch {
+    job: Prefetching,
+    /// `None`: not again while the wishes name it (the PR is missing,
+    /// refused with HTTP 4xx, or its organization keeps it from the
+    /// token). Else when it may be read again.
+    retry_at: Option<i64>,
+    /// Failed reads so far: the next wait grows with them.
+    tries: usize,
+}
+
+impl FailedPrefetch {
+    /// It holds `want` back at `now`.
+    fn holds(&self, want: &PrefetchWant, now: i64) -> bool {
+        self.job.serves(want) && self.retry_at.is_none_or(|at| at > now)
+    }
+}
+
 /// The PR a prefetch reads (NEX-94): the wish it serves, and the stored
 /// PR's ID; `None` while a PR not stored is read by number (NEX-381).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2446,9 +2474,12 @@ struct Session<P> {
     prefetch_next_ms: Option<i64>,
     /// When each prefetch of the last hour started: the budget.
     prefetch_starts: std::collections::VecDeque<i64>,
-    /// PR-specific failures wait without blocking nearby rows. Entries
-    /// expire after one recheck; starts remain bounded by the hourly cap.
-    prefetch_retry: Vec<(Prefetching, i64)>,
+    /// Wishes whose PR read failed for that PR alone (missing, refused,
+    /// or kept from the token by its organization): passed over while
+    /// the wishes still name them, so a dead PR is read once and the rows
+    /// behind it are read (NEX-400). Another host error of one PR is read
+    /// again after `PREFETCH_RETRY`.
+    prefetch_failed: Vec<FailedPrefetch>,
     /// Claims of syncs that run now: the cache, the scope's key and the
     /// time claimed until. Given back if the session quits before they
     /// end (NEX-96).
@@ -2890,7 +2921,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // #550).
             self.prefetching.clear();
             self.prefetch_wanted.clear();
-            self.prefetch_retry.clear();
+            self.prefetch_failed.clear();
             self.preview_after_prefetch = None;
             self.others_wanted.clear();
         }
@@ -6297,7 +6328,6 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;
         };
-        self.prefetch_retry.retain(|(_, until)| *until > now);
         let context = self.prefetch_context(busy, finding)?;
         // Resolve ID and number wishes in the cache so an excluded PR
         // does not hold up the rows behind it (NEX-381).
@@ -6310,7 +6340,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let wanted = context
             .wanted
             .iter()
-            .filter(|w| !self.prefetch_retry.iter().any(|(job, _)| job.serves(w)))
+            .filter(|w| !self.prefetch_failed.iter().any(|f| f.holds(w, now)))
             .filter(|w| match w {
                 PrefetchWant::Id(_) => true,
                 PrefetchWant::Number { repo, number } => {
@@ -6372,13 +6402,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.prune_prefetch_starts(now);
         let selected = self.selected_prefetch(busy);
         let mut picks = plan.picks;
-        let mut next = self
-            .prefetch_retry
-            .iter()
-            .filter(|(job, _)| self.prefetch_wanted.iter().any(|w| job.serves(w)))
-            .map(|(_, until)| *until)
-            .min()
-            .unwrap_or(now + ms(PREFETCH_RECHECK));
+        let mut next = now + ms(PREFETCH_RECHECK);
         if let (Some(want), Some((id, node, fetched))) = (selected, plan.selected) {
             let due = if fetched > now.saturating_add(crate::time::CLOCK_STEP_MS) {
                 now
@@ -7105,7 +7129,7 @@ pub async fn run<P, C, F>(
         prefetching: Vec::new(),
         prefetch_next_ms: None,
         prefetch_starts: std::collections::VecDeque::new(),
-        prefetch_retry: Vec::new(),
+        prefetch_failed: Vec::new(),
         sync_claim: None,
         events_claim: None,
         sync_claim_first: None,
@@ -7476,6 +7500,10 @@ pub async fn run<P, C, F>(
                             s.prefetching.clear();
                             s.preview_after_prefetch = None;
                         }
+                        // A failed PR the view no longer wants is forgotten:
+                        // wanted again later, it is read again (NEX-400).
+                        s.prefetch_failed
+                            .retain(|f| ids.iter().any(|w| f.job.serves(w)));
                         s.prefetch_wanted = ids;
                         if prefetch_pending.is_none() {
                             s.prefetch_next_ms = Some(clock());
@@ -8663,6 +8691,8 @@ pub async fn run<P, C, F>(
                                     continue;
                                 }
                             };
+                            // Read again: a later failure starts its waits anew.
+                            s.prefetch_failed.retain(|f| !f.job.serves(&job.want));
                             open_changed |= s.open_pr.as_ref().is_some_and(|(o, _)| *o == id);
                             preview_changed |= s.preview == Some(Previewing::Id(id));
                             // A landed or activity row's pane (NEX-381).
@@ -8672,13 +8702,34 @@ pub async fn run<P, C, F>(
                                 .is_some_and(|n| job.reads_number(&n.repo, n.number));
                         }
                         for (job, e) in failed {
-                            // A missing or refused PR is local. Auth, rate,
-                            // network and cache failures still pause the queue.
-                            if matches!(&e, Error::NotFound { .. } | Error::Host { .. })
-                                && !e.is_transient()
-                            {
+                            // A missing or refused PR, or one its organization
+                            // keeps from the token, is local: it is not read
+                            // again while the view wants it. A refused token,
+                            // rate, network and cache failures still pause
+                            // the queue.
+                            // A missing PR, HTTP 4xx and an organization's
+                            // denial are the PR's own: no timer. Another host
+                            // error may pass: read it again after a growing
+                            // wait (review of #590).
+                            let own = matches!(&e, Error::NotFound { .. })
+                                || e.is_org_denial()
+                                || matches!(&e, Error::Host { message, .. } if message.starts_with("HTTP 4"));
+                            let other = matches!(&e, Error::Host { .. }) && !e.is_transient();
+                            if own || other {
                                 tracing::warn!(code = e.code().as_str(), "prefetch failed: {}", e.log_text());
-                                s.prefetch_retry.push((job, clock().saturating_add(ms(PREFETCH_RECHECK))));
+                                let now = clock();
+                                let tries = s
+                                    .prefetch_failed
+                                    .iter()
+                                    .find(|f| f.job.serves(&job.want))
+                                    .map_or(0, |f| f.tries + 1);
+                                s.prefetch_failed.retain(|f| !f.job.serves(&job.want));
+                                let wait = PREFETCH_RETRY[tries.min(PREFETCH_RETRY.len() - 1)];
+                                s.prefetch_failed.push(FailedPrefetch {
+                                    job,
+                                    retry_at: (!own).then(|| now.saturating_add(ms(wait))),
+                                    tries,
+                                });
                             } else {
                                 s.prefetched(&Err::<(), _>(e));
                             }

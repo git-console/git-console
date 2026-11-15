@@ -9645,6 +9645,64 @@ mod detail_batches {
         assert!(gh.pr_details(&[]).await.unwrap().is_empty());
     }
 
+    /// NEX-400: an organization keeps one PR from the token (SAML SSO).
+    /// The batch reads the others one by one; the denied PR is an error
+    /// of its row only, never of the whole batch: the token works.
+    #[tokio::test]
+    async fn a_denied_pr_in_a_detail_batch_fails_only_its_row() {
+        let (server, gh) = setup().await;
+        let node = node();
+        let id = node["id"].as_str().unwrap().to_owned();
+        let saml = json!({ "type": "FORBIDDEN", "path": ["nodes", 1],
+                           "extensions": { "saml_failure": true },
+                           "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." });
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("nodes(ids:");
+                then.status(200).json_body(
+                    json!({ "data": { "nodes": [node.clone(), Value::Null] }, "errors": [saml.clone()] }),
+                );
+            })
+            .await;
+        let mut single = saml.clone();
+        single["path"] = json!(["node"]);
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("node(id:")
+                    .json_body_includes(r#"{"variables":{"id":"denied"}}"#);
+                then.status(200).json_body(
+                    json!({ "data": { "node": Value::Null }, "errors": [single.clone()] }),
+                );
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("node(id:")
+                    .json_body_includes(json!({ "variables": { "id": id } }).to_string());
+                then.status(200)
+                    .json_body(json!({ "data": { "node": node.clone() } }));
+            })
+            .await;
+        let rows = gh
+            .pr_details(&[id.clone(), "denied".into()])
+            .await
+            .expect("the token works: no batch error");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].as_ref().unwrap().pr.node_id, id);
+        assert!(
+            rows[1].as_ref().is_err_and(ngt_core::Error::is_org_denial),
+            "{:?}",
+            rows[1].as_ref().err()
+        );
+        let alone = gh
+            .pr_details(&["denied".into()])
+            .await
+            .expect("the token works: no batch error");
+        assert!(alone[0].as_ref().is_err_and(ngt_core::Error::is_org_denial));
+    }
+
     #[tokio::test]
     async fn a_rate_limited_detail_batch_does_not_start_fallback_reads() {
         let (server, gh) = setup().await;

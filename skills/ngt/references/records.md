@@ -229,7 +229,7 @@ context) is on the tip of the PR's base branch now, read at
 | `base_state` | Meaning |
 |---|---|
 | `red` | It fails on the base too: the failure may not be the PR's. |
-| `green` | It passes on the base: the failure is likely the PR's, or a flaky test. |
+| `green` | It passes on the base tip: the failure is likely the PR's, a flaky test, or the base fixed it after the PR branched: merge the base first. |
 | `running` | It runs on the base now. `base_finished` (`{state: red or green, oid, behind}`) names its newest finished run in the 4 commits below the tip; `null`: none finished, or a commit below was not read (then `base_error` says which). |
 | `not_run` | The tip ran no such job and its CI ended (other job names, a job only for PRs, a renamed job, or no CI on GitHub): no comparison. Never read it as green. |
 | `unknown` | Not read, the read failed (`base_error`), the job was cancelled or skipped there, the job is not there yet while its workflow (for another app's check or a status: anything) still runs on the tip, or the tip's CI history may have expired. |

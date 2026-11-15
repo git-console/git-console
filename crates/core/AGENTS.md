@@ -13,9 +13,14 @@ actionable.
 - CI-board and landing-run commands each have one pending cache read.
   Capture the board's scope, and check cache path and `built_for` before
   delivery. A view read must not hold command dispatch behind the reader.
-- A PR-specific prefetch failure delays that wish, not the whole queue.
-  Match repository names without case, keep delays bounded by the hourly
-  start cap, and clear them and the wanted rows on account changes.
+- A PR-specific prefetch failure (missing, HTTP 4xx, or an
+  organization's denial: `Error::is_org_denial`) skips that wish, not
+  the whole queue, while the wishes still name it; it has no timer (a
+  60 s retry read a dead PR ten times in ten minutes). Another `Host`
+  error retries after 1, 5, 30 min (`PREFETCH_RETRY`). A provider builds
+  every org denial with `Error::org_denial`, and a batch stops only on
+  `provider::stops_batch`, so a denied PR fails its row alone. Match repository names without
+  case, and clear the failures and the wanted rows on account changes.
   Store prefetch rate limits for the account before returning a batch or
   by-number result. Shared failures still pause.
 - Section schedules combine their own wait with `world_hold` in one read
