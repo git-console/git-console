@@ -1502,8 +1502,12 @@ impl DiffView {
             let range = |d: &DiffRows, i: usize| {
                 d.file_rows[i]..d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len())
             };
+            let mut by_path = HashMap::with_capacity(old.files().len());
+            for (j, file) in old.files().iter().enumerate() {
+                by_path.entry(file.path.as_str()).or_insert(j);
+            }
             for (i, f) in diff.files().iter().enumerate() {
-                let Some(j) = old.files().iter().position(|o| o.path == f.path) else {
+                let Some(&j) = by_path.get(f.path.as_str()) else {
                     continue;
                 };
                 let (to, from) = (range(&diff, i), range(old, j));

@@ -1860,6 +1860,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Refreshing a large diff takes less work. Syntax colours follow their
+  files when the file order changes.
 - Cached Activity and Landed PR previews refresh after 30 seconds even
   when the PR timestamp, head and CI state stay the same. A changed failed
   check now appears without leaving and reopening the preview.

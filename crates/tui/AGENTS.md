@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Keep diff colours with one old-file path index. A path search for each
+  incoming file is quadratic at 3,000 files. Keep the row-range length
+  checks and kept paths: they also retain in-flight colour requests.
 - Preview render caches compare content on accepted updates, not fetch
   times. Wrapped bodies depend on document, PR, width and theme; sorted
   check names depend on checks and `events_known`. Keep ages and the
