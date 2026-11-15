@@ -1515,12 +1515,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   when they are not known, the commits: first-parent commits from
   Landed's stored history (`moved 34 commits`), else GitHub's count
   with `, merged branches' commits too`. `N touch your
-  files` in warn. When none does: `none touch your files` once every PR
-  is read, `none of 9 checked touch your files` while some are not, and
-  `none known to touch your files` when only some are not sure. `, N
-  not sure` counts PRs whose file list (or the PR's) is cut; `N not
-  checked yet` the merged PRs not read yet. "Touch" means the same
-  files, not a conflict check (the `?` help says so). Other states:
+  files` in warn (`1 touches your files` for one). When none does:
+  `none touch your files` once every PR is read, `none of 9 checked
+  touch your files` while some are not, and `none known to touch your
+  files` when only some are not sure. `, N not sure` counts PRs whose
+  file list (or the PR's) is cut; `N not checked yet` the merged PRs
+  not read yet. "Touch" means the same files, not a conflict check (the
+  `?` help says so). Other states:
   `? base moved: not read yet`, `? base moved: not known (read failed 2m
   ago: rate limited)`, `PRs not known (merge base older than 30 days)`, `PRs
   not known (base is not the default branch)`, `PRs not checked yet`,
@@ -1908,12 +1909,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the same PR while the view is open; the view's first read marks
   nothing. The PR view tints the fact that changed, by what it is,
   never by its row: the PR's line (a push), CI (turned red), Review
-  (changes requested), Base (a new conflict), Merge (newly blocked:
-  an escalation; newly queued: an update), the Journey (a stage known
-  before came or moved; one not known before, such as landed data that
-  comes later, is none), the threads' counts, a reviewer's row (a new
-  or changed review; changes requested escalate) and a conversation
-  comment new to the view (also the first one). The tint fills the row
+  (changes requested), Base (a new conflict, which tints every row of
+  the fact; new base drift alone is none), Merge (newly blocked: an
+  escalation; newly queued: an update), the Journey (a new removal from
+  the merge queue that the line shows as `left the queue`, so the PR is
+  open and out of the queue now: an escalation, NEX-417; a stage known
+  before came or moved, also a removal the line does not show because
+  the PR was queued again or merged: an update; one not known before,
+  such as landed data that comes later, is none), the threads' counts, a reviewer's row (a new or changed
+  review; changes requested escalate) and a conversation comment new
+  to the view (also the first one). The tint fills the row
   to its column's width. Its fade starts at the first frame after the
   read. The PR view has no `✦` marks: its facts say their state in
   words, and a review or comment that came while the view is open says

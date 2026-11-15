@@ -21033,6 +21033,38 @@ async fn a_rate_limit_on_the_drift_read_holds_the_account() {
     assert_eq!(state.drift_asked.lock().unwrap().len(), 1, "held");
 }
 
+/// NEX-417: the open PR's drift read waits for a rate limit another
+/// process stored, as the diff read ahead does: it asks nothing.
+#[tokio::test(start_paused = true)]
+async fn the_drift_read_waits_for_a_rate_limit_another_process_stored() {
+    fresh_clock();
+    let (run, state, dir) = open_session("drift-world-hold").await;
+    for _ in 0..4 {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        d.pr = p;
+        state.details.lock().unwrap().push_back(Ok(d));
+    }
+    state
+        .drift_bases
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(crate::drift::MergeBase {
+            default_branch: "main".into(),
+            tip_oid: "d".repeat(40),
+            tip_at_ms: Some(1),
+            merge_base_oid: "b".repeat(40),
+            merge_base_at_ms: Some(1),
+            host_commits: 4,
+        })));
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    other.hold_events(clock() + 600_000).await.unwrap();
+    run.send(Command::Open(pr_id(1))).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(state.drift_asked.lock().unwrap().is_empty(), "held");
+}
+
 /// NEX-410: only `pr status --sync` reads base drift. `:next`'s sync
 /// and a review write read the PR with no compare. `pr status --sync`
 /// reads the PR's whole file list when a cut one is stored (the PR
@@ -21311,4 +21343,97 @@ async fn pr_status_sync_stops_at_a_limit_and_retries_a_partial_read() {
         .await
         .unwrap();
     assert_eq!(asked(), 2, "a partial read is read again");
+}
+
+/// NEX-417: a whole drift read the TUI stored while the PR's own files
+/// were not read is fresh, but `pr status --sync` still reads the file
+/// list (the PR view's rule): else it says `prs_touching: null` for up
+/// to `drift::FRESH_MS`. It asks for no second compare: which PRs touch
+/// the files is worked out when the cache is read (review of #595).
+#[tokio::test(start_paused = true)]
+async fn pr_status_sync_reads_the_own_files_under_a_fresh_drift_read() {
+    fresh_clock();
+    let dir = Dir::new("drift-fresh-no-files");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let detail = || {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        d.pr = p;
+        Ok(d)
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let asked = || state.drift_asked.lock().unwrap().len();
+    let base = crate::drift::MergeBase {
+        default_branch: "main".into(),
+        tip_oid: "d".repeat(40),
+        tip_at_ms: Some(1),
+        merge_base_oid: "b".repeat(40),
+        merge_base_at_ms: Some(1),
+        // No commit since the merge base: a whole read with no PR.
+        host_commits: 0,
+    };
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    // The TUI's read: the drift alone, no file list.
+    state.drift_bases.lock().unwrap().push_back(Ok(Some(base)));
+    let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+    let drift_target = crate::drift::Target::of(&pr.summary).unwrap();
+    crate::drift::read(&Fake(state.clone()), &cache, &drift_target, clock)
+        .await
+        .unwrap();
+    assert_eq!(asked(), 1);
+    let status = || {
+        let cache = cache.clone();
+        async move {
+            let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+            crate::agent::pr_status(&pr, clock(), &Default::default())
+        }
+    };
+    assert!(status().await["drift"]["prs_touching"].is_null());
+    // `pr status --sync` within `drift::FRESH_MS`.
+    state
+        .viewed
+        .lock()
+        .unwrap()
+        .push_back(Ok(crate::diff::ViewedFiles {
+            head_oid: "a".repeat(40),
+            files: Vec::new(),
+            complete: true,
+            fetched_at_ms: clock(),
+        }));
+    state
+        .viewed_lists
+        .lock()
+        .unwrap()
+        .push_back(Some(crate::files::FileList {
+            head_oid: "a".repeat(40),
+            base_ref: "main".into(),
+            files: vec![crate::files::ChangedFile {
+                path: "src/lib.rs".into(),
+                additions: 1,
+                deletions: 1,
+                change: None,
+            }],
+            total: 1,
+            fetched_at_ms: clock(),
+        }));
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| detail()));
+    crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 1, "the files");
+    assert_eq!(asked(), 1, "no second compare");
+    assert_eq!(status().await["drift"]["prs_touching"], 0);
 }

@@ -34651,6 +34651,62 @@ mod change_tints {
         assert_eq!(Some(bg_of(&h, "failing (as of", 20)), red);
     }
 
+    /// The PR view's first read with base drift (NEX-387): no conflict.
+    fn drifted(m: ngt_core::drift::Moved) -> PrView {
+        let mut v = before();
+        let d = v.summary.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.mergeable = Some((ngt_proto::Mergeable::Mergeable, NOW - MIN));
+        v.drift = Some(ngt_core::drift::Drift::Read(Box::new(m)));
+        v
+    }
+
+    fn drift_view() -> Harness {
+        let mut h = Harness::themed(toned()).with(normal());
+        h.press(KeyCode::Enter);
+        h.app
+            .update(&Update::Pr(Box::new(drifted(super::base_moved::moved()))));
+        h
+    }
+
+    /// NEX-417 (#584 × #588): a read that changes only the base drift
+    /// tints nothing. Drift is no change by the list's rules.
+    #[test]
+    fn a_read_that_changes_only_drift_tints_nothing() {
+        let mut h = drift_view();
+        h.drawn(120, 40);
+        let mut m = super::base_moved::moved();
+        m.commits = 40;
+        m.tip_oid = "e".repeat(40);
+        m.read_at_ms = NOW;
+        m.prs.total = Some(14);
+        h.app.update(&Update::Pr(Box::new(drifted(m))));
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("moved 14 PRs"), "{screen}");
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let tinted = [at(Change::Escalation), at(Change::Update)];
+        let buf = h.drawn(120, 40).buffer().clone();
+        assert!(
+            buf.content.iter().all(|c| !tinted.contains(&Some(c.bg))),
+            "{}",
+            tints(&h, 120, 40)
+        );
+    }
+
+    /// NEX-417 (#584 × #588): a new conflict tints every row of the
+    /// Base fact, its drift parts too, to the column's end.
+    #[test]
+    fn a_conflict_with_drift_tints_the_whole_base_block_80x24() {
+        let mut h = drift_view();
+        h.drawn(80, 24);
+        let mut v = drifted(super::base_moved::moved());
+        v.summary.details.as_mut().unwrap().mergeable =
+            Some((ngt_proto::Mergeable::Conflicting, NOW));
+        h.app.update(&Update::Pr(Box::new(v)));
+        insta::assert_snapshot!(tints(&h, 80, 24));
+    }
+
     #[test]
     fn pr_view_tinted_80x24() {
         let mut h = pr_view(toned());
@@ -38134,7 +38190,7 @@ mod base_moved {
 
     /// Mockup A: 34 commits, 12 PRs; 2 touch the PR's files, 1 may; 3
     /// not checked yet; 22 commits without a PR.
-    fn moved() -> Moved {
+    pub(super) fn moved() -> Moved {
         let yes = |f: &str| Touch::Yes(vec![f.into()]);
         Moved {
             base: "main".into(),

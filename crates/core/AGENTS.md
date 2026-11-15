@@ -483,6 +483,10 @@ actionable.
   `schema.rs`, the upgrade test and `cache-schema.md`. A test that sets
   `user_version` back to an older step (`unreached_events_are_mapped_
   again_after_the_upgrade`) must undo every later step too.
+- From rule 45, `cache-schema.md` rule N documents schema step N, in
+  order (NEX-417). A new step adds its rule with the same number at
+  the end of the Rules list; a step that only adds to an older rule
+  still gets a short rule that points to it (rules 49 and 59).
 - Run programs that ngt waits for through `ngt_core::child::run`: a
   limit, a capped output, a stop and reap (NEX-148). The binary runs
   each runtime through `block_on` in `main.rs`, which calls

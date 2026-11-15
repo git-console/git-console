@@ -77,7 +77,7 @@ pub enum Outcome {
 }
 
 /// A check run's conclusion (`None`: not finished). Red as landed
-/// counts it (rule 64), but a cancelled run says nothing about the code;
+/// counts it (rule 65), but a cancelled run says nothing about the code;
 /// `SKIPPED` is not green (doc 59).
 pub fn run_outcome(conclusion: Option<&str>) -> Outcome {
     match conclusion {

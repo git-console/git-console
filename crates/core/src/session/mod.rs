@@ -5820,7 +5820,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// The open PR's base drift (NEX-387), read in the background lane:
     /// after a detail read the user asked for (open, `r`), or when the
     /// stored drift is not for the PR's head and base and no read of it
-    /// failed in the last `DRIFT_RETRY`. Not while a rate limit holds.
+    /// failed in the last `DRIFT_RETRY`. Not while a rate limit holds:
+    /// this process's backoff, or one any process stored (NEX-417).
     async fn read_open_drift<'a>(&self, user: bool) -> Option<Pending<'a, P>>
     where
         P: 'a,
@@ -5831,6 +5832,14 @@ impl<P: Provider + Send + Sync> Session<P> {
         let now = (self.clock)();
         if self.backoff_until_ms.is_some_and(|until| until > now) {
             return None;
+        }
+        match crate::events::rate_limit_held(&cache, self.clock).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return None,
+            Err(e) => {
+                tracing::warn!("cannot read the rate-limit wait: {}", e.log_text());
+                return None;
+            }
         }
         let pr = match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => pr,

@@ -810,12 +810,14 @@ pub async fn fetch_pr_status<P: crate::provider::Provider>(
 
 /// Read an open PR's base drift (NEX-387): its whole file list for its
 /// head when the cache holds none or a cut one (the PR view's rule,
-/// NEX-410), then the merge base and the PRs merged since. Not when a
-/// read for the same head and base is younger than
-/// `drift::FRESH_MS`, and not while a stored rate limit holds the
-/// account; a limit it meets is stored for every process. A host error
-/// is stored with the drift and logged; it does not fail the command,
-/// whose record then says what is known.
+/// NEX-410), then the merge base and the PRs merged since. Not the
+/// compare when a read for the same head and base is younger than
+/// `drift::FRESH_MS`: which PRs touch the files is worked out when the
+/// cache is read, so the file list alone is enough (NEX-417). Nothing
+/// while a stored rate limit holds the account; a limit it meets is
+/// stored for every process. A host error is stored with the drift and
+/// logged; it does not fail the command, whose record then says what is
+/// known.
 pub async fn read_drift<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -828,14 +830,17 @@ pub async fn read_drift<P: crate::provider::Provider>(
     // Only a whole read is fresh: one whose merged PRs failed, or were
     // not all read (a low budget, the page cap), is read again at once
     // (review of #582).
-    if let Some(crate::drift::Drift::Read(m)) = &pr.drift
-        && m.read_at_ms + crate::drift::FRESH_MS > clock()
-        && m.prs_failed.is_none()
-        && (m.prs.complete
-            || m.prs
-                .not_known
-                .is_some_and(|w| w != crate::drift::NotKnown::NotChecked))
-    {
+    let fresh = matches!(&pr.drift, Some(crate::drift::Drift::Read(m))
+        if m.read_at_ms + crate::drift::FRESH_MS > clock()
+            && m.prs_failed.is_none()
+            && (m.prs.complete
+                || m.prs
+                    .not_known
+                    .is_some_and(|w| w != crate::drift::NotKnown::NotChecked)));
+    // A read the TUI stored without the PR's whole file list still
+    // wants the list (NEX-417).
+    let files = crate::session::files_wanted(pr);
+    if fresh && !files {
         tracing::info!("base drift: the stored read is fresh");
         return Ok(());
     }
@@ -846,7 +851,7 @@ pub async fn read_drift<P: crate::provider::Provider>(
         tracing::info!("base drift not read: a rate limit holds the account");
         return held_back(cache, &target, clock).await;
     }
-    if crate::session::files_wanted(pr)
+    if files
         && let Err(e) =
             crate::session::read_viewed_and_files(provider, cache, &pr.summary.id, clock).await
     {
@@ -859,6 +864,10 @@ pub async fn read_drift<P: crate::provider::Provider>(
             crate::events::hold_rate_limit(cache, &e, clock).await;
             return held_back(cache, &target, clock).await;
         }
+    }
+    if fresh {
+        tracing::info!("base drift: the stored read is fresh; read the PR's files only");
+        return Ok(());
     }
     let out = crate::drift::read(provider, cache, &target, clock).await?;
     if let Some(secs) = out.retry_after_secs {

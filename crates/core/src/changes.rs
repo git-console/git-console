@@ -171,11 +171,12 @@ impl PrRead<'_> {
 
 /// The facts of the PR view that changed between two reads of one PR
 /// (NEX-409), by the list's rules (`of`): CI turned red, changes
-/// requested, a new conflict or a PR newly blocked escalate; a push, a
-/// stage of the journey that came or moved, a change of the threads'
-/// counts, a review or a comment new to the view, and a PR newly in the
-/// merge queue are updates. Only facts known on both sides count; a
-/// healthy change (CI green, no conflict) changes only the glyph.
+/// requested, a new conflict, a PR newly blocked or a new removal from
+/// the merge queue escalate; a push, a stage of the journey that came or
+/// moved, a change of the threads' counts, a review or a comment new to
+/// the view, and a PR newly in the merge queue are updates. Only facts
+/// known on both sides count; a healthy change (CI green, no conflict)
+/// changes only the glyph.
 pub fn pr(old: PrRead<'_>, new: PrRead<'_>, now_ms: i64) -> Vec<(Fact, Change)> {
     let mut out = Vec::new();
     if old.pr.id != new.pr.id {
@@ -218,7 +219,17 @@ pub fn pr(old: PrRead<'_>, new: PrRead<'_>, now_ms: i64) -> Vec<(Fact, Change)> 
             let was = x.stage(s.kind);
             known(was) && done(s).is_some() && done(s) != done(was)
         });
-        if moved {
+        // A new removal from the merge queue that the Journey line shows
+        // as `left the queue … (reason)` in warn (NEX-417), also when the
+        // PR is ready again, which the merge line does not escalate. One
+        // it does not show (queued again, merged) is only a moved stage.
+        let open = new.pr.state == PrState::Open;
+        let left = y
+            .left_queue(open)
+            .is_some_and(|r| x.removals.as_ref().is_some_and(|a| a.last() != Some(r)));
+        if left {
+            out.push((Fact::Journey, Change::Escalation));
+        } else if moved {
             out.push((Fact::Journey, Change::Update));
         }
     }
@@ -806,6 +817,104 @@ mod tests {
             facts((&p, &was), (&p, &now)),
             [(Fact::Comment(7), Change::Update)]
         );
+    }
+
+    /// NEX-417: a PR taken out of the merge queue escalates the Journey
+    /// line, which says `left the queue … (reason)`, also when its
+    /// merge line turns Ready (no Blocked to escalate). The same
+    /// removal read again, and a removal not known before, are none. A
+    /// removal the line does not show (the PR was queued again, or then
+    /// merged) is only the stage that moved: an update (review of #595).
+    #[test]
+    fn a_new_removal_from_the_queue_escalates_the_journey() {
+        use crate::life::{Item, ItemKind};
+        let p = pr(1, Some(details(Some(CiState::Success), None, "a")));
+        let with = |items: Vec<Item>| {
+            let mut d = detail_read();
+            let j = d.life.as_mut().unwrap().journey.as_mut().unwrap();
+            j.items_total = items.len() as u64;
+            j.items = items;
+            d
+        };
+        let queued = Item {
+            kind: ItemKind::Queued,
+            at_ms: NOW - 50,
+        };
+        let removed = |at_ms| Item {
+            kind: ItemKind::Unqueued {
+                reason: Some("CI_FAILED".into()),
+            },
+            at_ms,
+        };
+        let mut in_queue = with(vec![queued.clone()]);
+        in_queue.merge.as_mut().unwrap().queue = Some(crate::merge::QueueEntry {
+            position: 1,
+            state: "QUEUED".into(),
+            eta_secs: None,
+        });
+        // Out of the queue and ready (`CLEAN`) again.
+        let left = with(vec![queued.clone(), removed(NOW - 10)]);
+        assert_eq!(
+            facts((&p, &in_queue), (&p, &left)),
+            [(Fact::Journey, Change::Escalation)]
+        );
+        assert!(facts((&p, &left), (&p, &left)).is_empty(), "the same one");
+        // A second removal later is new again.
+        let again = with(vec![
+            queued.clone(),
+            removed(NOW - 10),
+            queued.clone(),
+            removed(NOW - 5),
+        ]);
+        assert_eq!(
+            facts((&p, &left), (&p, &again)),
+            [(Fact::Journey, Change::Escalation)]
+        );
+        // Removed and queued again between two reads: in the queue now,
+        // so the line says `queued`; its newer entry moved the stage.
+        let queued_again = Item {
+            kind: ItemKind::Queued,
+            at_ms: NOW - 5,
+        };
+        let mut back = with(vec![
+            queued.clone(),
+            removed(NOW - 10),
+            queued_again.clone(),
+        ]);
+        back.merge = in_queue.merge.clone();
+        assert_eq!(
+            facts((&p, &in_queue), (&p, &back)),
+            [(Fact::Journey, Change::Update)]
+        );
+        // Then merged from the queue: no longer open.
+        let mut merged = with(vec![
+            queued.clone(),
+            removed(NOW - 10),
+            queued_again,
+            Item {
+                kind: ItemKind::Unqueued {
+                    reason: Some("MERGED".into()),
+                },
+                at_ms: NOW - 1,
+            },
+        ]);
+        merged.life.as_mut().unwrap().merged_at_ms = Some(NOW - 1);
+        let mut p_merged = p.clone();
+        p_merged.state = PrState::Merged;
+        assert_eq!(
+            facts((&p, &in_queue), (&p_merged, &merged)),
+            [(Fact::Journey, Change::Update)]
+        );
+        // Removals not known before (the events were cut): no change.
+        let mut cut = with(vec![queued]);
+        cut.life
+            .as_mut()
+            .unwrap()
+            .journey
+            .as_mut()
+            .unwrap()
+            .items_total = 9;
+        assert!(facts((&p, &cut), (&p, &left)).is_empty(), "not known");
     }
 
     fn bad_ci() -> PrDetailsView {

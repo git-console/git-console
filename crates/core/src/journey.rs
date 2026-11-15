@@ -229,6 +229,20 @@ impl Journey {
     pub fn wait_before(&self, kind: Kind, at_ms: i64) -> Option<Wait> {
         wait_to(&self.stages, kind, at_ms)
     }
+
+    /// The removal that took an open PR out of the merge queue, while it
+    /// is out of it: what the PR view's Journey line says as `left the
+    /// queue` (NEX-411), and what escalates its tint (NEX-417). `None`
+    /// also when not known.
+    pub fn left_queue(&self, open: bool) -> Option<&Removal> {
+        if !open
+            || self.in_queue_since_ms != Some(None)
+            || self.stage(Kind::Queued).state != State::Done
+        {
+            return None;
+        }
+        self.removals.as_ref()?.last()
+    }
 }
 
 /// The wait of a stage `kind` at `at`: from the nearest stage before it

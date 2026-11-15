@@ -1850,9 +1850,7 @@ impl PrDetailView {
 
         // An open PR that entered the queue and is not in it now: the
         // last removal took it out (NEX-411).
-        let left = (open && j.in_queue_since_ms == Some(None))
-            .then(|| j.removals.as_ref()?.last())
-            .flatten();
+        let left = j.left_queue(open);
 
         // The track: a mark per stage that happened at a known time; not
         // the queue's for a PR that left it.

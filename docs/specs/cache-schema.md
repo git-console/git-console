@@ -470,11 +470,11 @@ ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT  -- rule 52; NULL: not rea
   CHECK (life_json IS NULL OR (json_valid(life_json) AND json_type(life_json) = 'object'
     AND json_type(life_json, '$.reviews') = 'array' AND json_type(life_json, '$.total') = 'integer'
     AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
-ALTER TABLE pr_detail_state ADD CONSTRAINT life_journey CHECK (...);  -- rule 70: `journey`
+ALTER TABLE pr_detail_state ADD CONSTRAINT life_journey CHECK (...);  -- rule 71: `journey`
   --   absent (not read yet), or an object with `draft` (boolean), `items` and `approvals`
   --   (arrays), `total` and `approvals_total` (integers, at least their arrays' lengths)
   --   and `merged_by` (an object or null)
-ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;  -- rule 60: '' for none; NULL: not kept
+ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;  -- rule 61: '' for none; NULL: not kept
 CREATE TABLE review_since (              -- rule 53: what changed since my latest review
   pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
   updated_ms INTEGER NOT NULL, read_ms INTEGER NOT NULL,   -- the update read for; when
@@ -528,33 +528,33 @@ CREATE VIEW pr_text (pk, title, body) AS             -- rule 58: what the search
 CREATE TRIGGER pr_ai ...; CREATE TRIGGER pr_bd ...; CREATE TRIGGER pr_au ...;  -- rule 58: keep
 CREATE TRIGGER pr_body_ai ...; CREATE TRIGGER pr_body_au ...;                  --   both search
 CREATE TRIGGER pr_body_ad ...;                                                 --   indexes
-CREATE TABLE config_repos_not_found (    -- rule 61: [changes] repos GitHub did not find
+CREATE TABLE config_repos_not_found (    -- rule 62: [changes] repos GitHub did not find
   full_name     TEXT PRIMARY KEY COLLATE NOCASE   -- as the config spells it
                 CHECK (full_name LIKE '%_/_%'),
   checked_at_ms INTEGER NOT NULL                   -- when the lookup started
 ) STRICT, WITHOUT ROWID;
-ALTER TABLE landed_commits ADD COLUMN rollup_read_ms INTEGER;  -- rule 64: NULL: never read
-ALTER TABLE landed_commits ADD COLUMN rollup_state TEXT         -- rule 64: GitHub's word; NULL
+ALTER TABLE landed_commits ADD COLUMN rollup_read_ms INTEGER;  -- rule 65: NULL: never read
+ALTER TABLE landed_commits ADD COLUMN rollup_state TEXT         -- rule 65: GitHub's word; NULL
   CHECK (rollup_state IS NULL                                    --   with a read: no checks
          OR (rollup_state <> '' AND rollup_read_ms IS NOT NULL));
-ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT        -- rule 64: [{name, failed}] for
+ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT        -- rule 65: [{name, failed}] for
   CHECK (rollup_failed IS NULL OR (rollup_state IN ('FAILURE', 'ERROR')  -- that failing state;
          AND json_valid(rollup_failed) AND json_type(rollup_failed) = 'array'));  -- NULL: not read
-ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT   -- rule 65: [{name, failed}] of
+ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT   -- rule 66: [{name, failed}] of
   CHECK (rollup_failed_push IS NULL                             --   push and merge-queue
          OR (rollup_state IN ('FAILURE', 'ERROR')               --   workflows; NULL: not read
              AND json_valid(rollup_failed_push) AND json_type(rollup_failed_push) = 'array'));
-ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER -- rule 65: GitHub has no such
+ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER -- rule 66: GitHub has no such
   CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);  --   commit, said at this time
-ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER       -- rule 68: when ngt mapped it,
+ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER       -- rule 69: when ngt mapped it,
   CHECK (mapped_seq IS NULL OR mapped_seq > 0);                 --   from meta `landed_seq`
 CREATE UNIQUE INDEX landed_mapped_seq ON landed_commits (mapped_seq);
-CREATE TRIGGER landed_mapped_seq_required ...;  -- rule 68: an insert needs it
-CREATE TRIGGER landed_mapped_seq_stays ...;     -- rule 68: it never changes
-ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT           -- rule 69: `baseRefOid`;
+CREATE TRIGGER landed_mapped_seq_required ...;  -- rule 69: an insert needs it
+CREATE TRIGGER landed_mapped_seq_stays ...;     -- rule 69: it never changes
+ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT           -- rule 70: `baseRefOid`;
   CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64)      --   NULL: not read
          AND base_oid NOT GLOB '*[^0-9a-f]*'));
--- Schema step 72 (NEX-387): base drift, rule 71. CHECKs as in `schema.rs`:
+-- Schema step 72 (NEX-387): base drift, rule 72. CHECKs as in `schema.rs`:
 -- the facts are all there or none, and a failure has its time.
 CREATE TABLE pr_base_drift (
   pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
@@ -565,7 +565,7 @@ CREATE TABLE pr_base_drift (
   host_commits INTEGER,                  -- GitHub's `behind_by`: merged branches too
   fetched_at_ms INTEGER,                 -- when the last good read started
   error TEXT, error_at_ms INTEGER);      -- the last failed read: its code and start
--- Schema step 73 (NEX-410): which read a failure belongs to, rule 71.
+-- Schema step 73 (NEX-410): which read a failure belongs to, rule 72.
 ALTER TABLE pr_base_drift ADD COLUMN error_head_oid TEXT;  -- the head and base the
 ALTER TABLE pr_base_drift ADD COLUMN error_base_ref TEXT;  --   failed compare was for
 ALTER TABLE pr_base_drift ADD COLUMN prs_error TEXT;       -- a failed read of the merged
@@ -657,7 +657,7 @@ read.
 
 Schema step 72 (NEX-387) adds a PR's base drift (`pr_base_drift`):
 the last good read of its base branch's tip and its merge base with the
-PR's head, and the last failed read; rule 71 says how it is written and
+PR's head, and the last failed read; rule 72 says how it is written and
 read. Schema step 73 (NEX-410) keeps the head and base a failed compare
 was for, and a failed read of the merged PRs apart from it.
 
@@ -814,7 +814,7 @@ only when the stored field of its own direction is 0.
     when its list row is newer, or the column is NULL (stored before):
     both times are the host's, so a wrong local clock cannot loop it. It
     also reads it again for another head or CI state than the row shows
-    (rule 60). A PR wanted by repo and number (landed and activity,
+    (rule 61). A PR wanted by repo and number (landed and activity,
     NEX-381) is found by name as `find` finds it; with no row it is
     read by number, which stores its row and its snapshot at once.
     The snapshot also holds the host's merge commit (`merge_oid`, schema
@@ -905,7 +905,7 @@ only when the stored field of its own direction is 0.
     `seq` from the `meta` counter `event_seq`, which only grows (schema
     step 9, NEX-66); never use `rowid` as a cursor, as SQLite can reuse it
     after a delete. Landed has the same "since I last looked" by when a
-    commit was mapped (rule 68). The look is kept per repo (NEX-336): the cache's
+    commit was mapped (rule 69). The look is kept per repo (NEX-336): the cache's
     random `cache_id` (`meta`), and for each repo ID a mark, the highest
     `seq` seen there and when. It is saved in the state directory
     (`looked/`, JSON) when the user leaves a feed that a successful read
@@ -1373,7 +1373,7 @@ only when the stored field of its own direction is 0.
     it must be below `attempt`, and a later re-run keeps it. It is the
     only evidence for "passed on retry": the runs list shows only the
     newest attempt. Since step 64 a landed sync also reads the earlier
-    attempt of a re-run that ngt did not see fail (rule 63). Indexes `pr_commits (oid)` and `pull_requests
+    attempt of a re-run that ngt did not see fail (rule 64). Indexes `pr_commits (oid)` and `pull_requests
     (repo_db_id, head_sha)` link an event to its PR by the pushed commit.
     A feed reads these links, and a landed row's runs and reverts, for
     all its rows in one statement each, not one per row (NEX-219).
@@ -1488,7 +1488,7 @@ only when the stored field of its own direction is 0.
       that fails, a push between pages, 403, 429, a timeout, malformed
       JSON) stores nothing.
     - The TUI reads the list when the tree opens and the stored list is
-      not for the PR's head and base (rule 69) or is older than 30 s, on
+      not for the PR's head and base (rule 70) or is older than 30 s, on
       `r`, and when a fresh detail of the open tree's PR names a new head
       or base. User requests
       use the user lane; a scheduled detail refresh keeps the background
@@ -1612,6 +1612,153 @@ only when the stored field of its own direction is 0.
       512 KB. No blob text is stored. Each blob is read with its size
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
+45. Who acted (schema step 45, NEX-237; founder decision on NEX-80:
+    host facts only). Every query that reads an author asks GitHub's
+    `__typename`: the PR, conversation comments, reviews, review
+    comments, and (new in this step) the authors of
+    `latestOpinionatedReviews` in the list. The list query stays at 1
+    point (dry run, 2026-10-26) and took no longer (8 interleaved runs
+    of 25 PRs: cli/cli median 4.17 s before, 4.15 s after; kubernetes
+    1.28 s, 1.23 s).
+    - `User` and `Mannequin` (a user from an import) are `user`; `Bot`
+      (an app: Copilot, Dependabot, Renovate, CodeRabbit,
+      `github-actions`) is `bot`. No account, or a type new to ngt, is
+      NULL: not known. Never read from a login, a name or a text: a user
+      whose login ends in "bot" is a user (Project-Tick/MeshMC#9). GitHub
+      gives a deleted account as the user `ghost`, so it is a user.
+    - `pull_requests.author_kind` and `review_comments.author_kind`:
+      'user' or 'bot', only with an account (`author_login`); written
+      with the other PR fields and comments. The step sets them from
+      `author_is_bot`: every query that stored a row asked `__typename`,
+      only `Bot` set the flag, and the other types that write PRs,
+      reviews and comments are users. A row with no account stays NULL.
+      A fresh read makes a type new to ngt NULL; the step cannot tell
+      one from a user, but none is seen there: the 238 typed authors in
+      the fixtures (2026-10-27) are 193 `User` and 45 `Bot`, and the
+      live checks found only those two (GitHub's other `Actor` types,
+      `Organization` and `EnterpriseUserAccount`, do not write PRs,
+      reviews or comments).
+      Stored reviews and comments (`reviews_json`, `opinions_json`,
+      `conversation_json`) get `kind` (`"user"`, `"bot"` or `null`) in
+      place of `bot` the same way; a read refuses another value.
+    - `pull_requests.bot_approvals` and `bot_changes_requested`: of
+      `approvals` and `changes_requested`, those by bots. Written with
+      them, by fetch start. NULL: not known (an opinion's author GitHub
+      gave no type for, or stored before this step: until the next
+      read). Both or neither; never more than the count they are part
+      of, never without it. The rest are by people.
+    - GitHub's decision stays GitHub's: kyverno/kyverno#18298 said
+      `APPROVED` with a Copilot approval alone (2026-10-26). The PR view
+      adds who approved when a bot gave an opinion, `pr status` and
+      `pr list` give `approvals_by_people` and `approvals_by_bots`, and
+      `:next` does not call a PR approved (ready to merge) when only bots
+      approved. ngt makes no claim about whether GitHub counts a bot's
+      approval toward a required count.
+46. Honest counts (schema step 46, NEX-244).
+    - A commit's file (`commit_files`) with no patch and 0 added, 0
+      removed in GitHub's answer has no count: `additions` and
+      `deletions` NULL. GitHub gives a binary, and a diff too large to
+      show, that way (microsoft/vscode d412f89: 27 PNGs); it is never
+      "no change". Only whether the answer had a patch is read; its text
+      is not kept. (Step 46 kept 0/0 for a rename or a copy with no
+      patch; step 47 makes it no count: a renamed binary that changed
+      reads the same, and the answer gives no old blob to tell them
+      apart.)
+    - The step builds `commit_files` again. Stored rows kept no word of
+      the patch, so a 0/0 row that is neither a rename nor a copy becomes
+      NULL, as the same answer read now would; other rows keep their
+      counts.
+    - A compared file of a rewritten history whose blob GitHub sends as
+      changed text (another encoding: git/git `t/t3900/ISO8859-1.txt` is
+      15 bytes, sent as 24 bytes of text with replacement characters) is
+      `no_count` `not_utf8`, never counted; its text still counts its
+      length against the 20 MB budget. CRLF text keeps its size. The
+      step builds `version_compare_files` again with the wider check and
+      makes its two triggers again; stored rows stay as they are.
+47. The PR's own change after a new base (schema step 47, NEX-247;
+    founder decision 2026-10-27).
+    - Only for a file the PR changed (`from_base` 0) of a `new_base`
+      compare: `own_additions` and `own_deletions` are the newer head
+      against its merge base, `was_additions` and `was_deletions` the
+      older head against its own; all four or none. Never with the
+      counts between the heads (`additions`), never on a directory, never
+      on a file only the base changed or one not checked. A file GitHub
+      gives no count for (no patch and 0/0) is `no_count` `not_given`.
+      The schema and the triggers refuse other rows.
+    - Written with the compare, in its one transaction: GitHub's compare
+      of each version's merge base and its head (page 1, renames
+      included) lists each version's own change with its counts.
+      Entries pair by path or rename (b's `new.rs` from `old.rs` with a's
+      `old.rs`; `old.rs` renamed differently in each); a pair across two
+      paths keeps the older path in `previous_path`. A path is the PR's
+      when the two own changes to it differ, also when both heads hold
+      the same file (status `unchanged`, only after a whole walk; else
+      "not known"). When no patch tells (a binary, a diff too large) and
+      the blobs differ, `from_base` is NULL (not known), with GitHub's
+      counts. A walked path both versions change the same way is the
+      base's (`from_base` 1). A list of 300 files may be cut:
+      `own_complete` 0, the compare is not `complete`, a path the list
+      may leave out has no count, and no total is shown. No blob is read
+      for a count.
+    - The patch of patches the line diff shows (`xray::interdiff`) is not
+      stored; it diffs GitHub's two patches, and its sizes are these
+      counts.
+48. A path (schema step 48, NEX-234).
+    - One read of a path's facts is one transaction: the repo, its
+      facts and the path's kind. Facts read before the stored ones change
+      nothing. A new default branch (or none) drops the merged PRs and the
+      window of the old one.
+    - Merged PRs come from GitHub's search, in slices of merge times,
+      newest first. A slice is stored only when every page of it was
+      read, in one transaction with the window: a failure keeps what
+      came before and stores nothing of its slice. Base drift (rule 72)
+      stores slices for a repo with no path facts: its read found the
+      default branch, and rows of another branch go in the same
+      transaction. A slice that holds more
+      than the search lists (1,000) is read in halves; one read takes at
+      most 20 pages. The window grows only by a slice that meets it;
+      otherwise the newer window stays. A PR read before its stored row
+      changes nothing; a slice of another branch than the stored facts'
+      is dropped. A new read starts an hour before the window's end:
+      search can list a fresh merge a few minutes late.
+    - A merged PR's file list holds its first 100 files (`listed`
+      fewer than `total`: cut). A cut list that does not name a path may
+      still have touched it: it is counted as such, never as "not on it".
+    - The open PRs section reads the open PRs' file lists of rule 37.
+      Merge commits join the landed feed (`landed_commits.oid`) for CI on
+      the branch, reverts and release; a merge commit the feed does not
+      hold is "not known".
+    - The daily prune drops facts older than 30 days and, with them, the
+      window and merged PRs (a repo with a PR's base drift keeps them); merged PRs older than 90 days go, and a
+      window starts at that age at most. A repo with stored facts stays.
+      Rows it deletes count, so the WAL is emptied after: pruned titles,
+      paths and CODEOWNERS text leave the file.
+    - A read runs the newer gap first. When a newer slice did not meet
+      the stored window and replaced it, the read takes the window as
+      stored now and reads its old part again; it says it is complete only
+      when the stored window covers what was asked.
+    - A path's kind has its own read time (`path_kinds.fetched_at_ms`).
+      Owners need it: only a path read as a file gets a rule.
+49. A landed PR's author kind (schema step 49, NEX-262).
+    `landed_commits.pr_author_kind` is the kind of account GitHub gave
+    the merged PR's author, as rule 45 reads it: `user` or `bot`. It is
+    stored with `pr_author` (rule 38); the schema refuses a kind without
+    an author. NULL: not known, also for every row stored before this
+    step. Landed's Bots tab reads it; a row with no stored title takes
+    the kind of the cached PR's author.
+50. Check history (schema step 50, NEX-263; founder 2026-11-01).
+    - Each PR detail write stores its finished check runs: a run with a
+      conclusion, a start and an end no earlier than its start, for a
+      known head. A status has no run to time. A run read again replaces
+      its row (keyed on `run:<database ID>`). An older fetch adds too: a
+      finished run does not change. In the detail's transaction.
+    - The same write removes the rows of every repo that ended more
+      than 30 days before it.
+    - A check's median (`PrDetailView::check_medians`) is over its repo's
+      runs of the same name and workflow that ended `SUCCESS` on another
+      head in the 30 days before the detail's fetch. Under 3 runs: no
+      median ("median not known"), never a guess. A failed run's time
+      would pull the median down, so it does not count.
 51. When my review was asked (schema step 51, NEX-261; founder
     2026-11-01: WAITING ON ME shows how long it waited).
     - After a sync of the review-requested search, its open rows that
@@ -1642,6 +1789,23 @@ only when the stored field of its own direction is 0.
       the sync, as after the other reads; another failure does not. A
       batch GitHub stops for asking too much is read in halves; one PR
       that still does stays due.
+52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
+    the life line under the PR view's facts, bots' reviews too).
+    - The detail read asks `mergedAt`, `closedAt` and the PR's first 50
+      reviews, oldest first, with their total (`reviews(first: 50)`;
+      the other review reads hold the newest 100 or each reviewer's
+      latest, so they cannot give the first one). `pr_detail_state.life_json` holds
+      them: `{ "merged", "closed", "total", "reviews": [...] }`, each
+      review as in `reviews_json`. The schema rejects a total under the
+      reviews held.
+    - `life::first_reviews` (core) finds the first review that is not
+      pending by a person who is not the PR's author (NEX-383: it
+      compares the review's login with the PR author's, from the same
+      host; a bot's review is a note). `journey::of` makes the PR
+      view's Journey line from it (NEX-385; it replaced the life line).
+      NULL (a detail stored before step 52) is "not read yet" until the
+      next detail read.
+    - The journey's facts are in `life_json.journey` (rule 71).
 53. What changed since my latest review (schema step 53, NEX-261;
     founder 2026-11-02: commits and force pushes since, and dismissals).
     - After a sync of the review-requested or the reviewed-by-me search,
@@ -1714,398 +1878,30 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
-61. The `[changes] repos` GitHub did not find (schema step 62, NEX-312).
-    - The world sync looks up each `[changes] repos` name that no stored
-      repo has. A name GitHub answers "not found" for (also a repo this
-      token cannot see: GitHub gives both as 404) gets a row in
-      `config_repos_not_found` with the time the lookup started.
-    - One world sync's lookups are one transaction
-      (`Cache::record_config_lookups`): a name found, by the lookup or as
-      a stored repo, loses its row, and so does a name the config no
-      longer lists. A lookup that failed another way (network, a 5xx)
-      keeps what is stored. A run that stops on a rate limit or a refused
-      token stores nothing. An older check never replaces a newer one,
-      within the clock-step rule.
-    - `activity` and `landed` read the rows in every run, also without
-      `--sync`: a `--repo` the config lists and GitHub did not find says
-      so, with the time, never "not synced yet" (`meta.
-      repo_not_found_at_ms`). Before the step, only the run that synced
-      knew it. The read leaves out a row whose name finds a stored repo
-      now (another read stored it since): that row is old news until
-      the next world sync removes it. A stored answer can be old, so
-      the note ends with "then run again with --sync".
-62. Landings with no PR mapped again (schema step 63, NEX-334). Before
-    the step a stacked PR's landing was stored as `none`. The step
-    deletes the `done` mark of each event with a `none` commit, so the
-    next landed sync maps it again (a walk from the tip, once) and links
-    the PR by its merge commit. Its rows stay until then.
-63. Re-runs, commits inside a push, cancelled helpers (schema step 64,
-    NEX-335; astral-sh/uv, 2026-11-10).
-    - `workflow_runs.earlier_read` is the attempt whose earlier attempt
-      ngt knows the end of: it stored the attempt just before (not after
-      a skipped attempt), or read it once
-      (`actions/runs/{id}/attempts/{n-1}`, about 19 KB). Each landed sync
-      reads at most 20 a repo, newest first: runs in reach that passed at
-      an attempt above 1. A failed one sets `failed_attempt`, so the
-      landing says "passed on retry" (uv f4dc197fe). An attempt GitHub no
-      longer has (404) counts as read, with nothing failed. A failed read
-      leaves the rest for the next sync.
-    - `workflow_runs.jobs` is the job count of the stored attempt of a
-      cancelled run, read once (`attempts/{n}/jobs?per_page=1`, about
-      2 KB), at most 20 a repo a sync. A run GitHub deleted (404) keeps
-      NULL, and the runs after it are still read. A new attempt sets it
-      to NULL. A
-      run with no job (a newer push cancelled a helper workflow before it
-      started) is no run: GitHub's rollup lists no check for it (uv
-      6d9249ab6: SUCCESS). It is left out of the row's CI, the window's
-      counts and CI time, and the landing's runs. A run cancelled with
-      jobs stays, and the row names the cancelled workflows.
-    - GitHub runs push workflows only on a push's newest commit. A commit
-      inside a push or a rebase merge (position above 0) with no run of
-      its own takes the CI of its event's tip (position 0): its state,
-      failed workflows, time and retries. The row names the tip
-      (`ci_on`); the red line stays on the tip's row. The window's
-      "failed CI" count follows the same rule. A merge-queue merge's
-      commits keep their own runs (uv 588a741).
-64. Every check counts in a landing's CI (schema step 65, NEX-333;
-    oven-sh/bun, astral-sh/ruff, astral-sh/uv, 2026-11-11). The runs
-    list holds push and merge-queue workflows only; a Buildkite status
-    (bun 750f232af) or a CodSpeed check (ruff b9959a1) is only in
-    GitHub's rollup.
-    - `landed_commits.rollup_state` is `statusCheckRollup { state }`
-      asked alone (the merge box's answer: the newest run of each check),
-      verbatim; NULL with `rollup_read_ms` set: no check and no status.
-      `rollup_read_ms` is the start of the sync that read it.
-    - A landed sync reads the state of 100 commits for 1 point, at most
-      300 a repo: new landings, then landings whose stored runs changed
-      in this sync (so the rollup agrees with the runs read with it),
-      then the due ones, newest first. Due: never read; landed less than
-      `ROLLUP_SETTLE` (1 h) ago, every sync, as checks start; a state
-      that is not `SUCCESS` and not "no checks", or one read in the first
-      hour, again after `RERUN_EVERY` (15 min) or a quarter of its age at
-      the last read, if longer (a red landing 8 days old: every 2 days).
-      After that hour a pass and "no checks" are final.
-    - `rollup_failed` lists the failed checks that the runs do not name,
-      as `[{name, failed}]`: check runs of other apps (by app), Actions
-      runs of other events (by workflow), commit statuses (by context);
-      the newest run of each check; `FAILURE`, `TIMED_OUT`,
-      `STARTUP_FAILURE`, `ACTION_REQUIRED` and `CANCELLED` fail, as in
-      the rollup. Read with every read of a failing state, at most 20
-      commits a repo a sync (5 per point, up to 5 pages of 100 contexts
-      each): a check can fail later under the same state. Every rollup
-      read sets it to NULL first, so names past the cap, or of a commit
-      whose next page failed, are read in the next syncs.
-    - A row's CI (`landed::ci_with`, and `failed_ci` in SQL for the
-      window's count): a failing rollup is a failure, unless a cancelled
-      newest Actions run alone explains it (it stays "cancelled",
-      NEX-335); a pending one is running; a pass needs a read: a rollup
-      not read yet and Actions passed is "not known". A commit inside a
-      push with no run and no check of its own takes its tip's rollup
-      with its runs. `C`'s runs view and the preview show the tip's
-      runs too (NEX-356, rule 65).
-    - A failed or partial read stores nothing for the commits it did not
-      answer; they stay as stored and wait for the next sync.
-65. Gaps left after counting every check (schema step 66, NEX-356;
-    astral-sh/uv, oven-sh/bun, 2026-11-11).
-    - `rollup_failed_push` lists the failed push and merge-queue
-      workflows of a failing rollup, as `rollup_failed` does the others
-      (by workflow, the newest run of each check), read with it. A row
-      with no stored run (older than the runs list's reach; uv eecb251e)
-      shows them in `failed_checks` after the others, as the runs would
-      name them; a row with runs ignores them. They name a failure and
-      never change a row's CI. A `rollup_failed` stored before the step
-      has no `rollup_failed_push`: the commit's names are read again
-      once (`checks_due`), and the stored names stay until then.
-    - `rollup_missing_ms` is when GitHub last answered `null` for
-      `object(oid:)`: the repo has no such commit (no error comes with
-      it). Only while no rollup is read; a later answer clears it. Such
-      a commit stays "not known" and is due again after `RERUN_EVERY`
-      or a quarter of its age at that answer, if longer, not in every
-      sync; in its first hour, every sync. A run of it read in a sync
-      still asks for it at once.
-    - "Red since" for a check the runs do not hold (Buildkite,
-      CodSpeed): on the tip's own row, each name of `failed_checks`
-      that no red workflow names gets a red streak from the stored
-      rollups on the chain. A `SUCCESS` rollup is green for every check;
-      a failing one with names read is red for the names it lists; any
-      other commit (not read, running, no checks, names not read, or
-      failing only in other checks) is no result. The streak, its
-      changes and "no green run stored since" (from the oldest rollup
-      read) follow the workflow rule (rule 46), so the `:ci` board, the
-      badge and the red line say since when.
-    - The preview of a landing reads its runs by the row's rule: a
-      commit inside a push with no run and no check of its own shows its
-      tip's runs, CI and failed checks, and names the tip (`ci_on`).
-66. A push to a stacked branch (schema step 67, NEX-319; cli/cli,
-    ratatui/ratatui, astral-sh/uv, 2026-11-11).
-    - GitHub gives a commit on the default branch only the PR that
-      brought it there. A stacked PR merged into the layer below, so its
-      pushed commits name only that layer's PR (cli/cli `0f95a906`
-      gives #14951, not #14952), and rule 57 found no PR from the
-      branch. In 30 days that was 154 of 200 pushes to a branch on
-      cli/cli, 29 of 44 on ratatui, 1,218 of 1,767 on uv.
-    - For such a push, and for a commit GitHub does not know, the read
-      asks for the branch's own PRs (`pullRequests(headRefName:)`, at
-      most 10) with their head and their force pushes (at most 100
-      each). A PR from the branch in this repo is the push's when
-      GitHub recorded the pushed commit as a head of that PR: its head
-      now, or the head a force push made. Else when a force push on the
-      PR replaced the commit. Only when exactly one PR fits.
-    - Why this rule, not time and not the newest PR: a branch name is
-      reused (cli/cli `bagtoad/triage-ghmock-skill` has 4 PRs; uv's
-      bots reuse one branch for over 100), and a PR is often opened
-      after its first push, so a time window guesses. The pushed commit
-      as the PR's own recorded head is GitHub's evidence. A closed PR's
-      head can be the first commit a new PR from the same branch
-      replaced (uv #22506 and #22511): a head the PR had wins over one
-      it replaced.
-    - None, as before: two PRs fit; the branch has more PRs than were
-      read, or a PR more force pushes; a PR is hidden; no PR names the
-      commit (a plain push inside a PR, later replaced; a push with no
-      PR yet).
-    - Measured on the pushes rule 57 left with no PR: the rule linked
-      146 of 154 on cli/cli, 28 of 29 on ratatui and 951 of 1,218 on
-      uv. On the 361 pushes where the commit gave one PR, it gave the
-      same PR every time.
-    - Cost: one more query per batch of pushes with a gap, one alias per
-      branch: 6 points and 1.5 to 6 s for 50 branches, 1 point for 4.
-      On uv about 40 pushes a day need it, on cli/cli about 5. It runs
-      in the push reads, after every repo's new events and landings.
-      A failure of this query fails its batch, as rule 57 says.
-    - Step 67 marks each push read with no PR and no strike as due, so
-      the next sync reads it again, within the 30 days.
-    - Since NEX-367 (founder decision 2026-11-12) the branch is asked
-      first for every push, and the commit (rule 57) only for the pushes
-      this rule links to no PR. On oven-sh/bun the commit costs about
-      0.45 s at GitHub, a branch about 0.07 s. In 30 days (2026-11-12)
-      this rule linked 181 of 200 cli/cli pushes and 4,289 of 14,663 bun
-      pushes: a plain push that a later push replaced is no head GitHub
-      records. Where both rules give one PR they agree (35 on cli/cli,
-      2,926 of 2,927 on bun). On the one other push the branch is right:
-      bun `10835049` is the head of the closed #47517, pushed while it
-      was open, and the commit named only the later #47554 from the same
-      branch.
-    - Live, side by side on fresh caches (2026-11-12, 9 syncs each): bun
-      read 50 pushes per sync at 0.34 s each, against 0 to 50 (32 on
-      average) at 0.46 s each before. GitHub stopped 1 query as too
-      slow, against 2 before.
-67. Who acted in an event (schema step 68, NEX-376).
-    - The activity answer already holds each actor's account type
-      (`actor.type`); ngt reads it in the same request, no new call.
-      `User` and `Mannequin` are `user`, `Bot` is `bot`, as rule 45
-      reads GraphQL's `__typename`. No actor, or a type new to ngt
-      (`Organization`), is NULL: not known. Never read from the login.
-    - Live on cli/cli (2026-11-12): the REST type and GraphQL's
-      `__typename` agree for the same account (`databaseId`):
-      `dependabot[bot]`, `github-actions[bot]` and `Copilot` are `Bot`
-      (GraphQL logins `dependabot`, `github-actions`,
-      `copilot-swe-agent`); `BagToad` and `williammartin` are `User`.
-    - `events.actor_kind`: 'user' or 'bot', only with an `actor_login`
-      (CHECK). An event is stored once and never written again, so an
-      event stored before the step stays NULL: not known, never a
-      person. The step changes no data.
-68. "New since I last looked" in Landed (schema step 69, NEX-380).
-    - New means mapped into the cache after my last look, not landed
-      after it: a merge from days ago that ngt maps only now is new.
-      The event's `seq` does not apply: an event is stored before its
-      commits are mapped, and a deep landing is mapped syncs later.
-    - `landed_commits.mapped_seq` takes the next number of the `meta`
-      counter `landed_seq`, which only grows, when ngt first stores the
-      commit. A commit mapped again (an upsert on the same repo and oid)
-      keeps its number and stays seen, as an event stored again keeps
-      its `seq`. A commit deleted and mapped again later gets a new one.
-      The schema requires the number on insert, keeps it unique, and
-      refuses a change.
-    - Rows stored before the step take their rowid as their number, as
-      events did in step 9, and the counter starts at the highest. No
-      look at Landed was saved before the step, so every mark is above
-      them: they are never new, and the first look after the upgrade
-      counts them seen. Until then no repo has a mark, and nothing is new.
-    - A repo's history resync (NEX-92) gives the new rows numbers
-      after the stored ones, in their old order, and renews `cache_id`:
-      every look reads as lost once.
-    - The look is kept as activity's (rule 18), in its own file per
-      account (`looked-landed/`, JSON): one mark per repo, the highest
-      `mapped_seq` seen there and when. Leaving Landed moves the mark of
-      each repo it showed, never past a new landing that `/`, a tab or
-      the Health tab hid. Landed's marks never move activity's, nor the
-      other way.
-69. The base a detail saw (schema step 70, NEX-382).
-    - GitHub's commit list of a PR follows its base, not only its head:
-      j178/prek#3014 went from `main` to `hook-impl` with no push, and
-      its list went from 11 commits to 10 under the same head (NEX-239).
-    - `pr_detail_state.base_oid` is the detail's `baseRefOid`, as
-      `head_oid` is its head. It is GitHub's base at the PR's last
-      update, not the base branch's tip now (NEX-387): the commit list
-      read (`pr_version_reads.base_oid`) gives the same field, so the two
-      compare. A detail stored before the step holds NULL: not known.
-    - A commit list whose head or base differs from the PR's
-      (`CommitList::against`) is not the PR's now: the open x-ray reads it
-      again after a detail names a new base, opening the x-ray reads it
-      again, a commit step reads it again first, and the tree takes the
-      list's own age and says "for an older base". `ngt xray pr` gives
-      `commits_current: false`. A base not known on one side (a list
-      stored before NEX-233, a detail stored before the step) is judged
-      by the head alone, as before.
-    - Of two bases, the one read later is the PR's: a list read after the
-      detail (its `fetched_at_ms` after the detail's) names the newer
-      base. It is not read again; the tree says "for a newer base than
-      the PR's detail" and takes the detail's age, the older of the two.
-    - The step changes no data. The next detail read stores the base.
-70. A PR's journey (schema step 71, NEX-384; part a of NEX-235, doc 59;
-    founder 2026-11-14).
-    - The detail read also asks the PR's ready, draft, merge-queue and
-      review-dismissed events (`timelineItems(first: 100)` of those five
-      types, oldest
-      first, with `filteredCount`: `totalCount` counts the whole
-      timeline), its first 20 approving reviews with their total
-      (`reviews(states: [APPROVED])`), and `mergedBy`. No new request:
-      the read still costs 1 point (dry run and real), and its answer
-      grows by 83 to 660 bytes (five public PRs, 2026-11-14).
-    - `life_json.journey` holds them: `{ "draft", "total", "items":
-      [{kind, at, reason}], "approvals_total", "approvals": [...],
-      "merged_by": {login, kind} | null }`. `kind` is `ready`, `draft`,
-      `queued`, `unqueued` or `dismissed`; `reason` is GitHub's removal
-      reason, verbatim; a `dismissed` item has `previous` (the review's
-      state before, verbatim) and `review` (`{author, kind, state, at}`
-      as in `reviews_json`, or null). A push can dismiss an approval:
-      GitHub then gives it the state `DISMISSED`, so the approvals read
-      does not hold it, and only its dismissal event does (microsoft/vscode#348236;
-      12 of about 160 merged PRs, 2026-11-14). `draft` is the PR's draft state in the same answer. A
-      read whose event type or time ngt cannot read fails, and nothing
-      is stored. A detail stored before the step has no `journey`: not
-      read yet, until the next detail read.
-    - `journey::of` (core) makes the stages: opened, ready (the first
-      "ready for review" of a PR opened as a draft: the first such event
-      is "ready"), first review (rule 52), approved (the first approving
-      review by a person who is not the author, a dismissed one too, by
-      the same rule as the first review (`life::first_of`); a bot's
-      earlier one is a note), queued (the last entry to the merge queue,
-      with the first entry and the time in the queue over every entry; a
-      removal with the reason `merged` is the queue merging the PR, not
-      a removal),
-      merged (and by whom, typed by `__typename`), CI on the default
-      branch (when the last workflow run on the landed commit ended,
-      rule 19) and the first release (rule 20). A stage the read does
-      not hold whole (more events or approvals than read) is not known;
-      no approving review is "none", never "not approved" (prow repos
-      approve by labels).
-    - A stage's wait counts from the nearest stage before it, in that
-      order, with a time no later than its own. The release's counts
-      from the merge only (DORA's lead time).
-71. Base drift (schema step 72, NEX-387; part c of NEX-235, doc 59;
-    founder 2026-11-14).
-    - One read: GitHub's REST compare of the base branch (by name) and
-      the PR's head, from page 2 with one commit per page (the tip as
-      `base_commit`, the merge base, `behind_by`; 7 to 23 KB, no GraphQL
-      point), and the repo's default branch. A PR's `baseRefOid` is not
-      the tip: it is the base at the PR's last update (NEX-386).
-    - A good read replaces the stored facts unless those are from a
-      later read (a clock step aside), and clears a failure stored
-      before it. A failed compare stores its error code, start, head and
-      base (step 73) and keeps the facts; a failure older than the facts
-      is not shown, nor one for another head or base (after a push it
-      neither shows nor holds the new head's read), nor one stored
-      before step 73. A failed read of the merged PRs after a good
-      compare is stored apart (`prs_error`): the commit facts stay
-      fresh. A branch or head GitHub does not have is `not_found`.
-    - Readers (NEX-410): the TUI's open PR view, and `pr status --sync`
-      only in the shell. `:next`'s sync, writes and `ci rerun` read the
-      PR without it.
-    - Facts for another head or base than the PR row's are not shown:
-      not read yet. Only an open PR has a drift.
-    - Commits: when the landed sync walks the base (`landed_sync.branch`)
-      and `main_chain` holds the merge base and the tip, the first-parent
-      commits between them; the PRs that landed them from
-      `landed_commits` (a commit with no landed row, or a link not known,
-      makes them not known). Else GitHub's `behind_by`, which also counts
-      each merged branch's commits (rust-lang/rust#161950: 197 against 6).
-    - PRs: the merged PRs of rule 48 for the default branch only (a
-      stacked base: not known), for a merge base at most 30 days before
-      the read (else not known). The read fills the store from the merge
-      base's commit time to the read, in the background, at most 20
-      pages, only while the GraphQL budget allows background reads. A PR
-      is since the merge base when its merge time is after the merge of
-      the merge base's own PR (when stored), else after the merge base's
-      commit time, and no later than the merge of the tip's own PR (when
-      stored), else the read: bors and merge queues make a merge commit
-      hours before it lands (rust-lang/rust 29a5d06: committed 11:25, its
-      PR merged 14:31). When the window of rule 48 covers that range,
-      the list is complete. Else the PRs the chain names are counted, and
-      those not stored yet are "not checked yet"; with no chain, how many
-      is not known.
-    - A merged PR touches the PR when one of its listed files is one of
-      the PR's files for its head (rule 37); with a cut list on either
-      side and no shared file it may touch them, never "does not".
-60. The CI state of a detail's checks (schema step 61).
-    - `pr_detail_state.ci_state` is the row's CI state when the detail's
-      checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
-      A detail stored before the step holds NULL: not known.
-    - Each sync sets the row's `ci_at_ms` to its start, also when the
-      state did not change. The preview named a detail's checks only when
-      they were at least as new as that time, so 30 s after a prefetch the
-      next sync hid them. It now names them while the row shows the state
-      they were read with; a NULL state keeps the time rule.
-    - Prefetch reads a detail again when its head or state differs from
-      the row's: a finished check does not move `updatedAt`. The read
-      stores the row's state again. An active selected preview also ages
-      out as described under Background detail batches.
-59. A push's PR by its branch (schema step 60, NEX-281).
-    - A force push rewrites the commits a PR held, so no stored head or
-      commit links it. The feed read (`link_by_branch`, in its read
-      transaction) then links the push by its branch name. That name is
-      the only link, and a wrong link is worse than none. The rule:
-      only a `push` or `force_push` to a branch that no commit links; never a landing (an event the landed sync mapped, in any state), the repo's default branch, or a branch of a repo whose default branch is not known; only a cached PR of the same repo whose head branch is in that repo and has that exact name; only a PR open on the branch at the push: opened at or before it, and open when read at or after the push, or merged or closed at or after it; only when exactly one PR fits and no other may (an open PR read before the push, or a merged or closed PR updated at or after the push whose end time is not known). Else `null`.
-    - Times are GitHub's: the event's `occurred_at_ms`, the PR's
-      `created_at_ms` and `updated_at_ms`, and its end from
-      `merged_prs.merged_at_ms` or else the detail's `life_json` `closed`
-      (GitHub sets `closedAt` at a merge too). `updatedAt` is never
-      before the end: a PR updated before the push ended before it.
-      The stored state changes only when a read upserts the PR: a row
-      read open before the push can have ended since, so it blocks the
-      link and is never chosen.
-    - The default branch is `landed_sync.branch`.
-    - Step 60 adds `pr_head_ref` on `pull_requests (repo_db_id,
-      head_ref) WHERE head_ref IS NOT NULL`. Without it each branch read
-      every PR of its repo: 5,000 PRs and 500 branches took about 1 s.
-58. A PR's body in its own table (schema step 58; PR #429 follow-up).
-    - Before this step, `body` was the 6th column of `pull_requests`.
-      SQLite walks a row's overflow pages to reach a column after a big
-      value, also when the query does not take that value. Agent PRs have
-      bodies of 10 to 60 KB. The list read of 1,000 PRs took 11.35 ms
-      with 30 KB bodies and 3.57 ms with empty ones, with the same
-      columns. Now it takes 2.8 ms on a new cache and about 4 ms on an
-      upgraded one: `DROP COLUMN` leaves the moved rows on sparse pages.
-      ngt does not VACUUM to pack them: that renumbers `landed_commits`
-      rowids, which `landed_fts` keys on.
-    - The body is in `pr_bodies`, one row per PR with a body. No row: the
-      body is empty (`CHECK (body <> '')`). Not a column at the end of
-      the PR row: a later `ADD COLUMN` comes after it again, and an update
-      of the PR's facts rewrites the row with its body.
-    - A PR write that changes the PR's fields (newer `updatedAt`, or the
-      same with a later fetch start) writes its body in the same
-      transaction: an upsert that writes only a changed body, or a delete
-      for an empty one. Writes of facts only (details, CI, size, stack,
-      mergeable, read state) do not touch the body.
-    - The PR view and search take the body (`COLUMNS`). The lists,
-      `:next`, the overlap map and `doctor --verify`'s sample take no
-      column and no page of `pr_bodies` (`LIST_COLUMNS`).
-    - `pr_fts` and `pr_trigram` read title and body through the view
-      `pr_text`. Triggers on both tables keep them: on a PR's insert, a
-      title change and a delete, and on a body's insert, change and
-      delete. The PR's delete takes its terms out before the delete
-      (`pr_bd`): the cascade removes the body before an AFTER trigger
-      runs, and the body's own trigger then finds no PR.
-    - The step moves each non-empty body, drops the column
-      (`ALTER TABLE DROP COLUMN`) and builds both indexes again from the
-      rows. A prune removes a PR's body by the cascade, also when its
-      repo goes.
-    - The step blocks the first start after the update once, before the
-      first frame: 1.7 s for 1,000 PRs of 30 KB. The log says when an
-      upgrade starts and how long it took.
-    - The step is one transaction, so the WAL grows by about the copied
-      bodies plus both rebuilt indexes. On a full disk it rolls back,
-      and the next start tries it again.
+56. A landed PR's size (schema step 56; founder report 2026-11-05: "on
+    Landed I only see `?`").
+    - Before this step, a landed row took its size only from the PR
+      list's cache (`pull_requests`, for the PR's head). That cache holds
+      the PRs of my sections. Most landed PRs are not there.
+    - The landed sync now reads the size of each merged PR by number
+      (`Provider::merged_pr_sizes`), after the landings: new landings
+      first, then stored rows with no read, at most
+      `landed::SIZES_PER_SYNC` (100) per repo and sync. That is 2 queries
+      of 50, 1 point each. A merged PR's size does not change, so it is
+      read once.
+    - The size goes on each commit of the PR (a rebase merge lands many).
+      `pr_size_at_ms` says it was read. Counts NULL with it: GitHub gave
+      none, or the PR is not merged; the row then says `?` and is not
+      read again. The schema refuses counts without a read time, and a
+      read time without a PR.
+    - A commit stored again with the same PR keeps its size; with another
+      PR, it loses it and is read again.
+    - The landed read takes this size first, else the cached PR's size at
+      its head.
+    - A failed size read keeps the landings and logs; the next sync asks
+      again. A rate limit or a refused token stops the sync, as the other
+      landed reads do. A batch with a number GitHub cannot find
+      (`NOT_FOUND`) is read in halves.
 57. The PR of a push (schema step 57; founder report 2026-11-06:
     "Activity rows still show `?`"; review of #430).
     - Before this step, an activity row took its PR and size only from
@@ -2113,7 +1909,7 @@ only when the stored field of its own direction is 0.
       most pushes had no size.
     - The events sync reads the PR of each push to a branch
       (`Provider::push_prs`), with the PR's head and size at that read.
-      First by the branch's own PRs (rule 66). Then, only for the pushes
+      First by the branch's own PRs (rule 67). Then, only for the pushes
       that rule links to no PR, by the pushed commit: the one PR from
       the pushed branch in this repo that holds it (NEX-367). These reads run after every repo of the sync has
       its new events and landings, before older events: a slow read does
@@ -2222,188 +2018,404 @@ only when the stored field of its own direction is 0.
       base the PR had then.
     - A row's PR: a landing's PR; else the PR this table read for the
       push; else the one cached PR whose head or commits hold the commit;
-      else the PR of its branch (rule 59).
-56. A landed PR's size (schema step 56; founder report 2026-11-05: "on
-    Landed I only see `?`").
-    - Before this step, a landed row took its size only from the PR
-      list's cache (`pull_requests`, for the PR's head). That cache holds
-      the PRs of my sections. Most landed PRs are not there.
-    - The landed sync now reads the size of each merged PR by number
-      (`Provider::merged_pr_sizes`), after the landings: new landings
-      first, then stored rows with no read, at most
-      `landed::SIZES_PER_SYNC` (100) per repo and sync. That is 2 queries
-      of 50, 1 point each. A merged PR's size does not change, so it is
-      read once.
-    - The size goes on each commit of the PR (a rebase merge lands many).
-      `pr_size_at_ms` says it was read. Counts NULL with it: GitHub gave
-      none, or the PR is not merged; the row then says `?` and is not
-      read again. The schema refuses counts without a read time, and a
-      read time without a PR.
-    - A commit stored again with the same PR keeps its size; with another
-      PR, it loses it and is read again.
-    - The landed read takes this size first, else the cached PR's size at
-      its head.
-    - A failed size read keeps the landings and logs; the next sync asks
-      again. A rate limit or a refused token stops the sync, as the other
-      landed reads do. A batch with a number GitHub cannot find
-      (`NOT_FOUND`) is read in halves.
-52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
-    the life line under the PR view's facts, bots' reviews too).
-    - The detail read asks `mergedAt`, `closedAt` and the PR's first 50
-      reviews, oldest first, with their total (`reviews(first: 50)`;
-      the other review reads hold the newest 100 or each reviewer's
-      latest, so they cannot give the first one). `pr_detail_state.life_json` holds
-      them: `{ "merged", "closed", "total", "reviews": [...] }`, each
-      review as in `reviews_json`. The schema rejects a total under the
-      reviews held.
-    - `life::first_reviews` (core) finds the first review that is not
-      pending by a person who is not the PR's author (NEX-383: it
-      compares the review's login with the PR author's, from the same
-      host; a bot's review is a note). `journey::of` makes the PR
-      view's Journey line from it (NEX-385; it replaced the life line).
-      NULL (a detail stored before step 52) is "not read yet" until the
-      next detail read.
-    - The journey's facts are in `life_json.journey` (rule 70).
-50. Check history (schema step 50, NEX-263; founder 2026-11-01).
-    - Each PR detail write stores its finished check runs: a run with a
-      conclusion, a start and an end no earlier than its start, for a
-      known head. A status has no run to time. A run read again replaces
-      its row (keyed on `run:<database ID>`). An older fetch adds too: a
-      finished run does not change. In the detail's transaction.
-    - The same write removes the rows of every repo that ended more
-      than 30 days before it.
-    - A check's median (`PrDetailView::check_medians`) is over its repo's
-      runs of the same name and workflow that ended `SUCCESS` on another
-      head in the 30 days before the detail's fetch. Under 3 runs: no
-      median ("median not known"), never a guess. A failed run's time
-      would pull the median down, so it does not count.
-48. A path (schema step 48, NEX-234).
-    - One read of a path's facts is one transaction: the repo, its
-      facts and the path's kind. Facts read before the stored ones change
-      nothing. A new default branch (or none) drops the merged PRs and the
-      window of the old one.
-    - Merged PRs come from GitHub's search, in slices of merge times,
-      newest first. A slice is stored only when every page of it was
-      read, in one transaction with the window: a failure keeps what
-      came before and stores nothing of its slice. Base drift (rule 71)
-      stores slices for a repo with no path facts: its read found the
-      default branch, and rows of another branch go in the same
-      transaction. A slice that holds more
-      than the search lists (1,000) is read in halves; one read takes at
-      most 20 pages. The window grows only by a slice that meets it;
-      otherwise the newer window stays. A PR read before its stored row
-      changes nothing; a slice of another branch than the stored facts'
-      is dropped. A new read starts an hour before the window's end:
-      search can list a fresh merge a few minutes late.
-    - A merged PR's file list holds its first 100 files (`listed`
-      fewer than `total`: cut). A cut list that does not name a path may
-      still have touched it: it is counted as such, never as "not on it".
-    - The open PRs section reads the open PRs' file lists of rule 37.
-      Merge commits join the landed feed (`landed_commits.oid`) for CI on
-      the branch, reverts and release; a merge commit the feed does not
-      hold is "not known".
-    - The daily prune drops facts older than 30 days and, with them, the
-      window and merged PRs (a repo with a PR's base drift keeps them); merged PRs older than 90 days go, and a
-      window starts at that age at most. A repo with stored facts stays.
-      Rows it deletes count, so the WAL is emptied after: pruned titles,
-      paths and CODEOWNERS text leave the file.
-    - A read runs the newer gap first. When a newer slice did not meet
-      the stored window and replaced it, the read takes the window as
-      stored now and reads its old part again; it says it is complete only
-      when the stored window covers what was asked.
-    - A path's kind has its own read time (`path_kinds.fetched_at_ms`).
-      Owners need it: only a path read as a file gets a rule.
-47. The PR's own change after a new base (schema step 47, NEX-247;
-    founder decision 2026-10-27).
-    - Only for a file the PR changed (`from_base` 0) of a `new_base`
-      compare: `own_additions` and `own_deletions` are the newer head
-      against its merge base, `was_additions` and `was_deletions` the
-      older head against its own; all four or none. Never with the
-      counts between the heads (`additions`), never on a directory, never
-      on a file only the base changed or one not checked. A file GitHub
-      gives no count for (no patch and 0/0) is `no_count` `not_given`.
-      The schema and the triggers refuse other rows.
-    - Written with the compare, in its one transaction: GitHub's compare
-      of each version's merge base and its head (page 1, renames
-      included) lists each version's own change with its counts.
-      Entries pair by path or rename (b's `new.rs` from `old.rs` with a's
-      `old.rs`; `old.rs` renamed differently in each); a pair across two
-      paths keeps the older path in `previous_path`. A path is the PR's
-      when the two own changes to it differ, also when both heads hold
-      the same file (status `unchanged`, only after a whole walk; else
-      "not known"). When no patch tells (a binary, a diff too large) and
-      the blobs differ, `from_base` is NULL (not known), with GitHub's
-      counts. A walked path both versions change the same way is the
-      base's (`from_base` 1). A list of 300 files may be cut:
-      `own_complete` 0, the compare is not `complete`, a path the list
-      may leave out has no count, and no total is shown. No blob is read
-      for a count.
-    - The patch of patches the line diff shows (`xray::interdiff`) is not
-      stored; it diffs GitHub's two patches, and its sizes are these
-      counts.
-46. Honest counts (schema step 46, NEX-244).
-    - A commit's file (`commit_files`) with no patch and 0 added, 0
-      removed in GitHub's answer has no count: `additions` and
-      `deletions` NULL. GitHub gives a binary, and a diff too large to
-      show, that way (microsoft/vscode d412f89: 27 PNGs); it is never
-      "no change". Only whether the answer had a patch is read; its text
-      is not kept. (Step 46 kept 0/0 for a rename or a copy with no
-      patch; step 47 makes it no count: a renamed binary that changed
-      reads the same, and the answer gives no old blob to tell them
-      apart.)
-    - The step builds `commit_files` again. Stored rows kept no word of
-      the patch, so a 0/0 row that is neither a rename nor a copy becomes
-      NULL, as the same answer read now would; other rows keep their
-      counts.
-    - A compared file of a rewritten history whose blob GitHub sends as
-      changed text (another encoding: git/git `t/t3900/ISO8859-1.txt` is
-      15 bytes, sent as 24 bytes of text with replacement characters) is
-      `no_count` `not_utf8`, never counted; its text still counts its
-      length against the 20 MB budget. CRLF text keeps its size. The
-      step builds `version_compare_files` again with the wider check and
-      makes its two triggers again; stored rows stay as they are.
-45. Who acted (schema step 45, NEX-237; founder decision on NEX-80:
-    host facts only). Every query that reads an author asks GitHub's
-    `__typename`: the PR, conversation comments, reviews, review
-    comments, and (new in this step) the authors of
-    `latestOpinionatedReviews` in the list. The list query stays at 1
-    point (dry run, 2026-10-26) and took no longer (8 interleaved runs
-    of 25 PRs: cli/cli median 4.17 s before, 4.15 s after; kubernetes
-    1.28 s, 1.23 s).
-    - `User` and `Mannequin` (a user from an import) are `user`; `Bot`
-      (an app: Copilot, Dependabot, Renovate, CodeRabbit,
-      `github-actions`) is `bot`. No account, or a type new to ngt, is
-      NULL: not known. Never read from a login, a name or a text: a user
-      whose login ends in "bot" is a user (Project-Tick/MeshMC#9). GitHub
-      gives a deleted account as the user `ghost`, so it is a user.
-    - `pull_requests.author_kind` and `review_comments.author_kind`:
-      'user' or 'bot', only with an account (`author_login`); written
-      with the other PR fields and comments. The step sets them from
-      `author_is_bot`: every query that stored a row asked `__typename`,
-      only `Bot` set the flag, and the other types that write PRs,
-      reviews and comments are users. A row with no account stays NULL.
-      A fresh read makes a type new to ngt NULL; the step cannot tell
-      one from a user, but none is seen there: the 238 typed authors in
-      the fixtures (2026-10-27) are 193 `User` and 45 `Bot`, and the
-      live checks found only those two (GitHub's other `Actor` types,
-      `Organization` and `EnterpriseUserAccount`, do not write PRs,
-      reviews or comments).
-      Stored reviews and comments (`reviews_json`, `opinions_json`,
-      `conversation_json`) get `kind` (`"user"`, `"bot"` or `null`) in
-      place of `bot` the same way; a read refuses another value.
-    - `pull_requests.bot_approvals` and `bot_changes_requested`: of
-      `approvals` and `changes_requested`, those by bots. Written with
-      them, by fetch start. NULL: not known (an opinion's author GitHub
-      gave no type for, or stored before this step: until the next
-      read). Both or neither; never more than the count they are part
-      of, never without it. The rest are by people.
-    - GitHub's decision stays GitHub's: kyverno/kyverno#18298 said
-      `APPROVED` with a Copilot approval alone (2026-10-26). The PR view
-      adds who approved when a bot gave an opinion, `pr status` and
-      `pr list` give `approvals_by_people` and `approvals_by_bots`, and
-      `:next` does not call a PR approved (ready to merge) when only bots
-      approved. ngt makes no claim about whether GitHub counts a bot's
-      approval toward a required count.
+      else the PR of its branch (rule 60).
+58. A PR's body in its own table (schema step 58; PR #429 follow-up).
+    - Before this step, `body` was the 6th column of `pull_requests`.
+      SQLite walks a row's overflow pages to reach a column after a big
+      value, also when the query does not take that value. Agent PRs have
+      bodies of 10 to 60 KB. The list read of 1,000 PRs took 11.35 ms
+      with 30 KB bodies and 3.57 ms with empty ones, with the same
+      columns. Now it takes 2.8 ms on a new cache and about 4 ms on an
+      upgraded one: `DROP COLUMN` leaves the moved rows on sparse pages.
+      ngt does not VACUUM to pack them: that renumbers `landed_commits`
+      rowids, which `landed_fts` keys on.
+    - The body is in `pr_bodies`, one row per PR with a body. No row: the
+      body is empty (`CHECK (body <> '')`). Not a column at the end of
+      the PR row: a later `ADD COLUMN` comes after it again, and an update
+      of the PR's facts rewrites the row with its body.
+    - A PR write that changes the PR's fields (newer `updatedAt`, or the
+      same with a later fetch start) writes its body in the same
+      transaction: an upsert that writes only a changed body, or a delete
+      for an empty one. Writes of facts only (details, CI, size, stack,
+      mergeable, read state) do not touch the body.
+    - The PR view and search take the body (`COLUMNS`). The lists,
+      `:next`, the overlap map and `doctor --verify`'s sample take no
+      column and no page of `pr_bodies` (`LIST_COLUMNS`).
+    - `pr_fts` and `pr_trigram` read title and body through the view
+      `pr_text`. Triggers on both tables keep them: on a PR's insert, a
+      title change and a delete, and on a body's insert, change and
+      delete. The PR's delete takes its terms out before the delete
+      (`pr_bd`): the cascade removes the body before an AFTER trigger
+      runs, and the body's own trigger then finds no PR.
+    - The step moves each non-empty body, drops the column
+      (`ALTER TABLE DROP COLUMN`) and builds both indexes again from the
+      rows. A prune removes a PR's body by the cascade, also when its
+      repo goes.
+    - The step blocks the first start after the update once, before the
+      first frame: 1.7 s for 1,000 PRs of 30 KB. The log says when an
+      upgrade starts and how long it took.
+    - The step is one transaction, so the WAL grows by about the copied
+      bodies plus both rebuilt indexes. On a full disk it rolls back,
+      and the next start tries it again.
+59. Releases placed again (schema step 59; founder report 2026-11-06).
+    Before this step, a release whose merge base was off the first-parent
+    chain was stored as holding no chain commit (`base_seq` 0). The step
+    sets those to NULL (not known), and the next read of releases places
+    each again (rule 20). It changes no other placement.
+60. A push's PR by its branch (schema step 60, NEX-281).
+    - A force push rewrites the commits a PR held, so no stored head or
+      commit links it. The feed read (`link_by_branch`, in its read
+      transaction) then links the push by its branch name. That name is
+      the only link, and a wrong link is worse than none. The rule:
+      only a `push` or `force_push` to a branch that no commit links; never a landing (an event the landed sync mapped, in any state), the repo's default branch, or a branch of a repo whose default branch is not known; only a cached PR of the same repo whose head branch is in that repo and has that exact name; only a PR open on the branch at the push: opened at or before it, and open when read at or after the push, or merged or closed at or after it; only when exactly one PR fits and no other may (an open PR read before the push, or a merged or closed PR updated at or after the push whose end time is not known). Else `null`.
+    - Times are GitHub's: the event's `occurred_at_ms`, the PR's
+      `created_at_ms` and `updated_at_ms`, and its end from
+      `merged_prs.merged_at_ms` or else the detail's `life_json` `closed`
+      (GitHub sets `closedAt` at a merge too). `updatedAt` is never
+      before the end: a PR updated before the push ended before it.
+      The stored state changes only when a read upserts the PR: a row
+      read open before the push can have ended since, so it blocks the
+      link and is never chosen.
+    - The default branch is `landed_sync.branch`.
+    - Step 60 adds `pr_head_ref` on `pull_requests (repo_db_id,
+      head_ref) WHERE head_ref IS NOT NULL`. Without it each branch read
+      every PR of its repo: 5,000 PRs and 500 branches took about 1 s.
+61. The CI state of a detail's checks (schema step 61).
+    - `pr_detail_state.ci_state` is the row's CI state when the detail's
+      checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
+      A detail stored before the step holds NULL: not known.
+    - Each sync sets the row's `ci_at_ms` to its start, also when the
+      state did not change. The preview named a detail's checks only when
+      they were at least as new as that time, so 30 s after a prefetch the
+      next sync hid them. It now names them while the row shows the state
+      they were read with; a NULL state keeps the time rule.
+    - Prefetch reads a detail again when its head or state differs from
+      the row's: a finished check does not move `updatedAt`. The read
+      stores the row's state again. An active selected preview also ages
+      out as described under Background detail batches.
+62. The `[changes] repos` GitHub did not find (schema step 62, NEX-312).
+    - The world sync looks up each `[changes] repos` name that no stored
+      repo has. A name GitHub answers "not found" for (also a repo this
+      token cannot see: GitHub gives both as 404) gets a row in
+      `config_repos_not_found` with the time the lookup started.
+    - One world sync's lookups are one transaction
+      (`Cache::record_config_lookups`): a name found, by the lookup or as
+      a stored repo, loses its row, and so does a name the config no
+      longer lists. A lookup that failed another way (network, a 5xx)
+      keeps what is stored. A run that stops on a rate limit or a refused
+      token stores nothing. An older check never replaces a newer one,
+      within the clock-step rule.
+    - `activity` and `landed` read the rows in every run, also without
+      `--sync`: a `--repo` the config lists and GitHub did not find says
+      so, with the time, never "not synced yet" (`meta.
+      repo_not_found_at_ms`). Before the step, only the run that synced
+      knew it. The read leaves out a row whose name finds a stored repo
+      now (another read stored it since): that row is old news until
+      the next world sync removes it. A stored answer can be old, so
+      the note ends with "then run again with --sync".
+63. Landings with no PR mapped again (schema step 63, NEX-334). Before
+    the step a stacked PR's landing was stored as `none`. The step
+    deletes the `done` mark of each event with a `none` commit, so the
+    next landed sync maps it again (a walk from the tip, once) and links
+    the PR by its merge commit. Its rows stay until then.
+64. Re-runs, commits inside a push, cancelled helpers (schema step 64,
+    NEX-335; astral-sh/uv, 2026-11-10).
+    - `workflow_runs.earlier_read` is the attempt whose earlier attempt
+      ngt knows the end of: it stored the attempt just before (not after
+      a skipped attempt), or read it once
+      (`actions/runs/{id}/attempts/{n-1}`, about 19 KB). Each landed sync
+      reads at most 20 a repo, newest first: runs in reach that passed at
+      an attempt above 1. A failed one sets `failed_attempt`, so the
+      landing says "passed on retry" (uv f4dc197fe). An attempt GitHub no
+      longer has (404) counts as read, with nothing failed. A failed read
+      leaves the rest for the next sync.
+    - `workflow_runs.jobs` is the job count of the stored attempt of a
+      cancelled run, read once (`attempts/{n}/jobs?per_page=1`, about
+      2 KB), at most 20 a repo a sync. A run GitHub deleted (404) keeps
+      NULL, and the runs after it are still read. A new attempt sets it
+      to NULL. A
+      run with no job (a newer push cancelled a helper workflow before it
+      started) is no run: GitHub's rollup lists no check for it (uv
+      6d9249ab6: SUCCESS). It is left out of the row's CI, the window's
+      counts and CI time, and the landing's runs. A run cancelled with
+      jobs stays, and the row names the cancelled workflows.
+    - GitHub runs push workflows only on a push's newest commit. A commit
+      inside a push or a rebase merge (position above 0) with no run of
+      its own takes the CI of its event's tip (position 0): its state,
+      failed workflows, time and retries. The row names the tip
+      (`ci_on`); the red line stays on the tip's row. The window's
+      "failed CI" count follows the same rule. A merge-queue merge's
+      commits keep their own runs (uv 588a741).
+65. Every check counts in a landing's CI (schema step 65, NEX-333;
+    oven-sh/bun, astral-sh/ruff, astral-sh/uv, 2026-11-11). The runs
+    list holds push and merge-queue workflows only; a Buildkite status
+    (bun 750f232af) or a CodSpeed check (ruff b9959a1) is only in
+    GitHub's rollup.
+    - `landed_commits.rollup_state` is `statusCheckRollup { state }`
+      asked alone (the merge box's answer: the newest run of each check),
+      verbatim; NULL with `rollup_read_ms` set: no check and no status.
+      `rollup_read_ms` is the start of the sync that read it.
+    - A landed sync reads the state of 100 commits for 1 point, at most
+      300 a repo: new landings, then landings whose stored runs changed
+      in this sync (so the rollup agrees with the runs read with it),
+      then the due ones, newest first. Due: never read; landed less than
+      `ROLLUP_SETTLE` (1 h) ago, every sync, as checks start; a state
+      that is not `SUCCESS` and not "no checks", or one read in the first
+      hour, again after `RERUN_EVERY` (15 min) or a quarter of its age at
+      the last read, if longer (a red landing 8 days old: every 2 days).
+      After that hour a pass and "no checks" are final.
+    - `rollup_failed` lists the failed checks that the runs do not name,
+      as `[{name, failed}]`: check runs of other apps (by app), Actions
+      runs of other events (by workflow), commit statuses (by context);
+      the newest run of each check; `FAILURE`, `TIMED_OUT`,
+      `STARTUP_FAILURE`, `ACTION_REQUIRED` and `CANCELLED` fail, as in
+      the rollup. Read with every read of a failing state, at most 20
+      commits a repo a sync (5 per point, up to 5 pages of 100 contexts
+      each): a check can fail later under the same state. Every rollup
+      read sets it to NULL first, so names past the cap, or of a commit
+      whose next page failed, are read in the next syncs.
+    - A row's CI (`landed::ci_with`, and `failed_ci` in SQL for the
+      window's count): a failing rollup is a failure, unless a cancelled
+      newest Actions run alone explains it (it stays "cancelled",
+      NEX-335); a pending one is running; a pass needs a read: a rollup
+      not read yet and Actions passed is "not known". A commit inside a
+      push with no run and no check of its own takes its tip's rollup
+      with its runs. `C`'s runs view and the preview show the tip's
+      runs too (NEX-356, rule 66).
+    - A failed or partial read stores nothing for the commits it did not
+      answer; they stay as stored and wait for the next sync.
+66. Gaps left after counting every check (schema step 66, NEX-356;
+    astral-sh/uv, oven-sh/bun, 2026-11-11).
+    - `rollup_failed_push` lists the failed push and merge-queue
+      workflows of a failing rollup, as `rollup_failed` does the others
+      (by workflow, the newest run of each check), read with it. A row
+      with no stored run (older than the runs list's reach; uv eecb251e)
+      shows them in `failed_checks` after the others, as the runs would
+      name them; a row with runs ignores them. They name a failure and
+      never change a row's CI. A `rollup_failed` stored before the step
+      has no `rollup_failed_push`: the commit's names are read again
+      once (`checks_due`), and the stored names stay until then.
+    - `rollup_missing_ms` is when GitHub last answered `null` for
+      `object(oid:)`: the repo has no such commit (no error comes with
+      it). Only while no rollup is read; a later answer clears it. Such
+      a commit stays "not known" and is due again after `RERUN_EVERY`
+      or a quarter of its age at that answer, if longer, not in every
+      sync; in its first hour, every sync. A run of it read in a sync
+      still asks for it at once.
+    - "Red since" for a check the runs do not hold (Buildkite,
+      CodSpeed): on the tip's own row, each name of `failed_checks`
+      that no red workflow names gets a red streak from the stored
+      rollups on the chain. A `SUCCESS` rollup is green for every check;
+      a failing one with names read is red for the names it lists; any
+      other commit (not read, running, no checks, names not read, or
+      failing only in other checks) is no result. The streak, its
+      changes and "no green run stored since" (from the oldest rollup
+      read) follow the workflow rule (rule 46), so the `:ci` board, the
+      badge and the red line say since when.
+    - The preview of a landing reads its runs by the row's rule: a
+      commit inside a push with no run and no check of its own shows its
+      tip's runs, CI and failed checks, and names the tip (`ci_on`).
+67. A push to a stacked branch (schema step 67, NEX-319; cli/cli,
+    ratatui/ratatui, astral-sh/uv, 2026-11-11).
+    - GitHub gives a commit on the default branch only the PR that
+      brought it there. A stacked PR merged into the layer below, so its
+      pushed commits name only that layer's PR (cli/cli `0f95a906`
+      gives #14951, not #14952), and rule 57 found no PR from the
+      branch. In 30 days that was 154 of 200 pushes to a branch on
+      cli/cli, 29 of 44 on ratatui, 1,218 of 1,767 on uv.
+    - For such a push, and for a commit GitHub does not know, the read
+      asks for the branch's own PRs (`pullRequests(headRefName:)`, at
+      most 10) with their head and their force pushes (at most 100
+      each). A PR from the branch in this repo is the push's when
+      GitHub recorded the pushed commit as a head of that PR: its head
+      now, or the head a force push made. Else when a force push on the
+      PR replaced the commit. Only when exactly one PR fits.
+    - Why this rule, not time and not the newest PR: a branch name is
+      reused (cli/cli `bagtoad/triage-ghmock-skill` has 4 PRs; uv's
+      bots reuse one branch for over 100), and a PR is often opened
+      after its first push, so a time window guesses. The pushed commit
+      as the PR's own recorded head is GitHub's evidence. A closed PR's
+      head can be the first commit a new PR from the same branch
+      replaced (uv #22506 and #22511): a head the PR had wins over one
+      it replaced.
+    - None, as before: two PRs fit; the branch has more PRs than were
+      read, or a PR more force pushes; a PR is hidden; no PR names the
+      commit (a plain push inside a PR, later replaced; a push with no
+      PR yet).
+    - Measured on the pushes rule 57 left with no PR: the rule linked
+      146 of 154 on cli/cli, 28 of 29 on ratatui and 951 of 1,218 on
+      uv. On the 361 pushes where the commit gave one PR, it gave the
+      same PR every time.
+    - Cost: one more query per batch of pushes with a gap, one alias per
+      branch: 6 points and 1.5 to 6 s for 50 branches, 1 point for 4.
+      On uv about 40 pushes a day need it, on cli/cli about 5. It runs
+      in the push reads, after every repo's new events and landings.
+      A failure of this query fails its batch, as rule 57 says.
+    - Step 67 marks each push read with no PR and no strike as due, so
+      the next sync reads it again, within the 30 days.
+    - Since NEX-367 (founder decision 2026-11-12) the branch is asked
+      first for every push, and the commit (rule 57) only for the pushes
+      this rule links to no PR. On oven-sh/bun the commit costs about
+      0.45 s at GitHub, a branch about 0.07 s. In 30 days (2026-11-12)
+      this rule linked 181 of 200 cli/cli pushes and 4,289 of 14,663 bun
+      pushes: a plain push that a later push replaced is no head GitHub
+      records. Where both rules give one PR they agree (35 on cli/cli,
+      2,926 of 2,927 on bun). On the one other push the branch is right:
+      bun `10835049` is the head of the closed #47517, pushed while it
+      was open, and the commit named only the later #47554 from the same
+      branch.
+    - Live, side by side on fresh caches (2026-11-12, 9 syncs each): bun
+      read 50 pushes per sync at 0.34 s each, against 0 to 50 (32 on
+      average) at 0.46 s each before. GitHub stopped 1 query as too
+      slow, against 2 before.
+68. Who acted in an event (schema step 68, NEX-376).
+    - The activity answer already holds each actor's account type
+      (`actor.type`); ngt reads it in the same request, no new call.
+      `User` and `Mannequin` are `user`, `Bot` is `bot`, as rule 45
+      reads GraphQL's `__typename`. No actor, or a type new to ngt
+      (`Organization`), is NULL: not known. Never read from the login.
+    - Live on cli/cli (2026-11-12): the REST type and GraphQL's
+      `__typename` agree for the same account (`databaseId`):
+      `dependabot[bot]`, `github-actions[bot]` and `Copilot` are `Bot`
+      (GraphQL logins `dependabot`, `github-actions`,
+      `copilot-swe-agent`); `BagToad` and `williammartin` are `User`.
+    - `events.actor_kind`: 'user' or 'bot', only with an `actor_login`
+      (CHECK). An event is stored once and never written again, so an
+      event stored before the step stays NULL: not known, never a
+      person. The step changes no data.
+69. "New since I last looked" in Landed (schema step 69, NEX-380).
+    - New means mapped into the cache after my last look, not landed
+      after it: a merge from days ago that ngt maps only now is new.
+      The event's `seq` does not apply: an event is stored before its
+      commits are mapped, and a deep landing is mapped syncs later.
+    - `landed_commits.mapped_seq` takes the next number of the `meta`
+      counter `landed_seq`, which only grows, when ngt first stores the
+      commit. A commit mapped again (an upsert on the same repo and oid)
+      keeps its number and stays seen, as an event stored again keeps
+      its `seq`. A commit deleted and mapped again later gets a new one.
+      The schema requires the number on insert, keeps it unique, and
+      refuses a change.
+    - Rows stored before the step take their rowid as their number, as
+      events did in step 9, and the counter starts at the highest. No
+      look at Landed was saved before the step, so every mark is above
+      them: they are never new, and the first look after the upgrade
+      counts them seen. Until then no repo has a mark, and nothing is new.
+    - A repo's history resync (NEX-92) gives the new rows numbers
+      after the stored ones, in their old order, and renews `cache_id`:
+      every look reads as lost once.
+    - The look is kept as activity's (rule 18), in its own file per
+      account (`looked-landed/`, JSON): one mark per repo, the highest
+      `mapped_seq` seen there and when. Leaving Landed moves the mark of
+      each repo it showed, never past a new landing that `/`, a tab or
+      the Health tab hid. Landed's marks never move activity's, nor the
+      other way.
+70. The base a detail saw (schema step 70, NEX-382).
+    - GitHub's commit list of a PR follows its base, not only its head:
+      j178/prek#3014 went from `main` to `hook-impl` with no push, and
+      its list went from 11 commits to 10 under the same head (NEX-239).
+    - `pr_detail_state.base_oid` is the detail's `baseRefOid`, as
+      `head_oid` is its head. It is GitHub's base at the PR's last
+      update, not the base branch's tip now (NEX-387): the commit list
+      read (`pr_version_reads.base_oid`) gives the same field, so the two
+      compare. A detail stored before the step holds NULL: not known.
+    - A commit list whose head or base differs from the PR's
+      (`CommitList::against`) is not the PR's now: the open x-ray reads it
+      again after a detail names a new base, opening the x-ray reads it
+      again, a commit step reads it again first, and the tree takes the
+      list's own age and says "for an older base". `ngt xray pr` gives
+      `commits_current: false`. A base not known on one side (a list
+      stored before NEX-233, a detail stored before the step) is judged
+      by the head alone, as before.
+    - Of two bases, the one read later is the PR's: a list read after the
+      detail (its `fetched_at_ms` after the detail's) names the newer
+      base. It is not read again; the tree says "for a newer base than
+      the PR's detail" and takes the detail's age, the older of the two.
+    - The step changes no data. The next detail read stores the base.
+71. A PR's journey (schema step 71, NEX-384; part a of NEX-235, doc 59;
+    founder 2026-11-14).
+    - The detail read also asks the PR's ready, draft, merge-queue and
+      review-dismissed events (`timelineItems(first: 100)` of those five
+      types, oldest
+      first, with `filteredCount`: `totalCount` counts the whole
+      timeline), its first 20 approving reviews with their total
+      (`reviews(states: [APPROVED])`), and `mergedBy`. No new request:
+      the read still costs 1 point (dry run and real), and its answer
+      grows by 83 to 660 bytes (five public PRs, 2026-11-14).
+    - `life_json.journey` holds them: `{ "draft", "total", "items":
+      [{kind, at, reason}], "approvals_total", "approvals": [...],
+      "merged_by": {login, kind} | null }`. `kind` is `ready`, `draft`,
+      `queued`, `unqueued` or `dismissed`; `reason` is GitHub's removal
+      reason, verbatim; a `dismissed` item has `previous` (the review's
+      state before, verbatim) and `review` (`{author, kind, state, at}`
+      as in `reviews_json`, or null). A push can dismiss an approval:
+      GitHub then gives it the state `DISMISSED`, so the approvals read
+      does not hold it, and only its dismissal event does (microsoft/vscode#348236;
+      12 of about 160 merged PRs, 2026-11-14). `draft` is the PR's draft state in the same answer. A
+      read whose event type or time ngt cannot read fails, and nothing
+      is stored. A detail stored before the step has no `journey`: not
+      read yet, until the next detail read.
+    - `journey::of` (core) makes the stages: opened, ready (the first
+      "ready for review" of a PR opened as a draft: the first such event
+      is "ready"), first review (rule 52), approved (the first approving
+      review by a person who is not the author, a dismissed one too, by
+      the same rule as the first review (`life::first_of`); a bot's
+      earlier one is a note), queued (the last entry to the merge queue,
+      with the first entry and the time in the queue over every entry; a
+      removal with the reason `merged` is the queue merging the PR, not
+      a removal),
+      merged (and by whom, typed by `__typename`), CI on the default
+      branch (when the last workflow run on the landed commit ended,
+      rule 19) and the first release (rule 20). A stage the read does
+      not hold whole (more events or approvals than read) is not known;
+      no approving review is "none", never "not approved" (prow repos
+      approve by labels).
+    - A stage's wait counts from the nearest stage before it, in that
+      order, with a time no later than its own. The release's counts
+      from the merge only (DORA's lead time).
+72. Base drift (schema step 72, NEX-387; part c of NEX-235, doc 59;
+    founder 2026-11-14).
+    - One read: GitHub's REST compare of the base branch (by name) and
+      the PR's head, from page 2 with one commit per page (the tip as
+      `base_commit`, the merge base, `behind_by`; 7 to 23 KB, no GraphQL
+      point), and the repo's default branch. A PR's `baseRefOid` is not
+      the tip: it is the base at the PR's last update (NEX-386).
+    - A good read replaces the stored facts unless those are from a
+      later read (a clock step aside), and clears a failure stored
+      before it. A failed compare stores its error code, start, head and
+      base (step 73) and keeps the facts; a failure older than the facts
+      is not shown, nor one for another head or base (after a push it
+      neither shows nor holds the new head's read), nor one stored
+      before step 73. A failed read of the merged PRs after a good
+      compare is stored apart (`prs_error`): the commit facts stay
+      fresh. A branch or head GitHub does not have is `not_found`.
+    - Readers (NEX-410): the TUI's open PR view, and `pr status --sync`
+      only in the shell. `:next`'s sync, writes and `ci rerun` read the
+      PR without it.
+    - Facts for another head or base than the PR row's are not shown:
+      not read yet. Only an open PR has a drift.
+    - Commits: when the landed sync walks the base (`landed_sync.branch`)
+      and `main_chain` holds the merge base and the tip, the first-parent
+      commits between them; the PRs that landed them from
+      `landed_commits` (a commit with no landed row, or a link not known,
+      makes them not known). Else GitHub's `behind_by`, which also counts
+      each merged branch's commits (rust-lang/rust#161950: 197 against 6).
+    - PRs: the merged PRs of rule 48 for the default branch only (a
+      stacked base: not known), for a merge base at most 30 days before
+      the read (else not known). The read fills the store from the merge
+      base's commit time to the read, in the background, at most 20
+      pages, only while the GraphQL budget allows background reads. A PR
+      is since the merge base when its merge time is after the merge of
+      the merge base's own PR (when stored), else after the merge base's
+      commit time, and no later than the merge of the tip's own PR (when
+      stored), else the read: bors and merge queues make a merge commit
+      hours before it lands (rust-lang/rust 29a5d06: committed 11:25, its
+      PR merged 14:31). When the window of rule 48 covers that range,
+      the list is complete. Else the PRs the chain names are counted, and
+      those not stored yet are "not checked yet"; with no chain, how many
+      is not known.
+    - A merged PR touches the PR when one of its listed files is one of
+      the PR's files for its head (rule 37); with a cut list on either
+      side and no shared file it may touch them, never "does not".
 
 
 ### Background detail batches
@@ -2509,7 +2521,7 @@ No CLI or MCP command starts this optional work.
   for another one's lock runs no step again.
 - A detail keeps the CI state of its checks; a sync that sees the same
   state does not change it. Changed facts invalidate a detail, and an
-  active selected preview also refreshes after 30 seconds (rule 60).
+  active selected preview also refreshes after 30 seconds (rule 61).
 - A world sync stores each `[changes] repos` name GitHub did not find
   with the lookup's time; a later find and a name the config drops
   remove it; a lookup that failed another way (the network) adds no row

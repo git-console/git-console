@@ -247,7 +247,7 @@ same values.
 **Values of `base_state`** (founder's list plus one; see Q5):
 
 - `red`: the same job failed on `base_oid` (`FAILURE`, `TIMED_OUT`,
-  `STARTUP_FAILURE`, `ERROR`; as rule 64).
+  `STARTUP_FAILURE`, `ERROR`; as rule 65).
 - `green`: it passed (`SUCCESS`, `NEUTRAL`; `SKIPPED` is not green).
 - `running`: it has not finished on the tip.
 - `not_run`: the tip's contexts were read whole and hold no such job

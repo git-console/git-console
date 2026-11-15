@@ -1906,6 +1906,16 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt pr status --sync` reads the PR's file list when the TUI stored a
+  base drift read without it (NEX-417). Before, the stored read counted
+  as fresh, and the record said `prs_touching: null` for up to 10
+  minutes. A fresh drift read is kept: only the file list is read.
+- The PR view's base drift read waits while a rate limit that another
+  ngt stored holds the account, as the diff read ahead does (NEX-417).
+- The PR view tints the Journey line when GitHub takes the PR out of
+  the merge queue and it stays out (NEX-417). The line says `left the
+  queue … (reason)` in warn, but it had no tint when the PR became ready
+  to merge again.
 - `ngt ci <PR> --needs-look` and the MCP tool `ci_checks` print at most
   20 running checks and at most 48 KiB of checks, and count the rest in
   `meta.left_out` (NEX-416). While a large PR's CI ran, every running
@@ -1928,10 +1938,10 @@ tool copies the matching section into the GitHub release notes.
 - Counts of one take the singular: "1 touches your files" on the Base
   line and in the `B` list, and in the CLI's footers "1 PR waits on
   you", "1 group", "1 open PR not known", "1 replaced run not counted"
-  and "1 workflow waits for approval".
+  and "1 workflow waits for approval" (NEX-394).
 - `--help` of `pr threads --after` says it lists the threads with a
   comment since the cursor, as the command does; `search --limit` says
-  "up to 200".
+  "up to 200" (NEX-398).
 - The Journey line of an open PR that GitHub took out of the merge
   queue no longer says `queued` and `in queue` (NEX-411): it says `left
   the queue 5m ago (reason)` in warn, and its track has no queue mark.
