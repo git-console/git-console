@@ -32,3 +32,12 @@ actionable.
 - `xray_compare` (NEX-345) raised the `tools/list` caps to 16 KB and 18
   KB (16,079 and 17,796 bytes): a tool with paging costs about 1.5 KB,
   most of it the output schema. Measure both forms before a new tool.
+- `pr_show`, `xray_path`, `ci` and `ci_checks` (NEX-404) raised the
+  caps to 20 KB and 22 KB (20,470 and 22,187 bytes): a trimmed tool
+  costs about 1 to 1.1 KB, half of it the output schema. `ci_checks`
+  runs `ci --needs-look <PR>` (founder, 2026-11-15: a pytorch PR's 159
+  check records were 65,624 bytes, over `RESULT_MAX_BYTES`), whose
+  records `ngt schema` names `ci checks`. A tool whose command needs a
+  fixed flag puts it in `command` with the words. The "too large" hint names only optional
+  arguments: a required one (`xray_path`'s `repo`) asks for nothing
+  less.

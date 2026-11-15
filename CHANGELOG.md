@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt mcp` has the tools `pr_show` (a PR's description, reviews and
+  newest comments), `xray_path` (a path's open PRs, merged PRs, owners
+  and who knows it), `ci` (the CI board) and `ci_checks` (a PR's
+  checks) (NEX-404). They return what `ngt pr show`, `ngt xray path`,
+  `ngt ci` and `ngt ci <PR> --needs-look` print. `ngt ci <PR>
+  --needs-look` prints only the checks that need a look, and
+  `meta.counts` counts every check by state: a pytorch PR's checks did
+  not fit one MCP result. The board lists at most 10 checks per PR and
+  counts the rest in `checks_left_out`. A result too large for MCP no longer
+  tells `xray_path` to ask for "one `repo`": a required argument asks
+  for nothing less.
 - The PR view and the checks view tint what a read changed while they
   are open (NEX-409), as the lists do (NEX-255). The PR view tints the
   fact that changed: the PR's line after a push, the CI line when CI

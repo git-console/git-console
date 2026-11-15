@@ -1737,9 +1737,13 @@ pub struct CiPr {
     /// When its CI was read; `null`: never.
     pub facts_read_at_ms: Option<i64>,
     /// The checks that need a look (failing, running, unknown or
-    /// cancelled), worst first, from its last detail read. `"unknown"`:
-    /// no detail read yet. `[]`: that read showed none.
+    /// cancelled), worst first, from its last detail read, at most
+    /// `agent::BOARD_CHECKS` of them. `"unknown"`: no detail read yet.
+    /// `[]`: that read showed none.
     pub checks: OrUnknown<Vec<CheckFacts>>,
+    /// Checks that need a look beyond those in `checks` (NEX-404): `ngt
+    /// ci <PR>` lists them. `null`: no detail read yet.
+    pub checks_left_out: Option<usize>,
     /// The head those checks are for; `null`: no detail, or not known.
     pub checks_head: Option<String>,
     /// The checks are for an older commit than `head`.
@@ -1806,7 +1810,7 @@ pub struct CiQueue {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CiChecksRecord {
-    Meta(CiChecksMeta),
+    Meta(Box<CiChecksMeta>),
     Check(Box<CiCheck>),
     End(OneEnd),
 }
@@ -1845,8 +1849,24 @@ pub struct CiChecksMeta {
     /// Workflows on the head that wait for a maintainer's approval;
     /// `null`: not read.
     pub waiting: Option<u64>,
+    /// `--needs-look` (NEX-404): only the checks that need a look are
+    /// printed; `counts` still counts every check.
+    pub needs_look: bool,
+    /// The newest run of each check, by state, printed or not.
+    pub counts: CheckCounts,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
+}
+
+/// How many checks are in each state (NEX-404), the newest run of each.
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct CheckCounts {
+    pub failing: usize,
+    pub running: usize,
+    pub unknown: usize,
+    pub cancelled: usize,
+    pub passing: usize,
+    pub skipped: usize,
 }
 
 /// One check: the newest run of its kind, worst first, then by name.

@@ -338,6 +338,19 @@ const TOOLS: &[ToolDef] = &[
         open_world: false,
         sends: false,
     },
+    // NEX-404: no `max_bytes` (the CLI's 32 KB default stays under
+    // RESULT_MAX_BYTES) and no `include_hidden`, to keep the tool list
+    // small (founder, 2026-11-14).
+    ToolDef {
+        name: "pr_show",
+        title: "PR text",
+        description: "A PR's description, each reviewer's latest review and the newest comments, inside 32 KB.",
+        command: &["pr", "show"],
+        params: &[PR, SYNC],
+        records: &["pr show"],
+        open_world: true,
+        sends: false,
+    },
     // NEX-207.
     ToolDef {
         name: "xray_pr",
@@ -408,6 +421,46 @@ const TOOLS: &[ToolDef] = &[
             SYNC,
         ],
         records: &["xray compare"],
+        open_world: true,
+        sends: false,
+    },
+    // NEX-404: no `since` (the CLI's 30 days), to keep the tool list
+    // small (founder, 2026-11-14).
+    ToolDef {
+        name: "xray_path",
+        title: "A path's history",
+        description: "Before editing a file or folder: its open PRs, PRs merged in 30 days that changed it, its owners and who knows it.",
+        command: &["xray", "path"],
+        params: &[
+            needed("repo", Kind::Text, Place::Positional, "owner/name."),
+            needed("path", Kind::Text, Place::Positional, "A file or folder."),
+            SYNC,
+        ],
+        records: &["xray path"],
+        open_world: true,
+        sends: false,
+    },
+    // NEX-404: the board and a PR's checks (NEX-403), trimmed to `sync`
+    // and `pr` (founder, 2026-11-14).
+    ToolDef {
+        name: "ci",
+        title: "CI board",
+        description: "Red in the user's work: their PRs whose CI fails, runs or waits, with checks to look at; red default branches; the merge queue. Unknown CI is only counted.",
+        command: &["ci"],
+        params: &[SYNC],
+        records: &["ci"],
+        open_world: true,
+        sends: false,
+    },
+    ToolDef {
+        name: "ci_checks",
+        title: "A PR's checks",
+        description: "A PR's checks that need a look, worst first, with GitHub's status and conclusion; meta counts all.",
+        // Only the checks that need a look (founder, 2026-11-15): a PR
+        // with hundreds of checks passed `RESULT_MAX_BYTES`.
+        command: &["ci", "--needs-look"],
+        params: &[PR, SYNC],
+        records: &["ci checks"],
         open_world: true,
         sends: false,
     },
@@ -1042,10 +1095,12 @@ fn too_large_remediation(name: &str, allow_writes: bool) -> String {
     if name == "pr_write_plan" {
         return "Nothing was sent. Run the ngt command in a shell to plan and send this write: it has no such limit.".to_owned();
     }
+    // A required argument asks for nothing less: `xray_path` needs its
+    // `repo` (NEX-404).
     let has = |arg: &str| {
         defs(allow_writes)
             .find(|d| d.name == name)
-            .is_some_and(|d| d.params.iter().any(|p| p.name == arg))
+            .is_some_and(|d| d.params.iter().any(|p| p.name == arg && !p.required))
     };
     let ways: Vec<&str> = [
         ("limit", "a smaller `limit`"),

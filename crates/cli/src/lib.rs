@@ -557,6 +557,17 @@ where
                 .into(),
         ));
     }
+    // NEX-404: only one PR's checks are cut to those that need a look.
+    if let Command::Ci(args) = command
+        && args.needs_look
+        && (args.action.is_some() || args.pr.is_none())
+    {
+        return Err(Error::Usage(
+            "--needs-look works only with `ci <PR>`: the board lists only the checks that \
+             need a look already"
+                .into(),
+        ));
+    }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
     if next && (cli.feed.after.is_some() || cli.feed.fields.is_some()) {
@@ -708,7 +719,7 @@ where
                         Fetch::Nothing
                     })
                     .await?;
-                    feeds::ci_checks(&target, out, &src)
+                    feeds::ci_checks(&target, args.needs_look, out, &src)
                         .await
                         .map(Printed::from)
                 }

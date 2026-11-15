@@ -116,12 +116,13 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 
 | TUI command | CLI mirror | MCP tool | Kind |
 | --- | --- | --- | --- |
-| `:pr list` / `:pr list --needs-review` / `--mine` | `tool pr list [--mine \| --needs-review \| --section T] [--head-prefix P] --json` (built, NEX-236) | none (founder, 2026-10-25: one MCP tool, `agent_context`) | read, cache; `--sync` reads the section |
-| Enter on a PR | `tool pr show <id> --json` (built, NEX-236: body, reviews, conversation) | none (founder, 2026-10-25) | read |
+| `:pr list` / `:pr list --needs-review` / `--mine` | `tool pr list [--mine \| --needs-review \| --section T] [--head-prefix P] --json` (built, NEX-236) | none (founder, 2026-10-25 and 2026-11-14: `next` and `agent_context` cover it) | read, cache; `--sync` reads the section |
+| Enter on a PR | `tool pr show <id> --json` (built, NEX-236: body, reviews, conversation) | `pr_show` (built, NEX-404; founder, 2026-11-14) | read |
 | `d` in list or PR view | TUI only today; planned: `tool pr diff <id> [--file <path>]` | planned: `pr_diff` | read |
 | `t` in PR view | `tool pr threads <id> --unresolved --json` (built, NEX-81) | `pr_threads` (built, NEX-174) | read |
 | Merge line in PR view | `tool pr status <id> --json` (built, NEX-101) | `pr_status` (built, NEX-174) | read |
-| `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
+| `C` in list or PR view / `:ci <pr>` (built, NEX-31) | `tool ci <id> --json` (built, NEX-403: the PR's checks) | `ci_checks` (built, NEX-404) | read, cache; `--sync` reads the PR |
+| `:ci` alone: the CI board (built, NEX-162) | `tool ci --json` (built, NEX-403) | `ci` (built, NEX-404) | read, cache; `--sync` reads my PRs and my world |
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures <id> --json` (built for one PR, NEX-81) | `ci_failures` (built, NEX-174) | read |
 | `l` on a job (built in the TUI, NEX-31) | planned: `tool ci log <run-id> --tail` (NDJSON stream) | planned: `ci_log` | stream |
 | `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` (built, NEX-174) | read, local FTS5 |

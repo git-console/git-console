@@ -209,6 +209,33 @@ Alternatives:
   `--allow-writes` form grows from 15,001 to 16,299 bytes; its cap is
   now 16 KB (16,384).
 
+## Note 2026-11-14: `pr_show`, `xray_path`, `ci`, `ci_checks`, the caps (NEX-404)
+
+- Founder decision (2026-11-14): `pr_show` and `xray_path` join MCP,
+  trimmed to the arguments agents need, and the caps rise only as far
+  as measured. This replaces the "no `pr_show`" of 2026-10-25: an
+  MCP-only client had no way to read a PR's description and reviews,
+  or a file's history before an edit. `pr_list` stays out: `next` and
+  `agent_context` cover the user's PRs.
+- `pr_show` takes `pr` and `sync` (1,103 bytes): no `max_bytes`, as
+  `agent_context`, since the CLI's 32 KB budget keeps a result under
+  `RESULT_MAX_BYTES`. `xray_path` takes `repo`, `path` and `sync`
+  (1,132 bytes): no `since`, so the CLI's 30 days. The default
+  `tools/list` grows from 16,171 to 18,408 bytes, so its cap is now
+  18 KB (18,432); the `--allow-writes` form from 17,888 to 20,125
+  bytes, its cap now 20 KB (20,480).
+- After NEX-403 merged, `ci` (the board: `sync` only, 996 bytes) and
+  `ci_checks` (a PR's checks: `pr` and `sync`, 1,064 bytes) joined too
+  (founder, 2026-11-14). `ci_checks` runs `ngt ci <PR> --needs-look`
+  (founder, 2026-11-15): only the checks that need a look, with
+  `meta.counts` for all. On pytorch, 24 of 30 recent PRs have 159 to
+  412 checks, and #194970's 159 check records were 65,624 bytes, over
+  `RESULT_MAX_BYTES`: the tool was refused and an MCP-only agent got
+  nothing. The board lists at most 10 checks per PR, with
+  `checks_left_out`. The default `tools/list` holds 20,470 bytes,
+  under a 20 KB cap (20,480); the `--allow-writes` form holds 22,187
+  bytes, under a 22 KB cap (22,528).
+
 ## Work limits (2026-11-04)
 
 The server limits active CLI calls to eight and rejects excess calls before

@@ -505,6 +505,109 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
+        "title": "PR text"
+      },
+      "description": "A PR's description, each reviewer's latest review and the newest comments, inside 32 KB.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "pr_show",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "pr",
+                    "body",
+                    "review",
+                    "comment"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "PR text"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
         "title": "Commits and threads"
       },
       "description": "A pull request's commits, oldest first, each with its review threads; threads whose commit left the PR come apart.",
@@ -727,6 +830,286 @@ expression: now
         "type": "object"
       },
       "title": "Versions compared"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "A path's history"
+      },
+      "description": "Before editing a file or folder: its open PRs, PRs merged in 30 days that changed it, its owners and who knows it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "A file or folder.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "owner/name.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "repo",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "xray_path",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "section",
+                    "open_pr",
+                    "open_not_known",
+                    "merged_pr",
+                    "owners",
+                    "hand",
+                    "co_change"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "A path's history"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "CI board"
+      },
+      "description": "Red in the user's work: their PRs whose CI fails, runs or waits, with checks to look at; red default branches; the merge queue. Unknown CI is only counted.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "ci",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "pr",
+                    "branch",
+                    "queue"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "CI board"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "A PR's checks"
+      },
+      "description": "A PR's checks that need a look, worst first, with GitHub's status and conclusion; meta counts all.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "ci_checks",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "check"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "A PR's checks"
     },
     {
       "annotations": {

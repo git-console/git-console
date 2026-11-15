@@ -2433,6 +2433,16 @@ mod agent {
         assert_eq!(states.len(), 11);
         assert_eq!(states.iter().filter(|s| **s == "failing").count(), 3);
         assert_eq!(rows.last().unwrap()["count"], 11);
+        // NEX-404: `--needs-look` lists the 3 failing checks; `counts`
+        // still counts all 11. The board alone takes no such flag.
+        let look = records(&sb.run(&["ci", &id, "--needs-look", "--ndjson"], &[]));
+        assert_eq!(look.len(), 3 + 2, "{look:#?}");
+        assert_eq!(look[0]["needs_look"], true);
+        assert_eq!(look[0]["counts"], rows[0]["counts"]);
+        assert_eq!(look[0]["counts"]["failing"], 3);
+        assert_eq!(look[0]["counts"]["passing"], 8);
+        let bare = sb.run(&["ci", "--needs-look", "--json"], &[]);
+        assert_eq!(bare.status.code(), Some(2), "{bare:?}");
         let out = sb.run(&["ci", "org/app#1", "--json"], &[]);
         assert_eq!(out.status.code(), Some(4));
         assert!(
@@ -3988,7 +3998,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            13,
+            17,
             "{list}"
         );
         let found = c.request(
@@ -4159,6 +4169,11 @@ mod mcp {
 
         fn set_head(&self, head: &str) {
             self.state.lock().unwrap().head = head.to_owned();
+        }
+
+        /// Change the PR the fake answers with (NEX-404).
+        fn edit_node(&self, edit: impl FnOnce(&mut serde_json::Value)) {
+            edit(&mut self.state.lock().unwrap().node);
         }
 
         fn fail_next(
@@ -4686,6 +4701,104 @@ mod mcp {
         let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(tool["items"], cli["items"]);
         assert_eq!(tool["end"], cli["end"]);
+        let (status, _, _) = c.finish();
+        assert_eq!(status, Some(0));
+    }
+
+    /// Every time in a record, so two runs compare.
+    fn mask_ms(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m.iter_mut() {
+                    if k.ends_with("_ms") && x.is_i64() {
+                        *x = "[time]".into();
+                    } else {
+                        mask_ms(x);
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(mask_ms),
+            _ => {}
+        }
+    }
+
+    /// NEX-404: the `pr_show`, `xray_path`, `ci_checks` and `ci` tools
+    /// run `pr show`, `xray path`, `ci <PR> --needs-look` and `ci`: with
+    /// `sync` they read GitHub, then return what the CLI prints from the
+    /// cache, `meta` and all. The fake PR has real check contexts
+    /// (cli/cli#13788's: 3 of 11 failing), a review and a comment; the
+    /// board comes from the stored facts of `store_board`.
+    #[test]
+    fn the_show_path_and_ci_tools_return_what_the_cli_prints() {
+        let sb = Sandbox::new("mcp-show-path");
+        fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state")).store_board();
+        let gh = FakeGitHub::start();
+        let checks: serde_json::Value = serde_json::from_str(include_str!(
+            "../../github/tests/fixtures/pr_detail_cli_13788.json"
+        ))
+        .unwrap();
+        let checks = &checks["data"]["node"]["commits"]["nodes"][0]["commit"];
+        gh.edit_node(|node| {
+            let commit = &mut node["commits"]["nodes"][0]["commit"];
+            commit["statusCheckRollup"] = checks["statusCheckRollup"].clone();
+            commit["ci"] = checks["ci"].clone();
+            node["latestOpinionatedReviews"] = serde_json::json!({ "totalCount": 1, "nodes": [ {
+                "author": { "login": "lena", "__typename": "User" }, "state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-07-06T12:00:00Z", "body": "Please add a test." } ] });
+            node["comments"] = serde_json::json!({ "totalCount": 1, "nodes": [ {
+                "databaseId": 7, "author": { "login": "octocat", "__typename": "User" },
+                "body": "The build fails on Windows.", "createdAt": "2026-07-06T13:00:00Z",
+                "isMinimized": false, "minimizedReason": null } ] });
+        });
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let pr = "cli/cli#13798";
+        let path = "pkg/cmd/auth/refresh/refresh.go";
+        let mut c = Client::start(&sb, &[], &env);
+        c.initialize();
+        for (tool, args, line, rows) in [
+            (
+                "pr_show",
+                serde_json::json!({ "pr": pr, "sync": true }),
+                &["pr", "show", pr][..],
+                4,
+            ),
+            (
+                "xray_path",
+                serde_json::json!({ "repo": "cli/cli", "path": path, "sync": true }),
+                &["xray", "path", "cli/cli", path],
+                10,
+            ),
+            (
+                "ci_checks",
+                serde_json::json!({ "pr": pr, "sync": true }),
+                &["ci", pr, "--needs-look"],
+                3,
+            ),
+            ("ci", serde_json::json!({}), &["ci"], 3),
+        ] {
+            let mut r = c.call(tool, args);
+            assert_eq!(r["isError"], false, "{r}");
+            // `covered_from_ms` counts back from each run's clock.
+            mask_ms(&mut r);
+            let got = &r["structuredContent"];
+            let mut line = line.to_vec();
+            line.push("--json");
+            let out = sb.run(&line, &[]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let mut cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            mask_ms(&mut cli);
+            let items = got["items"].as_array().unwrap();
+            assert!(items.len() >= rows, "{tool}: {} rows", items.len());
+            assert_eq!(got["meta"], cli["meta"], "{tool}");
+            assert_eq!(got["items"], cli["items"], "{tool}");
+            assert_eq!(got["end"], cli["end"], "{tool}");
+            if tool == "ci_checks" {
+                assert_eq!(got["meta"]["counts"]["failing"], 3, "{}", got["meta"]);
+                assert_eq!(got["meta"]["counts"]["passing"], 8, "{}", got["meta"]);
+            }
+        }
+        assert!(gh.requests().contains(&"path_facts"), "{:?}", gh.requests());
         let (status, _, _) = c.finish();
         assert_eq!(status, Some(0));
     }

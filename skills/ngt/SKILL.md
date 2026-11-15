@@ -27,7 +27,7 @@ ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-p
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci        --ndjson [--sync]
-ngt ci        OWNER/NAME#N --ndjson [--sync]
+ngt ci        OWNER/NAME#N --ndjson [--sync] [--needs-look]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
@@ -58,7 +58,7 @@ ngt sync      --ndjson
 - A stream without an `end` record was cut. Do not trust it.
 - Without a shell, use the MCP server `ngt mcp` if the user added it
   (`ngt skill install` prints the line for each client). Its tools
-  `next`, `agent_context` (records, not Markdown), `pr_status`, `pr_threads`, `pr_overlap`, `xray_pr`, `xray_compare`, `ci_failures`,
+  `next`, `agent_context` (records, not Markdown), `pr_status`, `pr_threads`, `pr_overlap`, `pr_show`, `xray_pr`, `xray_compare`, `xray_path`, `ci`, `ci_checks`, `ci_failures`,
   `activity`, `landed`, `search` and `sync` run these commands and return their `--json`
   object; arguments are the flags (`max_bytes` for `--max-bytes`). Call
   `sync` before `search` or `pr_overlap` when their data is old.
@@ -152,8 +152,9 @@ ngt sync      --ndjson
   --sync`: one `check` record per check, worst first, with `state`
   (`failing`, `running`, `unknown`, `cancelled`, `passing`, `skipped`)
   and GitHub's own `status` and `conclusion`. `meta.checks_complete:
-  false` means GitHub's list was cut. For why a check failed, run `ngt ci
-  failures`.
+  false` means GitHub's list was cut. On a PR with hundreds of checks,
+  add `--needs-look`: only the checks that need a look, and
+  `meta.counts` for all. For why a check failed, run `ngt ci failures`.
 - **Why did CI fail?** `ngt ci failures OWNER/NAME#N --ndjson`: each
   failed check with the log lines around its errors, and annotations on
   code, inside 32 KB. Fix what the windows show; a `job` with `log:

@@ -334,6 +334,12 @@ Controls:
   and `landed --sync` (the board) or `pr show --sync` (a PR) read, under
   the same caps. Test `every_record_shape_is_golden` (a bidi character
   in a workflow name).
+- The MCP tools `pr_show`, `xray_path`, `ci` and `ci_checks` (NEX-404)
+  return the records of `ngt pr show`, `ngt xray path`, `ngt ci` and
+  `ngt ci <PR>`: the same cleaned host text, named in
+  `untrusted_fields`, to an MCP client. `xray_path`'s `repo` and
+  `path` pass the CLI's checks, as typed; they reach GitHub only as
+  `ngt xray path --sync` sends them.
 - The top line's main red badge (NEX-292) shows a repo's full name
   from the cache on every view, through `text::clean`. It adds no write
   and no host read.

@@ -15,8 +15,14 @@ use super::*;
 /// KB for `xray_compare` (founder, 2026-11-11: the compare as an MCP
 /// tool): 14,614 bytes before, 16,079 with it. Its `limit` and `after`
 /// keep a result of 300 files under `RESULT_MAX_BYTES`; the rest is the
-/// output schema every tool carries.
-const TOOLS_LIST_MAX_BYTES: usize = 16 * 1024;
+/// output schema every tool carries. NEX-404 raised it to 18 KB for
+/// `pr_show` and `xray_path` (founder, 2026-11-14: trimmed, the cap only
+/// as far as measured): 16,171 bytes before, 18,408 with them (1,103 and
+/// 1,132 bytes, each with only its needed arguments and `sync`). Then
+/// to 20 KB for `ci` and `ci_checks` (996 and 1,064 bytes; NEX-403's
+/// commands): 20,470 bytes with them. `ci_checks` lists only the checks
+/// that need a look (founder, 2026-11-15).
+const TOOLS_LIST_MAX_BYTES: usize = 20 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
@@ -24,8 +30,10 @@ const TOOLS_LIST_MAX_BYTES: usize = 16 * 1024;
 /// NEX-228 then added `xray_pr`'s `limit` and `after` (14,991 bytes in
 /// all). NEX-236 raised it to 16 KB for `agent_context` (15,001 before,
 /// 16,299 with it). NEX-345 raised it to 18 KB for `xray_compare`, as
-/// the default form (17,796 bytes with it).
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 18 * 1024;
+/// the default form (17,796 bytes with it). NEX-404 raised it to 20 KB
+/// for `pr_show` and `xray_path` (17,888 before, 20,125 with them),
+/// then to 22 KB for `ci` and `ci_checks` (22,187 bytes).
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 22 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -260,8 +268,12 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "pr_status",
             "pr_threads",
             "pr_overlap",
+            "pr_show",
             "xray_pr",
             "xray_compare",
+            "xray_path",
+            "ci",
+            "ci_checks",
             "ci_failures",
             "activity",
             "landed",
@@ -281,8 +293,9 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
         for r in def.records {
             assert!(ngt_core::records::COMMANDS.contains(r), "{}: {r}", def.name);
         }
-        // The record command is the one the tool runs.
-        if !def.command.is_empty() {
+        // The record command is the one the tool runs; `ci <PR>` prints
+        // the records `ngt schema` names `ci checks` (NEX-403).
+        if !def.command.is_empty() && def.name != "ci_checks" {
             assert_eq!(
                 def.records,
                 [def.command.join(" ").as_str()],
@@ -414,6 +427,34 @@ fn arguments_become_the_command_line() {
             json!({ "pr": "o/r#1", "a": "v2", "b": "-v3", "all": true, "sync": true })
         ),
         "ngt --json xray compare --all --limit=100 --sync -- o/r#1 v2 -v3"
+    );
+    // NEX-404: the board takes only `sync`; a PR's checks take the PR
+    // after `--`, so a PR named like a subcommand stays a PR, and only
+    // the checks that need a look (founder, 2026-11-15).
+    assert_eq!(ok("ci", json!({ "sync": true })), "ngt --json ci --sync");
+    assert_eq!(
+        ok("ci_checks", json!({ "pr": "rerun" })),
+        "ngt --json ci --needs-look -- rerun"
+    );
+    let cli = parse(&line("ci_checks", json!({ "pr": "rerun" })).unwrap(), false).unwrap();
+    assert!(
+        matches!(
+            &cli.command,
+            Some(Command::Ci(c))
+                if c.action.is_none() && c.pr.as_deref() == Some("rerun") && c.needs_look
+        ),
+        "{:?}",
+        cli.command
+    );
+    // NEX-404: the PR, and a repo and a path, go after `--`; a path may
+    // start with `-`.
+    assert_eq!(
+        ok("pr_show", json!({ "pr": "o/r#1", "sync": true })),
+        "ngt --json pr show --sync -- o/r#1"
+    );
+    assert_eq!(
+        ok("xray_path", json!({ "repo": "o/r", "path": "-x/a b.rs" })),
+        "ngt --json xray path -- o/r -x/a b.rs"
     );
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),
@@ -866,6 +907,10 @@ fn a_result_over_the_limit_is_refused_whole() {
     assert!(!landed.contains("`limit`"), "{landed}");
     let status = fix("pr_status", json!({ "pr": "o/r#1" }));
     assert!(status.starts_with("This tool has no argument"), "{status}");
+    // NEX-404: `xray_path` needs its `repo`: one repo is no way to ask
+    // for less.
+    let path = fix("xray_path", json!({ "repo": "o/r", "path": "src" }));
+    assert!(path.starts_with("This tool has no argument"), "{path}");
 }
 
 /// NEX-230: a tool that reads only the cache points at the `sync` tool

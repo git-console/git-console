@@ -859,9 +859,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **`ci`** (NEX-403) prints the TUI's CI board from the cache, by the
   same core read: `pr` records for my open PRs whose CI fails, runs or
   waits for approval (failing first; `checks` lists the checks that need
-  a look, worst first, as the last detail read gave them, `"unknown"`
-  when no detail was read, and `checks_stale` says they are for an older
-  commit than `head`), `branch` records for the default branches of my
+  a look, worst first, as the last detail read gave them, at most 10:
+  `checks_left_out` counts the rest, which `ci <PR>` lists (NEX-404);
+  `"unknown"` when no detail was read, and `checks_stale` says they are
+  for an older commit than `head`), `branch` records for the default branches of my
   world that are red now (`state: red`, red the longest first) or that
   passed only after a re-run ngt saw fail (`state: passed_on_retry`),
   and `queue` records for my PRs in a merge queue. A PR whose CI ngt
@@ -881,7 +882,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `meta.checks_stale` that the checks are for an older commit than the
   PR's head. No check records with `meta.ci: "unknown"` is not "no
   checks". Without a stored detail it is `not_found` (4); `--sync` reads
-  the detail first (about 1 point). Schema: `ngt schema ci checks`.
+  the detail first (about 1 point). `--needs-look` (NEX-404) prints only
+  the checks that need a look (failing, running, unknown, cancelled),
+  as the board lists them; `meta.needs_look` says so, and
+  `meta.counts` (`failing`, `running`, `unknown`, `cancelled`,
+  `passing`, `skipped`) counts every check either way. `ci --needs-look`
+  without a PR is `usage` (2); the TUI's bar says it is for the shell.
+  Schema: `ngt schema ci checks`.
 - **`sync`** (NEX-92) reads the host: each configured section, then my
   world (events and landings), as the TUI syncs them. It prints `meta`
   (`untrusted_fields`: `message`), a `section` record per section
@@ -1020,8 +1027,12 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   | `pr_status` | `ngt pr status` | `pr`, `sync` | with `sync` |
   | `pr_threads` | `ngt pr threads` | `pr`, `unresolved`, `max_bytes`, `after`, `sync` | with `sync` |
   | `pr_overlap` | `ngt pr overlap` | `repo` | no |
+  | `pr_show` | `ngt pr show` (NEX-404): the body, reviews and newest comments, inside the CLI's 32 KB | `pr`, `sync` | with `sync` |
   | `xray_pr` | `ngt xray pr` (NEX-207) | `pr`, `limit`, `after`, `sync` | with `sync` |
   | `xray_compare` | `ngt xray compare` (NEX-345) | `pr`, `a`, `b` (both required), `all`, `limit`, `after`, `sync` | with `sync` |
+  | `xray_path` | `ngt xray path` (NEX-404), with the CLI's 30-day window | `repo`, `path` (both required), `sync` | with `sync` |
+  | `ci` | `ngt ci` (NEX-404): the CI board | `sync` | with `sync` |
+  | `ci_checks` | `ngt ci <PR> --needs-look` (NEX-404): a PR's checks that need a look, `meta.counts` for all; its records are `ngt schema ci checks` | `pr`, `sync` | with `sync` |
   | `ci_failures` | `ngt ci failures` | `pr`, `max_bytes` | yes |
   | `activity` | `ngt activity` | `repo`, `actor`, `type`, `since`, `after`, `limit`, `fields`, `sync` | with `sync` |
   | `landed` | `ngt landed` | `repo`, `since`, `fields`, `sync` | with `sync` |
@@ -1061,8 +1072,15 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   100 (NEX-345: a file record is 400 to 600 bytes with a long path, and
   a compare lists up to 300); `max_bytes` of
   `pr_threads` and `ci_failures` is 32 KB by default and at most 48 KB.
-  `agent_context` has no `max_bytes`: the CLI's 32 KB budget keeps its
-  result under the limit (NEX-236).
+  `agent_context` and `pr_show` have no `max_bytes`: the CLI's 32 KB
+  budget keeps their result under the limit (NEX-236, NEX-404).
+  `xray_path`, `ci` and `ci_checks` have no paging: a result over the
+  limit is refused, and the refusal says to run the ngt command in a
+  shell. `ci_checks` runs `ngt ci <PR> --needs-look` (NEX-404, founder
+  2026-11-15): only the checks that need a look, with `meta.counts`
+  for all, so a PR with hundreds of passing checks fits; it is refused
+  only when its checks that need a look do not fit. `ci` lists at most
+  10 checks per PR; it is refused only when many PRs fail at once.
 - **Errors** are results with `isError: true` and one text block: the
   CLI's error line `{"error":{"code","message","remediation"}}`. Where
   the CLI's `remediation` names a flag, the tool's names the argument: a
@@ -1124,13 +1142,17 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   gate checks both: it refuses a removed tool, argument, field, type or
   value, a narrowed range (a higher minimum, a lower maximum; NEX-181),
   and a new required argument of an existing tool. `tools/list`
-  stays under 16 KB (16,384 bytes; 16,079 with `xray_compare` on
-  2026-11-11, NEX-345; 14.5 KB before, 14,848 bytes; 14,582 with `agent_context` on
+  stays under 20 KB (20,480 bytes; 20,470 with `pr_show`,
+  `xray_path`, `ci` and `ci_checks` on 2026-11-14, NEX-404; 18,408
+  with the first two; 16 KB before, 16,171 bytes;
+  16,079 with `xray_compare` on 2026-11-11, NEX-345; 14.5 KB before, 14,848 bytes; 14,582 with `agent_context` on
   2026-10-25, NEX-236; 13 KB before, with 12,544 bytes with `xray_pr` on
   2026-10-23; 13,110 with `sync` on 2026-10-24; 13,274 with `xray_pr`'s
   `limit` and `after`; 13,284 with the `version` record type in
   `xray_pr`'s output schema, NEX-233; 12 KB before NEX-207), and under
-  18 KB with `--allow-writes` (17,796 bytes with `xray_compare`; 16 KB
+  22 KB with `--allow-writes` (22,187 bytes with the four NEX-404
+  tools; 20,125 with `pr_show` and `xray_path`; 18 KB before, 17,888
+  bytes; 17,796 with `xray_compare`; 16 KB
   before, 16,299 bytes with `agent_context`;
   14,991 before; 15 KB before NEX-236, 14 KB before NEX-230): only a
   user who turns writes on pays for the extra tool.

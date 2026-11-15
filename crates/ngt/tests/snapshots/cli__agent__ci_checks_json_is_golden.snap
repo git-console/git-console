@@ -207,7 +207,16 @@ expression: v
     "checks_total": 11,
     "ci": "failure",
     "command": "ci checks",
+    "counts": {
+      "cancelled": 0,
+      "failing": 3,
+      "passing": 8,
+      "running": 0,
+      "skipped": 0,
+      "unknown": 0
+    },
     "head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
+    "needs_look": false,
     "pr": "cli/cli#13788",
     "pr_id": "pr:gh:212613049:13788",
     "read_at_ms": "[time]",

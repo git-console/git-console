@@ -3162,7 +3162,7 @@
             },
             "checks": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "The checks that need a look (failing, running, unknown or\ncancelled), worst first, from its last detail read. `\"unknown\"`:\nno detail read yet. `[]`: that read showed none."
+              "description": "The checks that need a look (failing, running, unknown or\ncancelled), worst first, from its last detail read, at most\n`agent::BOARD_CHECKS` of them. `\"unknown\"`: no detail read yet.\n`[]`: that read showed none."
             },
             "checks_at_ms": {
               "description": "When the checks were read; `null`: no detail.",
@@ -3183,6 +3183,15 @@
               "description": "The head those checks are for; `null`: no detail, or not known.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "checks_left_out": {
+              "description": "Checks that need a look beyond those in `checks` (NEX-404): `ngt\nci <PR>` lists them. `null`: no detail read yet.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -3256,6 +3265,7 @@
             "waiting",
             "facts_read_at_ms",
             "checks",
+            "checks_left_out",
             "checks_head",
             "checks_stale",
             "checks_complete",
@@ -3608,6 +3618,50 @@
     },
     "ci checks": {
       "$defs": {
+        "CheckCounts": {
+          "description": "How many checks are in each state (NEX-404), the newest run of each.",
+          "properties": {
+            "cancelled": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failing": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "passing": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "running": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unknown": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "failing",
+            "running",
+            "unknown",
+            "cancelled",
+            "passing",
+            "skipped"
+          ],
+          "type": "object"
+        },
         "CiCheck": {
           "description": "One check: the newest run of its kind, worst first, then by name.",
           "properties": {
@@ -3725,12 +3779,20 @@
             "command": {
               "type": "string"
             },
+            "counts": {
+              "$ref": "#/$defs/CheckCounts",
+              "description": "The newest run of each check, by state, printed or not."
+            },
             "head": {
               "description": "The PR's head now; `null`: not known.",
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "needs_look": {
+              "description": "`--needs-look` (NEX-404): only the checks that need a look are\nprinted; `counts` still counts every check.",
+              "type": "boolean"
             },
             "pr": {
               "description": "`owner/repo#n`.",
@@ -3796,6 +3858,8 @@
             "checks_complete",
             "replaced",
             "waiting",
+            "needs_look",
+            "counts",
             "untrusted_fields",
             "trust"
           ],

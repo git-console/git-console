@@ -4156,6 +4156,11 @@ pub const UNTRUSTED_CI: &[&str] = &[
     "url",
 ];
 
+/// The checks a board row lists at most (NEX-404); `checks_left_out`
+/// counts the rest. One PR with hundreds of failing checks must not make
+/// the board too large for an MCP result. The TUI shows 5.
+pub const BOARD_CHECKS: usize = 10;
+
 /// Fields of `ngt ci <PR>` that hold host text.
 pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url"];
 
@@ -4199,16 +4204,19 @@ pub fn ci_board_records(
         let details = pr.details.as_ref();
         let head = details.and_then(|d| d.head_sha.clone());
         let detail = row.detail.as_ref();
-        let checks = detail.map_or(OrUnknown::UNKNOWN, |d| {
+        let look = detail.map(|d| {
             let (sorted, _) = crate::checks::worst_first(&d.checks, d.events_known);
-            OrUnknown::Known(
-                sorted
-                    .into_iter()
-                    .filter(|(o, _)| o.needs_look())
-                    .map(|(o, c)| check_facts(o, c))
-                    .collect(),
-            )
+            let look: Vec<_> = sorted.into_iter().filter(|(o, _)| o.needs_look()).collect();
+            let left_out = look.len().saturating_sub(BOARD_CHECKS);
+            let shown = look
+                .into_iter()
+                .take(BOARD_CHECKS)
+                .map(|(o, c)| check_facts(o, c))
+                .collect::<Vec<_>>();
+            (shown, left_out)
         });
+        let checks_left_out = look.as_ref().map(|(_, n)| *n);
+        let checks = look.map_or(OrUnknown::UNKNOWN, |(shown, _)| OrUnknown::Known(shown));
         let checks_head = detail.and_then(|d| d.head_sha.clone());
         rows.push(C::Pr(Box::new(r::CiPr {
             id: pr.id.to_string(),
@@ -4224,6 +4232,7 @@ pub fn ci_board_records(
             waiting: details.and_then(|d| d.waiting),
             facts_read_at_ms: details.map(|d| d.fetched_at_ms),
             checks,
+            checks_left_out,
             checks_head,
             checks_complete: detail.map(|d| d.checks.len() as u64 >= d.checks_total),
             checks_at_ms: detail.map(|d| d.checks_at_ms),
@@ -4308,21 +4317,38 @@ pub fn ci_board_records(
 
 /// `ngt ci <PR>`: the PR's stored checks, the newest run of each, worst
 /// first, as the checks view shows them, from the detail `pr_for_status`
-/// read.
+/// read. `needs_look` (NEX-404): only the checks the CI board lists;
+/// `meta.counts` counts every check either way.
 pub fn ci_checks_records(
     account: &str,
     pr: &crate::cache::PrSummary,
     detail: &crate::cache::PrDetailView,
+    needs_look: bool,
     now_ms: i64,
     vis: &Visibility,
 ) -> Vec<Value> {
+    use crate::checks::Outcome;
     use crate::records::CiChecksRecord as C;
     let trust = Trust::host_text(vis.of_id(pr.id.repo_db_id));
     let row = pr.details.as_ref();
     let head = row.and_then(|d| d.head_sha.clone());
-    let (sorted, replaced) = crate::checks::worst_first(&detail.checks, detail.events_known);
+    let (mut sorted, replaced) = crate::checks::worst_first(&detail.checks, detail.events_known);
+    let mut counts = r::CheckCounts::default();
+    for (o, _) in &sorted {
+        *match o {
+            Outcome::Failed => &mut counts.failing,
+            Outcome::Running => &mut counts.running,
+            Outcome::Unknown => &mut counts.unknown,
+            Outcome::Cancelled => &mut counts.cancelled,
+            Outcome::Passed => &mut counts.passing,
+            Outcome::Skipped => &mut counts.skipped,
+        } += 1;
+    }
+    if needs_look {
+        sorted.retain(|(o, _)| o.needs_look());
+    }
     let count = sorted.len();
-    let mut out = vec![C::Meta(r::CiChecksMeta {
+    let mut out = vec![C::Meta(Box::new(r::CiChecksMeta {
         schema: SCHEMA,
         command: "ci checks",
         account: account.to_owned(),
@@ -4339,9 +4365,11 @@ pub fn ci_checks_records(
         checks_complete: detail.checks.len() as u64 >= detail.checks_total,
         replaced,
         waiting: row.and_then(|r| r.waiting),
+        needs_look,
+        counts,
         untrusted_fields: UNTRUSTED_CI_CHECKS,
         trust,
-    })];
+    }))];
     for (o, c) in sorted {
         let f = check_facts(o, c);
         out.push(C::Check(Box::new(r::CiCheck {
@@ -4897,6 +4925,115 @@ mod golden {
                 complete: true,
             }],
         }
+    }
+
+    /// NEX-404: a PR with 400 checks, named as pytorch names its jobs
+    /// (#194970: 159 check records were 65,624 bytes). The JSON a tool
+    /// returns must stay under an MCP result's 64 KiB.
+    fn big_detail(failing: usize) -> crate::cache::PrDetailView {
+        use crate::cache::{CheckKind, CheckRecord, PrDetailView};
+        let check = |i: usize| CheckRecord {
+            key: format!("run:{}", 54_987_654_000u64 + i as u64),
+            kind: CheckKind::Run,
+            name: format!(
+                "linux-jammy-cuda12.8-py3.10-gcc11 / test (default, {i}, 400, \
+                 lf.linux.4xlarge.nvidia.gpu)"
+            ),
+            workflow: Some("pull".into()),
+            event: Some("pull_request".into()),
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i < failing { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(1_794_585_629_000),
+            completed_at_ms: Some(1_794_585_688_000),
+            url: Some(format!(
+                "https://github.com/pytorch/pytorch/actions/runs/19234567890/job/{}",
+                54_987_654_000u64 + i as u64
+            )),
+        };
+        PrDetailView {
+            base_oid: None,
+            ci_state: Some(Some(ngt_proto::CiState::Failure)),
+            fetched_at_ms: 9,
+            pr_updated_at_ms: None,
+            checks_at_ms: 9,
+            head_sha: Some("a".repeat(40)),
+            checks: (0..400).map(check).collect(),
+            checks_total: 400,
+            check_medians: Vec::new(),
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            opinions: None,
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: None,
+            stack_layers: None,
+            conversation: None,
+            life: None,
+        }
+    }
+
+    /// The `--json` object of some records, as `ngt mcp` returns it.
+    fn json_bytes(records: &[Value]) -> usize {
+        serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string()
+        .len()
+    }
+
+    /// The MCP result cap (`ngt_mcp::RESULT_MAX_BYTES`).
+    const RESULT_MAX: usize = 64 * 1024;
+
+    /// NEX-404 (founder, 2026-11-15): `ci <PR> --needs-look` keeps the
+    /// checks that need a look, and `meta.counts` counts every check, so
+    /// 400 checks fit an MCP result; all of them do not.
+    #[test]
+    fn needs_look_keeps_a_big_pr_under_the_result_cap() {
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let detail = big_detail(6);
+        let all = ci_checks_records("me@github.com", &pr, &detail, false, 10, &vis);
+        assert!(json_bytes(&all) > RESULT_MAX, "{}", json_bytes(&all));
+        let look = ci_checks_records("me@github.com", &pr, &detail, true, 10, &vis);
+        assert!(json_bytes(&look) < RESULT_MAX, "{}", json_bytes(&look));
+        assert_eq!(look.len(), 6 + 2);
+        assert_eq!(look[0]["needs_look"], true);
+        assert_eq!(look[0]["counts"]["failing"], 6);
+        assert_eq!(look[0]["counts"]["passing"], 394);
+        assert_eq!(look.last().unwrap()["count"], 6);
+        assert_eq!(all[0]["counts"], look[0]["counts"], "the same counts");
+    }
+
+    /// NEX-404: one PR with 400 failing checks lists `BOARD_CHECKS` of
+    /// them on the board and counts the rest, so the board stays under
+    /// an MCP result's cap; it never hides the whole board.
+    #[test]
+    fn a_board_row_cuts_its_checks_and_counts_the_rest() {
+        use crate::ci::{BoardRow, CiBoard};
+        let board = CiBoard {
+            mine: vec![BoardRow {
+                pr: summary(7, true),
+                ci: ngt_proto::CiState::Failure,
+                detail: Some(big_detail(400)),
+            }],
+            mine_total: 1,
+            ..CiBoard::default()
+        };
+        let records = ci_board_records("me@github.com", &board, 10, &Visibility::default());
+        assert!(
+            json_bytes(&records) < RESULT_MAX,
+            "{}",
+            json_bytes(&records)
+        );
+        let row = &records[1];
+        assert_eq!(row["checks"].as_array().unwrap().len(), BOARD_CHECKS);
+        assert_eq!(row["checks_left_out"], 400 - BOARD_CHECKS);
     }
 
     #[test]
@@ -5945,13 +6082,16 @@ mod golden {
                 mine_outside: 0,
             };
             out.extend(ci_board_records("me@github.com", &board, 10, &vis));
-            out.extend(ci_checks_records(
-                "me@github.com",
-                &failing,
-                &detail,
-                10,
-                &vis,
-            ));
+            for needs_look in [false, true] {
+                out.extend(ci_checks_records(
+                    "me@github.com",
+                    &failing,
+                    &detail,
+                    needs_look,
+                    10,
+                    &vis,
+                ));
+            }
         }
         // `xray pr` (NEX-33): a commit with an open thread and an unknown
         // file count, one with none, a gone commit, and a thread stored

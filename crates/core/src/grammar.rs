@@ -95,7 +95,7 @@ fn mcp_help() -> String {
     format!(
         "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, xray_compare, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, pr_show, xray_pr, xray_compare, xray_path, ci, ci_checks (the checks of `ngt ci <PR>`), ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
 
 To add it to Claude Code, run:
   {}
@@ -322,6 +322,11 @@ pub struct CiArgs {
     /// A pull request: `owner/repo#123`, a URL, or a stable ID. Without
     /// one: the CI board, what is red in my work.
     pub pr: Option<String>,
+    /// With a PR: only the checks that need a look (failing, running,
+    /// unknown, cancelled), as the board lists them; `meta.counts` counts
+    /// every check.
+    #[arg(long)]
+    pub needs_look: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
@@ -338,7 +343,7 @@ pub enum CiAction {
 
 const CI_HELP: &str = "A pull request's checks, or the CI board without one; `ci rerun` re-runs their failed jobs.
 
-`ngt ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI ngt does not know is counted, never listed as passing. `ngt ci <PR>` prints the PR's checks: the newest run of each, worst first.
+`ngt ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI ngt does not know is counted, never listed as passing. `ngt ci <PR>` prints the PR's checks: the newest run of each, worst first; with --needs-look only those the board lists (failing, running, unknown, cancelled), and `meta.counts` counts every check. The board lists at most 10 checks per PR and counts the rest.
 
 Both read the cache. --sync reads GitHub first: for the board, the reads of `ngt next --sync` and then those of `ngt landed --sync`, as `r` on the board does; for a PR, its detail (about 1 point). In the TUI, `:ci` and `:ci <PR>` open the same views. `ngt ci failures <PR>` says why a check failed.";
 
@@ -949,7 +954,8 @@ pub fn bar_writes(parent: &str, name: &str) -> bool {
 /// Flags the bar refuses (NEX-45): a write there opens its dialog;
 /// `pr list --head-prefix` filters only in a shell (NEX-236); `xray
 /// compare --all` lists folded files only in a shell, the view unfolds
-/// them (NEX-345).
+/// them (NEX-345); `ci --needs-look` cuts records only, the checks view
+/// shows every check (NEX-404).
 const SHELL_ONLY_FLAGS: &[&str] = &[
     "all",
     "confirm",
@@ -957,6 +963,7 @@ const SHELL_ONLY_FLAGS: &[&str] = &[
     "head_prefix",
     "max_bytes",
     "include_hidden",
+    "needs_look",
 ];
 
 /// The parser behind the command bar, for completion and help. Shell-only
@@ -1299,7 +1306,8 @@ mod tests {
             parse_bar("ci o/r#12").unwrap(),
             BarOutcome::Run(Command::Ci(CiArgs {
                 action: None,
-                pr: Some("o/r#12".into())
+                pr: Some("o/r#12".into()),
+                needs_look: false
             }))
         );
         assert_eq!(
@@ -1309,14 +1317,16 @@ mod tests {
                     pr: "o/r#12".into(),
                     confirm: Some("p1.abc.1234".into())
                 })),
-                pr: None
+                pr: None,
+                needs_look: false
             }))
         );
         assert_eq!(
             parse_bar("ci").unwrap(),
             BarOutcome::Run(Command::Ci(CiArgs {
                 action: None,
-                pr: None
+                pr: None,
+                needs_look: false
             })),
             "the board"
         );

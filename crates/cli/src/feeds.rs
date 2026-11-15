@@ -1724,6 +1724,7 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
 /// to pass `--sync`.
 pub async fn ci_checks(
     target: &ngt_core::grammar::PrTarget,
+    needs_look: bool,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
@@ -1732,7 +1733,14 @@ pub async fn ci_checks(
         return Err(Error::Internal("the detail was not read".into()));
     };
     let vis = src.cache.visibility().await?;
-    let records = agent::ci_checks_records(&src.account, &pr.summary, detail, src.now_ms, &vis);
+    let records = agent::ci_checks_records(
+        &src.account,
+        &pr.summary,
+        detail,
+        needs_look,
+        src.now_ms,
+        &vis,
+    );
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -1760,6 +1768,21 @@ pub async fn ci_checks(
     }
     if let Some(n) = meta["waiting"].as_u64().filter(|n| *n > 0) {
         notes.push(format!("{n} workflows wait for approval"));
+    }
+    if needs_look {
+        let c = &meta["counts"];
+        let others = ["passing", "skipped"]
+            .iter()
+            .filter_map(|k| {
+                c[*k]
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .map(|n| format!("{n} {k}"))
+            })
+            .collect::<Vec<_>>();
+        if !others.is_empty() {
+            notes.push(format!("not listed: {}", others.join(", ")));
+        }
     }
     let read = meta["checks_at_ms"]
         .as_i64()

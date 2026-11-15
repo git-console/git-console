@@ -1987,6 +1987,9 @@ impl App {
                 return Ok(());
             }
             grammar::Command::Ci(args) => {
+                if args.needs_look {
+                    return Err("--needs-look is for the shell: ngt ci <PR> --needs-look".into());
+                }
                 // `ci rerun` in the TUI opens the checks: `R` re-runs one
                 // run there, after asking (ADR 0024).
                 let (pr, rerun) = match (&args.action, &args.pr) {
