@@ -5,7 +5,11 @@ fragment Threads on PullRequestReviewThreadConnection {
   totalCount
   pageInfo { hasNextPage endCursor }
   nodes {
-    id isResolved isOutdated path line originalLine startLine diffSide viewerCanResolve
+    # Never the thread's own `startLine` (NEX-388): on outdated threads
+    # it is slow (100 took 6 to 9 s, and kubernetes#137050 timed out with
+    # HTTP 502), and on moved threads it keeps the old start. The first
+    # comment's `startLine` is the start in the current diff.
+    id isResolved isOutdated path line originalLine diffSide viewerCanResolve
     viewerCanUnresolve
     # The first comment's commit is the commit the thread was written
     # on (NEX-33): `:xray pr` puts the thread under it.
@@ -13,7 +17,7 @@ fragment Threads on PullRequestReviewThreadConnection {
       totalCount
       nodes {
         databaseId author { login __typename } body createdAt diffHunk
-        authorAssociation state isMinimized minimizedReason
+        startLine authorAssociation state isMinimized minimizedReason
         originalCommit { oid }
       }
     }

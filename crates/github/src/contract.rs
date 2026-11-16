@@ -165,6 +165,11 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_14474.json"],
             replay: by_number("cli", "cli", 14474),
         },
+        // NEX-388: threads whose range moved; each comment's start line.
+        Case {
+            fixtures: &["pr_detail_cli_14952_moved_threads.json"],
+            replay: by_number("cli", "cli", 14952),
+        },
         // NEX-39: a layer of a native stack, with the stack's layers.
         Case {
             fixtures: &["pr_detail_cli_13953_stack.json"],
@@ -191,6 +196,9 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_14475_opinions.json"],
             replay: by_number("cli", "cli", 14475),
         },
+        // NEX-388: the repo is gone, so the comments' `startLine` was
+        // set from the thread's old `startLine` (one range: 19 to 28;
+        // equal to `line` became `null`), not read live.
         Case {
             fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
             replay: by_number("hashgraph-online", "hol-guard", 3537),
@@ -247,6 +255,9 @@ fn cases() -> Vec<Case> {
         // #411: the threads after the first 100. The cursor names the
         // 100th thread by its creation time and ID; it holds while that
         // thread does.
+        // NEX-388: its threads changed after the cut, so the comments'
+        // `startLine` was set from the thread's old `startLine` (one
+        // range: 171 to 182), not read live.
         Case {
             fixtures: &["threads_page_k8s_140665.json"],
             replay: Replay::Graphql(

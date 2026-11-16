@@ -279,7 +279,7 @@ expression: v
       "path": "ratatui-widgets/src/block.rs",
       "resolved": false,
       "side": "RIGHT",
-      "start_line": 1459,
+      "start_line": 1460,
       "trust": {
         "confidentiality": "public",
         "integrity": "untrusted"

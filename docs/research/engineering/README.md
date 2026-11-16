@@ -62,6 +62,7 @@ the founder are tracked in Linear, not here.
 | `63-section-cache-writes.md` | Skip equal page/final row updates; optimized 2,000-PR measurements and accuracy proofs; full reads keep the 30-second target | Founder request; no issue |
 | `64-preview-read-cost.md` | Repeated description parsing and complete preview reads; optimized samples, fact checks, and why no additional cache is added | Founder request; no issue |
 | `65-diff-colour-lookup.md` | Remove quadratic path searches when a large diff refreshes; paired optimized measurements and unchanged frame gates | Founder-requested performance follow-up |
+| `66-large-thread-reads.md` | Why a PR with many review threads read slowly: the thread's `startLine` (time) and `diffHunk` (size); before and after times on six public PRs; which start line is right | NEX-388 |
 | `67-issues.md` | Issues: competitors (gh-dash, ghr up close, octo.nvim), triage practice (Triage Party, Linear, Kubernetes, Rust, VS Code, Neovim), maintainer pain, the API for triage, measured list and triage query cost; mockups in `67-mockups/` | NEX-420 |
 
 ## Corrections to the handoff brief found by this research

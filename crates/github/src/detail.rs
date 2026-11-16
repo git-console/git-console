@@ -677,7 +677,6 @@ struct GqlThread {
     path: String,
     line: Option<u64>,
     original_line: Option<u64>,
-    start_line: Option<u64>,
     diff_side: Option<String>,
     /// Missing (not asked): `None`, never `false`.
     viewer_can_resolve: Option<bool>,
@@ -694,6 +693,9 @@ struct GqlComment {
     body: String,
     created_at: String,
     diff_hunk: Option<String>,
+    /// NEX-388: the first line of the comment's range in the current
+    /// diff; `null` for one line.
+    start_line: Option<u64>,
     author_association: Option<String>,
     state: Option<String>,
     /// NEX-161. Missing (not asked): `None`, never `false`.
@@ -989,6 +991,15 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
         },
         None => None,
     };
+    // The first comment's range is the thread's (NEX-388): GitHub's
+    // thread `startLine` is slow and keeps an old start.
+    let start_line = t
+        .comments
+        .nodes
+        .iter()
+        .flatten()
+        .next()
+        .and_then(|c| c.start_line);
     let comments = t
         .comments
         .nodes
@@ -1014,7 +1025,7 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
         path: t.path,
         line: t.line,
         original_line: t.original_line,
-        start_line: t.start_line,
+        start_line,
         diff_side: t.diff_side,
         is_resolved: t.is_resolved,
         is_outdated: t.is_outdated,
@@ -1037,6 +1048,9 @@ mod tests {
             "cli_14318" => include_str!("../tests/fixtures/pr_detail_cli_14318.json"),
             "cli_13788" => include_str!("../tests/fixtures/pr_detail_cli_13788.json"),
             "k8s_142412" => include_str!("../tests/fixtures/pr_detail_k8s_142412.json"),
+            "cli_14952" => {
+                include_str!("../tests/fixtures/pr_detail_cli_14952_moved_threads.json")
+            }
             _ => unreachable!(),
         };
         serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
@@ -1044,6 +1058,94 @@ mod tests {
 
     fn map(data: serde_json::Value) -> Result<PrDetailRecord> {
         to_record(&Host::github_com(), serde_json::from_value(data).unwrap()).map(|(d, _)| d)
+    }
+
+    /// NEX-388: a thread starts where its first comment starts in the
+    /// current diff (cli/cli#14952, merged; read 2026-11-16). GitHub's
+    /// thread `startLine` said 219 for the range at 342..344: the start
+    /// before the range moved. A one-line comment has no start line.
+    #[test]
+    fn a_thread_starts_where_its_first_comment_starts_now() {
+        let pr = fixture("cli_14952")["repository"]["pullRequest"].clone();
+        let d = map(serde_json::json!({ "node": pr })).unwrap();
+        let lines: Vec<_> = d.threads.iter().map(|t| (t.start_line, t.line)).collect();
+        assert_eq!(
+            lines,
+            [
+                (Some(241), Some(243)),
+                (None, None),
+                (None, None),
+                (None, Some(205)),
+                (None, None),
+                (Some(342), Some(344)),
+                (None, None),
+            ]
+        );
+    }
+
+    /// NEX-388 review: every review-thread comment in every fixture has
+    /// `startLine`, the field the thread's start now comes from. A fixture
+    /// without it reads every thread as one line, and no other test notices.
+    #[test]
+    fn every_fixture_thread_comment_has_its_start_line() {
+        fn walk(v: &serde_json::Value, file: &str, missing: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(o) => {
+                    let is_thread = o.contains_key("isOutdated") && o.contains_key("comments");
+                    if is_thread && let Some(nodes) = o["comments"]["nodes"].as_array() {
+                        for c in nodes {
+                            if c.get("startLine").is_none() {
+                                missing.push(format!("{file}: {}", o["id"]));
+                            }
+                        }
+                    }
+                    o.values().for_each(|x| walk(x, file, missing));
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, file, missing)),
+                _ => {}
+            }
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut missing = Vec::new();
+        let mut threads_seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if !text.contains("\"isOutdated\"") {
+                continue;
+            }
+            threads_seen += 1;
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            walk(&v, &name, &mut missing);
+        }
+        assert!(
+            threads_seen > 10,
+            "the walk found {threads_seen} fixtures with threads"
+        );
+        assert!(
+            missing.is_empty(),
+            "comments without startLine: {missing:?}"
+        );
+    }
+
+    /// NEX-388: the thread page never asks for the thread's own
+    /// `startLine`. On 100 outdated threads of kubernetes#137050 it took
+    /// 6 to 9 s, and the detail read timed out (HTTP 502).
+    #[test]
+    fn the_thread_page_never_asks_for_the_threads_start_line() {
+        let page = include_str!("threads.graphql");
+        let thread = &page[..page.find("comments(first:").unwrap()];
+        let asked: Vec<&str> = thread
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(str::split_whitespace)
+            .collect();
+        assert!(asked.contains(&"originalLine"), "{asked:?}");
+        assert!(!asked.contains(&"startLine"), "{asked:?}");
     }
 
     #[test]

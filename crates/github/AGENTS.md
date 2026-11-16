@@ -472,3 +472,14 @@ actionable.
   not, `ahead_by` the reverse. A branch or commit GitHub does not have
   is HTTP 404. Page 2 with `per_page=1` holds the same merge base and
   counts without the files (7 to 23 KB).
+
+- A review thread's own `startLine` (NEX-388, live 2026-11-16) is
+  slow and stale. GitHub computes it for each outdated thread: 100 on
+  kubernetes#137050 took 6 to 9 s, and the detail read failed with
+  HTTP 502. On a thread whose lines moved it keeps the old start
+  (cli/cli#14952: 219 for a range now at 342 to 344). Read the first
+  comment's `startLine`: the start in the current diff, `null` for one
+  line. An outdated thread (`line: null`) can still have a start
+  (MeshMC#9). To find a slow field, time `reviewThreads(first: 100) {
+  nodes { id <field> } }` one field at a time. `diffHunk` is most of
+  the bytes (89% on #137050), not the time.

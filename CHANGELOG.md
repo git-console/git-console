@@ -1906,6 +1906,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR with many outdated review threads opens without a timeout
+  (NEX-388). GitHub took 6 to 9 s to compute the start line of 100
+  outdated threads on kubernetes/kubernetes#137050, and its detail
+  read failed with HTTP 502 in 2 of 10 tries. ngt now takes a thread's
+  start line from its first comment: that read takes 3.1 s instead of
+  8.9 s, at the same cost. `start_line` in `pr threads` is now the
+  start in the current diff, and `null` for a comment on one line
+  (it was equal to `line` before). GitHub's thread value kept the start
+  from before the lines moved.
 - A new conflict now tints the PR's row and the PR view's Base line
   (NEX-412). GitHub answers `mergeable: UNKNOWN` while it checks a
   moved base, so a new conflict read MERGEABLE, UNKNOWN, CONFLICTING,

@@ -16,7 +16,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 287,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -38,7 +37,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -50,7 +50,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 292,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -72,7 +71,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -84,7 +84,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 139,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -106,7 +105,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -118,7 +118,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 246,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -140,7 +139,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -152,7 +152,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 291,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -174,7 +173,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -186,7 +186,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/internal/verify/verify.go",
             "line": null,
             "originalLine": 33,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -208,7 +207,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -220,7 +220,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/internal/verify/audience.go",
             "line": null,
             "originalLine": 27,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -242,7 +241,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -254,7 +254,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/internal/verify/doc.go",
             "line": null,
             "originalLine": 18,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -276,7 +275,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -288,7 +288,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/admission.go",
             "line": null,
             "originalLine": 410,
-            "startLine": null,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -310,7 +309,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 },
                 {
                   "databaseId": 4474094398,
@@ -327,7 +327,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "287d990d2b0621839f83afd71c87bddbaefa87f7"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -339,7 +340,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/verifier.go",
             "line": 41,
             "originalLine": 41,
-            "startLine": 41,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -361,7 +361,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -373,7 +374,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/verifier.go",
             "line": 53,
             "originalLine": 53,
-            "startLine": 53,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -395,7 +395,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -407,7 +408,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/builder.go",
             "line": 208,
             "originalLine": 208,
-            "startLine": 208,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -429,7 +429,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -441,7 +442,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/verifier.go",
             "line": 114,
             "originalLine": 114,
-            "startLine": 114,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -463,7 +463,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }
@@ -475,7 +476,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/verifier.go",
             "line": 182,
             "originalLine": 182,
-            "startLine": 171,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -497,7 +497,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": 171
                 }
               ]
             }
@@ -509,7 +510,6 @@
             "path": "staging/src/k8s.io/component-helpers/auth/admission/verifier.go",
             "line": 154,
             "originalLine": 154,
-            "startLine": 154,
             "diffSide": "RIGHT",
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
@@ -531,7 +531,8 @@
                   "minimizedReason": null,
                   "originalCommit": {
                     "oid": "aa459f7017871e3e6fdbc8bff472eb72386e88fe"
-                  }
+                  },
+                  "startLine": null
                 }
               ]
             }

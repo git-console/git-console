@@ -2496,6 +2496,7 @@
               ]
             },
             "start_line": {
+              "description": "The first line of a comment on several lines, in the current\ndiff (the first comment's); `null` for a comment on one line.\nIt can be set when `line` is `null` (outdated): then it is not a\nline of the current diff, and not a start for `original_line`.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -9715,6 +9716,7 @@
               ]
             },
             "start_line": {
+              "description": "The first line of a comment on several lines, in the current\ndiff (the first comment's); `null` for a comment on one line.\nIt can be set when `line` is `null` (outdated): then it is not a\nline of the current diff, and not a start for `original_line`.",
               "format": "uint64",
               "minimum": 0,
               "type": [

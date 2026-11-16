@@ -1984,6 +1984,10 @@ pub struct ReviewThread {
     /// The line in the current diff; `null` when outdated.
     pub line: Option<u64>,
     pub original_line: Option<u64>,
+    /// The first line of a comment on several lines, in the current
+    /// diff (the first comment's); `null` for a comment on one line.
+    /// It can be set when `line` is `null` (outdated): then it is not a
+    /// line of the current diff, and not a start for `original_line`.
     pub start_line: Option<u64>,
     /// `LEFT` or `RIGHT`, verbatim.
     pub side: Option<String>,
