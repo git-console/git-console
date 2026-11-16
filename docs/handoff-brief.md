@@ -17,7 +17,7 @@ next-gen tui is a keyboard-driven terminal UI, in the style of k9s, for navigati
 3. Developers running several coding agents in parallel who need to supervise their PRs.
 4. Tech leads and platform engineers who need team-level PR and CI health.
 
-**Scope.** Everything about the code host: PR and MR lists, detail, diffs, review threads, checks and CI logs, notifications, search, and bulk actions. Plus a headless CLI and MCP server over the same core.
+**Scope.** Everything about the code host: PR and MR lists, detail, diffs, review threads, checks and CI logs, issues and their triage (NEX-420), notifications, search, and bulk actions. Plus a headless CLI and MCP server over the same core.
 
 **Non-goals.** Local git operations that lazygit, gitui and tig already do well (stage, rebase, stash); being a CD tool; competing with AI review services on review quality; terminal image protocols in v1; a paid tier for the TUI.
 
@@ -47,6 +47,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
 | Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
 | Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
+| Issues | Decided 2026-11-16 | In scope before launch: an issue view on `I` (Assigned, Reported, Mentioned, Triage), the fix chain from issue to release, triage writes through the confirm dialog | Founder, NEX-420. ID `issue:gh:<repo_db_id>:<number>` (ADR 0034); spec `docs/specs/issues.md` |
 | GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/aws-lc-rs in `crates/github` (ring until 2026-10-26) | ADR 0008. octocrab hides the headers we need |
 | Release and CI | Decided 2026-09-24 | dist, SHA-pinned actions, cargo-deny, gitleaks, zizmor, one PR per Linear issue | ADR 0009 |
 | GitHub Pro for rulesets while private | Decided 2026-09-24 | Stay on Free until open-sourcing | Rules on `main` by discipline; rulesets in NEX-19 |
@@ -66,7 +67,7 @@ These hold for every feature, every release and every contributor. A change that
 
 **Setup.** The first run works with no config file, reusing the token from `gh auth` (later `glab auth`). Tokens live in the OS keychain or the host CLI's store, never in plain-text config. Rendering degrades to plain Unicode or ASCII when Nerd Font glyphs are unavailable.
 
-**One tool.** PR lists, detail, diffs, review threads, CI status and logs, notifications, search and bulk actions live in one binary with one navigation model. No companion apps required. Hand off to `$EDITOR` and to local git tools rather than reimplementing them.
+**One tool.** PR lists, detail, diffs, review threads, CI status and logs, issues, notifications, search and bulk actions live in one binary with one navigation model. No companion apps required. Hand off to `$EDITOR` and to local git tools rather than reimplementing them.
 
 **Navigation.** A `:` command bar with resource names and user-defined aliases; Enter drills down, Esc backs out, one consistent escape everywhere; top-level views (`:activity`, `:landed`, `:next`, `:ci`, `:search`) replace the stack above the list, so no view is open twice (NEX-158); `/` filters the current view against the local cache; breadcrumbs show the drill stack; the active keys show whole, never cut: in a grid by group in the large header from 120x35, else in a footer line, with back, quit and help always there (NEX-253). Keybindings and config change only additively between releases.
 

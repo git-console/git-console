@@ -40,6 +40,7 @@ contract where the two differ; the table says where.
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 | `landed-health.html` | Landed: main health over the window (options A, B, C) | NEX-316 | built: option B, the Health tab (founder 2026-11-12). A pass on retry ends a streak, not the frames' NEX-335 rule. `→` and `×` are East Asian Ambiguous: the rows count streaks with a number (`2`, not `2×`), the preview says `red 2 times`, and a streak reads `#16722 · fixed by #16729`. Enter lists the check's landings through a new `/` term, `check:` |
+| `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
