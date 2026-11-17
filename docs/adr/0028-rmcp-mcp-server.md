@@ -242,6 +242,14 @@ Alternatives:
   cancelled ones about 131 KB), and the board's JSON rows stay under 48
   KiB: 5 checks per PR, then the last PRs, counted in
   `meta.mine_left_out` (20 red PRs were 82 KB).
+- NEX-419 (2026-11-17): branch and queue rows were never cut, so a
+  board whose branches alone passed the budget lost every PR and stayed
+  over it. Now every row has a place in one order of claim (my failing
+  PRs, red branches, my other PRs, the queue, branches green after a
+  re-run), the rows never pass 52 KiB, and `meta.branches_left_out`
+  and `meta.queue_left_out` count the rest. A test board of 113,571
+  bytes of rows (3 failing and 2 running PRs, 10 branches, 60 queue
+  rows) gives 53,737 bytes of MCP JSON. `tools/list` did not change.
 
 ## Work limits (2026-11-04)
 

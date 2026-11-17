@@ -45,6 +45,9 @@ actionable.
   (NEX-416): `ci_checks` lists at most 20 running checks and stops at
   `agent::NEEDS_LOOK_MAX_BYTES`; `ci` cuts its rows at
   `agent::BOARD_MAX_BYTES`. Each cut is counted in a `*left_out`
-  field. Cap a count only with a byte budget behind it: the review of
-  #594 found 300 cancelled checks uncapped. Size tests use pytorch-like check names
-  (`checks_detail` in `agent.rs`) and the MCP JSON shape (`json_bytes`).
+  field. A cut that keeps only one kind of row fails when the other
+  kinds alone fill the budget (NEX-419: branch and queue rows were
+  never cut): give every kind of row a place in one order of claim.
+  Cap a count only with a byte budget behind it: the review of #594
+  found 300 cancelled checks uncapped. Size tests use pytorch-like
+  check names (`checks_detail` in `agent.rs`) and the MCP JSON shape (`json_bytes`).

@@ -4204,9 +4204,10 @@ pub const BOARD_CHECKS: usize = 10;
 pub const BOARD_CHECKS_CUT: usize = 5;
 
 /// The JSON bytes the rows of `ngt ci --json` hold at most (NEX-416):
-/// past it, each PR lists [`BOARD_CHECKS_CUT`] checks, then the last PRs
-/// go, counted in `meta.mine_left_out`. The rest of an MCP result's 64
-/// KiB is room for `meta` (510 bytes) and `end`. Measured with
+/// past it, each PR lists [`BOARD_CHECKS_CUT`] checks, then the rows
+/// that need me least go (NEX-419), counted in `meta.mine_left_out`,
+/// `meta.branches_left_out` and `meta.queue_left_out`. The rest of an
+/// MCP result's 64 KiB is room for `meta` (about 560 bytes) and `end`. Measured with
 /// pytorch-like checks: 15 red PRs with 10 checks each were 62 KB, 20
 /// were 82 KB. NEX-406 raised it from 48 KiB: `required`, `attempt` and
 /// `description` add about 45 bytes to each check, and 20 PRs with 5
@@ -4279,12 +4280,78 @@ fn checks_stale(head: Option<&str>, checks_head: Option<&str>) -> bool {
     head.is_some() && checks_head.is_some() && head != checks_head
 }
 
+/// The board's rows not listed, by kind (NEX-419).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct BoardLeftOut {
+    mine: usize,
+    branches: usize,
+    queue: usize,
+}
+
+/// Which board rows keep their place first when the rows pass the byte
+/// budget (NEX-419), lowest first: what needs me now. My failing PRs (I
+/// must act), red default branches (they block every merge, mine too,
+/// and can be why my PRs fail), my running and waiting PRs (nothing to
+/// do yet), my PRs in a merge queue (on their way), branches green after
+/// a re-run (green now).
+fn board_claim(row: &crate::records::CiRecord) -> u8 {
+    use crate::records::CiRecord as C;
+    match row {
+        C::Pr(p) if matches!(p.ci, "failure" | "error") => 0,
+        C::Branch(b) if b.state == "red" => 1,
+        C::Pr(_) => 2,
+        C::Queue(_) => 3,
+        C::Branch(_) | C::Meta(_) | C::End(_) => 4,
+    }
+}
+
+/// The board's rows that fit in `max_bytes` of JSON, in the board's
+/// order (NEX-419). Rows claim the space in [`board_claim`]'s order,
+/// each kind in the board's order; a row that does not fit is left out
+/// and counted, and a smaller row after it can still fit. The rows kept
+/// never pass `max_bytes`, also when one row alone is larger.
+fn board_within(
+    rows: Vec<crate::records::CiRecord>,
+    max_bytes: usize,
+) -> (Vec<crate::records::CiRecord>, BoardLeftOut) {
+    use crate::records::CiRecord as C;
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| board_claim(&rows[i]));
+    let mut keep = vec![false; rows.len()];
+    let mut total = 0;
+    for i in order {
+        let bytes = rows_bytes(std::slice::from_ref(&rows[i]));
+        if total + bytes <= max_bytes {
+            keep[i] = true;
+            total += bytes;
+        }
+    }
+    let mut left_out = BoardLeftOut::default();
+    let kept = rows
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(row, keep)| {
+            if !keep {
+                match row {
+                    C::Pr(_) => left_out.mine += 1,
+                    C::Branch(_) => left_out.branches += 1,
+                    C::Queue(_) => left_out.queue += 1,
+                    C::Meta(_) | C::End(_) => {}
+                }
+            }
+            keep.then_some(row)
+        })
+        .collect();
+    (kept, left_out)
+}
+
 /// `ngt ci`: the CI board's parts as records, in the board's order: my
 /// PRs (failing, running, waiting), red default branches, branches green
 /// only after a re-run, my PRs in a merge queue. `max_bytes` (machine
 /// output, NEX-416): the JSON bytes its rows hold at most; past it each
-/// PR lists [`BOARD_CHECKS_CUT`] checks, then the last PRs go, counted in
-/// `meta.mine_left_out`.
+/// PR lists [`BOARD_CHECKS_CUT`] checks, then the rows that need me
+/// least go ([`board_within`], NEX-419), counted in `meta.mine_left_out`,
+/// `meta.branches_left_out` and `meta.queue_left_out`.
 pub fn ci_board_records(
     account: &str,
     board: &crate::ci::CiBoard,
@@ -4335,7 +4402,7 @@ pub fn ci_board_records(
             trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
         }))
     };
-    let mut prs: Vec<C> = board
+    let prs: Vec<C> = board
         .mine
         .iter()
         .map(|row| pr_row(row, BOARD_CHECKS))
@@ -4382,27 +4449,20 @@ pub fn ci_board_records(
         }));
     }
     // NEX-416: an MCP result holds 64 KiB. Cut the checks first, as the
-    // TUI does, then the last PRs; never fail the whole board.
-    let mut mine_left_out = 0;
-    if let Some(max) = max_bytes {
-        let bytes = rows_bytes::<C>;
-        let fixed = bytes(&rest);
-        if fixed + bytes(&prs) > max {
-            prs = board
-                .mine
-                .iter()
-                .map(|row| pr_row(row, BOARD_CHECKS_CUT))
-                .collect();
-            let mut total = fixed + bytes(&prs);
-            while total > max {
-                let Some(last) = prs.pop() else { break };
-                total -= bytes(std::slice::from_ref(&last));
-                mine_left_out += 1;
-            }
-        }
-    }
+    // TUI does; never fail the whole board. NEX-419: then keep the rows
+    // that need me most while they fit, and count the rest.
     let mut rows = prs;
     rows.extend(rest);
+    let mut left_out = BoardLeftOut::default();
+    if let Some(max) = max_bytes
+        && rows_bytes(&rows) > max
+    {
+        let cut = board.mine.iter().map(|row| pr_row(row, BOARD_CHECKS_CUT));
+        for (row, cut) in rows.iter_mut().zip(cut) {
+            *row = cut;
+        }
+        (rows, left_out) = board_within(rows, max);
+    }
     let trust = Trust::strictest(rows.iter().map(|row| match row {
         C::Pr(p) => p.trust,
         C::Branch(b) => b.trust,
@@ -4428,7 +4488,9 @@ pub fn ci_board_records(
         landed_synced_at_ms: board.landed_synced_at_ms,
         failing_repos: board.failing_repos as u64,
         unsynced_repos: board.unsynced_repos as u64,
-        mine_left_out,
+        mine_left_out: left_out.mine,
+        branches_left_out: left_out.branches,
+        queue_left_out: left_out.queue,
         untrusted_fields: UNTRUSTED_CI,
         trust,
     })];
@@ -5479,6 +5541,214 @@ mod golden {
         let row = &records[1];
         assert_eq!(row["checks"].as_array().unwrap().len(), BOARD_CHECKS);
         assert_eq!(row["checks_left_out"], 400 - BOARD_CHECKS);
+    }
+
+    /// A board for NEX-419: `failing` and `running` PRs of mine with 400
+    /// pytorch-like checks (failing or running), `red` and `retried`
+    /// default branches whose tips name `failed` workflows (about 64
+    /// bytes each), and `queue` PRs in a merge queue.
+    fn full_board(
+        failing: u64,
+        running: u64,
+        red: usize,
+        retried: usize,
+        failed: usize,
+        queue: u64,
+    ) -> crate::ci::CiBoard {
+        use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+        let pr = |i: u64, ci| BoardRow {
+            pr: summary(i, true),
+            ci,
+            detail: Some(if ci == ngt_proto::CiState::Failure {
+                big_detail(400)
+            } else {
+                checks_detail(400, |_| ("IN_PROGRESS", None))
+            }),
+        };
+        let branch = |i: usize, red: bool| {
+            let mut tip = landed_row(
+                PrLink::Pr(4),
+                Release::Unknown,
+                crate::landed::RevertLink::None,
+            );
+            tip.repo = format!("o/{}{i}", if red { "red" } else { "retried" });
+            let names = (0..failed)
+                .map(|j| format!("linux-jammy-cuda12.8-py3.10-gcc11 / test (default, {j}, 400)"))
+                .collect();
+            if red {
+                tip.ci = Ci::Fail;
+                tip.failed = names;
+            } else {
+                tip.passed_on_retry = names;
+            }
+            BranchRow {
+                tip,
+                newer: 0,
+                red_since: RedSince::Unknown,
+            }
+        };
+        CiBoard {
+            mine: (1..=failing)
+                .map(|i| pr(i, ngt_proto::CiState::Failure))
+                .chain((1..=running).map(|i| pr(100 + i, ngt_proto::CiState::Pending)))
+                .collect(),
+            mine_total: (failing + running) as usize,
+            red: (0..red).map(|i| branch(i, true)).collect(),
+            retried: (0..retried).map(|i| branch(i, false)).collect(),
+            branches: red + retried,
+            queue: (1..=queue)
+                .map(|i| QueueRow {
+                    pr: summary(1000 + i, true),
+                    entry: QueueEntry {
+                        position: i as u32,
+                        state: "AWAITING_CHECKS".into(),
+                        eta_secs: Some(600),
+                    },
+                    read_at_ms: 8,
+                })
+                .collect(),
+            ..CiBoard::default()
+        }
+    }
+
+    /// A board row's kind and key: `pr 7`, `branch o/red0`, `queue 1001`.
+    fn row_key(r: &Value) -> String {
+        let key = if r["type"] == "branch" {
+            r["repo"].as_str().unwrap().to_owned()
+        } else {
+            r["number"].to_string()
+        };
+        format!("{} {key}", r["type"].as_str().unwrap())
+    }
+
+    /// The board under the budget, its rows' keys, and each kind's
+    /// count of rows left out, after checking what holds on every board:
+    /// the rows fit `BOARD_MAX_BYTES` and the MCP result; each row is
+    /// listed or counted; the rows keep the board's order.
+    fn cut_board(board: &crate::ci::CiBoard) -> (Vec<String>, [u64; 3]) {
+        let vis = Visibility::default();
+        let all = ci_board_records("me@github.com", board, 10, &vis, None);
+        let records = ci_board_records("me@github.com", board, 10, &vis, Some(BOARD_MAX_BYTES));
+        let rows = &records[1..records.len() - 1];
+        assert!(rows_bytes(rows) <= BOARD_MAX_BYTES, "{}", rows_bytes(rows));
+        assert!(
+            json_bytes(&records) < RESULT_MAX,
+            "{}",
+            json_bytes(&records)
+        );
+        let meta = &records[0];
+        let left_out = ["mine_left_out", "branches_left_out", "queue_left_out"]
+            .map(|k| meta[k].as_u64().unwrap());
+        let listed = |kind: &str| rows.iter().filter(|r| r["type"] == kind).count() as u64;
+        assert_eq!(listed("pr") + left_out[0], board.mine.len() as u64);
+        let branches = (board.red.len() + board.retried.len()) as u64;
+        assert_eq!(listed("branch") + left_out[1], branches);
+        assert_eq!(listed("queue") + left_out[2], board.queue.len() as u64);
+        assert_eq!(records.last().unwrap()["count"], rows.len());
+        // The rows listed come in the board's order.
+        let keys: Vec<String> = rows.iter().map(row_key).collect();
+        let mut order = all[1..all.len() - 1].iter().map(row_key);
+        assert!(keys.iter().all(|k| order.any(|o| o == *k)), "{keys:?}");
+        (keys, left_out)
+    }
+
+    /// NEX-419 (review of #594): red branches and queue rows alone fill
+    /// the budget. My failing PRs keep their place, then the red
+    /// branches that fit, oldest red first; then my running PRs, the
+    /// queue and the branches green after a re-run take what is left.
+    /// Before, every PR went and the rows stayed over the budget.
+    #[test]
+    fn a_full_board_keeps_my_failing_prs_first() {
+        // 8 red branches of about 7.7 KB, 2 retried, 60 queue rows: 91
+        // KB without one PR, 114 KB with them.
+        let board = full_board(3, 2, 8, 2, 120, 60);
+        let (keys, [mine, branches, queue]) = cut_board(&board);
+        assert!(keys.starts_with(&["pr 1".into(), "pr 2".into(), "pr 3".into()]));
+        let reds: Vec<&String> = keys
+            .iter()
+            .filter(|k| k.starts_with("branch o/red"))
+            .collect();
+        assert!(!reds.is_empty() && reds.len() < 8, "{reds:?}");
+        let first: Vec<String> = (0..reds.len())
+            .map(|i| format!("branch o/red{i}"))
+            .collect();
+        assert_eq!(reds, first.iter().collect::<Vec<_>>(), "the first red ones");
+        // A retried branch is as large as a red one: none fits.
+        assert!(!keys.iter().any(|k| k.starts_with("branch o/retried")));
+        assert_eq!(branches, (8 - reds.len() + 2) as u64);
+        assert!(mine <= 2 && queue > 0, "{mine} {queue}");
+        // The running PRs, smaller than a red branch, come before the
+        // queue rows.
+        assert!(
+            mine == 0 || queue == 60,
+            "a running PR left out while queue rows fit"
+        );
+    }
+
+    /// NEX-419: a red default branch blocks every merge, mine too, so it
+    /// keeps its place before my running PRs, which alone fill the
+    /// budget: 40 of them, 400 running checks each.
+    #[test]
+    fn a_red_branch_comes_before_my_running_prs() {
+        let (keys, [mine, branches, _]) = cut_board(&full_board(1, 40, 4, 0, 120, 0));
+        assert_eq!(branches, 0, "{keys:?}");
+        assert!(mine > 0, "{mine}");
+        assert_eq!(keys[0], "pr 1");
+        assert_eq!(keys.iter().filter(|k| k.starts_with("branch")).count(), 4);
+    }
+
+    /// NEX-419: a board under the budget is the same, byte for byte, as
+    /// the board people get, and counts nothing left out.
+    #[test]
+    fn a_board_under_the_budget_is_unchanged() {
+        let vis = Visibility::default();
+        for board in [full_board(3, 2, 2, 1, 5, 4), full_board(10, 0, 0, 0, 0, 0)] {
+            let all = ci_board_records("me@github.com", &board, 10, &vis, None);
+            let cut = ci_board_records("me@github.com", &board, 10, &vis, Some(BOARD_MAX_BYTES));
+            assert_eq!(
+                serde_json::to_string(&all).unwrap(),
+                serde_json::to_string(&cut).unwrap()
+            );
+            for k in ["mine_left_out", "branches_left_out", "queue_left_out"] {
+                assert_eq!(cut[0][k], 0, "{k}");
+            }
+        }
+    }
+
+    /// NEX-419: with none of my PRs on it, the red branches still come
+    /// before the queue and the branches green after a re-run, and the
+    /// rows stay under the budget.
+    #[test]
+    fn a_full_board_without_my_prs_stays_under_the_budget() {
+        let (keys, [mine, branches, queue]) = cut_board(&full_board(0, 0, 8, 2, 120, 60));
+        assert_eq!(mine, 0);
+        assert!(keys[0] == "branch o/red0" && branches >= 3, "{keys:?}");
+        assert!(queue < 60, "{queue}");
+    }
+
+    /// NEX-419: one row larger than the whole budget (a red branch that
+    /// names 1,000 failed workflows, about 64 KB) is left out and counted;
+    /// the rows after it in the claim order still fit.
+    #[test]
+    fn a_row_larger_than_the_budget_is_left_out_alone() {
+        let board = full_board(2, 1, 1, 0, 1000, 3);
+        let vis = Visibility::default();
+        let all = ci_board_records("me@github.com", &board, 10, &vis, None);
+        assert_eq!(all[4]["type"], "branch");
+        assert!(rows_bytes(&all[4..5]) > BOARD_MAX_BYTES);
+        let (keys, left_out) = cut_board(&board);
+        assert_eq!(left_out, [0, 1, 0]);
+        assert_eq!(
+            keys,
+            [
+                "pr 1",
+                "pr 2",
+                "pr 101",
+                "queue 1001",
+                "queue 1002",
+                "queue 1003"
+            ]
+        );
     }
 
     #[test]

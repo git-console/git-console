@@ -145,9 +145,11 @@ ngt sync      --ndjson
   waits, each with the checks that need a look (`checks`; `"unknown"`:
   not read, `checks_stale: true`: for an older commit;
   `checks_left_out`: more, which `ngt ci OWNER/NAME#N` lists).
-  `meta.mine_left_out` counts PRs a very large board did not list:
-  `ngt pr list --mine --ndjson` lists all the user's open PRs with
-  their CI.
+  On a very large board, `meta.mine_left_out`,
+  `meta.branches_left_out` and `meta.queue_left_out` count the rows it
+  did not list. Failing PRs and red default branches keep their place
+  first. `ngt pr list --mine --ndjson` lists all the user's open PRs
+  with their CI.
   `branch` records are default branches red now (`state: red`) or green
   only after a re-run; `queue` records are PRs in a merge queue. PRs and
   branches whose CI ngt does not know are only counted

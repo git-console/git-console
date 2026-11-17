@@ -946,10 +946,19 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `--fields` and `--limit` are refused (2). `--json` and `--ndjson`
   keep the rows under 52 KiB of JSON (48 KiB before NEX-406), so that
   the board fits an MCP result (NEX-416): past that size each PR lists at most 5 checks (the
-  TUI's number); if the rows are still too large, the last PRs in the
-  board's order are not listed and `meta.mine_left_out` counts them.
-  `ngt pr list --mine --ndjson` lists all my open PRs with their CI,
-  those too. Human output lists every PR. Schema: `ngt schema ci`.
+  TUI's number). If the rows are still too large, rows keep their place
+  in this order while they fit (NEX-419): my failing PRs, red default
+  branches (they block every merge, mine too), my running and waiting
+  PRs, my PRs in a merge queue, then branches green after a re-run;
+  each kind in the board's order. A row that does not fit is not
+  listed, and a smaller row after it can still be; the rows listed keep
+  the board's order and never pass 52 KiB, also when one row alone is
+  larger. `meta.mine_left_out`, `meta.branches_left_out` and
+  `meta.queue_left_out` count the rows not listed. `ngt pr list --mine
+  --ndjson` lists all my open PRs with their CI, `ngt landed --ndjson`
+  every default branch, and `ngt next --ndjson` my PRs in a merge
+  queue (lane `merging`). Human output lists every row. Schema: `ngt
+  schema ci`.
 - **`ci <PR>`** (NEX-403) prints the PR's stored checks, as the TUI's
   checks view shows them: one `check` record for the newest run of each
   check, worst first, then by name. `state` is ngt's word (`failing`,
@@ -1184,9 +1193,12 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   most 20 running checks and at most 48 KiB of check rows, and counts
   the rest in `meta.left_out` (NEX-416): the number of checks never
   makes it refused. `ci` lists at most 10 checks per PR; on a board
-  over 52 KiB, 5 per PR, then it leaves out the last PRs and counts
-  them in `meta.mine_left_out` (NEX-416); `ngt pr list --mine
-  --ndjson` lists them with their CI.
+  over 52 KiB, 5 per PR, then it leaves out the rows that need the user
+  least: my failing PRs first, then red default branches, my running
+  and waiting PRs, my merge queue, branches green after a re-run
+  (NEX-419). `meta.mine_left_out`, `meta.branches_left_out` and
+  `meta.queue_left_out` count them (NEX-416, NEX-419); the size of the
+  board never makes it refused.
 - **Errors** are results with `isError: true` and one text block: the
   CLI's error line `{"error":{"code","message","remediation"}}`. Where
   the CLI's `remediation` names a flag, the tool's names the argument: a

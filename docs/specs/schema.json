@@ -3100,6 +3100,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "branches_left_out": {
+              "description": "Default branches of the board not listed (NEX-419): `red` and\n`passed_on_retry` rows that did not fit, as `mine_left_out` says.\n`ngt landed --ndjson` lists every default branch's newest\nlandings.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "branches_unknown": {
               "description": "Of them, those whose newest landings have no settled CI: their\ndefault branch's state is not known.",
               "format": "uint",
@@ -3138,7 +3144,7 @@
               ]
             },
             "mine_left_out": {
-              "description": "My PRs of the board not listed (NEX-416): `--json` and `--ndjson`\nkeep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so\nthat it fits an MCP result. Past that size each PR lists at most\n`agent::BOARD_CHECKS_CUT` checks; if the rows are still too\nlarge, the last PRs in the board's order are not listed. `ngt ci\n<PR>` gives one PR's checks.",
+              "description": "My PRs of the board not listed (NEX-416): `--json` and `--ndjson`\nkeep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so\nthat it fits an MCP result. Past that size each PR lists at most\n`agent::BOARD_CHECKS_CUT` checks; if the rows are still too\nlarge, rows are kept in this order while they fit (NEX-419): my\nfailing PRs, red default branches, my running and waiting PRs, my\nPRs in a merge queue, branches green after a re-run; each in the\nboard's order. The rest are not listed. The rows listed keep the\nboard's order. `ngt ci <PR>` gives one PR's checks.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -3159,6 +3165,12 @@
             },
             "mine_unknown": {
               "description": "Of them, those whose CI ngt does not know: counted, not listed.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "queue_left_out": {
+              "description": "My PRs in a merge queue not listed (NEX-419), as `mine_left_out`\nsays. `ngt next --ndjson` lists them in the `merging` lane.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -3204,6 +3216,8 @@
             "failing_repos",
             "unsynced_repos",
             "mine_left_out",
+            "branches_left_out",
+            "queue_left_out",
             "untrusted_fields",
             "trust"
           ],

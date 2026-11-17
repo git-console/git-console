@@ -1720,9 +1720,20 @@ pub struct CiMeta {
     /// keep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so
     /// that it fits an MCP result. Past that size each PR lists at most
     /// `agent::BOARD_CHECKS_CUT` checks; if the rows are still too
-    /// large, the last PRs in the board's order are not listed. `ngt ci
-    /// <PR>` gives one PR's checks.
+    /// large, rows are kept in this order while they fit (NEX-419): my
+    /// failing PRs, red default branches, my running and waiting PRs, my
+    /// PRs in a merge queue, branches green after a re-run; each in the
+    /// board's order. The rest are not listed. The rows listed keep the
+    /// board's order. `ngt ci <PR>` gives one PR's checks.
     pub mine_left_out: usize,
+    /// Default branches of the board not listed (NEX-419): `red` and
+    /// `passed_on_retry` rows that did not fit, as `mine_left_out` says.
+    /// `ngt landed --ndjson` lists every default branch's newest
+    /// landings.
+    pub branches_left_out: usize,
+    /// My PRs in a merge queue not listed (NEX-419), as `mine_left_out`
+    /// says. `ngt next --ndjson` lists them in the `merging` lane.
+    pub queue_left_out: usize,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

@@ -147,6 +147,7 @@ expression: v
   "meta": {
     "account": "speed@github.com",
     "branches": 1,
+    "branches_left_out": 0,
     "branches_unknown": 0,
     "command": "ci",
     "failing_repos": 0,
@@ -157,6 +158,7 @@ expression: v
     "mine_synced_at_ms": "[time]",
     "mine_total": 3,
     "mine_unknown": 1,
+    "queue_left_out": 0,
     "read_at_ms": "[time]",
     "schema": 1,
     "trust": {

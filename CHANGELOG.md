@@ -1972,6 +1972,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt ci --json` (and the MCP `ci` tool) no longer drops all my PRs
+  when red default branches and merge-queue rows alone fill its 52 KiB
+  (NEX-419). Past the budget, rows keep their place in this order: my
+  failing PRs, red default branches, my running and waiting PRs, my PRs
+  in a merge queue, branches green after a re-run. The rows listed keep
+  the board's order and never pass the budget, also when one row alone
+  is larger. `meta.branches_left_out` and `meta.queue_left_out` count
+  the branch and queue rows left out, as `meta.mine_left_out` counts
+  PRs.
 - A token variable that ngt does not read now says so (NEX-245): with
   `--account` or `NGT_ACCOUNT` the token comes from gh only, so `GH_TOKEN`
   is not read, and the message no longer says "set GH_TOKEN" while it is
