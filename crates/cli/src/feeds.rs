@@ -50,13 +50,15 @@ pub struct Source {
     /// What an issue write planned and did (NEX-425); `None` for other
     /// commands.
     pub issue_write: Option<ngt_core::issue_writes::Report>,
-    /// Where the repo of a bare PR number came from (NEX-245), for
-    /// `meta.repo_from`; `ngt_cli::run` sets it from the command line.
+    /// Where the repo of a bare PR or issue number came from (NEX-245,
+    /// NEX-425), for `meta.repo_from`; `ngt_cli::run` sets it from the
+    /// command line.
     pub repo_from: Option<String>,
 }
 
-/// `meta.repo_from` (NEX-245): where the binary took the repo of a bare
-/// PR number from. Left out when the command named the repo.
+/// `meta.repo_from` (NEX-245, NEX-425): where the binary took the repo
+/// of a bare PR or issue number from. Left out when the command named
+/// the repo.
 pub fn note_repo_from(meta: &mut Value, from: Option<&str>) {
     if let (Some(from), Some(meta)) = (from, meta.as_object_mut()) {
         meta.insert("repo_from".into(), from.into());

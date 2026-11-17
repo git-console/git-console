@@ -331,7 +331,7 @@ impl WatchPrArgs {
 
 const SCHEMA_HELP: &str = "The JSON Schema of the records each command prints.
 
-Prints one JSON document: per command, the JSON Schema (2020-12) of its records (`meta`, the rows, `end`); the error line on stderr; and the exit status of each error code. Every field the schema lists as required is always present; `null` and `\"unknown\"` are values its type names. One field is there only when it applies: `meta.repo_from`, where the repo of a bare PR number came from. Field names only grow. No account and no network.";
+Prints one JSON document: per command, the JSON Schema (2020-12) of its records (`meta`, the rows, `end`); the error line on stderr; and the exit status of each error code. Every field the schema lists as required is always present; `null` and `\"unknown\"` are values its type names. One field is there only when it applies: `meta.repo_from`, where the repo of a bare PR or issue number came from. Field names only grow. No account and no network.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SchemaArgs {
@@ -1001,6 +1001,25 @@ impl Command {
     }
 }
 
+impl IssueCommand {
+    /// The `<ISSUE>` argument of a command that names one issue, to fill
+    /// in the repo of a bare number in the shell, as gh does (NEX-425).
+    /// `issue list` names none: its `--repo` keeps one repo's rows of a
+    /// tab that spans repos, so the folder never narrows it.
+    pub fn issue_arg_mut(&mut self) -> Option<&mut String> {
+        Some(match self {
+            Self::List(_) => return None,
+            Self::Show(a) => &mut a.issue,
+            Self::Status(a) => &mut a.issue,
+            Self::Comment(a) => &mut a.issue,
+            Self::Label(a) | Self::Assign(a) => &mut a.issue,
+            Self::Close(a) => &mut a.issue,
+            Self::Reopen(a) => &mut a.issue,
+            Self::Transfer(a) => &mut a.issue,
+        })
+    }
+}
+
 impl PrCommand {
     /// The write this command asks for; `None` for a read.
     pub fn write(&self) -> Option<WriteCall> {
@@ -1287,11 +1306,17 @@ const EXAMPLES_ISSUE_LIST: &str = "Examples:
 
 const EXAMPLES_ISSUE_SHOW: &str = "Examples:
   # An issue's description and newest comments, read from GitHub first
-  ngt issue show cli/cli#14053 --sync";
+  ngt issue show cli/cli#14053 --sync
+
+  # In a clone: issue 14053 of its repo
+  ngt issue show 14053";
 
 const EXAMPLES_ISSUE_STATUS: &str = "Examples:
   # Is it fixed, and in which release; read from GitHub first
-  ngt issue status cli/cli#14053 --sync";
+  ngt issue status cli/cli#14053 --sync
+
+  # In a clone: issue 14053 of its repo
+  ngt issue status 14053";
 
 const EXAMPLES_ISSUE_COMMENT: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
@@ -1372,13 +1397,15 @@ pub struct IssueListArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueShowArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     /// The budget for the text of the bodies, in bytes (at least 8192).
     #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
@@ -1391,7 +1418,8 @@ pub struct IssueShowArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueTextWriteArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     #[command(flatten)]
     pub text: BodyArgs,
@@ -1402,7 +1430,8 @@ pub struct IssueTextWriteArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueEditArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     /// A label (`issue label`) or login (`issue assign`) to add; repeat
     /// for more.
@@ -1418,7 +1447,8 @@ pub struct IssueEditArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueCloseArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     /// Why it closes. Default: completed, or duplicate with
     /// --duplicate-of.
@@ -1435,7 +1465,8 @@ pub struct IssueCloseArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueWriteArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     /// Send what the dry run showed: pass the `plan_id` it printed.
     #[arg(long, value_name = "PLAN_ID")]
@@ -1444,7 +1475,8 @@ pub struct IssueWriteArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct IssueTransferArgs {
-    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    /// An issue: `owner/repo#123`, an issue URL, a stable ID, or a
+    /// number of the repo in GH_REPO or the current folder's git remote.
     pub issue: String,
     /// The repo to move it to (owner/name), of the same owner.
     #[arg(value_name = "OWNER/NAME", value_parser = repo_name)]
@@ -2496,6 +2528,39 @@ mod tests {
         ] {
             assert!(PrTarget::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// NEX-425: each issue command that names one issue gives its
+    /// argument for the repo of a bare number, as each PR command does;
+    /// `issue list` gives none, and a PR command's is no issue's.
+    #[test]
+    fn issue_commands_give_their_issue_for_a_bare_number() {
+        for line in [
+            "issue show 12",
+            "issue status 12",
+            "issue comment 12 --body x",
+            "issue label 12 --add a",
+            "issue assign 12 --remove a",
+            "issue close 12 --reason not_planned",
+            "issue reopen 12",
+            "issue transfer 12 o/r",
+        ] {
+            let words: Vec<&str> = line.split(' ').collect();
+            let Command::Issue(mut issue) = Bar::try_parse_from(&words).unwrap().command else {
+                panic!("{line}");
+            };
+            let arg = issue.issue_arg_mut().unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(arg, "12", "{line}");
+            *arg = "o/r#12".into();
+            assert_eq!(issue.issue_arg_mut().unwrap(), "o/r#12", "{line}");
+        }
+        let words = ["issue", "list", "--repo", "o/r"];
+        let mut cmd = Bar::try_parse_from(words).unwrap().command;
+        assert!(cmd.pr_arg_mut().is_none());
+        let Command::Issue(mut list) = cmd else {
+            panic!("not an issue command");
+        };
+        assert!(list.issue_arg_mut().is_none());
     }
 
     /// ADR 0034: one parser for issues too: `issue:` IDs, issue URLs and

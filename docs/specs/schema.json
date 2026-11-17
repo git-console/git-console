@@ -5162,7 +5162,7 @@
               ]
             },
             "ship_unknown": {
-              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known) or `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert).",
+              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\nor `revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known).",
               "type": [
                 "string",
                 "null"
@@ -5711,6 +5711,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare issue number from (NEX-425):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -6102,7 +6106,7 @@
               ]
             },
             "ship_unknown": {
-              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known) or `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert).",
+              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\nor `revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known).",
               "type": [
                 "string",
                 "null"
@@ -6200,6 +6204,10 @@
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare issue number from (NEX-425):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",
@@ -6413,6 +6421,10 @@
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare issue number from (NEX-425):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",

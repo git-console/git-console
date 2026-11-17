@@ -805,10 +805,11 @@ struct Releases(
 
 impl Releases {
     /// Where Landed's store puts merge commit `oid` of `pr`: reverted by
-    /// a stored landed commit of its repo (NEX-69), or its first stored
-    /// release, as Landed places a landed commit (NEX-65): by its number
-    /// on the stored first-parent chain, its landing's time and when ngt
-    /// read that landing. A commit Landed has not placed is not known.
+    /// a stored landed commit of its repo (NEX-69) with no unread commit
+    /// after the revert, or its first stored release, as Landed places a
+    /// landed commit (NEX-65): by its number on the stored first-parent
+    /// chain, its landing's time and when ngt read that landing. A commit
+    /// Landed has not placed is not known.
     fn first(&mut self, conn: &Connection, pr: &FixPr, oid: &str) -> Result<Landing> {
         let repo = to_i64(pr.repo.db_id, "repo ID")?;
         // Both through `landed_reverts` by key: the revert, then a revert
@@ -828,8 +829,31 @@ impl Releases {
         if undone {
             return Ok(Landing::RevertReverted);
         }
+        let (tags, state, unread) = self.repo(conn, repo)?;
         if reverted {
-            return Ok(Landing::Reverted);
+            // A revert of the revert may be stored unread, as for a
+            // release claim below: a landing whose revert link was not
+            // read, or a commit after the newest revert on the chain with
+            // no read link (NEX-422 follow-up). A revert off the stored
+            // chain has no "after" to check.
+            let revert_seq: Option<i64> = conn
+                .prepare_cached(
+                    "SELECT max(m.seq) FROM landed_commits c
+                     JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.oid
+                     WHERE c.repo_db_id = ?1 AND c.reverts_oid = ?2",
+                )
+                .and_then(|mut s| s.query_row(params![repo, oid], |r| r.get(0)))
+                .map_err(|e| Error::cache("read the place of a fix's revert", e))?;
+            let seen = !*unread
+                && match revert_seq {
+                    Some(seq) => !chain_gap(conn, repo, seq, i64::MAX)?,
+                    None => false,
+                };
+            return Ok(if seen {
+                Landing::Reverted
+            } else {
+                Landing::RevertUndoneNotKnown
+            });
         }
         let placed: Option<(i64, i64, i64)> = conn
             .prepare_cached(
@@ -845,23 +869,6 @@ impl Releases {
                 .optional()
             })
             .map_err(|e| Error::cache("read the landing of a fix", e))?;
-        let (tags, state, unread) = match self.0.entry(repo) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let unread: bool = conn
-                    .prepare_cached(
-                        "SELECT EXISTS (SELECT 1 FROM landed_commits
-                                        WHERE repo_db_id = ?1 AND reverts_known = 0)",
-                    )
-                    .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
-                    .map_err(|e| Error::cache("read the revert links of a repo", e))?;
-                e.insert((
-                    super::read::release_tags(conn, repo)?,
-                    super::read::tag_state(conn, repo)?,
-                    unread,
-                ))
-            }
-        };
         // Not placed: `first_release` says no releases, or not known.
         let (seq, at, fetched) = match placed {
             Some((seq, at, fetched)) => (Some(seq), at, fetched),
@@ -894,6 +901,32 @@ impl Releases {
                 Landing::RevertNotKnown
             }
             release => Landing::Release(release),
+        })
+    }
+
+    /// Repo `repo`'s stored releases, their state, and whether it holds
+    /// landed commits whose revert link was not read; read once.
+    fn repo(
+        &mut self,
+        conn: &Connection,
+        repo: i64,
+    ) -> Result<&mut (Vec<crate::landed::StoredTag>, crate::landed::TagState, bool)> {
+        Ok(match self.0.entry(repo) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let unread: bool = conn
+                    .prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM landed_commits
+                                        WHERE repo_db_id = ?1 AND reverts_known = 0)",
+                    )
+                    .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
+                    .map_err(|e| Error::cache("read the revert links of a repo", e))?;
+                e.insert((
+                    super::read::release_tags(conn, repo)?,
+                    super::read::tag_state(conn, repo)?,
+                    unread,
+                ))
+            }
         })
     }
 }

@@ -214,7 +214,8 @@ From the cache; `--sync` reads GitHub first. Host text: the fields in
 `meta.untrusted_fields`. Every `"unknown"` comes with a `*_unknown`
 field that says why (`not_read`, `not_known_value`, `more_than_read`,
 `no_decision`, `new_value`, `no_merge_commit`, `not_placed`,
-`revert_not_known`, `revert_reverted`, `not_given`). `fix` and `ship`
+`revert_not_known`, `revert_reverted`, `revert_undone_not_known`,
+`not_given`). `fix` and `ship`
 come from the same code as the TUI's issues view.
 
 | Command | Record | Fields |

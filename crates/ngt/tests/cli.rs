@@ -1758,7 +1758,8 @@ mod agent {
         assert_eq!(status(&deep, &[]), "git remote upstream");
         // The log says it: the line comes after the log starts.
         assert!(
-            sb.log_text().contains("the repo of a bare PR number"),
+            sb.log_text()
+                .contains("the repo of a bare PR or issue number"),
             "{}",
             sb.log_text()
         );
@@ -6173,6 +6174,130 @@ mod mcp {
             .copied()
             .collect();
         assert!(reads.is_empty(), "read during the hold: {reads:?}");
+    }
+
+    /// NEX-425: a bare issue number takes its repo as a bare PR number
+    /// does (NEX-245), as `gh issue view 12` does: from GH_REPO, else
+    /// from the git remote of the current folder's checkout, on the
+    /// account's host only; `meta.repo_from` says which. The reads and
+    /// the writes take it; `issue list` keeps its whole tab.
+    #[test]
+    fn a_bare_issue_number_takes_the_repo_of_the_current_folder() {
+        let sb = Sandbox::new("issue-bare-number");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let number = ISSUE.rsplit_once('#').unwrap().1;
+        let json = |out: &Output| -> serde_json::Value {
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+        };
+        // Store the issue, by its full name.
+        let out = sb.run(&["issue", "status", ISSUE, "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+
+        let read = |dir: &Path, cmd: &str, extra: &[(&str, &str)]| {
+            let out = sb.run_in(dir, &["issue", cmd, number, "--json"], extra);
+            assert_eq!(out.status.code(), Some(0), "{cmd}: {out:?}");
+            let v = json(&out);
+            assert_eq!(v["meta"]["issue"], ISSUE, "{v}");
+            v["meta"]["repo_from"].clone()
+        };
+        let gh_repo = [("GH_REPO", "astral-sh/uv")];
+        assert_eq!(read(&sb.root, "status", &gh_repo), "GH_REPO");
+        assert_eq!(read(&sb.root, "show", &gh_repo), "GH_REPO");
+        // A checkout of a fork: gh's order puts upstream first.
+        let clone = sb.root.join("uv-clone");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        std::fs::create_dir_all(clone.join("crates")).unwrap();
+        std::fs::write(
+            clone.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:me/uv.git\n\
+             [remote \"upstream\"]\n\turl = https://github.com/astral-sh/uv.git\n",
+        )
+        .unwrap();
+        let deep = clone.join("crates");
+        assert_eq!(read(&deep, "status", &[]), "git remote upstream");
+        assert_eq!(read(&deep, "show", &[]), "git remote upstream");
+        // NDJSON says it in the meta record too.
+        let out = sb.run_in(&deep, &["issue", "status", number, "--ndjson"], &[]);
+        let first = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
+        assert_eq!(
+            first.unwrap()["repo_from"],
+            "git remote upstream",
+            "{out:?}"
+        );
+        // A named repo is left as given: no `repo_from`.
+        let out = sb.run_in(&deep, &["issue", "status", ISSUE, "--json"], &[]);
+        assert!(json(&out)["meta"].get("repo_from").is_none());
+
+        // A write's dry run reads GitHub for that issue, and sends nothing.
+        let mut write_env = env.clone();
+        write_env.extend_from_slice(&gh_repo);
+        let out = sb.run_in(
+            &deep,
+            &["issue", "comment", number, "--body", "Thanks.", "--json"],
+            &env,
+        );
+        assert_eq!(out.status.code(), Some(6), "{out:?}");
+        let plan = json(&out);
+        assert_eq!(plan["meta"]["issue"], ISSUE, "{plan}");
+        assert_eq!(plan["meta"]["repo_from"], "git remote upstream", "{plan}");
+        let out = sb.run(
+            &["issue", "label", number, "--add", "docs", "--json"],
+            &write_env,
+        );
+        assert_eq!(out.status.code(), Some(6), "{out:?}");
+        assert_eq!(json(&out)["meta"]["repo_from"], "GH_REPO");
+        assert!(gh.issue_mutations().is_empty(), "a dry run sent");
+
+        // `issue list` names no issue: the folder never narrows the tab.
+        let out = sb.run_in(&deep, &["issue", "list", "--json"], &gh_repo);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let list = json(&out);
+        assert!(list["meta"]["repo"].is_null(), "{list}");
+        assert!(list["meta"].get("repo_from").is_none(), "{list}");
+
+        // The errors are the PR's: no remote on the account's host ...
+        let other = sb.root.join("uv-other-host");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        std::fs::write(
+            other.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://ghe.corp/astral-sh/uv.git\n",
+        )
+        .unwrap();
+        let out = sb.run_in(&other, &["issue", "status", number], &[]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            format!(
+                "`{number}` needs a repo: no git remote of this checkout is on github.com, \
+                 the account's host (they are on ghe.corp); use --account or GH_HOST for \
+                 that host, set GH_REPO=OWNER/REPO, or use OWNER/REPO#{number}"
+            )
+        );
+        // ... no checkout and no GH_REPO, and a GH_REPO of another host.
+        let out = sb.run(&["issue", "close", number], &[]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            format!(
+                "`{number}` needs a repo: run it in a clone of the repo, set \
+                 GH_REPO=OWNER/REPO, or use OWNER/REPO#{number}"
+            )
+        );
+        let out = sb.run(
+            &["issue", "show", number],
+            &[("GH_REPO", "ghe.corp/astral-sh/uv")],
+        );
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            "astral-sh/uv is on ghe.corp; this account is on github.com"
+        );
+        assert!(gh.issue_mutations().is_empty(), "sent");
     }
 
     /// NEX-425: `issue list`, `issue status` and the MCP tools `issues`

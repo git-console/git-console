@@ -44,7 +44,8 @@ actionable.
   the TUI bar's short help would show `ngt …` lines.
 - A new command that names one PR goes into `Command::pr_arg_mut`
   (bare numbers take their repo from `GH_REPO` or the folder, NEX-245),
-  and its meta gets `repo_from` (`feeds::note_repo_from`).
+  and its meta gets `repo_from` (`feeds::note_repo_from`). One that
+  names one issue goes into `IssueCommand::issue_arg_mut` (NEX-425).
 - A person's stderr may get a `warning:` line before the command runs
   (an unknown config key, NEX-245); an agent's or a pipe's never does:
   agents parse stderr as one JSON error.

@@ -1,5 +1,6 @@
-//! The repo of a bare PR number in the shell (NEX-245), as gh finds it:
-//! `GH_REPO`, else the git checkout that holds the current folder.
+//! The repo of a bare PR or issue number in the shell (NEX-245,
+//! NEX-425), as gh finds it: `GH_REPO`, else the git checkout that holds
+//! the current folder.
 //!
 //! Reads files only: the checkout's `.git` (a folder, or a file that
 //! points to one, as in a worktree) and its `config`. It runs no git
@@ -38,6 +39,15 @@ impl Found {
     pub fn pr(&self, number: &str) -> String {
         match &self.host {
             Some(host) => format!("https://{host}/{}/pull/{number}", self.full_name),
+            None => format!("{}#{number}", self.full_name),
+        }
+    }
+
+    /// The issue `number` of this repo, as `IssueTarget::parse` reads it
+    /// (NEX-425): a URL when the host is known, as [`pr`](Self::pr).
+    pub fn issue(&self, number: &str) -> String {
+        match &self.host {
+            Some(host) => format!("https://{host}/{}/issues/{number}", self.full_name),
             None => format!("{}#{number}", self.full_name),
         }
     }
@@ -449,9 +459,18 @@ mod tests {
         let f = read("cli/cli");
         assert_eq!((&f.host, f.full_name.as_str()), (&None, "cli/cli"));
         assert_eq!(f.pr("12"), "cli/cli#12");
+        assert_eq!(f.issue("12"), "cli/cli#12");
         let f = read("GHE.corp/org/app");
         assert_eq!(f.host.as_ref().map(Host::domain), Some("ghe.corp"));
         assert_eq!(f.pr("12"), "https://ghe.corp/org/app/pull/12");
+        // NEX-425: an issue of that repo, as `IssueTarget::parse` reads it.
+        assert_eq!(f.issue("12"), "https://ghe.corp/org/app/issues/12");
+        let parsed = crate::grammar::IssueTarget::parse(&f.issue("12")).unwrap();
+        assert!(
+            matches!(&parsed, crate::grammar::IssueTarget::Ref { host: Some(h), full_name, number: 12 }
+                if h.domain() == "ghe.corp" && full_name == "org/app"),
+            "{parsed:?}"
+        );
         let f = read("https://github.com/o/r");
         assert_eq!(f.pr("3"), "https://github.com/o/r/pull/3");
         // gh takes a remote URL too: scp-like with `git@`.

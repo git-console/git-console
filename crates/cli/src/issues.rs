@@ -167,7 +167,8 @@ pub async fn status(
 ) -> Result<String> {
     let stored = ir::stored(&src.cache, target).await?;
     let host = src.cache.account().host.clone();
-    let records = ir::issue_status_records(&src.account, &stored, src.now_ms, &host);
+    let mut records = ir::issue_status_records(&src.account, &stored, src.now_ms, &host);
+    crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -234,7 +235,7 @@ pub async fn show(
     let stored = ir::stored(&src.cache, target).await?;
     let detail = src.cache.issue_detail(stored.id.clone()).await?;
     let host = src.cache.account().host.clone();
-    let records = ir::issue_show_records(
+    let mut records = ir::issue_show_records(
         &src.account,
         &stored,
         detail.as_ref(),
@@ -242,6 +243,7 @@ pub async fn show(
         src.now_ms,
         &host,
     );
+    crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -295,7 +297,8 @@ pub async fn show(
 
 /// An issue write's records, or its lines for people.
 pub fn write(report: &ngt_core::issue_writes::Report, out: OutputMode, src: &Source) -> String {
-    let records = ir::issue_write_records(&src.account, report, src.now_ms);
+    let mut records = ir::issue_write_records(&src.account, report, src.now_ms);
+    crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return records_out(&records, out == OutputMode::Ndjson);
     }

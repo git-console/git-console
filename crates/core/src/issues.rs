@@ -524,6 +524,10 @@ pub struct Showing {
     /// screen, its pages take turns.
     pub walk: crate::provider::Walk,
     pub first_pages: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The end of the walk's claim on the tab's slot, once it holds one
+    /// (0: none). A session that drops the walk (an account change) or
+    /// quits gives that claim back, as a section's (NEX-96).
+    pub claimed: std::sync::Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl Showing {
@@ -655,6 +659,10 @@ pub async fn sync_tab<P: Provider>(
         .map_err(stored)?
     {
         return Ok(Synced::Skipped(Skipped::Claimed));
+    }
+    if let Some(rows) = showing {
+        rows.claimed
+            .store(until, std::sync::atomic::Ordering::Relaxed);
     }
     let started_ms = clock();
     let query = tab.search_query(started_ms);
@@ -894,6 +902,11 @@ pub enum Landing {
     /// whether the change is in now is not known (second review of
     /// NEX-422).
     RevertReverted,
+    /// A stored landed commit reverts it, and a commit after that revert
+    /// on the stored chain has no landing whose revert link was read (or
+    /// the repo holds such landings): a revert of the revert may be
+    /// there, unseen (NEX-422 follow-up).
+    RevertUndoneNotKnown,
     /// The store holds landed commits whose revert link was not read
     /// (rows from before NEX-69): whether one reverts it is not known.
     RevertNotKnown,
@@ -918,16 +931,21 @@ pub enum ShipUnknown {
     RevertNotKnown,
     /// A later commit reverts the merge, and another reverts that revert.
     RevertReverted,
+    /// A later commit reverts the merge; whether a commit after it undid
+    /// that revert is not known (a commit after the revert has no read
+    /// revert link).
+    RevertUndoneNotKnown,
 }
 
 impl ShipUnknown {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::NotRead,
         Self::MoreThanRead,
         Self::NoMergeCommit,
         Self::NotPlaced,
         Self::RevertNotKnown,
         Self::RevertReverted,
+        Self::RevertUndoneNotKnown,
     ];
 
     /// Its key in the JSON's `ship_unknown` (NEX-425).
@@ -939,6 +957,7 @@ impl ShipUnknown {
             Self::NotPlaced => "not_placed",
             Self::RevertNotKnown => "revert_not_known",
             Self::RevertReverted => "revert_reverted",
+            Self::RevertUndoneNotKnown => "revert_undone_not_known",
         }
     }
 
@@ -950,6 +969,9 @@ impl ShipUnknown {
             Self::NotPlaced => "its merge commit is not in Landed's history",
             Self::RevertNotKnown => "whether a later commit reverts its merge is not known",
             Self::RevertReverted => "its merge was reverted, and the revert was reverted",
+            Self::RevertUndoneNotKnown => {
+                "its merge was reverted; whether a later commit undid the revert is not known"
+            }
         }
     }
 }
@@ -984,8 +1006,9 @@ pub fn ship_of(
 /// it (`None`: no PR does). The first merged PR decides, unless a stored
 /// landing reverts its merge and another merged PR was read: a fix
 /// reverted and then landed again (second review of NEX-422). Then the
-/// next merged PR decides; a revert that was reverted itself is not
-/// known.
+/// next merged PR decides; a revert that was reverted itself, or one a
+/// later commit may have undone unseen, is not known: the next merged PR
+/// never decides as if the first were cleanly reverted.
 pub fn ship_placed(
     fixes: Option<&Fixes>,
     state: IssueState,
@@ -1023,6 +1046,9 @@ pub fn ship_placed(
             Landing::RevertReverted => {
                 return (Ship::Unknown(ShipUnknown::RevertReverted), Some(at));
             }
+            Landing::RevertUndoneNotKnown => {
+                return (Ship::Unknown(ShipUnknown::RevertUndoneNotKnown), Some(at));
+            }
             other => {
                 placed = Some((at, Some(other)));
                 break;
@@ -1041,6 +1067,7 @@ pub fn ship_placed(
         None => Ship::Unknown(ShipUnknown::NoMergeCommit),
         Some(Landing::Reverted) => Ship::Reverted,
         Some(Landing::RevertReverted) => Ship::Unknown(ShipUnknown::RevertReverted),
+        Some(Landing::RevertUndoneNotKnown) => Ship::Unknown(ShipUnknown::RevertUndoneNotKnown),
         Some(Landing::RevertNotKnown) => Ship::Unknown(ShipUnknown::RevertNotKnown),
         Some(Landing::Release(Release::Tag { name, prerelease })) => Ship::In {
             release: name,
@@ -1691,6 +1718,23 @@ mod tests {
         assert_eq!(
             ship_placed(Some(&two), closed, undone),
             (Ship::Unknown(ShipUnknown::RevertReverted), Some(1))
+        );
+        // NEX-422 follow-up: #5's revert may have been undone unseen. #6
+        // does not decide as if #5 were cleanly reverted: not known, with
+        // the words that say so.
+        let maybe_undone = |p: &FixPr, _: &str| match p.number {
+            5 => Landing::RevertUndoneNotKnown,
+            _ => Landing::Release(Release::NotYet),
+        };
+        for state in [closed, IssueState::Open] {
+            assert_eq!(
+                ship_placed(Some(&two), state, maybe_undone),
+                (Ship::Unknown(ShipUnknown::RevertUndoneNotKnown), Some(1))
+            );
+        }
+        assert_eq!(
+            ShipUnknown::RevertUndoneNotKnown.words(),
+            "its merge was reverted; whether a later commit undid the revert is not known"
         );
         // More PRs than read: a reverted fix never lets a guess through.
         let cut = Fixes {

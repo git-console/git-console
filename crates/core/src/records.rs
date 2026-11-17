@@ -3315,6 +3315,12 @@ pub struct IssueStatusMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare issue number from (NEX-425):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub issue: String,
@@ -3433,8 +3439,10 @@ pub struct IssueShip {
     /// `no_merge_commit` (GitHub gave none), `not_placed` (Landed's
     /// store cannot place the merge commit: the repo is not in my world,
     /// or not read so far back), `revert_not_known` (whether a later
-    /// commit reverts the merge is not known) or `revert_reverted` (a
-    /// later commit reverts the merge, and another reverts that revert).
+    /// commit reverts the merge is not known), `revert_reverted` (a
+    /// later commit reverts the merge, and another reverts that revert)
+    /// or `revert_undone_not_known` (a later commit reverts the merge;
+    /// whether a commit after it undid that revert is not known).
     pub ship_unknown: Option<&'static str>,
     /// The merged PR whose merge decides `ship` (`owner/repo#n`). Its
     /// repo can be another than the issue's: `release` is that repo's.
@@ -3461,6 +3469,12 @@ pub struct IssueShowMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare issue number from (NEX-425):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub issue: String,
@@ -3577,6 +3591,12 @@ pub struct IssueWriteMeta {
     /// The command, for example `"issue close"`.
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare issue number from (NEX-425):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub issue: String,

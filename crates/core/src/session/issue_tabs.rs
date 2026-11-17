@@ -398,7 +398,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             tab: index,
             walk: walk.clone(),
             first_pages: running.first_pages.clone(),
+            claimed: Arc::default(),
         };
+        self.issue_claim = Some((cache.clone(), tab.scope(), showing.claimed.clone()));
         Some(Box::pin(async move {
             let sync = crate::provider::as_walk(
                 &walk,

@@ -734,9 +734,10 @@ Controls:
   `tmux load-buffer`. One exception, Windows: `cmd /C start "" <url>`
   (`web.rs:275`), with a URL that passed `is_built` and so holds no cmd
   special character.
-- A bare PR number's repo (NEX-245) comes from `GH_REPO` or the current
-  folder's `.git/config`, read as text (at most 1 MiB, `local_repo.rs`):
-  no git command runs, so a checkout's config cannot start a program.
+- A bare PR or issue number's repo (NEX-245, NEX-425) comes from
+  `GH_REPO` or the current folder's `.git/config`, read as text (at
+  most 1 MiB, `local_repo.rs`): no git command runs, so a checkout's
+  config cannot start a program.
   Only regular files are opened (a FIFO would block). As git does, the
   search ignores a `.git` another user owns (Unix: the owner against
   `geteuid`; a `.git` planted in `/tmp` or a shared parent folder), and

@@ -118,7 +118,13 @@ config error.
   (notable), and the preview says "merged, but its merge was
   reverted". When another merged PR was read, the next one by merge
   time is placed instead (a fix reverted, then landed again); a revert
-  that a later commit reverts is not known. A release (or `not
+  that a later commit reverts is not known. So is a revert with a
+  commit after it on the stored chain whose revert link Landed did not
+  read (or a repo that holds such landings): that commit could revert
+  the revert ("its merge was reverted; whether a later commit undid the
+  revert is not known"), and no later merged PR is placed instead. A
+  revert off the stored chain is not known for the same reason. A
+  release (or `not
   released`) holds only when every commit after the merge on the
   stored chain, up to the release's base (the tip for `not released`),
   has a landing whose revert link Landed read: else it is not known,

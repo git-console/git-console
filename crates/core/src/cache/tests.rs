@@ -11781,6 +11781,110 @@ mod flow_rows {
         );
     }
 
+    /// NEX-422 follow-up (L-B): a revert is `reverted` only when every
+    /// commit after the revert on the stored chain has a landing whose
+    /// revert link was read: one Landed did not read could revert the
+    /// revert. Else not known, and the next merged PR does not decide as
+    /// if the first were cleanly reverted.
+    #[tokio::test]
+    async fn a_revert_with_an_unread_commit_after_it_is_not_known() {
+        use crate::issues::{Ship, ShipUnknown};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let ids = [20, 19, 17, 16, 15];
+        let landings = ['a', 'b', 'd', 'e', 'f'];
+        let (_dir, cache) = setup(
+            "landed-issue-revert-gap",
+            ids.iter()
+                .zip(landings)
+                .map(|(id, c)| ev(*id, "push", main, c))
+                .collect(),
+        )
+        .await;
+        // `a` merges PR #5 and `b` reverts it; the chain holds `c` (3)
+        // with no landing. `d` merges PR #7 and `e` reverts it; `f`
+        // merges PR #6 and is in v1.0.0.
+        let reverts = |id: u64, c: char, of: char| LandedCommit {
+            reverts: Some(oid(of)),
+            ..commit(id, c, 0, PrLink::None, None)
+        };
+        let mut read = landed(
+            vec![
+                commit(20, 'a', 0, PrLink::Pr(5), Some("Five")),
+                reverts(19, 'b', 'a'),
+                commit(17, 'd', 0, PrLink::None, None),
+                reverts(16, 'e', 'd'),
+                commit(15, 'f', 0, PrLink::None, None),
+            ],
+            &ids,
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: ['f', 'e', 'd', 'c', 'b', 'a']
+                .iter()
+                .zip((1..=6).rev())
+                .map(|(c, n)| (oid(*c), n))
+                .collect(),
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('f'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(6),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let ships = ships_of(
+            &cache,
+            vec![
+                (50, vec![(5, 'a')]),
+                (51, vec![(5, 'a'), (6, 'f')]),
+                (52, vec![(7, 'd')]),
+                (53, vec![(7, 'd'), (6, 'f')]),
+            ],
+        )
+        .await;
+        let in_v1 = Ship::In {
+            release: "v1.0.0".into(),
+            prerelease: false,
+        };
+        let not_known = Ship::Unknown(ShipUnknown::RevertUndoneNotKnown);
+        assert_eq!(
+            ships,
+            [
+                (50, not_known.clone(), Some(0)),
+                (51, not_known, Some(0)),
+                // Every commit after `e` was read: a clean revert.
+                (52, Ship::Reverted, Some(0)),
+                (53, in_v1, Some(1)),
+            ]
+        );
+        // A landing whose revert link was not read (a row from before
+        // NEX-69) could revert any revert of the repo.
+        rusqlite::Connection::open(cache.path())
+            .unwrap()
+            .execute(
+                "UPDATE landed_commits SET reverts_known = 0 WHERE oid = ?1",
+                [oid('a')],
+            )
+            .unwrap();
+        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+        let ship = |n: u64| {
+            let i = rows.issues.iter().find(|i| i.record.number == n).unwrap();
+            i.ship.clone()
+        };
+        assert_eq!(ship(52), Ship::Unknown(ShipUnknown::RevertUndoneNotKnown));
+    }
+
     /// Second review of NEX-422: a release claimed for a fix holds only
     /// when every commit after its merge on the stored chain, up to the
     /// release's base (or the tip, for "not released"), has a landing

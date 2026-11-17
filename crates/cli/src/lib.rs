@@ -56,8 +56,8 @@ Errors are one JSON object on stderr when stdout is not a terminal.
 Environment:
   NGT_ACCOUNT      account as login@host (like --account)
   GH_HOST          the host when no account is named, as in gh
-  GH_REPO          OWNER/REPO of a bare PR number (`ngt pr show 123`);
-                   else the current folder's git remote, as in gh
+  GH_REPO          OWNER/REPO of a bare PR or issue number (`ngt pr show
+                   123`); else the current folder's git remote, as in gh
   NGT_CONFIG_DIR   config directory (default ~/.config/ngt)
   NGT_CACHE_DIR    cache directory (default ~/.cache/ngt)
   NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
@@ -119,9 +119,9 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// Where the binary took the repo of a bare PR number from
-    /// (NEX-245): `GH_REPO` or `git remote <name>`. Commands put it in
-    /// `meta.repo_from`. Never parsed.
+    /// Where the binary took the repo of a bare PR or issue number from
+    /// (NEX-245, NEX-425): `GH_REPO` or `git remote <name>`. Commands
+    /// put it in `meta.repo_from`. Never parsed.
     #[arg(skip)]
     pub repo_from: Option<String>,
 }

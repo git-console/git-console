@@ -419,6 +419,14 @@ impl Cache {
             .await
     }
 
+    /// Give back a claim of `claim_scope` made until `until_ms`, if it is
+    /// still that one (NEX-96): a newer claim, by another process or by
+    /// `r`, stays.
+    pub async fn release_scope(&self, scope: String, until_ms: i64) -> Result<()> {
+        self.call(move |conn| write::release_scope(conn, &scope, until_ms))
+            .await
+    }
+
     /// An issue tab's sync status; `None`: never tried.
     pub async fn issue_tab_status(&self, tab_key: String) -> Result<Option<SyncStatus>> {
         self.read(move |conn| read::sync_status_of(conn, &issues::tab_scope(&tab_key)))

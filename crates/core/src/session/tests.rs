@@ -21738,6 +21738,128 @@ async fn an_account_switch_stops_the_old_walk_and_hides_its_pages() {
     run.quit().await;
 }
 
+/// NEX-422 follow-up (L-A): an account change drops the old account's
+/// walk and gives back its claim on the tab's slot, as quitting gives
+/// back a section's (NEX-96). Back on that account before the claim
+/// would end (27 s), the tab on screen syncs at once: it does not meet
+/// its own dropped walk's claim and wait for the next poll.
+#[tokio::test(start_paused = true)]
+async fn back_on_an_account_its_dropped_walk_holds_no_claim() {
+    fresh_clock();
+    let dir = Dir::new("issue-switch-back");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    let state = Arc::new(State::default());
+    let revoked = || {
+        Err(Error::Auth {
+            message: "the token was revoked".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        })
+    };
+    // Alice's `r` and bob's next sync meet a refused token: the session
+    // reads the token again and gets the next account's.
+    state.answers.lock().unwrap().extend([
+        found(vec![pr(1)]),
+        revoked(),
+        revoked(),
+        found(vec![pr(1)]),
+    ]);
+    // Alice's first walk: pages 20 s apart. Then bob's tab; later reads
+    // find nothing.
+    *state.page_gap.lock().unwrap() = Duration::from_secs(20);
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found((1..=60).map(issue).collect())),
+        Ok(issues_found((101..=103).map(issue).collect())),
+    ]);
+    let (connect, _) = connects(vec![
+        ok(&state, &alice, "alice@github.com"),
+        ok(&state, &bob, "bob@github.com"),
+        ok(&state, &alice, "alice@github.com"),
+    ]);
+    let mut run = Run::start(Some((alice.clone(), "alice@github.com".into())), connect);
+    run.sync_done().await;
+    let assigned = crate::issues::Tab::defaults()[0].key.clone();
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| n.len() == 10))
+        .await;
+    let walked = clock();
+    run.send(Command::Refresh).await;
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+        .await;
+    run.until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| n == [103, 102, 101]))
+        .await;
+    // `r` syncs at most once per 5 s.
+    tokio::time::sleep(schedule::MANUAL_GAP).await;
+    run.send(Command::Refresh).await;
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "alice@github.com"))
+        .await;
+    let back = clock();
+    assert!(back - walked < 20_000, "alice's claim would have run out");
+    // Her claim would hold the tab until 27 s after the walk started.
+    let synced = tokio::time::timeout(
+        Duration::from_secs(5),
+        run.until(|u| {
+            issue_tab(u, &assigned).is_some_and(|(_, s)| {
+                s.is_some_and(|s| s.last_synced_at_ms.is_some_and(|at| at >= back))
+            })
+        }),
+    )
+    .await;
+    assert!(
+        synced.is_ok(),
+        "alice's tab waited for her dropped walk's claim"
+    );
+    run.quit().await;
+}
+
+/// NEX-422 follow-up (L-A): quitting while a tab walks gives back the
+/// walk's claim, as a section's (NEX-96); only that claim: one another
+/// process (or `r`) took since stays.
+#[tokio::test(start_paused = true)]
+async fn quitting_mid_walk_gives_back_only_the_walks_claim() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("issue-quit-walk").await;
+    let tab = crate::issues::Tab::defaults()[0].clone();
+    *state.page_gap.lock().unwrap() = Duration::from_secs(20);
+    state
+        .issue_answers
+        .lock()
+        .unwrap()
+        .push_back(Ok(issues_found((1..=60).map(issue).collect())));
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| issue_tab(u, &tab.key).is_some_and(|(n, _)| n.len() == 10))
+        .await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    // A claim without `r` takes only a free slot.
+    let free = |until: i64| {
+        let (cache, scope) = (cache.clone(), tab.scope());
+        async move {
+            cache
+                .claim_scope(scope, clock(), until, false)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(!free(clock() + 1_000).await, "the walk holds the tab");
+    run.quit().await;
+    let now = clock();
+    assert!(free(now + 50_000).await, "the walk's claim is given back");
+    // Another claim stays.
+    cache
+        .release_scope(tab.scope(), now + 49_000)
+        .await
+        .unwrap();
+    assert!(!free(now + 60_000).await, "another claim was given back");
+}
+
 /// Second review of NEX-422: `r` syncs the tab also when the cache cannot
 /// say when the tab last synced. A stored state the read refuses (an
 /// error code with no message) fails both of the tab's reads.

@@ -900,7 +900,11 @@ actionable.
   The CLI and MCP (NEX-425) read the same `StoredIssue.ship` and
   `issues::fix_of`: never place a fix's release outside
   `Releases::first`. A second path once said `v1.0.0` for a reverted
-  fix and for an open issue's merged fix.
+  fix and for an open issue's merged fix. Every claim there checks the
+  chain for commits whose revert link was not read (`chain_gap`, or the
+  repo's `unread`): a release after the merge, a revert after the
+  revert (`RevertUndoneNotKnown`). A not-known landing stops
+  `ship_placed`'s loop; only a clean `Reverted` lets the next PR decide.
   A sync the user waits for reads through `search_issues_paged` and
   `issues::Showing` (the section's `Early`): each page goes through
   `record_issue_tab_page`, and the walk tells the session (cache path,
@@ -908,7 +912,12 @@ actionable.
   that cache and tab are on screen (`issue_page_stored`): a walk that
   sent its own rows could send the old account's after a switch (second
   review). An account change drops the running walk (`issues_for`), as
-  `warm_pending`. A background walk the user starts to wait for stores
+  `warm_pending`, and gives back its claim on the tab's slot
+  (`release_issue_claim`; the walk sets `Showing::claimed`), as a quit
+  does. A session test that goes A → B → A needs bob's next section
+  sync to meet the refused token too, and `r` presses 5 s apart
+  (`MANUAL_GAP`); else the switch back waits for the poll. Bob's other
+  tabs sync too and take queued `issue_answers`. A background walk the user starts to wait for stores
   its later pages too (`Running::go_first`). The count is the members of
   the last whole read (`tab_sizes`). A session test that counts
   `IssueTab` updates sees a page's before the synced one.

@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A bare issue number works in the shell too, as in gh (NEX-425):
+  `ngt issue status 12`, `ngt issue show 12` and the issue writes take
+  the repo as a bare PR number does (`GH_REPO`, else the git remote of
+  the current folder's checkout on the account's host), and
+  `meta.repo_from` says where it came from. `ngt issue list` keeps its
+  whole tab: the folder never narrows it.
 - `ngt issue list`, `ngt issue show` and `ngt issue status` print
   issues as records (NEX-425): a tab's issues with their fix and ship,
   an issue's description and newest comments, and its fix chain: how
@@ -2005,6 +2011,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A fix whose merge was reverted no longer reads as `reverted` when a
+  commit after the revert was not read (NEX-422): that commit could
+  revert the revert. The issues view and `ngt issue` say "its merge was
+  reverted; whether a later commit undid the revert is not known"
+  (`ship_unknown: revert_undone_not_known`), and a later merged PR does
+  not decide the ship in its place.
+- The issues view syncs the tab on screen at once when you switch
+  accounts and back within 30 s (NEX-422). The dropped sync of the
+  first account now gives back its claim on the tab, as quitting does;
+  before, the tab waited for the next poll. Quitting while a tab syncs
+  gives its claim back too.
 - `ngt ci --json` (and the MCP `ci` tool) no longer drops all my PRs
   when red default branches and merge-queue rows alone fill its 52 KiB
   (NEX-419). Past the budget, rows keep their place in this order: my

@@ -425,15 +425,25 @@ fn account_host(
 }
 
 /// A bare PR number (`ngt pr show 123`) takes its repo from `GH_REPO`,
-/// else from the git checkout of the current folder, as in gh (NEX-245).
-/// Only a command that names a PR, and only a bare number: any other
-/// argument is left as given. Reads files only. Of the checkout's
-/// remotes, only those on the account's `host` count, as in gh.
+/// else from the git checkout of the current folder, as in gh (NEX-245);
+/// so does a bare issue number (`ngt issue status 12`, NEX-425).
+/// Only a command that names a PR or an issue, and only a bare number:
+/// any other argument is left as given. Reads files only. Of the
+/// checkout's remotes, only those on the account's `host` count, as in
+/// gh.
 fn fill_repo(cli: &mut Cli, host: impl FnOnce() -> ngt_proto::Host) -> Result<()> {
-    use local_repo::Checkout;
+    use local_repo::{Checkout, Found};
     use ngt_core::local_repo;
-    let Some(arg) = cli.command.as_mut().and_then(grammar::Command::pr_arg_mut) else {
-        return Ok(());
+    let (arg, target): (_, fn(&Found, &str) -> String) = match cli.command.as_mut() {
+        Some(grammar::Command::Issue(issue)) => match issue.issue_arg_mut() {
+            Some(arg) => (arg, Found::issue),
+            None => return Ok(()),
+        },
+        Some(command) => match command.pr_arg_mut() {
+            Some(arg) => (arg, Found::pr),
+            None => return Ok(()),
+        },
+        None => return Ok(()),
     };
     if !local_repo::is_bare_number(arg) {
         return Ok(());
@@ -474,8 +484,8 @@ fn fill_repo(cli: &mut Cli, host: impl FnOnce() -> ngt_proto::Host) -> Result<()
             )));
         }
     };
-    tracing::info!(from = %found.from, "the repo of a bare PR number");
-    *arg = found.pr(&number);
+    tracing::info!(from = %found.from, "the repo of a bare PR or issue number");
+    *arg = target(&found, &number);
     cli.repo_from = Some(found.from);
     Ok(())
 }

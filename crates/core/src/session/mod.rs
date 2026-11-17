@@ -2574,6 +2574,10 @@ struct Session<P> {
     /// was (NEX-149).
     sync_claim_first: Option<i64>,
     events_claim_first: Option<i64>,
+    /// The running issue tab walk's claim (NEX-422): the cache, the tab's
+    /// scope and the walk's `Showing::claimed`. Given back when the
+    /// session drops the walk or quits; kept when the walk ends.
+    issue_claim: Option<(Cache, String, Arc<std::sync::atomic::AtomicI64>)>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The config file `:theme` writes (NEX-256).
@@ -7003,6 +7007,23 @@ impl<P: Provider + Send + Sync> Session<P> {
         {
             tracing::warn!("cannot give back the event claim: {}", e.log_text());
         }
+        self.release_issue_claim().await;
+    }
+
+    /// The session drops the running issue tab walk, or quits: give back
+    /// the walk's claim on the tab's slot, if it made one and it is still
+    /// that one (NEX-422 follow-up). Else the tab, on screen again within
+    /// the claim, meets this walk's claim and waits for the next poll.
+    async fn release_issue_claim(&mut self) {
+        let Some((cache, scope, claimed)) = self.issue_claim.take() else {
+            return;
+        };
+        let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
+        if until != 0
+            && let Err(e) = cache.release_scope(scope, until).await
+        {
+            tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
+        }
     }
 
     /// A finished detail fetch: show the PR as stored, or say what failed.
@@ -7251,6 +7272,7 @@ pub async fn run<P, C, F>(
         events_claim: None,
         sync_claim_first: None,
         events_claim_first: None,
+        issue_claim: None,
         state_dir,
         prepared: None,
         rerun_prepared: None,
@@ -7500,8 +7522,8 @@ pub async fn run<P, C, F>(
         };
         // The old account's tab sync stops (second review of NEX-422):
         // the new account's tab waits for no read of it. Its writes are
-        // each one transaction, done or not done; its claim ends on its
-        // own.
+        // each one transaction, done or not done; its claim is given
+        // back, so that account's tab syncs at once when it is back.
         if issues_for.as_ref().is_some_and(|path| {
             s.shown
                 .as_ref()
@@ -7509,6 +7531,7 @@ pub async fn run<P, C, F>(
         }) {
             issues_pending = None;
             issues_for = None;
+            s.release_issue_claim().await;
         }
         // An issue tab waits to sync (NEX-422): start it.
         if issues_pending.is_none() && s.issue_tabs.wants_start() {
@@ -8413,6 +8436,8 @@ pub async fn run<P, C, F>(
             done = async { issues_pending.as_mut().expect("guarded").await }, if issues_pending.is_some() => {
                 issues_pending = None;
                 issues_for = None;
+                // The walk ended: its claim is the tab's schedule now.
+                s.issue_claim = None;
                 match done {
                     Done::IssuesSynced(cache, index, result) => {
                         s.issue_synced(cache, index, result).await
