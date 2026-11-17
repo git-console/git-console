@@ -26562,6 +26562,9 @@ mod xray_view {
                 before_ci: Some(CiState::Pending),
                 after: Some(oid('a')),
                 after_ci: None,
+                from_ref: None,
+                to_ref: None,
+                automatic: false,
             }],
             events_listed: 1,
             events_total: total,
@@ -26790,6 +26793,268 @@ mod xray_view {
     #[test]
     fn versions_opened_ascii_80x24() {
         insta::assert_snapshot!(versioned_tree(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// `versioned` with a base change 2 hours ago (NEX-401), with the
+    /// branch names GitHub gave, or none (stored before ngt read them).
+    fn retargeted(from: Option<&str>, to: Option<&str>) -> Stored {
+        with_base(versioned(), "BRCE_1", NOW - 2 * HOUR, (from, to), false)
+    }
+
+    /// `s` with one more base change, in both copies of the facts, kept
+    /// in time order.
+    fn with_base(
+        mut s: Stored,
+        id: &str,
+        at_ms: i64,
+        (from, to): (Option<&str>, Option<&str>),
+        automatic: bool,
+    ) -> Stored {
+        use ngt_core::xray::versions::{EventKind, TimelineEvent};
+        let event = TimelineEvent {
+            id: id.into(),
+            kind: EventKind::BaseChange,
+            at_ms,
+            actor: Some("lena-s".into()),
+            before: None,
+            before_headline: None,
+            before_ci: None,
+            after: None,
+            after_ci: None,
+            from_ref: from.map(Into::into),
+            to_ref: to.map(Into::into),
+            automatic,
+        };
+        let lists = [
+            &mut s.versions.as_mut().unwrap().facts,
+            s.commits.as_mut().unwrap().versions.as_mut().unwrap(),
+        ];
+        for facts in lists {
+            facts.events.push(event.clone());
+            facts.events.sort_by_key(|e| e.at_ms);
+            facts.events_listed += 1;
+            facts.events_total += 1;
+        }
+        s
+    }
+
+    /// The tree's rows at 120 columns, each cut at its end.
+    fn tree_rows(h: &mut Harness) -> Vec<String> {
+        h.screen(120, 30)
+            .lines()
+            .map(|l| l.trim_matches('"').trim_end().to_owned())
+            .collect()
+    }
+
+    /// Down to the first base change row (NEX-401).
+    fn to_base(h: &mut Harness) {
+        for _ in 0..20 {
+            if tree_rows(h)
+                .iter()
+                .any(|l| l.starts_with("›  ── base changed"))
+            {
+                return;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        panic!("no base change row:\n{}", tree_rows(h).join("\n"));
+    }
+
+    /// The place of the first row that holds `text`.
+    fn row_of(rows: &[String], text: &str) -> usize {
+        rows.iter()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("no {text}:\n{}", rows.join("\n")))
+    }
+
+    /// NEX-428: GitHub's own base change when the old base merged says
+    /// so; one by hand does not.
+    #[test]
+    fn an_automatic_base_change_says_so() {
+        let s = with_base(
+            retargeted(Some("main"), Some("hook-impl")),
+            "ABCSE_1",
+            NOW - HOUR,
+            (Some("hook-impl"), Some("main")),
+            true,
+        );
+        let mut h = retargeted_tree(IconSet::Unicode, s);
+        let rows = tree_rows(&mut h);
+        let by_hand = row_of(&rows, "── base changed from main to hook-impl · 2h ago ──");
+        let auto = row_of(
+            &rows,
+            "── base changed automatically from hook-impl to main · 1h ago ──",
+        );
+        assert_eq!(auto, by_hand + 1, "{}", rows.join("\n"));
+    }
+
+    /// NEX-401: a base change between two pushes sits between their
+    /// versions. One in the same millisecond as a push comes after that
+    /// push's version: neither order is known, and the version shows
+    /// first.
+    #[test]
+    fn a_base_change_sits_between_the_versions_of_its_time() {
+        // v2 is the force push 4 days ago; v1 the state it replaced.
+        let at = |at_ms| {
+            let s = with_base(versioned(), "BRCE_1", at_ms, (Some("a"), Some("b")), false);
+            let mut h = retargeted_tree(IconSet::Unicode, s);
+            let rows = tree_rows(&mut h);
+            (
+                row_of(&rows, "v1 9999999"),
+                row_of(&rows, "base changed from a to b"),
+                row_of(&rows, "v2 aaaaaaa"),
+                rows,
+            )
+        };
+        let (v1, base, v2, rows) = at(NOW - 4 * DAY - HOUR);
+        assert!(v1 < base && base < v2, "{}", rows.join("\n"));
+        let (_, base, v2, rows) = at(NOW - 4 * DAY);
+        assert!(v2 < base, "{}", rows.join("\n"));
+    }
+
+    /// NEX-401: the cursor stays on its base change when new data puts
+    /// another event at that place, and `o` there opens the PR's page.
+    #[test]
+    fn the_cursor_keeps_its_base_change_across_a_read() {
+        let mut h = retargeted_tree(
+            IconSet::Unicode,
+            retargeted(Some("main"), Some("hook-impl")),
+        );
+        to_base(&mut h);
+        // A base change before it now comes first in the events.
+        let newer = with_base(
+            retargeted(Some("main"), Some("hook-impl")),
+            "BRCE_0",
+            NOW - 3 * HOUR,
+            (Some("dev"), Some("main")),
+            false,
+        );
+        h.app.update(&Update::Xray {
+            id: with_detail(MIN).summary.id,
+            stored: std::sync::Arc::new(newer),
+            reading: false,
+            files_of: None,
+        });
+        let rows = tree_rows(&mut h);
+        let here = rows.iter().find(|l| l.starts_with('›')).cloned();
+        assert!(
+            here.as_deref()
+                .is_some_and(|l| l.contains("from main to hook-impl")),
+            "{}",
+            rows.join("\n")
+        );
+        let _ = browsed(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [ngt_core::web::Page::Pr {
+                repo: "org/api-gateway".into(),
+                number: 4812,
+                files: false,
+            }]
+        );
+    }
+
+    fn retargeted_tree(icons: IconSet, stored: Stored) -> Harness {
+        let mut h = tree(icons);
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(stored),
+            reading: false,
+            files_of: None,
+        });
+        h
+    }
+
+    /// NEX-401: a base change is one line between the versions, at its
+    /// time: after every version pushed before it.
+    #[test]
+    fn a_base_change_80x24() {
+        let named = retargeted(Some("main"), Some("hook-impl"));
+        insta::assert_snapshot!(retargeted_tree(IconSet::Unicode, named).screen(80, 24));
+    }
+
+    #[test]
+    fn a_base_change_200x50() {
+        let named = retargeted(Some("main"), Some("hook-impl"));
+        insta::assert_snapshot!(retargeted_tree(IconSet::Unicode, named).screen(200, 50));
+    }
+
+    #[test]
+    fn a_base_change_ascii_80x24() {
+        let named = retargeted(Some("main"), Some("hook-impl"));
+        insta::assert_snapshot!(retargeted_tree(IconSet::Ascii, named).screen(80, 24));
+    }
+
+    /// Two stacked branch names of 55 cells (NEX-401).
+    const LOWER: &str = "torbenlabs97/nex-318-stack-the-lower-layer-of-the-chain";
+    const UPPER: &str = "torbenlabs97/nex-401-x-ray-say-a-retarget-once-in-tree1";
+
+    /// NEX-401: two long names share the room, each cut in the middle, so
+    /// both ends of each name and the age show at 80 columns.
+    #[test]
+    fn a_base_change_with_long_names_80x24() {
+        assert_eq!((LOWER.len(), UPPER.len()), (55, 55));
+        let h = retargeted_tree(IconSet::Unicode, retargeted(Some(LOWER), Some(UPPER)));
+        let screen = h.screen(80, 24);
+        let line = screen
+            .lines()
+            .find(|l| l.contains("base changed"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        for part in [
+            "from torbenlabs",
+            "-the-chain to torbenlabs",
+            "-in-tree1 · 2h ago",
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+        insta::assert_snapshot!(screen);
+    }
+
+    /// NEX-401: a base change stored before ngt read the branch names
+    /// says only that the base changed, once; never a name made up. A
+    /// base change opens nothing.
+    #[test]
+    fn a_base_change_without_names_says_only_that() {
+        let mut h = retargeted_tree(IconSet::Unicode, retargeted(None, None));
+        let screen = h.screen(120, 30);
+        let lines: Vec<&str> = screen
+            .lines()
+            .filter(|l| l.contains("base changed"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{screen}");
+        assert!(lines[0].contains("── base changed · 2h ago ──"), "{screen}");
+        // Down to the base change: Enter there opens nothing, and the
+        // footer does not offer it, but keeps its cell (NEX-280).
+        let on_it = |screen: &str| screen.lines().any(|l| l.contains("›  ── base changed"));
+        let footer = |screen: &str| screen.lines().last().unwrap_or_default().to_owned();
+        let on_version = footer(&h.screen(120, 30));
+        assert!(on_version.contains("enter open"), "{on_version}");
+        for _ in 0..20 {
+            if on_it(&h.screen(120, 30)) {
+                break;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        let before = h.screen(120, 30);
+        assert!(on_it(&before), "{before}");
+        assert!(!before.contains("enter open"), "{before}");
+        let col = |l: &str, k: &str| l.find(k).map(|b| l[..b].chars().count());
+        for key in [
+            ": command",
+            "l/h unfold/fold",
+            "/ filter",
+            "esc back",
+            "? all keys",
+        ] {
+            let here = col(&footer(&before), key);
+            assert!(here.is_some(), "{key}: {before}");
+            assert_eq!(here, col(&on_version, key), "{key} moved: {before}");
+        }
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "x-ray");
+        assert_eq!(h.screen(120, 30), before);
     }
 
     /// NEX-311: a review GitHub gave no account for and a review by

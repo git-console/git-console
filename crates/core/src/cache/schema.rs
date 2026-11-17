@@ -2208,6 +2208,22 @@ CREATE TABLE issue_triage (
     r#"
 ALTER TABLE review_comments ADD COLUMN published_at_ms INTEGER;
 "#,
+    // Step 76 (NEX-401, NEX-428): a base change's branch names, as
+    // GitHub gives them (`previousRefName` and `currentRefName` by hand,
+    // `oldBase` and `newBase` when GitHub changed the base itself): host
+    // text, for the x-ray's base change line. Only a base change has
+    // them. NULL: not known, also for every event stored before; the
+    // next read of the commits stores them. `automatic`: GitHub changed
+    // the base itself; every event stored before is one by hand, as ngt
+    // did not ask for the other.
+    r#"
+ALTER TABLE pr_timeline_events ADD COLUMN from_ref TEXT
+  CHECK (from_ref IS NULL OR (kind = 'base_change' AND from_ref <> ''));
+ALTER TABLE pr_timeline_events ADD COLUMN to_ref TEXT
+  CHECK (to_ref IS NULL OR (kind = 'base_change' AND to_ref <> ''));
+ALTER TABLE pr_timeline_events ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0
+  CHECK (automatic = 0 OR (automatic = 1 AND kind = 'base_change'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

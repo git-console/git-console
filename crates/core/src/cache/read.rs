@@ -7414,7 +7414,7 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
     let mut stmt = conn
         .prepare_cached(
             "SELECT event_id, kind, occurred_at_ms, actor_login, before_oid, before_headline,
-                    before_ci, after_oid, after_ci
+                    before_ci, after_oid, after_ci, from_ref, to_ref, automatic
              FROM pr_timeline_events WHERE pr_pk = ?1 ORDER BY position",
         )
         .map_err(|e| Error::cache("prepare timeline events", e))?;
@@ -7430,12 +7430,19 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
                 r.get::<_, Option<String>>(6)?,
                 r.get::<_, Option<String>>(7)?,
                 r.get::<_, Option<String>>(8)?,
+                (
+                    r.get::<_, Option<String>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, bool>(11)?,
+                ),
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(|e| Error::cache("read timeline events", e))?;
     let mut events = Vec::with_capacity(rows.len());
-    for (id, kind, at_ms, actor, before, before_headline, before_ci, after, after_ci) in rows {
+    for (id, kind, at_ms, actor, before, before_headline, before_ci, after, after_ci, refs) in rows
+    {
+        let (from_ref, to_ref, automatic) = refs;
         events.push(TimelineEvent {
             kind: EventKind::parse(&kind).ok_or_else(|| corrupt("timeline event kind", &kind))?,
             id,
@@ -7446,6 +7453,9 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
             before_ci: before_ci.as_deref().map(ci_state).transpose()?,
             after,
             after_ci: after_ci.as_deref().map(ci_state).transpose()?,
+            from_ref,
+            to_ref,
+            automatic,
         });
     }
     let mut stmt = conn

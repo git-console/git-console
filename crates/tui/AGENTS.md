@@ -726,6 +726,10 @@ actionable.
   folded (`version_open`). A test that walks the tree from `g` with
   `j` counts a folded replaced version as one row; unfold it with `l`
   first to reach its gone commit.
+  A base change (NEX-401) is a row between the versions, not a node:
+  `/` leaves it out, and its key is the event's ID (`GroupKey::Base`).
+  It says "from main to hook-impl" in words: the theme has no arrow,
+  and `→` is East Asian Ambiguous.
 
 - The versions diff (NEX-347) holds the whole compare: `DiffView`'s
   `compared` is the last `WholeDiff` step (per file: its kind, whether

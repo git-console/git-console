@@ -16,6 +16,11 @@
 //! on its head. The view opens on the version I last reviewed, else on
 //! the newest (NEX-348). A list stored before ngt read versions shows
 //! the commits flat and says so.
+//!
+//! A base change (NEX-401) is one line between the versions, at its
+//! time: the branch names GitHub gave and its age, from stored facts
+//! only. One stored before ngt read the names says only that the base
+//! changed.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,7 +33,9 @@ use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::compare::Step;
 use ngt_core::xray::pair::Named;
-use ngt_core::xray::versions::{CiState, Commits, How, ReviewState, Version};
+use ngt_core::xray::versions::{
+    CiState, Commits, EventKind, How, ReviewState, TimelineEvent, Version,
+};
 use ngt_core::xray::{Differs, Kind, SeenBase, Stored, Tree, Unknown};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -195,6 +202,8 @@ enum GroupKey {
     NotKnown(Unknown),
     /// A version, by `version_key`.
     Version(String),
+    /// A base change, by GitHub's event ID (NEX-401).
+    Base(String),
 }
 
 /// One row of the view: places in `tree` and in the versions.
@@ -211,6 +220,8 @@ enum Row {
     Thread(usize, usize, usize),
     /// What a commit's file list is: not read, reading, failed or cut.
     Files(usize),
+    /// A base change (NEX-401), by its place in the stored events.
+    Base(usize),
 }
 
 pub struct XrayView {
@@ -243,6 +254,10 @@ pub struct XrayView {
     /// The groups under each version, and whether a group is under one.
     version_groups: Vec<Vec<usize>>,
     nested: Vec<bool>,
+    /// The base changes, as (the version they come before, the event's
+    /// place in the stored events), in order (NEX-401). A place past
+    /// the last version: after all of them.
+    bases: Vec<(usize, usize)>,
     /// Commits whose files are being read, and why a read failed.
     reading_files: HashSet<String>,
     file_errors: HashMap<String, String>,
@@ -382,6 +397,46 @@ impl Columns {
     }
 }
 
+/// Cells for each of the texts `widths` in `room`: each its own width
+/// when all fit; else a text no wider than an even share keeps its
+/// width, and the others share the rest evenly.
+fn share(room: usize, widths: &[usize]) -> Vec<usize> {
+    if widths.iter().sum::<usize>() <= room {
+        return widths.to_vec();
+    }
+    let n = widths.len().max(1);
+    let small: Vec<bool> = widths.iter().map(|&w| w <= room / n).collect();
+    let kept: usize = widths
+        .iter()
+        .zip(&small)
+        .filter(|(_, s)| **s)
+        .map(|(w, _)| w)
+        .sum();
+    let big = small.iter().filter(|s| !**s).count().max(1);
+    let rest = room - kept;
+    let mut left = rest;
+    let mut bigs = 0;
+    widths
+        .iter()
+        .zip(small)
+        .map(|(&w, s)| {
+            if s {
+                w
+            } else {
+                bigs += 1;
+                // The first text takes the odd cell.
+                let cells = if bigs == big {
+                    left
+                } else {
+                    rest.div_ceil(big).min(left)
+                };
+                left -= cells;
+                cells
+            }
+        })
+        .collect()
+}
+
 /// A version's name: `v3`, `after v3`, or the commits it holds.
 pub fn version_label(v: &Version) -> String {
     match (v.number, v.after, v.range()) {
@@ -415,6 +470,7 @@ impl XrayView {
             placed: false,
             version_groups: Vec::new(),
             nested: Vec::new(),
+            bases: Vec::new(),
             reading_files: HashSet::new(),
             file_errors: HashMap::new(),
             reading: true,
@@ -538,11 +594,43 @@ impl XrayView {
             .map_or(&[][..], |v| &v.versions[..])
     }
 
+    /// The PR's timeline events, as stored with the versions.
+    fn events(&self) -> &[TimelineEvent] {
+        self.stored
+            .as_ref()
+            .and_then(|s| s.versions.as_ref())
+            .map_or(&[][..], |v| &v.facts.events[..])
+    }
+
+    /// Each base change goes before the first version pushed after it,
+    /// else after the last version (NEX-401). A version with no known
+    /// push time places none. A tie (a push and a base change in the
+    /// same millisecond; GitHub gives whole seconds) puts the version
+    /// first: only a version pushed strictly later goes after the base
+    /// change, as neither order is known.
+    fn place_bases(&mut self) {
+        let versions = self.versions();
+        let bases = self
+            .events()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind == EventKind::BaseChange)
+            .map(|(i, e)| {
+                let before = versions
+                    .iter()
+                    .position(|v| v.pushed_at_ms.is_some_and(|at| at > e.at_ms))
+                    .unwrap_or(versions.len());
+                (before, i)
+            })
+            .collect();
+        self.bases = bases;
+    }
+
     /// A version's key: its head, or its place for a collected head.
     fn version_key(&self, v: usize) -> String {
-        match &self.versions()[v].head {
-            Some(h) => h.clone(),
-            None => format!("collected {v}"),
+        match self.versions().get(v).map(|x| &x.head) {
+            Some(Some(h)) => h.clone(),
+            _ => format!("collected {v}"),
         }
     }
 
@@ -657,6 +745,12 @@ impl XrayView {
                     && path_is(g, f)
                     && self.group_is(g, group)
             }
+            Row::Base(e) => {
+                path.is_none()
+                    && thread.is_none()
+                    && matches!(group, GroupKey::Base(id)
+                        if self.events().get(e).is_some_and(|x| x.id == *id))
+            }
         }
     }
 
@@ -665,9 +759,20 @@ impl XrayView {
         self.folded.get(key).is_some_and(|f| f.contains(path))
     }
 
+    /// The node under the cursor. Take it before new data comes: a row
+    /// holds places in the data it was laid out from.
+    fn cursor_key(&self) -> Option<(GroupKey, Option<String>, Option<String>)> {
+        self.rows.get(self.sel).map(|r| self.row_key(*r))
+    }
+
     /// Build the tree and its rows again; the cursor stays on its node.
     fn build(&mut self) {
-        let before = self.rows.get(self.sel).map(|r| self.row_key(*r));
+        let before = self.cursor_key();
+        self.rebuild(before);
+    }
+
+    /// `build`, with the cursor's node taken before new data came.
+    fn rebuild(&mut self, before: Option<(GroupKey, Option<String>, Option<String>)>) {
         let empty = BTreeMap::new();
         let files = self.stored.as_ref().map_or(&empty, |s| &s.files);
         self.tree = Tree::build(
@@ -679,6 +784,7 @@ impl XrayView {
             self.seen_base(),
         );
         self.place_versions();
+        self.place_bases();
         self.widths = self.measure();
         self.searched = None;
         self.lay_out();
@@ -776,6 +882,15 @@ impl XrayView {
                 self.key(g),
                 Some(self.tree.groups[g].files[f].path.clone()),
                 Some(self.threads[t].node_id.clone()),
+            ),
+            Row::Base(e) => (
+                GroupKey::Base(
+                    self.events()
+                        .get(e)
+                        .map_or_else(String::new, |x| x.id.clone()),
+                ),
+                None,
+                None,
             ),
         }
     }
@@ -989,7 +1104,7 @@ impl XrayView {
     /// Open the version, the group and the file that hold row `r`.
     fn reveal(&mut self, r: Row) {
         let (g, open_group, file) = match r {
-            Row::Version(_) => return,
+            Row::Version(_) | Row::Base(_) => return,
             Row::Commits(v) => {
                 self.show_version(v);
                 return;
@@ -1029,7 +1144,11 @@ impl XrayView {
             return;
         }
         let mut rows = Vec::new();
+        let mut bases = self.bases.iter().peekable();
         for v in 0..self.versions().len() {
+            while let Some(&(_, e)) = bases.next_if(|(before, _)| *before <= v) {
+                rows.push(Row::Base(e));
+            }
             rows.push(Row::Version(v));
             if !self.version_open(v) {
                 continue;
@@ -1041,6 +1160,7 @@ impl XrayView {
                 self.group_rows(g, &mut rows);
             }
         }
+        rows.extend(bases.map(|&(_, e)| Row::Base(e)));
         for g in 0..self.tree.groups.len() {
             if !self.nested.get(g).copied().unwrap_or(false) {
                 self.group_rows(g, &mut rows);
@@ -1145,7 +1265,7 @@ impl XrayView {
                 }
                 Action::Consumed
             }
-            Some(Row::Commits(_)) => Action::Consumed,
+            Some(Row::Commits(_) | Row::Base(_)) => Action::Consumed,
             Some(Row::Group(g)) => {
                 if self.open.contains(&self.key(g)) {
                     self.fold(g);
@@ -1209,6 +1329,7 @@ impl XrayView {
             Some(Row::Version(v) | Row::Commits(v)) => self.fold_version(v),
             Some(Row::Group(g)) => self.fold(g),
             Some(Row::Files(g)) => self.fold(g),
+            Some(Row::Base(_)) | None => {}
             Some(Row::File(g, f) | Row::Thread(g, f, _)) => {
                 let key = self.key(g);
                 let path = self.tree.groups[g].files[f].path.clone();
@@ -1222,7 +1343,6 @@ impl XrayView {
                     }
                 }
             }
-            None => {}
         }
     }
 
@@ -1447,8 +1567,8 @@ impl XrayView {
         }
     }
 
-    /// The page `o` opens: a listed or gone commit, else the PR's Commits
-    /// tab.
+    /// The page `o` opens: a listed or gone commit, the PR's page on a
+    /// base change, else the PR's Commits tab.
     fn page(&self) -> Page {
         let repo = self.pr.pr_ref.full_name.clone();
         let g = match self.rows.get(self.sel) {
@@ -1466,6 +1586,14 @@ impl XrayView {
                         repo,
                         number: self.pr.pr_ref.number,
                     },
+                };
+            }
+            // A base change: the PR's conversation, which lists it.
+            Some(Row::Base(_)) => {
+                return Page::Pr {
+                    repo,
+                    number: self.pr.pr_ref.number,
+                    files: false,
                 };
             }
             None => usize::MAX,
@@ -1868,10 +1996,70 @@ impl XrayView {
         Self::with_tail(lead, tail, cols, ctx)
     }
 
+    /// `── base changed from main to hook-impl · 2h ago ──` (NEX-401):
+    /// the names GitHub gave, in the tree's rule. A name not stored is
+    /// left out, never made up. Long names share the room left by the
+    /// words and the age, each cut in the middle: both names and the
+    /// age always show.
+    fn base_line(&self, e: usize, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let (rule, ell) = (t.icons.rule, t.icons.ellipsis);
+        let Some(event) = self.events().get(e) else {
+            return Line::default();
+        };
+        let lead = format!("   {rule}{rule} ");
+        // GitHub's own base change when the old base merged (NEX-428).
+        let what = if event.automatic {
+            "base changed automatically"
+        } else {
+            "base changed"
+        };
+        let age = ago(ctx.now_ms, event.at_ms);
+        let names: Vec<(&str, String)> = [(" from ", &event.from_ref), (" to ", &event.to_ref)]
+            .into_iter()
+            .filter_map(|(word, name)| Some((word, clean(name.as_deref()?))))
+            .collect();
+        let fixed = width(&lead)
+            + width(what)
+            + names.iter().map(|(w, _)| width(w)).sum::<usize>()
+            + width(" · ")
+            + width(&age);
+        let rooms = share(
+            cols.saturating_sub(fixed),
+            &names.iter().map(|(_, n)| width(n)).collect::<Vec<_>>(),
+        );
+        let mut spans = vec![
+            Span::styled(lead, t.rule),
+            Span::styled(what.to_owned(), t.muted),
+        ];
+        for ((word, name), room) in names.into_iter().zip(rooms) {
+            spans.push(Span::styled(word.to_owned(), t.muted));
+            spans.push(Span::styled(fit_middle(&name, room, ell), t.body));
+        }
+        spans.push(Span::styled(" · ".to_owned(), t.muted));
+        let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+        if used + width(&age) > cols {
+            // Too narrow even for the words: the age keeps its room.
+            spans.pop();
+            return Self::with_tail(spans, (age, t.muted), cols, ctx);
+        }
+        spans.push(Span::styled(age, t.muted));
+        let mut line = Line::from(spans);
+        let used = line.width();
+        if used + 2 <= cols {
+            line.spans.push(Span::styled(
+                format!(" {}", rule.repeat(cols - used - 1)),
+                t.rule,
+            ));
+        }
+        line
+    }
+
     fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         match row {
             Row::Version(v) => self.version_line(v, cols, ctx),
+            Row::Base(e) => self.base_line(e, cols, ctx),
             Row::Commits(v) => {
                 let text = match self.versions()[v].commits {
                     Commits::Collected => {
@@ -2213,6 +2401,8 @@ impl Component for XrayView {
                             self.rows.get(self.sel),
                             Some(Row::Version(_) | Row::Group(_) | Row::Commits(_))
                         ))
+                    // A base change opens nothing (NEX-401).
+                    && !matches!(self.rows.get(self.sel), Some(Row::Base(_)))
             }
             CLEAR => self.query.is_some(),
             // A version with a known head and another to compare it
@@ -2248,13 +2438,13 @@ impl Component for XrayView {
                 .rows
                 .iter()
                 .any(|r| matches!(r, Row::File(..) | Row::Thread(..))),
-            ENTER => {
-                self.filtering()
-                    && self
-                        .rows
-                        .iter()
-                        .any(|r| matches!(r, Row::File(..) | Row::Thread(..) | Row::Files(_)))
-            }
+            // While `/` filters, Enter opens files and threads; else it
+            // acts on every row but a base change (NEX-401).
+            ENTER if self.filtering() => self
+                .rows
+                .iter()
+                .any(|r| matches!(r, Row::File(..) | Row::Thread(..) | Row::Files(_))),
+            ENTER => self.rows.iter().any(|r| !matches!(r, Row::Base(_))),
             _ => false,
         }
     }
@@ -2363,6 +2553,7 @@ impl Component for XrayView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Pr(pr) if pr.summary.id == self.pr.id => {
+                let before = self.cursor_key();
                 self.pr = pr.summary.clone();
                 self.node_id = Some(pr.node_id.clone());
                 if let Some(h) = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone()) {
@@ -2372,7 +2563,7 @@ impl Component for XrayView {
                     self.take_detail(d);
                 }
                 self.detail_error = None;
-                self.build();
+                self.rebuild(before);
             }
             Update::PrMissing(id) if *id == self.pr.id => {
                 self.reading = false;
@@ -2388,6 +2579,7 @@ impl Component for XrayView {
                 reading,
                 files_of,
             } if *id == self.pr.id => {
+                let before = self.cursor_key();
                 self.reading = *reading;
                 // Only an answer to the commits' read clears its error: a
                 // commit's files say nothing about it.
@@ -2402,7 +2594,7 @@ impl Component for XrayView {
                     self.picker = None;
                 }
                 self.stored = Some(Arc::clone(stored));
-                self.build();
+                self.rebuild(before);
                 if !*reading && files_of.is_none() {
                     self.open_asked(true);
                 }

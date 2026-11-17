@@ -16149,6 +16149,9 @@ mod origin {
             before_ci: Some(VCi::Success),
             after: Some(oid(after)),
             after_ci: None,
+            from_ref: None,
+            to_ref: None,
+            automatic: false,
         }
     }
 
@@ -17533,7 +17536,7 @@ mod xray {
         let text = if on_main {
             include_str!("../../../github/tests/fixtures/pr_commits_prek_3014_main.json")
         } else {
-            include_str!("../../../github/tests/fixtures/pr_commits_prek_3014.json")
+            include_str!("../../../github/tests/fixtures/pr_commits_prek_3014_hook_impl.json")
         };
         let v: serde_json::Value = serde_json::from_str(text).unwrap();
         let node = &v["data"]["node"];

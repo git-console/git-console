@@ -20,7 +20,12 @@ query ($id: ID!, $after: String, $first: Boolean!) {
       }
       timelineItems(
         first: 100
-        itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
+        itemTypes: [
+          HEAD_REF_FORCE_PUSHED_EVENT
+          BASE_REF_CHANGED_EVENT
+          AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+          BASE_REF_FORCE_PUSHED_EVENT
+        ]
       ) @include(if: $first) {
         filteredCount
         nodes {
@@ -30,7 +35,12 @@ query ($id: ID!, $after: String, $first: Boolean!) {
             beforeCommit { oid messageHeadline statusCheckRollup { state } }
             afterCommit { oid statusCheckRollup { state } }
           }
-          ... on BaseRefChangedEvent { id createdAt actor { login } }
+          ... on BaseRefChangedEvent {
+            id createdAt actor { login } previousRefName currentRefName
+          }
+          ... on AutomaticBaseChangeSucceededEvent {
+            id createdAt actor { login } oldBase newBase
+          }
           ... on BaseRefForcePushedEvent {
             id createdAt actor { login } beforeCommit { oid } afterCommit { oid }
           }

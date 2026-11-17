@@ -442,6 +442,16 @@ actionable.
   1. GitHub's native stacks (`AddedToStackEvent`) retarget this way.
   Timeline `PULL_REQUEST_COMMIT` items follow the current list: they do
   not show a commit that left.
+- A base change by hand is `BaseRefChangedEvent` (`previousRefName`,
+  `currentRefName`, both non-null); GitHub's own retarget when the base
+  branch merges is `AutomaticBaseChangeSucceededEvent` (`oldBase`,
+  `newBase`; `actor` is who merged), another item type, in every
+  supported GHES schema too (NEX-401, NEX-428, live 2026-11-17).
+  j178/prek#3014 has four: `main` → `hook-impl` by hand, `hook-impl` →
+  `main` automatically, `main` → `repo-url` by hand, `repo-url` →
+  `main` automatically. Ask for both types: with the first alone, the
+  last row named `repo-url` while the base was `main`. Never chain one
+  event's names to the next one's.
 - A PR's `baseRefOid` is not the base branch's tip now: it is the base
   at the PR's last update (8 open cli/cli PRs, 2026-11-14, all named
   old `trunk` commits, some from 2025). For the tip now read the

@@ -68,6 +68,12 @@ struct TimelineNode {
     actor: Option<User>,
     before_commit: Option<EventCommit>,
     after_commit: Option<EventCommit>,
+    // A base change by hand only.
+    previous_ref_name: Option<String>,
+    current_ref_name: Option<String>,
+    // GitHub's own base change only.
+    old_base: Option<String>,
+    new_base: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,9 +221,10 @@ fn read_versions(
     let events_listed = timeline.nodes.len() as u64;
     for n in timeline.nodes {
         let n = n.ok_or_else(|| bad(host, "timeline event"))?;
+        let automatic = n.typename == "AutomaticBaseChangeSucceededEvent";
         let kind = match n.typename.as_str() {
             "HeadRefForcePushedEvent" => EventKind::HeadForcePush,
-            "BaseRefChangedEvent" => EventKind::BaseChange,
+            "BaseRefChangedEvent" | "AutomaticBaseChangeSucceededEvent" => EventKind::BaseChange,
             "BaseRefForcePushedEvent" => EventKind::BaseForcePush,
             _ => return Err(bad(host, "timeline event kind")),
         };
@@ -241,6 +248,10 @@ fn read_versions(
             ),
             None => (None, None),
         };
+        // A branch name GitHub leaves out or empties is not known
+        // (NEX-401).
+        let base = kind == EventKind::BaseChange;
+        let named = |n: Option<String>| n.filter(|n| base && !n.is_empty());
         events.push(TimelineEvent {
             id: n.id,
             kind,
@@ -251,6 +262,9 @@ fn read_versions(
             before_ci,
             after,
             after_ci,
+            from_ref: named(n.previous_ref_name.or(n.old_base)),
+            to_ref: named(n.current_ref_name.or(n.new_base)),
+            automatic,
         });
     }
     let reviews = reviews.ok_or_else(|| bad(host, "reviews"))?;
@@ -598,6 +612,51 @@ mod tests {
         assert_eq!(v.reviews.len(), 2);
     }
 
+    /// j178/prek#3014 (NEX-401, NEX-428; cut 2026-11-17): four base
+    /// changes, two by hand and two GitHub made when the base merged,
+    /// each with the branches GitHub names, then a force push. A name it
+    /// leaves out or empties is not known.
+    #[test]
+    fn prek_3014_names_the_branches_of_its_base_changes() {
+        let text = include_str!("../tests/fixtures/pr_commits_prek_3014.json");
+        let page = read_page("github.com", data(text), true).unwrap();
+        let v = page.versions.unwrap();
+        let shown: Vec<_> = v
+            .events
+            .iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    e.from_ref.as_deref(),
+                    e.to_ref.as_deref(),
+                    e.automatic,
+                )
+            })
+            .collect();
+        let base = EventKind::BaseChange;
+        assert_eq!(
+            shown,
+            [
+                (base, Some("main"), Some("hook-impl"), false),
+                (base, Some("hook-impl"), Some("main"), true),
+                (base, Some("main"), Some("repo-url"), false),
+                (base, Some("repo-url"), Some("main"), true),
+                (EventKind::HeadForcePush, None, None, false),
+            ]
+        );
+        assert_eq!((v.events_listed, v.events_total), (5, 5));
+        let cut = text
+            .replace(r#","previousRefName":"main""#, "")
+            .replace(r#""currentRefName":"hook-impl""#, r#""currentRefName":"""#)
+            .replace(r#","oldBase":"hook-impl""#, "")
+            .replace(r#""newBase":"main""#, r#""newBase":"""#);
+        let page = read_page("github.com", data(&cut), true).unwrap();
+        let events = &page.versions.unwrap().events;
+        for e in &events[..2] {
+            assert_eq!((e.from_ref.as_deref(), e.to_ref.as_deref()), (None, None));
+        }
+    }
+
     /// A later page carries no versions part; a first page without one
     /// fails: it was asked for.
     #[test]
@@ -894,7 +953,7 @@ mod tests {
         assert_eq!((on_main.commits.len(), on_main.total), (11, 11));
         assert!(cache.record_pr_commits(id.clone(), on_main).await.unwrap());
         let retargeted = from_answer(
-            include_str!("../tests/fixtures/pr_commits_prek_3014.json"),
+            include_str!("../tests/fixtures/pr_commits_prek_3014_hook_impl.json"),
             now + 1_000,
         )
         .unwrap();
@@ -912,10 +971,13 @@ mod tests {
         assert_eq!(list, retargeted);
         assert_eq!(list.head_oid, "a730b9cdddb6cfc0121f784d54e139d969462ee8");
         assert!(list.position(gone).is_none(), "the commit left the PR");
+        let facts = stored.versions.unwrap().facts;
+        assert_eq!(facts.base_oid, gone, "the new base is hook-impl's tip");
+        // The base change keeps its branch names in the store (NEX-401).
+        let e = &facts.events[0];
         assert_eq!(
-            stored.versions.unwrap().facts.base_oid,
-            gone,
-            "the new base is hook-impl's tip"
+            (e.kind, e.from_ref.as_deref(), e.to_ref.as_deref()),
+            (EventKind::BaseChange, Some("main"), Some("hook-impl"))
         );
     }
 
@@ -947,7 +1009,7 @@ mod tests {
         .unwrap();
         // Read after the detail (stored at the time of `cache_with`).
         let retargeted = from_answer(
-            include_str!("../tests/fixtures/pr_commits_prek_3014.json"),
+            include_str!("../tests/fixtures/pr_commits_prek_3014_hook_impl.json"),
             now + 60_000,
         )
         .unwrap();

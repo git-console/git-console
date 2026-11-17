@@ -242,6 +242,11 @@ Controls:
   push events (`head_ref`) is only compared in SQL as a bound value,
   never built into a query, a path or a URL. Test
   `every_record_shape_is_golden` (a bidi character in a pusher).
+  A base change (NEX-401, NEX-428) adds the branch names GitHub gives
+  it (`previousRefName`, `currentRefName`; `oldBase`, `newBase` for
+  one GitHub made itself). The x-ray cleans them when it
+  draws them (`base_line`). The cache stores them as bound values;
+  they go into no record, no path and no URL.
   The events sync's read of a push's PR by its branch (NEX-319) sends
   the pushed branch name (host text from the activity feed) only as a
   GraphQL variable (`pullRequests(headRefName:)`), never in a query, a

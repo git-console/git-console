@@ -37,7 +37,7 @@ same change as a key.
   passed, `d` and `C` on a row with no known PR, `p` on a branch in
   `:ci`, `o` on a heading or a file in the path view, `c` on a row of
   the x-ray that is not a version, `T` on a row of the x-ray with no
-  file, and on a folded row of files in "Versions
+  file, Enter on a base change in the x-ray (NEX-401), and on a folded row of files in "Versions
   compared" (NEX-349). A key that cannot
   act
   anywhere in the view drops out. The palette and `?` leave out both

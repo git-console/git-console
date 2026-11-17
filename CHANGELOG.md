@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The x-ray says when a PR's base changed (NEX-401): one line between
+  the versions, at its time, with the branch names GitHub gave and its
+  age (`── base changed from main to hook-impl · 2h ago ──`). A base
+  change GitHub made itself when the base branch merged says
+  "automatically" (NEX-428). Long names are cut in the middle, so both
+  names and the age show. A base change stored before ngt read the
+  names says only "base changed"; the next read of the commits stores
+  them.
 - The config takes issue tabs, `[[issues.tabs]]` with a `title` and a
   `query` (NEX-421), for the issues view to come (NEX-420). A tab
   that searches pull requests, an empty list, or two tabs with one

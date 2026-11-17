@@ -101,6 +101,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "pr_commits_prek_3014_main.json",
         "the answer before a base change, rebuilt from the answer after it (NEX-239); its shape is replayed by pr_commits_prek_3014.json",
     ),
+    (
+        "pr_commits_prek_3014_hook_impl.json",
+        "the answer on 2026-11-13, after the first base change (NEX-239), before GitHub moved the PR back to main and it merged; its shape is replayed by pr_commits_prek_3014.json",
+    ),
 ];
 
 fn by_number(owner: &str, name: &str, number: u64) -> Replay {
@@ -818,7 +822,7 @@ fn cases() -> Vec<Case> {
             replay: by_number("cli", "cli", 14781),
         },
         // NEX-239: a base change with no push shortened the list under
-        // the same head.
+        // the same head; NEX-428: base changes by hand and by GitHub.
         Case {
             fixtures: &["pr_commits_prek_3014.json"],
             replay: Replay::Graphql(

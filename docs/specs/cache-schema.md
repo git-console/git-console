@@ -570,6 +570,13 @@ ALTER TABLE pr_base_drift ADD COLUMN error_head_oid TEXT;  -- the head and base 
 ALTER TABLE pr_base_drift ADD COLUMN error_base_ref TEXT;  --   failed compare was for
 ALTER TABLE pr_base_drift ADD COLUMN prs_error TEXT;       -- a failed read of the merged
 ALTER TABLE pr_base_drift ADD COLUMN prs_error_at_ms INTEGER;  -- PRs after good facts
+-- Schema step 76 (NEX-401, NEX-428): a base change's branch names, rule 76.
+ALTER TABLE pr_timeline_events ADD COLUMN from_ref TEXT  -- `previousRefName` or `oldBase`,
+  CHECK (from_ref IS NULL OR (kind = 'base_change' AND from_ref <> ''));  -- host text;
+ALTER TABLE pr_timeline_events ADD COLUMN to_ref TEXT    -- `currentRefName` or `newBase`;
+  CHECK (to_ref IS NULL OR (kind = 'base_change' AND to_ref <> ''));      -- NULL: not known
+ALTER TABLE pr_timeline_events ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0  -- 1: GitHub
+  CHECK (automatic = 0 OR (automatic = 1 AND kind = 'base_change'));          --   made it
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -670,6 +677,11 @@ issue), `issue_details` and `issue_comments` (the last detail read, with
 membership, the twin of `section_members`) and `issue_triage` (the
 viewer's own snoozes and staged decisions). Rule 74 says how they are
 written and read.
+
+Schema step 76 (NEX-401, NEX-428) keeps the branch names of a base
+change in the PR's timeline, and whether GitHub made it itself
+(`from_ref`, `to_ref`, `automatic` on `pr_timeline_events`); rule 76
+says how they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -2426,8 +2438,6 @@ only when the stored field of its own direction is 0.
     - A merged PR touches the PR when one of its listed files is one of
       the PR's files for its head (rule 37); with a cut list on either
       side and no shared file it may touch them, never "does not".
-
-
 73. A failed base drift read keeps its head and base (schema step 73,
     NEX-410). See rule 72.
 74. Issues (schema step 74, NEX-421, ADR 0034, `docs/specs/issues.md`).
@@ -2531,7 +2541,6 @@ only when the stored field of its own direction is 0.
       (with its end) and one staged decision (with its writes, a
       non-empty JSON array) per issue; `seq` orders them for undo.
       Behaviour comes with the Triage tab (NEX-420 step 4).
-
 75. When GitHub sent a review comment (schema step 75, NEX-318; founder
     2026-11-16, option A). `review_comments.published_at_ms` is GitHub's
     `publishedAt`: when the comment's review was sent, and others could
@@ -2549,6 +2558,32 @@ only when the stored field of its own direction is 0.
     at 20:22:41, `publishedAt` 20:11:57, the review it joined). Records
     keep the stored value as GitHub gave it. Edited comments
     (`lastEditedAt`) are not stored.
+76. A base change's branch names (schema step 76, NEX-401, NEX-428).
+    - The commit list's first page asks each `BaseRefChangedEvent` (a
+      base change by hand) for `previousRefName` and `currentRefName`,
+      and asks for `AutomaticBaseChangeSucceededEvent` too: the base
+      change GitHub makes itself when the base branch merges, with
+      `oldBase` and `newBase`. No new request, no new point; the type
+      is in the github.com, GHE.com and GHES 3.19 to 3.22 schemas. The
+      names are stored as GitHub gives them, as host text, in
+      `from_ref` and `to_ref`, and the second type as a `base_change`
+      with `automatic` 1, with the rest of the version read, in its
+      transaction and under its replace rules (rule 43). A name GitHub
+      leaves out or gives empty is NULL: not known.
+    - Only a `base_change` row has names or `automatic` 1 (CHECK). An
+      event stored before the step has no names: not known, until the
+      next read of the commits. Its `automatic` is 0: ngt asked only
+      for base changes by hand then.
+    - Each event is what GitHub said, alone: never chain one event's
+      `to_ref` to the next one's `from_ref`. j178/prek#3014 (live
+      2026-11-17): `main` to `hook-impl` by hand, `hook-impl` to `main`
+      automatically, `main` to `repo-url` by hand, `repo-url` to `main`
+      automatically. Without the automatic events, the last row named
+      `repo-url` while the base was `main`.
+    - The x-ray draws each base change as one row, with the names it has
+      and its age, and "automatically" for one GitHub made; it cleans
+      the names first (`text::clean`).
+
 
 ### Background detail batches
 

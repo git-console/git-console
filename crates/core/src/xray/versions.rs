@@ -117,7 +117,9 @@ impl EventKind {
 }
 
 /// One event of the PR's timeline. Oids and CI only for force pushes;
-/// `None`: GitHub gave none (collected after a force push).
+/// `None`: GitHub gave none (collected after a force push). Branch names
+/// only for a base change (NEX-401); `None`: not known (stored before
+/// ngt read them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimelineEvent {
     /// GitHub's node ID.
@@ -132,6 +134,14 @@ pub struct TimelineEvent {
     pub before_ci: Option<CiState>,
     pub after: Option<String>,
     pub after_ci: Option<CiState>,
+    /// The base branch before and after a base change (GitHub's
+    /// `previousRefName`, `currentRefName`). Host text.
+    pub from_ref: Option<String>,
+    pub to_ref: Option<String>,
+    /// A base change GitHub made itself when the old base branch merged
+    /// (`AutomaticBaseChangeSucceededEvent`, NEX-428); `false` for one
+    /// made by hand (`BaseRefChangedEvent`) and for every other kind.
+    pub automatic: bool,
 }
 
 /// A submitted review's state. Drafts (`PENDING`) are not given yet and
@@ -987,6 +997,9 @@ mod tests {
             before_ci: None,
             after: after.map(oid),
             after_ci: None,
+            from_ref: None,
+            to_ref: None,
+            automatic: false,
         }
     }
 

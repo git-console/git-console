@@ -25,6 +25,15 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 76 (NEX-401, NEX-428): no branch names of base changes.
+/// Run it first in a test that sets `user_version` below 76 and does not
+/// run `UNDO_70` or `UNDO_58` (they hold it), before `UNDO_75`.
+const UNDO_76: &str = "
+ALTER TABLE pr_timeline_events DROP COLUMN automatic;
+ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
+ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
+";
+
 /// Undoes step 75 (NEX-318): no time a review comment was sent. Run it
 /// first in a test that sets `user_version` below 75 and does not run
 /// `UNDO_70` or `UNDO_58` (they hold it).
@@ -42,12 +51,16 @@ DROP TABLE issue_fts; DROP TABLE issue_trigram; DROP VIEW issue_text;
 DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 ";
 
-/// Undoes steps 75 to 70: no time a review comment was sent (step 75,
+/// Undoes steps 76 to 70: no branch names of base changes (step 76,
+/// NEX-401, NEX-428), no time a review comment was sent (step 75,
 /// NEX-318), no issues (step 74, NEX-421), no base drift (steps 73 and
 /// 72, NEX-410, NEX-387), no journey rule on the life line (step 71,
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_timeline_events DROP COLUMN automatic;
+ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
+ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
 ALTER TABLE review_comments DROP COLUMN published_at_ms;
 DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
 DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
@@ -68,7 +81,8 @@ DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 75 to 58, as a cache from an older release holds them:
+/// Undoes steps 76 to 58, as a cache from an older release holds them:
+/// no branch names of base changes (step 76, NEX-401, NEX-428),
 /// no time a review comment was sent (step 75, NEX-318),
 /// no issues (step 74, NEX-421),
 /// no base drift (steps 73 and 72, NEX-410, NEX-387),
@@ -84,6 +98,9 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_timeline_events DROP COLUMN automatic;
+ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
+ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
 ALTER TABLE review_comments DROP COLUMN published_at_ms;
 DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
 DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
@@ -2819,11 +2836,11 @@ async fn a_comment_stored_before_its_sent_time_reads_as_before() {
     wait_until_closed(&path);
     // The cache as the release before the step left it.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&format!(
+    conn.execute_batch(UNDO_76).unwrap();
+    conn.execute_batch(
         "ALTER TABLE review_comments DROP COLUMN published_at_ms;
-         PRAGMA user_version = {};",
-        schema::STEPS.len() - 1
-    ))
+         PRAGMA user_version = 74;",
+    )
     .unwrap();
     drop(conn);
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
@@ -15269,6 +15286,9 @@ mod xray {
                 before_ci: Some(CiState::Pending),
                 after: (i + 1 == force_pushes).then(|| oid('a')),
                 after_ci: None,
+                from_ref: None,
+                to_ref: None,
+                automatic: false,
             })
             .collect();
         events.push(TimelineEvent {
@@ -15281,6 +15301,24 @@ mod xray {
             before_ci: None,
             after: None,
             after_ci: None,
+            from_ref: Some("main".into()),
+            to_ref: Some("hook-impl".into()),
+            automatic: false,
+        });
+        // GitHub moves the PR back when `hook-impl` merges (NEX-428).
+        events.push(TimelineEvent {
+            id: "ABCSE_1".into(),
+            kind: EventKind::BaseChange,
+            at_ms: 260,
+            actor: None,
+            before: None,
+            before_headline: None,
+            before_ci: None,
+            after: None,
+            after_ci: None,
+            from_ref: Some("hook-impl".into()),
+            to_ref: Some("main".into()),
+            automatic: true,
         });
         Facts {
             base_oid: oid('0'),
@@ -15540,12 +15578,73 @@ mod xray {
             "UPDATE pr_timeline_events SET before_oid = (SELECT oid FROM pr_commit_list_commits LIMIT 1)
              WHERE kind = 'base_change'",
             "UPDATE pr_timeline_events SET kind = 'push'",
+            "UPDATE pr_timeline_events SET from_ref = 'main' WHERE kind = 'head_force_push'",
+            "UPDATE pr_timeline_events SET to_ref = 'main' WHERE kind = 'head_force_push'",
+            "UPDATE pr_timeline_events SET to_ref = '' WHERE kind = 'base_change'",
+            "UPDATE pr_timeline_events SET automatic = 1 WHERE kind = 'head_force_push'",
+            "UPDATE pr_timeline_events SET automatic = 2 WHERE kind = 'base_change'",
             "UPDATE pr_timeline_events SET before_oid = NULL WHERE kind = 'head_force_push'",
             "UPDATE pr_version_reviews SET state = 'PENDING'",
             "UPDATE pr_version_reviews SET commit_oid = 'x'",
         ] {
             assert!(conn.execute_batch(bad).is_err(), "{bad}");
         }
+    }
+
+    /// NEX-401, NEX-428: a base change keeps the branch names GitHub
+    /// gave, and whether GitHub made it itself. One stored before step
+    /// 76 (always by hand: ngt did not ask for the other) has no names
+    /// after the upgrade: not known, never a name made up; the next read
+    /// of the commits stores them.
+    #[tokio::test]
+    async fn a_base_change_keeps_its_branch_names() {
+        let base_changes = |c: &Cache| {
+            let c = c.clone();
+            async move {
+                let stored = c.xray(id(1, 1)).await.unwrap();
+                stored
+                    .versions
+                    .unwrap()
+                    .facts
+                    .events
+                    .into_iter()
+                    .filter(|e| e.kind == crate::xray::versions::EventKind::BaseChange)
+                    .map(|e| (e.from_ref, e.to_ref, e.automatic))
+                    .collect::<Vec<_>>()
+            }
+        };
+        let named = |a: &str, b: &str, auto| (Some(a.to_owned()), Some(b.to_owned()), auto);
+        let dir = Dir::new("xray-base-names");
+        let path = {
+            let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+                .await
+                .unwrap();
+            c.record_pr_commits(id(1, 1), with_facts(list(&['a', 'b'], 2, 1_000), 1))
+                .await
+                .unwrap();
+            assert_eq!(
+                base_changes(&c).await,
+                [
+                    named("main", "hook-impl", false),
+                    named("hook-impl", "main", true)
+                ]
+            );
+            c.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DELETE FROM pr_timeline_events WHERE automatic = 1;
+             ALTER TABLE pr_timeline_events DROP COLUMN automatic;
+             ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
+             ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
+             PRAGMA user_version = 75;",
+        )
+        .unwrap();
+        drop(conn);
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(base_changes(&c).await, [(None, None, false)]);
     }
 
     /// A list stored before step 43 has no versions after the upgrade:
@@ -17427,6 +17526,7 @@ async fn a_step_73_cache_upgrades_to_issues() {
     }
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_76).unwrap();
     conn.execute_batch(UNDO_75).unwrap();
     conn.execute_batch(UNDO_74).unwrap();
     conn.execute_batch("PRAGMA user_version = 73;").unwrap();

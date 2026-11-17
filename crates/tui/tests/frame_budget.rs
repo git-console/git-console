@@ -4162,7 +4162,8 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
 
 /// NEX-233: the same tree with 51 versions over its 250 commits: the
 /// first replaced by a force push, then 50 force pushes of 5 commits
-/// each, with CI on each head and 100 reviews.
+/// each, with CI on each head and 100 reviews, and a base change after
+/// each force push (NEX-401): 50 rows between the versions.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_tree_with_versions_repaints_within_budget() {
@@ -4177,7 +4178,7 @@ fn full_tree(with_versions: bool) {
     // one row.
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('G')));
-    for _ in 0..if with_versions { 320 } else { 260 } {
+    for _ in 0..if with_versions { 370 } else { 260 } {
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_key(KeyEvent::from(KeyCode::Char('k')));
     }
@@ -4484,17 +4485,44 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
                 first_parent: i.checked_sub(1).map(|p| oid(p as u64)),
             });
         }
+        // The timeline's limit (100 events): each force push, then a
+        // base change half an hour later (NEX-401), a row between the
+        // versions.
         let events: Vec<TimelineEvent> = (0..50u64)
-            .map(|k| TimelineEvent {
-                id: format!("HRFPE_{k}"),
-                kind: EventKind::HeadForcePush,
-                at_ms: queue::NOW - (50 - k as i64) * 3_600_000,
-                actor: Some(format!("pusher{}", k % 3)),
-                before: Some(if k == 0 { oid(9_000) } else { oid(5 * k - 1) }),
-                before_headline: None,
-                before_ci: None,
-                after: Some(oid(5 * k + 4)),
-                after_ci: None,
+            .flat_map(|k| {
+                let at_ms = queue::NOW - (50 - k as i64) * 3_600_000;
+                let base =
+                    |branch: u64| Some(format!("release/2026-{branch:02}-hotfix-for-a-long-name"));
+                [
+                    TimelineEvent {
+                        id: format!("HRFPE_{k}"),
+                        kind: EventKind::HeadForcePush,
+                        at_ms,
+                        actor: Some(format!("pusher{}", k % 3)),
+                        before: Some(if k == 0 { oid(9_000) } else { oid(5 * k - 1) }),
+                        before_headline: None,
+                        before_ci: None,
+                        after: Some(oid(5 * k + 4)),
+                        after_ci: None,
+                        from_ref: None,
+                        to_ref: None,
+                        automatic: false,
+                    },
+                    TimelineEvent {
+                        id: format!("BRCE_{k}"),
+                        kind: EventKind::BaseChange,
+                        at_ms: at_ms + 1_800_000,
+                        actor: Some(format!("pusher{}", k % 3)),
+                        before: None,
+                        before_headline: None,
+                        before_ci: None,
+                        after: None,
+                        after_ci: None,
+                        from_ref: base(k),
+                        to_ref: base(k + 1),
+                        automatic: false,
+                    },
+                ]
             })
             .collect();
         let reviews: Vec<Review> = (0..100u64)
@@ -4509,8 +4537,8 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         let facts = Facts {
             base_oid: oid(8_000),
             opened_at_ms: queue::NOW - 60 * 3_600_000,
-            events_listed: 50,
-            events_total: 50,
+            events_listed: 100,
+            events_total: 100,
             events,
             reviews_listed: 100,
             reviews_total: 120,

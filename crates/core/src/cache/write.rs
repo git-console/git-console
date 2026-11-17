@@ -2521,8 +2521,9 @@ fn record_version_facts(
     let mut event = tx
         .prepare_cached(
             "INSERT INTO pr_timeline_events (pr_pk, event_id, position, kind, occurred_at_ms,
-                 actor_login, before_oid, before_headline, before_ci, after_oid, after_ci)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 actor_login, before_oid, before_headline, before_ci, after_oid, after_ci,
+                 from_ref, to_ref, automatic)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )
         .map_err(|e| Error::cache("prepare timeline events", e))?;
     for (i, e) in v.events.iter().enumerate() {
@@ -2539,6 +2540,9 @@ fn record_version_facts(
                 e.before_ci.map(|c| c.as_str()),
                 e.after,
                 e.after_ci.map(|c| c.as_str()),
+                e.from_ref,
+                e.to_ref,
+                e.automatic,
             ])
             .map_err(|e| Error::cache("store a timeline event", e))?;
     }
