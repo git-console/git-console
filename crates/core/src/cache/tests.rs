@@ -25,11 +25,27 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 74 (NEX-421): no issues. Run it first in a test that
+/// sets `user_version` below 74.
+const UNDO_74: &str = "
+DROP TABLE issue_triage; DROP TABLE issue_members;
+DROP TABLE issue_comment_fts; DROP TABLE issue_comment_trigram; DROP TABLE issue_comments;
+DROP TABLE issue_details;
+DROP TABLE issue_fts; DROP TABLE issue_trigram; DROP VIEW issue_text;
+DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
+";
+
 /// Undoes steps 72 to 70: no base drift (step 72, NEX-387), no journey
 /// rule on the life line (step 71, NEX-384), no base commit with a
 /// detail (step 70, NEX-382). Run it first in a test that sets
 /// `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
+DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
+DROP TABLE IF EXISTS issue_comments; DROP TABLE IF EXISTS issue_details;
+DROP TABLE IF EXISTS issue_fts; DROP TABLE IF EXISTS issue_trigram;
+DROP VIEW IF EXISTS issue_text; DROP TABLE IF EXISTS issue_bodies;
+DROP TABLE IF EXISTS issue_fixes; DROP TABLE IF EXISTS issues;
 DROP TABLE pr_base_drift;
 ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
 ALTER TABLE pr_detail_state DROP COLUMN base_oid;
@@ -57,6 +73,12 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
+DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
+DROP TABLE IF EXISTS issue_comments; DROP TABLE IF EXISTS issue_details;
+DROP TABLE IF EXISTS issue_fts; DROP TABLE IF EXISTS issue_trigram;
+DROP VIEW IF EXISTS issue_text; DROP TABLE IF EXISTS issue_bodies;
+DROP TABLE IF EXISTS issue_fixes; DROP TABLE IF EXISTS issues;
 DROP TABLE pr_base_drift;
 ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
 ALTER TABLE pr_detail_state DROP COLUMN base_oid;
@@ -1775,8 +1797,10 @@ async fn a_rebuilt_cache_counts_the_pages_it_uses() {
     let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
     {
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        // Enough data to outweigh the empty schema four times over: each
+        // schema step adds empty pages (step 74's issue tables: 176).
         let prs: Vec<PrRecord> = (1..=2_000)
-            .map(|n| pr(1 + n % 40, n, &"title ".repeat(20), n as i64))
+            .map(|n| pr(1 + n % 40, n, &"title ".repeat(60), n as i64))
             .collect();
         cache
             .record_section_fetch(fetch("s", 100, true, prs))
@@ -17054,4 +17078,1247 @@ async fn base_drift_fills_the_merged_store_and_the_prune_keeps_it() {
         (count("merged_prs").await, count("merged_windows").await),
         (1, 1)
     );
+}
+
+/// A migrated cache file, opened raw: for the schema's own rules.
+fn issue_schema_conn(name: &str) -> (Dir, Connection) {
+    let dir = Dir::new(name);
+    let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'cli/cli', 0, 1);",
+    )
+    .unwrap();
+    (dir, conn)
+}
+
+const ISSUE_COLUMNS: &str = "repo_db_id, number, node_id, title, state, state_reason,
+    state_reason_known, type_known, author_login, author_kind, author_association, labels_json,
+    labels_total, assignees_json, assignees_total, created_at_ms, updated_at_ms, host_updated_at, closed_at_ms,
+    fetched_at_ms, closer_json, fixes_total, fixes_at_ms, moved_to";
+
+/// One issue row in SQL, valid unless `change` makes it not.
+fn issue_sql(number: u64, node: &str, change: &str) -> String {
+    let mut values = [
+        ("repo_db_id", "7".to_owned()),
+        ("number", number.to_string()),
+        ("node_id", format!("'{node}'")),
+        ("title", "'t'".into()),
+        ("state", "'closed'".into()),
+        ("state_reason", "'COMPLETED'".into()),
+        ("state_reason_known", "1".into()),
+        ("type_known", "1".into()),
+        ("author_login", "'octocat'".into()),
+        ("author_kind", "'user'".into()),
+        ("author_association", "'NONE'".into()),
+        ("labels_json", "'[]'".into()),
+        ("labels_total", "0".into()),
+        ("assignees_json", "'[]'".into()),
+        ("assignees_total", "0".into()),
+        ("created_at_ms", "1".into()),
+        ("updated_at_ms", "2".into()),
+        ("host_updated_at", "'2026-11-16T00:00:00Z'".into()),
+        ("closed_at_ms", "2".into()),
+        ("fetched_at_ms", "3".into()),
+        ("closer_json", "'{\"kind\":\"no_closer\"}'".into()),
+        ("fixes_total", "1".into()),
+        ("fixes_at_ms", "3".into()),
+        ("moved_to", "NULL".into()),
+    ];
+    for part in change.split(';').filter(|p| !p.trim().is_empty()) {
+        let (k, v) = part.split_once('=').unwrap();
+        let slot = values.iter_mut().find(|(c, _)| *c == k.trim()).unwrap();
+        slot.1 = v.trim().to_owned();
+    }
+    let list: Vec<&str> = values.iter().map(|(_, v)| v.as_str()).collect();
+    format!(
+        "INSERT INTO issues ({ISSUE_COLUMNS}) VALUES ({})",
+        list.join(", ")
+    )
+}
+
+/// NEX-421 (ADR 0034): the schema rejects issue rows the code must never
+/// write: a state with facts of another state, a count below its list,
+/// a part half read, a fix PR outside the read, a second live row for one
+/// node ID, a triage decision of the wrong shape.
+#[test]
+fn the_issue_tables_reject_rows_the_code_never_writes() {
+    let (_dir, conn) = issue_schema_conn("issue-schema-rules");
+    conn.execute_batch(&issue_sql(1, "I_1", "")).unwrap();
+    for (change, why) in [
+        (
+            "state = 'open'; closer_json = NULL",
+            "an open issue with a close time",
+        ),
+        (
+            "state = 'open'; closed_at_ms = NULL",
+            "an open issue with a closer",
+        ),
+        ("state = 'merged'", "a state issues do not have"),
+        ("closed_at_ms = NULL", "a closed issue with no close time"),
+        ("moved_to = 'issue:gh:7:2'", "moved to itself"),
+        ("state_reason = ''", "an empty reason"),
+        ("state_reason = 'MAYBE'", "a reason GitHub does not have"),
+        ("state_reason = 'REOPENED'", "a closed issue reopened"),
+        (
+            "state = 'open'; closed_at_ms = NULL; closer_json = NULL",
+            "an open issue done",
+        ),
+        ("state_reason_known = 0", "a reason that is not known"),
+        ("state_reason_known = 2", "a flag that is no flag"),
+        (
+            "assignees_json = '[{\"login\":\"a\"}]'",
+            "more assignees than the count",
+        ),
+        ("labels_json = '{}'", "labels not a list"),
+        (
+            "labels_json = '[{\"name\":\"bug\",\"color\":\"d73a4a\"}]'",
+            "more labels than the count",
+        ),
+        ("author_kind = 'robot'", "a kind ngt does not store"),
+        ("author_login = NULL", "a kind with no account"),
+        ("author_association = ''", "an empty association"),
+        ("fixes_total = NULL", "a fixes read time with no count"),
+        (
+            "closer_json = '{\"kind\":\"pr\"}'",
+            "a PR closer with no PR",
+        ),
+        (
+            "closer_json = '{\"kind\":\"commit\"}'",
+            "a commit closer with no oid",
+        ),
+        (
+            "closer_json = '{\"kind\":\"magic\"}'",
+            "a closer kind ngt does not know",
+        ),
+        (
+            "moved_to = 'pr:gh:7:2'",
+            "moved to something that is not an issue",
+        ),
+        ("node_id = ''", "no node ID"),
+    ] {
+        let sql = issue_sql(2, "I_2", change);
+        assert!(conn.execute_batch(&sql).is_err(), "{why}: {sql}");
+    }
+    // Half a summary is no summary.
+    assert!(
+        conn.execute_batch(&format!(
+            "{}; UPDATE issues SET sub_total = 3 WHERE number = 3",
+            issue_sql(3, "I_3", "")
+        ))
+        .is_err()
+    );
+    conn.execute_batch("DELETE FROM issues WHERE number = 3")
+        .unwrap();
+    for bad in [
+        "UPDATE issues SET sub_total = 2, sub_completed = 3 WHERE number = 1",
+        "UPDATE issues SET blocked_by_total = 1, blocked_by_open = 1 WHERE number = 1",
+        "UPDATE issues SET type_known = 0, type_name = 'Bug' WHERE number = 1",
+        "UPDATE issues SET parent_json = '{\"number\":1}' WHERE number = 1",
+        "UPDATE issues SET comments_total = -1 WHERE number = 1",
+    ] {
+        assert!(conn.execute_batch(bad).is_err(), "{bad}");
+    }
+    conn.execute_batch(
+        "UPDATE issues SET sub_total = 2, sub_completed = 1, blocked_by_total = 1,
+           blocked_by_open = 0, blocking_total = 0, blocking_open = 0,
+           parent_json = '{\"repo_db_id\":7,\"full_name\":\"cli/cli\",\"number\":9}',
+           duplicate_of_json = 'null', type_name = 'Bug', comments_total = 0
+         WHERE number = 1",
+    )
+    .unwrap();
+
+    // One live row per node ID; a moved row keeps its node ID.
+    assert!(conn.execute_batch(&issue_sql(4, "I_1", "")).is_err());
+    conn.execute_batch("UPDATE issues SET moved_to = 'issue:gh:8:1' WHERE number = 1;")
+        .unwrap();
+    conn.execute_batch(&issue_sql(4, "I_1", "")).unwrap();
+    assert!(
+        conn.execute_batch("UPDATE issues SET moved_to = NULL WHERE number = 1")
+            .is_err(),
+        "two live rows for one node ID"
+    );
+
+    // Fix PRs: only inside a read of the closing PRs, below its count.
+    let fix = |issue: u64, position: u64, extra: &str| {
+        format!(
+            "INSERT INTO issue_fixes (issue_pk, position, pr_node_id, pr_repo_db_id,
+               pr_full_name, pr_number, state, is_draft, created_at_ms, merged_at_ms,
+               merge_oid, review_known, ci_known)
+             SELECT pk, {position}, 'PR_{position}', 7, 'cli/cli', 10, {extra}, 0, 1
+             FROM issues WHERE number = {issue}"
+        )
+    };
+    let merged = format!("'merged', 0, 1, 2, '{}'", "a".repeat(40));
+    conn.execute_batch(&fix(4, 0, &merged)).unwrap();
+    for (sql, why) in [
+        (fix(4, 1, &merged), "beyond the count of 1"),
+        (
+            fix(4, 0, "'open', 0, 1, NULL, NULL"),
+            "a second fix at one place",
+        ),
+        (fix(4, 2, "'open', 0, 1, 2, NULL"), "beyond the count"),
+        (
+            "UPDATE issue_fixes SET position = 1".to_owned(),
+            "moved beyond the count",
+        ),
+        (
+            "UPDATE issue_fixes SET merged_at_ms = NULL".to_owned(),
+            "merged with no merge time",
+        ),
+        (
+            "UPDATE issue_fixes SET state = 'open'".to_owned(),
+            "open with a merge time",
+        ),
+        (
+            "UPDATE issue_fixes SET merge_oid = 'XYZ'".to_owned(),
+            "a merge commit that is no oid",
+        ),
+        (
+            "UPDATE issue_fixes SET review_decision = 'approved'".to_owned(),
+            "a review decision with review_known 0",
+        ),
+        (
+            "UPDATE issue_fixes SET ci_known = 0, ci_state = 'success'".to_owned(),
+            "CI with ci_known 0",
+        ),
+    ] {
+        assert!(conn.execute_batch(&sql).is_err(), "{why}");
+    }
+    conn.execute_batch("UPDATE issues SET fixes_total = NULL, fixes_at_ms = NULL WHERE number = 1")
+        .unwrap();
+    assert!(
+        conn.execute_batch(&fix(1, 0, "'open', 0, 1, NULL, NULL"))
+            .is_err(),
+        "a fix with the closing PRs not read"
+    );
+
+    // Comments belong to a detail read.
+    assert!(
+        conn.execute_batch(
+            "INSERT INTO issue_comments (issue_pk, node_id, author_association, body,
+               created_at_ms, updated_at_ms, is_minimized)
+             SELECT pk, 'IC_1', 'NONE', 'b', 1, 1, 0 FROM issues WHERE number = 4"
+        )
+        .is_err(),
+        "a comment with no detail read"
+    );
+    conn.execute_batch(
+        "INSERT INTO issue_details (issue_pk, fetched_at_ms, comments_total, older, timeline_json)
+           SELECT pk, 3, 1, 0, '{\"total\":0,\"items\":[]}' FROM issues WHERE number = 4;
+         INSERT INTO issue_comments (issue_pk, node_id, author_association, body,
+             created_at_ms, updated_at_ms, is_minimized)
+           SELECT pk, 'IC_1', 'NONE', 'findable words', 1, 1, 0 FROM issues WHERE number = 4;",
+    )
+    .unwrap();
+    assert!(
+        conn.execute_batch(
+            "UPDATE issue_details SET timeline_json = '{\"total\":0,\"items\":[1]}'"
+        )
+        .is_err(),
+        "more timeline items than the host's count"
+    );
+    assert!(
+        conn.execute_batch("UPDATE issue_comments SET minimized_reason = 'spam'")
+            .is_err(),
+        "a reason on a comment that is not hidden"
+    );
+    let hits: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM issue_comment_fts WHERE issue_comment_fts MATCH 'findable'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, 1);
+
+    // Triage decisions: a snooze has an end, a staged decision writes.
+    for bad in [
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms) VALUES ('issue:gh:7:4', 'snooze', 1, 1)",
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, until_ms, writes_json) VALUES ('issue:gh:7:4', 'staged', 1, 1, NULL, '[]')",
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, until_ms) VALUES ('pr:gh:7:4', 'snooze', 1, 1, 5)",
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, until_ms, writes_json) VALUES ('issue:gh:7:4', 'snooze', 1, 1, 5, '[{}]')",
+    ] {
+        assert!(conn.execute_batch(bad).is_err(), "{bad}");
+    }
+    conn.execute_batch(
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, until_ms)
+           VALUES ('issue:gh:7:4', 'snooze', 1, 1, 5);
+         INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, writes_json)
+           VALUES ('issue:gh:7:4', 'staged', 2, 1, '[{\"close\":\"NOT_PLANNED\"}]');",
+    )
+    .unwrap();
+}
+
+/// NEX-421: a cache from before step 74 gains the issue tables and keeps
+/// its rows.
+#[tokio::test]
+async fn a_step_73_cache_upgrades_to_issues() {
+    let dir = Dir::new("issue-schema-upgrade");
+    let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
+    {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "kept", 5)]))
+            .await
+            .unwrap();
+    }
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_74).unwrap();
+    conn.execute_batch("PRAGMA user_version = 73;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let view = cache.section("is:pr s".into(), 10).await.unwrap();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let tables: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN
+               ('issues', 'issue_fixes', 'issue_bodies', 'issue_details', 'issue_comments',
+                'issue_members', 'issue_triage', 'issue_fts', 'issue_comment_fts')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 9);
+    let prs: i64 = conn
+        .query_row("SELECT count(*) FROM pull_requests", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(prs, 1, "{view:?}");
+}
+
+/// Issues in the cache (NEX-421, rule 74).
+mod issues {
+    use super::*;
+    use crate::issues::{
+        Actor, ClosedBy, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord,
+        IssueLink, IssueLinkRepo, IssueRecord, IssueSearch, StateReason, SubIssues, TabFetch,
+        Timeline, TimelineItem,
+    };
+    use ngt_proto::{AuthorKind, IssueId, IssueState};
+
+    fn issue(repo: u64, number: u64, updated: i64) -> IssueRecord {
+        IssueRecord {
+            repo: RepoRecord {
+                db_id: repo,
+                node_id: format!("R_{repo}"),
+                full_name: format!("org/repo{repo}"),
+                is_private: false,
+            },
+            number,
+            node_id: format!("I_{repo}_{number}"),
+            title: format!("issue {number}"),
+            body: Some(format!("body of {number}")),
+            state: IssueState::Closed,
+            state_reason: Some(StateReason::Completed),
+            state_reason_known: true,
+            issue_type: Some(Some("Bug".into())),
+            author_login: Some("reporter".into()),
+            author_kind: AuthorKind::User,
+            author_association: "NONE".into(),
+            labels: vec![Label {
+                name: "bug".into(),
+                color: "d73a4a".into(),
+            }],
+            labels_total: 101,
+            assignees: vec![Actor {
+                login: "copilot-swe-agent".into(),
+                kind: AuthorKind::Bot,
+            }],
+            assignees_total: 2,
+            comments_total: Some(3),
+            thumbs_up: Some(0),
+            sub_issues: Some(SubIssues {
+                total: 7,
+                completed: 3,
+            }),
+            dependencies: Some(Dependencies {
+                blocked_by_open: 1,
+                blocked_by_total: 2,
+                blocking_open: 0,
+                blocking_total: 0,
+            }),
+            parent: Some(Some(IssueLink {
+                repo_db_id: repo,
+                full_name: format!("org/repo{repo}"),
+                number: 1,
+            })),
+            duplicate_of: Some(None),
+            created_at_ms: 1_000,
+            updated_at_ms: updated,
+            host_updated_at: "2026-11-16T00:00:00Z".into(),
+            closed_at_ms: Some(updated),
+            fixes: Some(Fixes {
+                total: 2,
+                prs: vec![FixPr {
+                    node_id: format!("PR_{number}"),
+                    repo: IssueLinkRepo {
+                        db_id: repo,
+                        full_name: format!("org/repo{repo}"),
+                    },
+                    number: number + 1,
+                    state: PrState::Merged,
+                    is_draft: false,
+                    created_at_ms: 1_500,
+                    merged_at_ms: Some(2_000),
+                    merge_oid: Some("a".repeat(40)),
+                    review_decision: Some(ReviewDecision::Approved),
+                    review_known: true,
+                    ci_state: Some(CiState::Success),
+                    ci_known: true,
+                    author_login: Some("alice".into()),
+                    author_kind: AuthorKind::User,
+                }],
+            }),
+            closer: Some(Closer {
+                by: ClosedBy::Pr {
+                    pr: IssueLink {
+                        repo_db_id: repo,
+                        full_name: format!("org/repo{repo}"),
+                        number: number + 1,
+                    },
+                },
+                at_ms: Some(updated),
+                actor: Some(Actor {
+                    login: "alice".into(),
+                    kind: AuthorKind::User,
+                }),
+                reason: Some("COMPLETED".into()),
+            }),
+        }
+    }
+
+    fn tab(key: &str, started: i64, complete: bool, issues: Vec<IssueRecord>) -> TabFetch {
+        TabFetch {
+            tab_key: key.into(),
+            started_ms: started,
+            finished_ms: started + 10,
+            search: IssueSearch {
+                total: issues.len() as u64,
+                issues,
+                complete,
+                hidden: None,
+                read_all: complete,
+            },
+        }
+    }
+
+    fn id(repo: u64, number: u64) -> IssueId {
+        IssueId {
+            host: Host::github_com(),
+            repo_db_id: repo,
+            number,
+        }
+    }
+
+    async fn numbers(cache: &Cache, key: &str) -> Vec<u64> {
+        let mut n: Vec<u64> = cache
+            .issue_tab(key.into(), 100)
+            .await
+            .unwrap()
+            .issues
+            .iter()
+            .map(|i| i.record.number)
+            .collect();
+        n.sort();
+        n
+    }
+
+    fn open(name: &str) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        (dir, cache)
+    }
+
+    /// What a read gave reads back the same, every part, and a part not
+    /// read reads back as not read, never as none or 0.
+    #[tokio::test]
+    async fn a_tab_read_reads_back_as_written() {
+        let (_dir, cache) = open("issues-round-trip");
+        let full = issue(1, 10, 5_000);
+        let mut bare = issue(1, 11, 5_000);
+        bare.state = IssueState::Open;
+        bare.state_reason = None;
+        bare.state_reason_known = false;
+        bare.closed_at_ms = None;
+        bare.closer = None;
+        bare.issue_type = None;
+        bare.sub_issues = None;
+        bare.dependencies = None;
+        bare.parent = None;
+        bare.duplicate_of = None;
+        bare.fixes = None;
+        bare.comments_total = None;
+        bare.thumbs_up = None;
+        bare.author_login = None;
+        bare.author_kind = AuthorKind::Unknown;
+        // Each issue reads back its own closing PRs.
+        let other = issue(1, 13, 4_000);
+        let stored = cache
+            .record_issue_tab(tab(
+                "t",
+                100,
+                true,
+                vec![full.clone(), bare.clone(), other.clone()],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stored.inserted, 3);
+        let view = cache.issue_tab("t".into(), 10).await.unwrap();
+        let got: Vec<&IssueRecord> = view.issues.iter().map(|i| &i.record).collect();
+        assert_eq!(got, [&bare, &full, &other], "newest first, ties by key");
+        assert_eq!(view.issues[1].fixes_at_ms, Some(100));
+        assert_eq!(view.issues[0].fixes_at_ms, None, "fixes not read");
+        assert!(view.issues[1].record.fixes.as_ref().unwrap().more());
+        let sync = view.sync.unwrap();
+        assert_eq!(
+            (sync.last_synced_at_ms, sync.complete, sync.total),
+            (Some(100), Some(true), Some(3))
+        );
+        assert_eq!(cache.issue(id(1, 10)).await.unwrap().unwrap().record, full);
+        // An open issue never keeps a closer, even when a read gives one
+        // (its last close event is from before a reopen).
+        let mut reopened = issue(1, 12, 5_000);
+        reopened.state = IssueState::Open;
+        reopened.state_reason = Some(StateReason::Reopened);
+        reopened.closed_at_ms = None;
+        cache
+            .record_issue_tab(tab("u", 100, true, vec![reopened]))
+            .await
+            .unwrap();
+        let r = cache.issue(id(1, 12)).await.unwrap().unwrap().record;
+        assert_eq!(r.closer, None);
+    }
+
+    /// Rules 6 and 74: only a complete read drops members, by set
+    /// difference; a dropped member keeps its row; a read that started
+    /// before the last stored one changes no membership.
+    #[tokio::test]
+    async fn a_tab_drops_members_only_after_a_complete_read() {
+        let (_dir, cache) = open("issues-prune-members");
+        let rows = |n: &[u64]| n.iter().map(|n| issue(1, *n, 5_000)).collect::<Vec<_>>();
+        cache
+            .record_issue_tab(tab("t", 100, true, rows(&[1, 2, 3])))
+            .await
+            .unwrap();
+        cache
+            .record_issue_tab(tab("t", 200, false, rows(&[1])))
+            .await
+            .unwrap();
+        assert_eq!(numbers(&cache, "t").await, [1, 2, 3], "a partial read");
+        let r = cache
+            .record_issue_tab(tab("t", 150, true, rows(&[1])))
+            .await
+            .unwrap();
+        assert!(r.outdated);
+        assert_eq!(numbers(&cache, "t").await, [1, 2, 3], "an older read");
+        let r = cache
+            .record_issue_tab(tab("t", 300, true, rows(&[1])))
+            .await
+            .unwrap();
+        assert_eq!(r.members_removed, 2);
+        assert_eq!(numbers(&cache, "t").await, [1]);
+        assert!(cache.issue(id(1, 3)).await.unwrap().is_some(), "row stays");
+    }
+
+    /// Rule 3 for issues: an older `updatedAt` never overwrites newer
+    /// facts; the closing PRs follow the read's start alone, as CI does.
+    #[tokio::test]
+    async fn older_news_keeps_the_newer_row() {
+        let (_dir, cache) = open("issues-older");
+        let mut new = issue(1, 1, 9_000);
+        new.title = "new title".into();
+        cache
+            .record_issue_tab(tab("t", 100, true, vec![new]))
+            .await
+            .unwrap();
+        let mut old = issue(1, 1, 8_000);
+        old.title = "old title".into();
+        old.fixes.as_mut().unwrap().prs[0].ci_state = Some(CiState::Failure);
+        let r = cache
+            .record_issue_tab(tab("t", 200, true, vec![old]))
+            .await
+            .unwrap();
+        assert_eq!(r.skipped_older, 1);
+        let stored = cache.issue(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(stored.record.title, "new title");
+        assert_eq!(
+            stored.record.fixes.unwrap().prs[0].ci_state,
+            Some(CiState::Failure),
+            "the later read's CI"
+        );
+        assert_eq!(stored.fixes_at_ms, Some(200));
+        // A read that started earlier never replaces the fixes.
+        let mut earlier = issue(1, 1, 9_000);
+        earlier.fixes.as_mut().unwrap().total = 9;
+        cache
+            .record_issue_tab(tab("t", 150, false, vec![earlier]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(stored.record.fixes.unwrap().total, 2);
+    }
+
+    /// A failed read changes and removes nothing; a rejected record rolls
+    /// the whole read back, members and sync time too.
+    #[tokio::test]
+    async fn a_failed_or_rejected_read_changes_nothing() {
+        let (dir, cache) = open("issues-failure");
+        cache
+            .record_issue_tab(tab(
+                "t",
+                100,
+                true,
+                vec![issue(1, 1, 5_000), issue(1, 2, 5_000)],
+            ))
+            .await
+            .unwrap();
+        let before = cache.issue_tab("t".into(), 10).await.unwrap();
+        let limited = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        };
+        cache
+            .record_issue_tab_failure("t".into(), 200, &limited, Some(60_200))
+            .await
+            .unwrap();
+        let after = cache.issue_tab("t".into(), 10).await.unwrap();
+        assert_eq!(after.issues, before.issues);
+        let sync = after.sync.unwrap();
+        assert_eq!(sync.last_synced_at_ms, Some(100));
+        assert_eq!(sync.next_allowed_at_ms, Some(60_200));
+        assert_eq!(sync.last_error.unwrap().code, "rate_limited");
+
+        let mut bad = issue(1, 3, 6_000);
+        bad.author_association = String::new();
+        let err = cache
+            .record_issue_tab(tab("t", 300, true, vec![issue(1, 9, 6_000), bad]))
+            .await;
+        assert!(err.is_err());
+        let after_bad = cache.issue_tab("t".into(), 10).await.unwrap();
+        assert_eq!(after_bad.issues, before.issues, "rolled back");
+        assert_eq!(after_bad.sync.unwrap().last_synced_at_ms, Some(100));
+        drop(cache);
+        let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM issues WHERE number = 9", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    /// ADR 0034: a transfer gives the issue a new repo and number. The
+    /// old row keeps its last data and gets `moved_to`. A read for one
+    /// issue that the host answers with another marks the row asked for
+    /// only when the answer names a transfer from its repo: a renamed or
+    /// reused repo name gives an unrelated issue (review of NEX-421).
+    #[tokio::test]
+    async fn a_transferred_issue_marks_its_old_row() {
+        let (_dir, cache) = open("issues-moved");
+        cache
+            .record_issue_tab(tab("t", 100, true, vec![issue(1, 5, 5_000)]))
+            .await
+            .unwrap();
+        // The same node ID, now in repo 2 as #40.
+        let mut moved = issue(2, 40, 6_000);
+        moved.node_id = "I_1_5".into();
+        cache
+            .record_issue_tab(tab("t", 200, true, vec![moved]))
+            .await
+            .unwrap();
+        let old = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(old.moved_to, Some(id(2, 40)));
+        assert_eq!(old.record.title, "issue 5", "keeps its last data");
+        assert_eq!(
+            cache.issue(id(2, 40)).await.unwrap().unwrap().moved_to,
+            None
+        );
+        assert_eq!(numbers(&cache, "t").await, [40]);
+        // A later read of the old ref (the search index lags) with the
+        // same `updatedAt` stores, and the old row stays moved.
+        cache
+            .record_issue_tab(tab("v", 250, true, vec![issue(1, 5, 5_000)]))
+            .await
+            .unwrap();
+        let old = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(old.moved_to, Some(id(2, 40)));
+
+        // Another issue, with no transfer from the asked repo: its own
+        // row; the row asked for stays live and whole.
+        cache
+            .record_issue_tab(tab("u", 300, true, vec![issue(3, 7, 5_000)]))
+            .await
+            .unwrap();
+        let before = cache.issue(id(3, 7)).await.unwrap().unwrap();
+        let answer = |transferred_from: Vec<u64>| IssueDetailRecord {
+            issue: issue(4, 70, 7_000),
+            comments: vec![],
+            comments_total: 0,
+            older: false,
+            timeline: Timeline::default(),
+            transferred_from,
+        };
+        cache
+            .record_issue_detail(400, answer(vec![9]), Some(id(3, 7)))
+            .await
+            .unwrap();
+        assert_eq!(cache.issue(id(3, 7)).await.unwrap().unwrap(), before);
+        assert!(cache.issue(id(4, 70)).await.unwrap().is_some());
+
+        // A changed node ID, and the answer names a transfer from repo 3.
+        cache
+            .record_issue_detail(500, answer(vec![9, 3]), Some(id(3, 7)))
+            .await
+            .unwrap();
+        let old = cache.issue(id(3, 7)).await.unwrap().unwrap();
+        assert_eq!(old.moved_to, Some(id(4, 70)));
+        assert_eq!(old.record, before.record, "keeps its last data");
+    }
+
+    fn comment(node: &str, body: &str, at: i64) -> IssueComment {
+        IssueComment {
+            node_id: node.into(),
+            author_login: Some("maintainer".into()),
+            author_kind: AuthorKind::User,
+            author_association: "MEMBER".into(),
+            body: body.into(),
+            created_at_ms: at,
+            updated_at_ms: at,
+            is_minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    /// A detail read is one snapshot: it replaces the comments and the
+    /// timeline whole, unless the stored one is from a later read.
+    #[tokio::test]
+    async fn a_detail_read_replaces_the_conversation_whole() {
+        let (_dir, cache) = open("issues-detail");
+        let timeline = Timeline {
+            total: 3,
+            items: vec![TimelineItem {
+                kind: "labeled".into(),
+                at_ms: 1_200,
+                actor: Some(Actor {
+                    login: "maintainer".into(),
+                    kind: AuthorKind::User,
+                }),
+                subject: Some("bug".into()),
+            }],
+        };
+        let detail = |comments: Vec<IssueComment>| IssueDetailRecord {
+            issue: issue(1, 1, 5_000),
+            comments_total: comments.len() as u64 + 4,
+            comments,
+            older: true,
+            timeline: timeline.clone(),
+            transferred_from: vec![],
+        };
+        cache
+            .record_issue_detail(
+                100,
+                detail(vec![comment("C1", "first", 1), comment("C2", "second", 2)]),
+                None,
+            )
+            .await
+            .unwrap();
+        let mut hidden = comment("C3", "spam here", 3);
+        hidden.is_minimized = true;
+        hidden.minimized_reason = Some("spam".into());
+        cache
+            .record_issue_detail(
+                200,
+                detail(vec![comment("C2", "second, edited", 2), hidden.clone()]),
+                None,
+            )
+            .await
+            .unwrap();
+        let stored = cache.issue_detail(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(
+            stored.comments,
+            [comment("C2", "second, edited", 2), hidden]
+        );
+        assert_eq!((stored.comments_total, stored.older), (6, true));
+        assert_eq!(stored.timeline, timeline);
+        // An earlier-started read stored later changes nothing.
+        cache
+            .record_issue_detail(150, detail(vec![comment("C9", "stale", 9)]), None)
+            .await
+            .unwrap();
+        let again = cache.issue_detail(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(again.comments, stored.comments);
+        assert_eq!(again.fetched_at_ms, 200);
+        assert!(cache.issue_detail(id(1, 2)).await.unwrap().is_none());
+    }
+
+    /// Retention: an issue in no tab leaves after 30 days without a read,
+    /// with its body, comments and their search terms; a member stays.
+    #[tokio::test]
+    async fn the_prune_drops_old_issues_in_no_tab() {
+        let (_dir, cache) = open("issues-retention");
+        let mut gone = issue(1, 2, 500);
+        gone.body = Some("zebraquartz body".into());
+        cache
+            .record_issue_tab(tab("t", 1_000, true, vec![issue(1, 1, 500), gone.clone()]))
+            .await
+            .unwrap();
+        let detail = IssueDetailRecord {
+            issue: gone,
+            comments: vec![comment("C1", "plumquartz comment", 1)],
+            comments_total: 1,
+            older: false,
+            timeline: Timeline::default(),
+            transferred_from: vec![],
+        };
+        cache
+            .record_issue_detail(1_000, detail, None)
+            .await
+            .unwrap();
+        cache
+            .record_issue_tab(tab("t", 2_000, true, vec![issue(1, 1, 500)]))
+            .await
+            .unwrap();
+        async fn hits(cache: &Cache) -> Result<i64> {
+            cache
+                .call(|c| {
+                    let mut n = 0_i64;
+                    for (index, word) in [
+                        ("issue_fts", "zebraquartz"),
+                        ("issue_trigram", "zebraquartz"),
+                        ("issue_comment_fts", "plumquartz"),
+                        ("issue_comment_trigram", "plumquartz"),
+                    ] {
+                        n += c
+                            .query_row(
+                                &format!("SELECT count(*) FROM {index} WHERE {index} MATCH ?1"),
+                                [word],
+                                |r| r.get::<_, i64>(0),
+                            )
+                            .map_err(|e| Error::cache("search", e))?;
+                    }
+                    Ok(n)
+                })
+                .await
+        }
+        assert_eq!(hits(&cache).await.unwrap(), 4, "indexed before");
+        let later = 2_000 + write::RETENTION_MS + 1;
+        cache.prune(later, vec!["is:pr s".into()]).await.unwrap();
+        assert!(cache.issue(id(1, 1)).await.unwrap().is_some());
+        assert!(cache.issue(id(1, 2)).await.unwrap().is_none());
+        assert_eq!(hits(&cache).await.unwrap(), 0, "its text left the indexes");
+    }
+
+    /// Doctor's check for times in the future covers the issue tables'
+    /// own times (review of NEX-421).
+    #[tokio::test]
+    async fn doctor_sees_issue_times_in_the_future() {
+        let (_dir, cache) = open("issues-future-times");
+        let now = crate::time::now_ms();
+        let ahead = now + 24 * 3600 * 1000;
+        cache
+            .record_issue_tab(tab("t", ahead, true, vec![issue(1, 1, 5_000)]))
+            .await
+            .unwrap();
+        let detail = IssueDetailRecord {
+            issue: issue(1, 1, 5_000),
+            comments: vec![],
+            comments_total: 0,
+            older: false,
+            timeline: Timeline::default(),
+            transferred_from: vec![],
+        };
+        cache
+            .record_issue_detail(ahead, detail, None)
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let found = inspect::inspect(&path, false, now)
+            .unwrap()
+            .integrity
+            .future_times;
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        for want in [
+            "issues.fetched_at_ms",
+            "issues.fixes_at_ms",
+            "issue_details.fetched_at_ms",
+            "issue_members.last_seen_ms",
+        ] {
+            assert!(names.contains(&want), "{want}: {names:?}");
+        }
+    }
+
+    /// A rate limit binds the account (NEX-52): a tab's hold holds the
+    /// sections, a section's holds the tabs, and the world sync sees a
+    /// tab's stored limit.
+    #[tokio::test]
+    async fn a_rate_limit_on_a_tab_holds_the_account() {
+        let (_dir, cache) = open("issues-hold");
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "t", 5)]))
+            .await
+            .unwrap();
+        cache
+            .record_issue_tab(tab("t", 100, true, vec![issue(1, 1, 5)]))
+            .await
+            .unwrap();
+        cache.hold_issue_tab("t".into(), 90_000).await.unwrap();
+        let section = cache.section("s".into(), 0).await.unwrap().sync.unwrap();
+        assert_eq!(section.next_allowed_at_ms, Some(90_000));
+        cache.hold_sections("s".into(), 95_000).await.unwrap();
+        let t = cache.issue_tab_status("t".into()).await.unwrap().unwrap();
+        assert_eq!(t.next_allowed_at_ms, Some(95_000));
+        let limited = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        };
+        cache
+            .record_issue_tab_failure("t".into(), 200, &limited, Some(99_000))
+            .await
+            .unwrap();
+        assert_eq!(cache.world_hold().await.unwrap(), Some(99_000));
+    }
+}
+
+/// Issue tabs against a model (NEX-421, as ADR 0023's section model):
+/// random host changes, read outcomes, late answers and clock steps run
+/// against the tab store, and after each step the cache agrees with the
+/// model and stays sound.
+/// - A failed read changes no member and no row, and says it failed.
+/// - A complete read makes the members exactly what the host listed.
+/// - An incomplete read adds what it saw and drops nothing.
+/// - A read that started before the last good one, by less than a clock
+///   step, changes no member.
+/// - A row's update time never goes back.
+mod issue_model {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::issues::{IssueRecord, IssueSearch, TabFetch};
+    use crate::time::CLOCK_STEP_MS;
+
+    const ISSUES: u64 = 6;
+    const MINUTE: i64 = 60_000;
+    const TAB: &str = "is:issue is:open assignee:@me";
+
+    #[derive(Clone, Copy, Debug)]
+    enum Outcome {
+        Complete,
+        /// Only the open issues whose bit is set come back.
+        Incomplete {
+            seen: u8,
+        },
+        Fails,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Open(u64),
+        Close(u64),
+        Touch(u64),
+        Sync(Outcome),
+        /// A complete read that started `minutes` ago, before the last
+        /// `ago` host changes, and answers late with what it read then.
+        LateSync {
+            ago: usize,
+            minutes: i64,
+        },
+        Wait {
+            minutes: i64,
+        },
+        Back {
+            minutes: i64,
+        },
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            2 => (1..=ISSUES).prop_map(Step::Open),
+            1 => (1..=ISSUES).prop_map(Step::Close),
+            1 => (1..=ISSUES).prop_map(Step::Touch),
+            5 => prop_oneof![
+                3 => Just(Outcome::Complete),
+                2 => any::<u8>().prop_map(|seen| Outcome::Incomplete { seen }),
+                2 => Just(Outcome::Fails),
+            ]
+            .prop_map(Step::Sync),
+            1 => (1usize..=3, 1i64..=14).prop_map(|(ago, minutes)| Step::LateSync { ago, minutes }),
+            2 => (1i64..=90).prop_map(|minutes| Step::Wait { minutes }),
+            1 => prop_oneof![Just(5i64), Just(20), Just(60)]
+                .prop_map(|minutes| Step::Back { minutes }),
+        ]
+    }
+
+    type Host = (BTreeMap<u64, bool>, BTreeMap<u64, i64>);
+
+    #[derive(Debug, Default)]
+    struct Model {
+        now: i64,
+        open: BTreeMap<u64, bool>,
+        updated: BTreeMap<u64, i64>,
+        history: Vec<Host>,
+        members: BTreeSet<u64>,
+        stored: BTreeMap<u64, i64>,
+        last_synced: Option<i64>,
+        last_attempt: Option<i64>,
+        failed: bool,
+    }
+
+    fn late(started: i64, newest: Option<i64>) -> bool {
+        newest.is_some_and(|last| started < last && last - started <= CLOCK_STEP_MS)
+    }
+
+    impl Model {
+        fn changing(&mut self) {
+            self.history.push((self.open.clone(), self.updated.clone()));
+        }
+
+        fn failed_at(&mut self, started: i64) {
+            if !late(started, self.last_synced) && !late(started, self.last_attempt) {
+                self.failed = true;
+                self.last_attempt = Some(self.last_attempt.map_or(started, |a| a.max(started)));
+            }
+        }
+
+        fn fetched(&mut self, started: i64, listed: &[(u64, i64)], complete: bool) {
+            for (n, updated) in listed {
+                let stored = self.stored.entry(*n).or_insert(i64::MIN);
+                *stored = (*stored).max(*updated);
+            }
+            if late(started, self.last_synced) {
+                return;
+            }
+            self.members.extend(listed.iter().map(|(n, _)| *n));
+            if complete {
+                self.members.retain(|n| listed.iter().any(|(m, _)| m == n));
+            }
+            self.last_synced = Some(started);
+            if late(started, self.last_attempt) {
+                self.last_attempt = self.last_attempt.max(Some(started));
+            } else {
+                self.last_attempt = Some(started);
+                self.failed = false;
+            }
+        }
+    }
+
+    fn listed(host: &Host, seen: Option<u8>) -> Vec<(u64, i64)> {
+        host.0
+            .iter()
+            .filter(|(n, open)| **open && seen.is_none_or(|s| s & (1 << (**n - 1)) != 0))
+            .map(|(n, _)| (*n, host.1[n]))
+            .collect()
+    }
+
+    fn record(n: u64, updated: i64) -> IssueRecord {
+        IssueRecord {
+            repo: RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "org/repo".into(),
+                is_private: false,
+            },
+            number: n,
+            node_id: format!("I_{n}"),
+            title: format!("issue {n}"),
+            body: Some(String::new()),
+            state: ngt_proto::IssueState::Open,
+            state_reason: None,
+            state_reason_known: true,
+            issue_type: None,
+            author_login: None,
+            author_kind: ngt_proto::AuthorKind::Unknown,
+            author_association: "NONE".into(),
+            labels: vec![],
+            labels_total: 0,
+            assignees: vec![],
+            assignees_total: 0,
+            comments_total: Some(0),
+            thumbs_up: None,
+            sub_issues: None,
+            dependencies: None,
+            parent: None,
+            duplicate_of: None,
+            created_at_ms: 1,
+            updated_at_ms: updated,
+            host_updated_at: "2026-11-16T00:00:00Z".into(),
+            closed_at_ms: None,
+            fixes: None,
+            closer: None,
+        }
+    }
+
+    fn read(
+        cache: &Cache,
+        rt: &tokio::runtime::Runtime,
+        started: i64,
+        got: &[(u64, i64)],
+        total: usize,
+        complete: bool,
+    ) {
+        let fetch = TabFetch {
+            tab_key: TAB.into(),
+            started_ms: started,
+            finished_ms: started,
+            search: IssueSearch {
+                issues: got.iter().map(|(n, u)| record(*n, *u)).collect(),
+                complete,
+                total: total as u64,
+                hidden: None,
+                read_all: complete,
+            },
+        };
+        rt.block_on(cache.record_issue_tab(fetch)).unwrap();
+    }
+
+    fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = Dir::new(&format!("issue-model-{case}"));
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut model = Model {
+            now: 1_800_000_000_000,
+            ..Model::default()
+        };
+        let mut touched = 1_000;
+        let mut max_now = model.now;
+        for (i, step) in steps.iter().enumerate() {
+            match *step {
+                Step::Open(n) => {
+                    model.changing();
+                    model.open.insert(n, true);
+                    touched += 1;
+                    model.updated.entry(n).or_insert(touched);
+                }
+                Step::Close(n) => {
+                    model.changing();
+                    if let Some(open) = model.open.get_mut(&n) {
+                        *open = false;
+                    }
+                }
+                Step::Touch(n) => {
+                    model.changing();
+                    if model.updated.contains_key(&n) {
+                        touched += 1;
+                        model.updated.insert(n, touched);
+                    }
+                }
+                Step::Wait { minutes } => model.now += minutes * MINUTE,
+                Step::Back { minutes } => model.now -= minutes * MINUTE,
+                Step::LateSync { ago, minutes } => {
+                    let then = model
+                        .history
+                        .len()
+                        .checked_sub(ago)
+                        .map_or_else(Host::default, |at| model.history[at].clone());
+                    let got = listed(&then, None);
+                    let started = model.now - minutes * MINUTE;
+                    read(&cache, &rt, started, &got, got.len(), true);
+                    model.fetched(started, &got, true);
+                }
+                Step::Sync(outcome) => {
+                    let started = model.now;
+                    let host = (model.open.clone(), model.updated.clone());
+                    let all = listed(&host, None);
+                    match outcome {
+                        Outcome::Fails => {
+                            let e = Error::Network {
+                                host: "github.com".into(),
+                                message: "timed out".into(),
+                            };
+                            rt.block_on(cache.record_issue_tab_failure(
+                                TAB.into(),
+                                started,
+                                &e,
+                                Some(started + MINUTE),
+                            ))
+                            .unwrap();
+                            model.failed_at(started);
+                        }
+                        Outcome::Complete => {
+                            read(&cache, &rt, started, &all, all.len(), true);
+                            model.fetched(started, &all, true);
+                        }
+                        Outcome::Incomplete { seen } => {
+                            let got = listed(&host, Some(seen));
+                            read(&cache, &rt, started, &got, all.len(), false);
+                            model.fetched(started, &got, false);
+                        }
+                    }
+                }
+            }
+            max_now = max_now.max(model.now);
+            let view = rt.block_on(cache.issue_tab(TAB.into(), 100)).unwrap();
+            let members: BTreeSet<u64> = view.issues.iter().map(|i| i.record.number).collect();
+            prop_assert_eq!(
+                &members,
+                &model.members,
+                "members after step {} ({:?})",
+                i,
+                step
+            );
+            for issue in &view.issues {
+                prop_assert_eq!(
+                    issue.record.updated_at_ms,
+                    model.stored[&issue.record.number],
+                    "update time of #{} after step {} ({:?})",
+                    issue.record.number,
+                    i,
+                    step
+                );
+            }
+            if let Step::Sync(_) | Step::LateSync { .. } = step {
+                let error = view.sync.as_ref().and_then(|s| s.last_error.as_ref());
+                prop_assert_eq!(
+                    error.is_some(),
+                    model.failed,
+                    "error after step {} ({:?})",
+                    i,
+                    step
+                );
+            }
+            let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
+            let info = crate::cache::inspect::inspect(&path, false, max_now).unwrap();
+            prop_assert!(
+                info.integrity.problems.is_empty(),
+                "{:?}",
+                info.integrity.problems
+            );
+            prop_assert!(
+                info.integrity.broken_refs.is_empty(),
+                "{:?}",
+                info.integrity.broken_refs
+            );
+        }
+        Ok(())
+    }
+
+    static CASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    proptest! {
+        // Each case opens a cache: 128 cases of up to 24 steps.
+        #![proptest_config(ProptestConfig {
+            cases: 128,
+            ..ProptestConfig::default()
+        })]
+        #[test]
+        fn issue_tab_sync_keeps_the_cache_true(steps in prop::collection::vec(step(), 1..24)) {
+            let case = CASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            run(&steps, case)?;
+        }
+    }
 }

@@ -900,7 +900,7 @@ pub(super) fn world_hold(conn: &Connection) -> Result<Option<i64>> {
     conn.query_row(
         "SELECT max(next_allowed_at_ms) FROM sync_state
          WHERE scope = 'events'
-            OR (scope LIKE 'section:%'
+            OR ((scope LIKE 'section:%' OR scope LIKE 'issues:%')
                 AND coalesce(last_error_code, ?1) = ?1)",
         [crate::ErrorCode::RateLimited.as_str()],
         |r| r.get(0),
@@ -909,6 +909,12 @@ pub(super) fn world_hold(conn: &Connection) -> Result<Option<i64>> {
 }
 
 pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus>> {
+    sync_status_of(conn, &super::write::section_scope(section_key))
+}
+
+/// The sync status of any `sync_state` scope: a section's, or an issue
+/// tab's (`issues:<key>`, NEX-421).
+pub(super) fn sync_status_of(conn: &Connection, scope: &str) -> Result<Option<SyncStatus>> {
     let row = conn
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
@@ -916,7 +922,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error,
                     last_read_all, asks_error, since_error, links_error
              FROM sync_state WHERE scope = ?1",
-            [super::write::section_scope(section_key)],
+            [scope],
             |r| {
                 Ok((
                     (

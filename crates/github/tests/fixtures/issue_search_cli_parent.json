@@ -1,0 +1,2415 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 24,
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": "Y3Vyc29yOjI0"
+   },
+   "nodes": [
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABSvje_A",
+     "number": 14510,
+     "title": "Create pull requests from a uniquely identifiable organization-owned fork",
+     "body": "### Describe the feature or problem you’d like to solve\n\nContributors can identify a user-owned fork with `--head OWNER:BRANCH`, but the same workflow does not  (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2026-09-23T11:35:10Z",
+     "updatedAt": "2026-11-13T03:07:03Z",
+     "closedAt": null,
+     "author": {
+      "login": "williammartin",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       },
+       {
+        "name": "stale",
+        "color": "333333"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 10093,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABSvjfBw",
+     "number": 14511,
+     "title": "Use the tracked organization-owned fork as the pull request head",
+     "body": "### Describe the feature or problem you’d like to solve\n\nAn organization can own more than one fork that could supply a pull request branch. An organization and (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2026-09-23T11:35:10Z",
+     "updatedAt": "2026-11-13T03:07:01Z",
+     "closedAt": null,
+     "author": {
+      "login": "williammartin",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       },
+       {
+        "name": "stale",
+        "color": "333333"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 10093,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABSvjfDA",
+     "number": 14512,
+     "title": "Choose a specific organization-owned fork as the pull request head",
+     "body": "### Describe the feature or problem you’d like to solve\n\nAn organization can own more than one fork that could supply a pull request branch. An organization and (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2026-09-23T11:35:10Z",
+     "updatedAt": "2026-11-13T03:07:00Z",
+     "closedAt": null,
+     "author": {
+      "login": "williammartin",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       },
+       {
+        "name": "stale",
+        "color": "333333"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 10093,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSoO1A",
+     "number": 14529,
+     "title": "RFC: `gh issue artifact`",
+     "body": "This is the design for `gh issue artifact`, a new command group for working with issue artifacts from the terminal. Issue artifacts are Markdown documents and l (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:18:39Z",
+     "updatedAt": "2026-10-15T20:42:50Z",
+     "closedAt": "2026-10-15T20:42:50Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 6
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 6,
+      "completed": 6
+     },
+     "parent": {
+      "number": 14563,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:50Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSmY5g",
+     "number": 14528,
+     "title": "[Design] `gh issue artifact download`",
+     "body": "# `gh issue artifact download`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`download`](#user-content-help-download) |\n\n### `gh (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:13:46Z",
+     "updatedAt": "2026-10-15T20:42:48Z",
+     "closedAt": "2026-10-15T20:42:48Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:49Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSmT9g",
+     "number": 14527,
+     "title": "[Design] `gh issue artifact delete`",
+     "body": "# `gh issue artifact delete`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`delete`](#user-content-help-delete) |\n\n### `gh issue (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:13:32Z",
+     "updatedAt": "2026-10-15T20:42:46Z",
+     "closedAt": "2026-10-15T20:42:46Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:47Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSmQpg",
+     "number": 14526,
+     "title": "[Design] `gh issue artifact edit`",
+     "body": "# `gh issue artifact edit`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`edit`](#user-content-help-edit) |\n\n### `gh issue artif (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:13:24Z",
+     "updatedAt": "2026-10-15T20:42:45Z",
+     "closedAt": "2026-10-15T20:42:45Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:45Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSmMYw",
+     "number": 14525,
+     "title": "[Design] `gh issue artifact create`",
+     "body": "# `gh issue artifact create`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`create`](#user-content-help-create) |\n\n### `gh issue (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:13:12Z",
+     "updatedAt": "2026-10-15T20:42:43Z",
+     "closedAt": "2026-10-15T20:42:43Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:43Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSmDzg",
+     "number": 14524,
+     "title": "[Design] `gh issue artifact view`",
+     "body": "# `gh issue artifact view`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`view`](#user-content-help-view) |\n\n### `gh issue artif (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:12:52Z",
+     "updatedAt": "2026-10-15T20:42:41Z",
+     "closedAt": "2026-10-15T20:42:41Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:41Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABTSl4PA",
+     "number": 14523,
+     "title": "[Design] `gh issue artifact list`",
+     "body": "# `gh issue artifact list`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Help | [`list`](#user-content-help-list) |\n\n### `gh issue artif (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-25T23:12:28Z",
+     "updatedAt": "2026-10-15T20:42:39Z",
+     "closedAt": "2026-10-15T20:42:39Z",
+     "author": {
+      "login": "BagToad",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 14529,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-15T20:42:40Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7ytB9z",
+     "number": 12927,
+     "title": "`gh repo sync` silently corrupts worktree when synced branch is checked out in a different  worktree",
+     "body": "### Describe the bug\n\ngh repo sync uses git update-ref to fast-forward a branch that is not the current branch. However, it\nonly checks whether the branch is ch (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-03-13T15:43:19Z",
+     "updatedAt": "2026-08-26T12:54:59Z",
+     "closedAt": "2026-08-26T12:54:59Z",
+     "author": {
+      "login": "VitaliVinahradski",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-2",
+        "color": "FFA501"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       },
+       {
+        "name": "stale",
+        "color": "333333"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 5
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 5,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7KtGPu",
+        "number": 12940,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-03-15T09:11:15Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "guoyangzhen",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7PJ1y4",
+        "number": 13075,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-04-01T06:14:42Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "txhno",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7QvlrZ",
+        "number": 13115,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-04-08T08:36:35Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "rylena",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-08-26T12:54:59Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 14060,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc71-pak",
+     "number": 13016,
+     "title": "Enable medium/low-effort linters",
+     "body": "As listed in #12438, we need to enable the linters that are marked as medium/low-effort:\n\n```\n## Medium/low effort (based on number of issues):\n    # - canonica (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2026-03-24T10:33:16Z",
+     "updatedAt": "2026-07-27T15:45:40Z",
+     "closedAt": null,
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "tech-debt",
+        "color": "c9f26a"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       },
+       {
+        "__typename": "Bot",
+        "login": "copilot-swe-agent"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 12438,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7M9TOv",
+        "number": 13017,
+        "state": "OPEN",
+        "isDraft": true,
+        "createdAt": "2026-03-24T10:33:37Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "copilot-swe-agent",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc71-vMX",
+     "number": 13018,
+     "title": "Enable godoclint",
+     "body": "_This issue is made to track PR #12841 as part of #12438 efforts_",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-03-24T10:37:14Z",
+     "updatedAt": "2026-03-24T10:37:43Z",
+     "closedAt": "2026-03-24T10:37:34Z",
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 5,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "tech-debt",
+        "color": "c9f26a"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "invalid",
+        "color": "e6e6e6"
+       },
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 12438,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7IBDML",
+        "number": 12841,
+        "state": "CLOSED",
+        "isDraft": true,
+        "createdAt": "2026-03-04T23:19:49Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-03-24T10:37:34Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "cliAutomation",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7FvwW5",
+     "number": 11501,
+     "title": "`gh pr create --reviewer ...` is slow in repos with many possible reviewers",
+     "body": "# CLI Feedback\n\nI run `gh pr create` as part of a GitHub Action, after doing a `git push` before.\n\nIt's unexpectedly slow, takes over one minute.\nI'm wondering  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-08-13T09:25:22Z",
+     "updatedAt": "2026-03-06T17:29:07Z",
+     "closedAt": "2026-03-06T17:24:21Z",
+     "author": {
+      "login": "jakub-g",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "BagToad"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 12
+     },
+     "reactions": {
+      "totalCount": 3
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7CDcWh",
+        "number": 12627,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-02-06T18:00:26Z",
+        "mergedAt": "2026-03-06T17:24:19Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "93c4340f2985a50e89d1738145e53851049a5fb2"
+        },
+        "author": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-03-06T17:24:21Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12627,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7qUwQr",
+     "number": 12672,
+     "title": "`workflow run`: Output created workflow run ID",
+     "body": "### Describe the feature or problem you’d like to solve\n\nDue to the limits around workflow dispatch API, currently the `workflow run` command does not return th (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-02-12T11:24:32Z",
+     "updatedAt": "2026-02-19T16:08:20Z",
+     "closedAt": "2026-02-17T20:37:55Z",
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-workflow",
+        "color": "09630E"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7EGBMF",
+        "number": 12695,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-02-16T13:00:45Z",
+        "mergedAt": "2026-02-17T20:37:53Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "027adc7bf5045f264bf038fb9a5dc170abef22a9"
+        },
+        "author": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-02-17T20:37:55Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12695,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7hnZqn",
+     "number": 12427,
+     "title": "`gh copilot` should shim the copilot CLI",
+     "body": "### Describe the feature or problem you’d like to solve\n\nWith the deprecated `gh copilot` extension and LLMs being trained so heavily on `gh`, the Copilot CLI a (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-01-06T13:45:18Z",
+     "updatedAt": "2026-01-19T18:27:53Z",
+     "closedAt": "2026-01-19T18:27:53Z",
+     "author": {
+      "login": "williammartin",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       },
+       {
+        "__typename": "User",
+        "login": "BagToad"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 7
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc67_sYc",
+        "number": 12444,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-01-07T21:36:56Z",
+        "mergedAt": "2026-01-19T18:27:52Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "2728635b43542c098623b54f379e2e7d450c56df"
+        },
+        "author": {
+         "login": "devm33",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-01-19T18:27:53Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12444,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7h2RzA",
+     "number": 12439,
+     "title": "Enable already compliant linters",
+     "body": "## Expected Outcomes\n\nAll noop linters listed in the parent issue are enabled.\n\n",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-01-07T14:57:00Z",
+     "updatedAt": "2026-01-07T22:11:37Z",
+     "closedAt": "2026-01-07T22:11:37Z",
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "tech-debt",
+        "color": "c9f26a"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 12438,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc677ThZ",
+        "number": 12440,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-01-07T15:00:33Z",
+        "mergedAt": "2026-01-07T22:11:36Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "c858c524b1777a14e9d89dd50648fcded4227289"
+        },
+        "author": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-01-07T22:11:38Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12440,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7Tg7Vy",
+     "number": 12005,
+     "title": "Release `go-gh` and upgrade dependency in `gh`",
+     "body": "To ship the changes needed for #11572, we need to tag/release `go-gh` and upgrade `gh` dependency on it.",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-10-24T10:00:50Z",
+     "updatedAt": "2025-11-04T17:24:56Z",
+     "closedAt": "2025-11-04T17:24:55Z",
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "dependencies",
+        "color": "0366d6"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "BagToad"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 11572,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6xeCB0",
+        "number": 12095,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-11-04T17:15:13Z",
+        "mergedAt": "2025-11-04T17:24:54Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "bb9641a78aee88da4a1b43fbef692e69dac6e94d"
+        },
+        "author": {
+         "login": "dependabot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-11-04T17:24:56Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12095,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc68-wZ4",
+     "number": 11164,
+     "title": "`gh pr close` should be able to close current branch's PR without specifying PR number",
+     "body": "### Describe the feature or problem you'd like to solve\nCurrently, `gh pr close` requires explicitly specifying a PR number or URL.\n\nAs commands like `gh pr cre (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2025-06-24T06:42:22Z",
+     "updatedAt": "2025-09-29T22:51:47Z",
+     "closedAt": null,
+     "author": {
+      "login": "Shion1305",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "needs-triage",
+        "color": "D6393F"
+       },
+       {
+        "name": "discuss",
+        "color": "C9DC07"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 7
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 11183,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6rlPWn",
+     "number": 10502,
+     "title": "Add support for `gh env list`",
+     "body": "This issue is to implement the command necessary to list repository environments as discussed in #5149 and described in [this comment using our old AC format](h (cut)",
+     "state": "OPEN",
+     "stateReason": null,
+     "createdAt": "2025-02-25T14:54:16Z",
+     "updatedAt": "2025-04-23T16:25:25Z",
+     "closedAt": null,
+     "author": {
+      "login": "RyanHecht",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 5
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 5149,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6K9Q9r",
+        "number": 10423,
+        "state": "OPEN",
+        "isDraft": false,
+        "createdAt": "2025-02-12T13:37:50Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "iamazeem",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": []
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6kH41S",
+     "number": 10120,
+     "title": "Add support for `gh repo autolink delete`",
+     "body": "This issue is to implement the command necessary to delete repository autolinks as discussed within #9420 underneath `gh repo autolink`.\n\nThis should follow sim (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-12-20T21:54:04Z",
+     "updatedAt": "2025-02-07T23:52:04Z",
+     "closedAt": "2025-02-07T23:52:04Z",
+     "author": {
+      "login": "andyfeller",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "help wanted",
+        "color": "98f9f0"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "hoffm"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 9420,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6JyDln",
+        "number": 10362,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-02-03T02:30:04Z",
+        "mergedAt": "2025-02-07T23:52:03Z",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": {
+         "oid": "55579582e28ee3c7c1259228dab9da8cfdee841f"
+        },
+        "author": {
+         "login": "hoffm",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-02-07T23:52:04Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "jtmcg",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10362,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6lcXKF",
+     "number": 10200,
+     "title": "Add support for `gh repo autolink view`",
+     "body": "This issue is to implement the command necessary to view a repository autolinks as discussed within #9420 underneath `gh repo autolink`.\n\nThis should follow sim (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-01-08T15:25:03Z",
+     "updatedAt": "2025-01-30T13:42:43Z",
+     "closedAt": "2025-01-30T13:42:42Z",
+     "author": {
+      "login": "hoffm",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "hoffm"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 9420,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6JRTKD",
+        "number": 10324,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-01-28T18:55:05Z",
+        "mergedAt": "2025-01-30T13:42:41Z",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": {
+         "oid": "068f92b474df0c73e4119d1cd6e5d556b9160900"
+        },
+        "author": {
+         "login": "hoffm",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-01-30T13:42:43Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "andyfeller",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10324,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6kH4oS",
+     "number": 10119,
+     "title": "Add support for `gh repo autolink create`",
+     "body": "This issue is to implement the command necessary to create repository autolinks as discussed within #9420 underneath `gh repo autolink`.\n\nThis should follow sim (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-12-20T21:53:09Z",
+     "updatedAt": "2025-01-27T23:01:36Z",
+     "closedAt": "2025-01-27T23:01:36Z",
+     "author": {
+      "login": "andyfeller",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "help wanted",
+        "color": "98f9f0"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "hoffm"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 9420,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6GwlxG",
+        "number": 10180,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-01-05T20:56:26Z",
+        "mergedAt": "2025-01-27T23:01:34Z",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": {
+         "oid": "b0cd1fb65523e818f23a42e9ee803ce6f4a5a8a7"
+        },
+        "author": {
+         "login": "hoffm",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-01-27T23:01:36Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "andyfeller",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10180,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6kH4gn",
+     "number": 10118,
+     "title": "Add support for `gh repo autolink list`",
+     "body": "This issue is to implement the command necessary to list repository autolinks as discussed within #9420 underneath `gh repo autolink`.\n\nThis should follow simil (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-12-20T21:52:35Z",
+     "updatedAt": "2025-01-02T22:29:50Z",
+     "closedAt": "2025-01-02T22:29:50Z",
+     "author": {
+      "login": "andyfeller",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "help wanted",
+        "color": "98f9f0"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "hoffm"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": {
+      "number": 9420,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6GBg7S",
+        "number": 10124,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2024-12-22T22:10:19Z",
+        "mergedAt": "2025-01-02T22:29:48Z",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": {
+         "oid": "2306623cadba594fdbe0bfec6ffd4b6c888cd471"
+        },
+        "author": {
+         "login": "hoffm",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-01-02T22:29:50Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "jtmcg",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10124,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    }
+   ]
+  }
+ }
+}

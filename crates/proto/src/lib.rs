@@ -7,5 +7,5 @@
 pub mod id;
 pub mod state;
 
-pub use id::{AccountId, Host, IdError, PrId, PrRef};
-pub use state::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};
+pub use id::{AccountId, Host, IdError, IssueId, IssueRef, PrId, PrRef};
+pub use state::{AuthorKind, CiState, IssueState, Mergeable, PrState, ReviewDecision};

@@ -1,0 +1,172 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "__typename": "Issue",
+    "id": "I_kwDOKbIFZc8AAAABXS-znQ",
+    "number": 22579,
+    "title": "license-file globs find non-license files and complain about encoding",
+    "body": "### Summary\n\nI discovered this issue while experimenting with switching pip over to use `uv-build`, as part of research for a blog post. Pip is a pure Python pr (cut)",
+    "state": "CLOSED",
+    "stateReason": "COMPLETED",
+    "createdAt": "2026-10-15T01:19:10Z",
+    "updatedAt": "2026-10-15T02:06:25Z",
+    "closedAt": "2026-10-15T02:06:22Z",
+    "author": {
+     "login": "zahlman",
+     "__typename": "User"
+    },
+    "authorAssociation": "NONE",
+    "repository": {
+     "databaseId": 699532645,
+     "id": "R_kgDOKbIFZQ",
+     "nameWithOwner": "astral-sh/uv",
+     "isPrivate": false
+    },
+    "issueType": null,
+    "labels": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "name": "bug",
+       "color": "d73a4a"
+      }
+     ]
+    },
+    "assignedActors": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "__typename": "User",
+       "login": "charliermarsh"
+      }
+     ]
+    },
+    "comments": {
+     "totalCount": 1
+    },
+    "reactions": {
+     "totalCount": 0
+    },
+    "subIssuesSummary": {
+     "total": 0,
+     "completed": 0
+    },
+    "parent": null,
+    "duplicateOf": null,
+    "closedByPullRequestsReferences": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "id": "PR_kwDOKbIFZc8AAAABIhhH5g",
+       "number": 22581,
+       "state": "MERGED",
+       "isDraft": false,
+       "createdAt": "2026-10-15T01:46:19Z",
+       "mergedAt": "2026-10-15T02:06:21Z",
+       "reviewDecision": null,
+       "mergeCommit": {
+        "oid": "e26c375d44cdec8039b1ee11e6eac84f0574a623"
+       },
+       "author": {
+        "login": "charliermarsh",
+        "__typename": "User"
+       },
+       "repository": {
+        "databaseId": 699532645,
+        "nameWithOwner": "astral-sh/uv"
+       },
+       "statusCheckRollup": {
+        "state": "FAILURE"
+       }
+      }
+     ]
+    },
+    "closeEvent": {
+     "nodes": [
+      {
+       "__typename": "ClosedEvent",
+       "createdAt": "2026-10-15T02:06:23Z",
+       "stateReason": "COMPLETED",
+       "actor": {
+        "login": "charliermarsh",
+        "__typename": "User"
+       },
+       "closer": {
+        "__typename": "Commit",
+        "oid": "e26c375d44cdec8039b1ee11e6eac84f0574a623"
+       }
+      }
+     ]
+    },
+    "issueDependenciesSummary": {
+     "blockedBy": 0,
+     "totalBlockedBy": 0,
+     "blocking": 0,
+     "totalBlocking": 0
+    },
+    "conversation": {
+     "totalCount": 1,
+     "pageInfo": {
+      "hasPreviousPage": false,
+      "startCursor": "Y3Vyc29yOnYyOpHPAAAAAXB97nw="
+     },
+     "nodes": [
+      {
+       "id": "IC_kwDOKbIFZc8AAAABcH3ufA",
+       "body": "Ah, this might not be valid. Adding `--force-pep517` made the build work, so I infer:\n\n* The problem was fixed in some newer version, even though I can't find a (cut)",
+       "createdAt": "2026-10-15T01:27:56Z",
+       "updatedAt": "2026-10-15T01:29:02Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "authorAssociation": "NONE",
+       "author": {
+        "login": "zahlman",
+        "__typename": "User"
+       }
+      }
+     ]
+    },
+    "transfers": {
+     "nodes": []
+    },
+    "timeline": {
+     "filteredCount": 3,
+     "nodes": [
+      {
+       "__typename": "LabeledEvent",
+       "createdAt": "2026-10-15T01:19:12Z",
+       "actor": {
+        "login": "zahlman",
+        "__typename": "User"
+       },
+       "label": {
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "ClosedEvent",
+       "createdAt": "2026-10-15T02:06:23Z",
+       "actor": {
+        "login": "charliermarsh",
+        "__typename": "User"
+       }
+      },
+      {
+       "__typename": "AssignedEvent",
+       "createdAt": "2026-10-15T02:06:25Z",
+       "actor": {
+        "login": "charliermarsh",
+        "__typename": "User"
+       },
+       "assignee": {
+        "__typename": "User",
+        "login": "charliermarsh"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

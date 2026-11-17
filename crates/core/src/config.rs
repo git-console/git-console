@@ -29,6 +29,17 @@ pub struct Config {
     pub alerts: AlertsConfig,
     /// `[[scopes]]` (NEX-321): named scopes the TUI can switch between.
     pub scopes: Vec<ScopeConfig>,
+    /// `[issues]` (NEX-421).
+    pub issues: IssuesConfig,
+}
+
+/// `[issues]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct IssuesConfig {
+    /// `[[issues.tabs]]`: when present, exactly these tabs in this order;
+    /// they replace the default tabs, as sections do.
+    pub tabs: Option<Vec<SectionConfig>>,
 }
 
 /// One `[[scopes]]` entry.
@@ -418,6 +429,8 @@ pub struct Loaded {
     pub sections: Vec<Section>,
     /// The named scopes, in file order. Checked.
     pub scopes: Vec<crate::scope::Scope>,
+    /// The issue tabs: the config's, else the defaults. Checked.
+    pub issue_tabs: Vec<crate::issues::Tab>,
 }
 
 impl Default for Loaded {
@@ -427,6 +440,7 @@ impl Default for Loaded {
             unknown_keys: Vec::new(),
             sections: Section::defaults(),
             scopes: Vec::new(),
+            issue_tabs: crate::issues::Tab::defaults(),
         }
     }
 }
@@ -483,6 +497,49 @@ fn sections(config: &Config, problems: &mut Vec<Problem>) -> Vec<Section> {
             ));
         } else {
             out.push(section);
+        }
+    }
+    out
+}
+
+/// The config's issue tabs, checked; the defaults when there are none
+/// (NEX-421). A tab that searches pull requests is a problem.
+fn issue_tabs(config: &Config, problems: &mut Vec<Problem>) -> Vec<crate::issues::Tab> {
+    use crate::issues::Tab;
+    let Some(list) = &config.issues.tabs else {
+        return Tab::defaults();
+    };
+    if list.is_empty() {
+        problems.push((
+            vec![key("issues"), key("tabs")],
+            "`issues.tabs` is empty; remove it to use the defaults".into(),
+        ));
+    }
+    let mut out: Vec<Tab> = Vec::with_capacity(list.len());
+    for (i, t) in list.iter().enumerate() {
+        let at = vec![key("issues"), key("tabs"), Step::Index(i)];
+        let tab = match Tab::new(&t.title, &t.query) {
+            Ok(tab) => tab,
+            Err(e) => {
+                problems.push((at, format!("issues.tabs[{i}]: {e}")));
+                continue;
+            }
+        };
+        if let Some(other) = out
+            .iter()
+            .find(|o| o.title.eq_ignore_ascii_case(&tab.title))
+        {
+            problems.push((at, format!("two issue tabs are titled `{}`", other.title)));
+        } else if let Some(other) = out.iter().find(|o| o.key == tab.key) {
+            problems.push((
+                at,
+                format!(
+                    "issue tabs `{}` and `{}` have the same query",
+                    other.title, tab.title
+                ),
+            ));
+        } else {
+            out.push(tab);
         }
     }
     out
@@ -715,6 +772,7 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
         }
     }
     let scopes = scopes(&config.scopes, &mut problems);
+    let issue_tabs = issue_tabs(&config, &mut problems);
     if !problems.is_empty() {
         return Err(located(text, problems));
     }
@@ -723,6 +781,7 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
         unknown_keys,
         sections,
         scopes,
+        issue_tabs,
     })
 }
 
@@ -1138,6 +1197,57 @@ mod tests {
         assert_eq!(ui("[ui]\nbackground = \"light\"\n"), Background::Light);
         assert!(parse("[ui]\nbackground = \"grey\"\n").is_err());
         assert!(parse("[ui]\nbackground = true\n").is_err());
+    }
+
+    /// NEX-421: `[[issues.tabs]]` replaces the default tabs, in file
+    /// order; a tab that searches pull requests, an empty list, and two
+    /// tabs with one title or one query are config errors, each with its
+    /// line. No `[issues]` means the defaults.
+    #[test]
+    fn issue_tabs_replace_the_defaults_and_list_issues() {
+        let titles = |text: &str| -> Vec<String> {
+            parse(text)
+                .unwrap()
+                .issue_tabs
+                .into_iter()
+                .map(|t| t.title)
+                .collect()
+        };
+        assert_eq!(titles(""), ["Assigned", "Reported", "Mentioned"]);
+        let loaded = parse(
+            "[[issues.tabs]]\ntitle = \"Bugs\"\nquery = \"repo:cli/cli label:bug is:open\"\n\
+             [[issues.tabs]]\ntitle = \"Mine\"\nquery = \"is:issue author:@me\"\n",
+        )
+        .unwrap();
+        let keys: Vec<_> = loaded.issue_tabs.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "is:issue repo:cli/cli label:bug is:open",
+                "is:issue author:@me"
+            ]
+        );
+        let err = parse(
+            "[issues]\n\
+             [[issues.tabs]]\ntitle = \"PRs\"\nquery = \"is:pr is:open\"\n\
+             [[issues.tabs]]\ntitle = \"a\"\nquery = \"is:open\"\n\
+             [[issues.tabs]]\ntitle = \"A\"\nquery = \"is:closed\"\n\
+             [[issues.tabs]]\ntitle = \"b\"\nquery = \"is:issue   is:open\"\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "line 2: issues.tabs[0]: issue tab `PRs` searches pull requests; issue tabs \
+             list issues; line 8: two issue tabs are titled `a`; line 11: issue tabs `a` \
+             and `b` have the same query"
+        );
+        assert!(
+            parse("[issues]\ntabs = []\n")
+                .unwrap_err()
+                .contains("empty")
+        );
+        // A PR section still refuses an issue query (doc 16).
+        assert!(parse("[[sections]]\ntitle = \"x\"\nquery = \"is:issue\"\n").is_err());
     }
 
     #[test]

@@ -1,0 +1,63 @@
+# One issue's conversation and timeline (NEX-421): its newest 100
+# comments (older pages read with `issues::COMMENTS_PAGE`) and the newest
+# 100 events of the kinds the journey and the conversation show, as for
+# the comments: the recent events matter most to the view.
+# `filteredCount` says when older events were not read.
+# `filteredCount` counts the asked kinds; `totalCount` counts the whole
+# timeline (NEX-384). `transfers`: the repos of the last transfers, the
+# evidence that an old ref is this issue (ADR 0034).
+fragment IssueDetail on Issue {
+  conversation: comments(last: 100) { ...IssueComments }
+  transfers: timelineItems(last: 10, itemTypes: [TRANSFERRED_EVENT]) {
+    nodes { __typename ... on TransferredEvent { fromRepository { databaseId } } }
+  }
+  timeline: timelineItems(
+    last: 100
+    itemTypes: [LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT,
+                CLOSED_EVENT, REOPENED_EVENT, TRANSFERRED_EVENT,
+                MARKED_AS_DUPLICATE_EVENT, CONNECTED_EVENT, ISSUE_TYPE_ADDED_EVENT]
+  ) {
+    filteredCount
+    nodes {
+      __typename
+      ... on LabeledEvent { createdAt actor { login __typename } label { name } }
+      ... on UnlabeledEvent { createdAt actor { login __typename } label { name } }
+      ... on AssignedEvent {
+        createdAt actor { login __typename }
+        assignee { __typename ... on Actor { login } }
+      }
+      ... on UnassignedEvent {
+        createdAt actor { login __typename }
+        assignee { __typename ... on Actor { login } }
+      }
+      ... on ClosedEvent { createdAt actor { login __typename } }
+      ... on ReopenedEvent { createdAt actor { login __typename } }
+      ... on TransferredEvent {
+        createdAt actor { login __typename }
+        fromRepository { nameWithOwner }
+      }
+      ... on MarkedAsDuplicateEvent {
+        createdAt actor { login __typename }
+        canonical {
+          __typename
+          ... on Issue { number repository { nameWithOwner } }
+          ... on PullRequest { number repository { nameWithOwner } }
+        }
+      }
+      ... on ConnectedEvent {
+        createdAt actor { login __typename }
+        source {
+          __typename
+          ... on Issue { number repository { nameWithOwner } }
+          ... on PullRequest { number repository { nameWithOwner } }
+        }
+        subject {
+          __typename
+          ... on Issue { number repository { nameWithOwner } }
+          ... on PullRequest { number repository { nameWithOwner } }
+        }
+      }
+      ... on IssueTypeAddedEvent { createdAt actor { login __typename } issueType { name } }
+    }
+  }
+}

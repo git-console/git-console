@@ -554,6 +554,14 @@ Controls:
   files of at most 64 MiB (`log.rs:22-24`).
 - Retention: a daily prune deletes PRs in no section after 30 days
   without a fetch or an open (`crates/core/src/cache/write.rs:28`).
+  Issues (NEX-421) follow the same rule: an issue in no tab leaves
+  after 30 days without a read or an open, with its body, comments,
+  closing PRs and search terms, and the prune rewrites the issue
+  indexes too (`schema::SEARCH_INDEXES`). The cache now holds issue
+  titles, bodies, comments and label names of the user's issue tabs:
+  host text that no view shows yet. Every view, CLI command and MCP
+  tool that shows it later cleans it as PR text and tags it for agents
+  (ADR 0034, NEX-420 steps 2 to 5).
   `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.

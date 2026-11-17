@@ -1,0 +1,9 @@
+# A page of an issue's comments, newest last (NEX-421).
+fragment IssueComments on IssueCommentConnection {
+  totalCount
+  pageInfo { hasPreviousPage startCursor }
+  nodes {
+    id body createdAt updatedAt isMinimized minimizedReason authorAssociation
+    author { login __typename }
+  }
+}

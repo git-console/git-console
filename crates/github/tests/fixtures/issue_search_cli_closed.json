@@ -1,0 +1,1969 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 5653,
+   "pageInfo": {
+    "hasNextPage": true,
+    "endCursor": "Y3Vyc29yOjI1"
+   },
+   "nodes": [
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABe6IQYA",
+     "number": 15047,
+     "title": "Support generating `.gitignore` files via `gh repo gitignore`",
+     "body": "### Describe the feature or problem you'd like to solve\nCurrently, `gh repo create` supports adding a `.gitignore` template via the `--gitignore` flag, but ther (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-13T10:09:49Z",
+     "updatedAt": "2026-11-16T16:00:41Z",
+     "closedAt": "2026-11-16T12:42:37Z",
+     "author": {
+      "login": "antarupdey81",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       },
+       {
+        "name": "duplicate",
+        "color": "fef2c0"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-16T12:42:37Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeOV9sw",
+     "number": 15027,
+     "title": "`gh repo read-file` and `gh repo read-dir` should support GitHub URLs",
+     "body": "### Describe the feature or problem you’d like to solve\n\n`gh repo read-file` and `gh repo read-dir` don't accept GitHub URLs like https://github.com/cli/cli/blo (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-11T06:49:27Z",
+     "updatedAt": "2026-11-16T15:38:21Z",
+     "closedAt": "2026-11-16T13:57:32Z",
+     "author": {
+      "login": "tats-u",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-16T13:57:32Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABfq47vw",
+     "number": 15063,
+     "title": "x",
+     "body": "x",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-16T11:34:32Z",
+     "updatedAt": "2026-11-16T11:41:00Z",
+     "closedAt": "2026-11-16T11:41:00Z",
+     "author": {
+      "login": "notpellew-agents",
+      "__typename": "Bot"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-16T11:41:00Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABdRhLYQ",
+     "number": 14987,
+     "title": "[aw] Dependabot PR Triage (skills-driven): finished without a terminal safe output",
+     "body": "### What happened\n\n**Dependabot PR Triage (skills-driven)** finished without a terminal safe output.\n\n[View run \\#42375992668](https://github.com/cli/cli/action (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-07T13:17:45Z",
+     "updatedAt": "2026-11-15T00:51:15Z",
+     "closedAt": "2026-11-15T00:51:15Z",
+     "author": {
+      "login": "cli-triage",
+      "__typename": "Bot"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "agentic-workflows",
+        "color": "ededed"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-15T00:51:15Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABfLnCZw",
+     "number": 15058,
+     "title": "I need to find social media accounts+94754282134",
+     "body": "",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-14T08:24:26Z",
+     "updatedAt": "2026-11-14T08:30:13Z",
+     "closedAt": "2026-11-14T08:30:13Z",
+     "author": {
+      "login": "riyascassim",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-14T08:30:14Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABfKIqVw",
+     "number": 15057,
+     "title": "https://github.com/cli/cli/issues/9569#issue-2508769025",
+     "body": "",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-14T05:50:35Z",
+     "updatedAt": "2026-11-14T07:58:34Z",
+     "closedAt": "2026-11-14T05:56:39Z",
+     "author": {
+      "login": "ac7396613-oss",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-14T05:56:40Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABfGpNeA",
+     "number": 15055,
+     "title": "Gen",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-14T00:01:57Z",
+     "updatedAt": "2026-11-14T00:08:01Z",
+     "closedAt": "2026-11-14T00:08:01Z",
+     "author": {
+      "login": "otbotb371-lgtm",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-14T00:08:01Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABe_V2Qw",
+     "number": 15051,
+     "title": "https://github.com/cli/cli/issues/new/choose",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-13T15:39:01Z",
+     "updatedAt": "2026-11-13T15:44:38Z",
+     "closedAt": "2026-11-13T15:44:38Z",
+     "author": {
+      "login": "zgongzai-web",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-13T15:44:39Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABe_UWBQ",
+     "number": 15050,
+     "title": "https://github.com/cli/cli/issues/new/choose",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-13T15:37:39Z",
+     "updatedAt": "2026-11-13T15:43:28Z",
+     "closedAt": "2026-11-13T15:43:28Z",
+     "author": {
+      "login": "zgongzai-web",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-13T15:43:28Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeI3-rw",
+     "number": 15021,
+     "title": "UX review: `gh pr edit --add-copilot-reviewer` with `--review-effort`",
+     "body": "### Describe the feature or problem you’d like to solve\n\nGitHub has a new REST endpoint for requesting a Copilot code review with an optional effort level:\n\n``` (cut)",
+     "state": "CLOSED",
+     "stateReason": "DUPLICATE",
+     "createdAt": "2026-11-10T22:51:55Z",
+     "updatedAt": "2026-11-12T19:42:47Z",
+     "closedAt": "2026-11-12T19:42:38Z",
+     "author": {
+      "login": "cagesellchen",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": {
+      "number": 14188,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-12T19:42:39Z",
+        "stateReason": "DUPLICATE",
+        "actor": {
+         "login": "cagesellchen",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeuMhxQ",
+     "number": 15043,
+     "title": "Not accept",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-12T18:43:35Z",
+     "updatedAt": "2026-11-12T18:49:27Z",
+     "closedAt": "2026-11-12T18:49:27Z",
+     "author": {
+      "login": "FahmiHusaini0",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-12T18:49:27Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeiJG3Q",
+     "number": 15037,
+     "title": "f90888789@gmail.com",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-12T06:12:15Z",
+     "updatedAt": "2026-11-12T06:18:57Z",
+     "closedAt": "2026-11-12T06:18:57Z",
+     "author": {
+      "login": "HGH12334",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-12T06:18:57Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABehEjMg",
+     "number": 15036,
+     "title": "Lll",
+     "body": "### Describe the feature or problem you’d like to solve\n\nA clear and concise description of what the feature or problem is.\n\n### Proposed solution\n\nHow will it  (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-12T04:36:20Z",
+     "updatedAt": "2026-11-12T04:42:42Z",
+     "closedAt": "2026-11-12T04:42:42Z",
+     "author": {
+      "login": "FahmiHusaini0",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-12T04:42:43Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABee0nsA",
+     "number": 15030,
+     "title": "Updated",
+     "body": "<!--\nFor security vulnerabilities, first report through GitHub's bug bounty program:\nhttps://hackerone.com/github\nFor other security-related concerns or questio (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-12T01:26:12Z",
+     "updatedAt": "2026-11-12T01:33:24Z",
+     "closedAt": "2026-11-12T01:33:24Z",
+     "author": {
+      "login": "zgongzai-web",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-12T01:33:24Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeK5xZw",
+     "number": 15026,
+     "title": "Question about the documented behaviour",
+     "body": "I am going through the docs and want to confirm one detail before I rely on it: is the documented behaviour still the recommended way to do this, or is there a  (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-11T01:35:55Z",
+     "updatedAt": "2026-11-11T01:42:16Z",
+     "closedAt": "2026-11-11T01:42:16Z",
+     "author": {
+      "login": "asgard118-asgard",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-11T01:42:16Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeJG6qQ",
+     "number": 15023,
+     "title": "probe-permission-shape",
+     "body": "probe; nothing should be created",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-10T23:09:53Z",
+     "updatedAt": "2026-11-10T23:15:53Z",
+     "closedAt": "2026-11-10T23:10:06Z",
+     "author": {
+      "login": "dezren39",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T23:10:06Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "dezren39",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABeH1lAQ",
+     "number": 15020,
+     "title": "yes",
+     "body": "<!-- See [CONTRIBUTING.md](../CONTRIBUTING.md#proposing-a-design) for more information.-->\n\n### Link to issue for design submission\n\n<!-- \nProvide a link to the (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-10T21:43:27Z",
+     "updatedAt": "2026-11-10T21:49:39Z",
+     "closedAt": "2026-11-10T21:44:11Z",
+     "author": {
+      "login": "aspirinelf3-boop",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T21:44:11Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "aspirinelf3-boop",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABLSPIOQ",
+     "number": 14053,
+     "title": "`gh auth status` reports rate limit / network failures as \"token is invalid\" with misleading re-auth advice",
+     "body": "### Describe the bug\n\n`gh auth status` reports \"The token in `<source>` is invalid.\" for **any** token-validation failure, not just 401 Unauthorized. A 403 rate (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-08-03T17:01:48Z",
+     "updatedAt": "2026-11-10T15:45:38Z",
+     "closedAt": "2026-11-10T15:45:38Z",
+     "author": {
+      "login": "MumuTW",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "gh-auth",
+        "color": "9A3D69"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       },
+       {
+        "__typename": "Bot",
+        "login": "copilot-swe-agent"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 6
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc8AAAABNOMylg",
+        "number": 14961,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-11-06T03:11:09Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "trim21",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc8AAAABOEa1Tw",
+        "number": 15009,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-11-10T09:42:00Z",
+        "mergedAt": "2026-11-10T15:45:36Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "679ca5fe610203a982caea4b50f3a396f5a825d6"
+        },
+        "author": {
+         "login": "copilot-swe-agent",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T15:45:39Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 15009,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABaVv7jA",
+     "number": 14844,
+     "title": "Expiring token auto-refresh can break the stored login when `gh` runs in a sandbox without write access",
+     "body": "### Describe the bug\n\nWhen signed in with an expiring token (`gh auth login --expiring`), `gh` refreshes the access token automatically and proactively, wheneve (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-27T15:43:44Z",
+     "updatedAt": "2026-11-10T15:29:04Z",
+     "closedAt": "2026-11-10T15:29:04Z",
+     "author": {
+      "login": "babakks",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-auth",
+        "color": "9A3D69"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc8AAAABLE_4eQ",
+        "number": 14845,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-27T17:35:19Z",
+        "mergedAt": "2026-11-10T15:29:02Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "11858a4e2bbbf79a5cec0862b794ecba0bdeaaf2"
+        },
+        "author": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T15:29:04Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 14845,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABd4w6qQ",
+     "number": 15008,
+     "title": "Син і. Дочка",
+     "body": "<!-- See [CONTRIBUTING.md](../CONTRIBUTING.md#proposing-a-design) for more information.-->\n\n### Link to issue for design submission\n\n<!-- \nProvide a link to the (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-10T05:03:08Z",
+     "updatedAt": "2026-11-10T05:10:23Z",
+     "closedAt": "2026-11-10T05:10:23Z",
+     "author": {
+      "login": "ivandublyak3-tech",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T05:10:23Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABdbGTrg",
+     "number": 14992,
+     "title": "[aw] Dependabot PR Triage (skills-driven): failed before agent execution started",
+     "body": "### What happened\n\n**Dependabot PR Triage (skills-driven)** failed before agent execution started.\n\n[View run \\#42466387787](https://github.com/cli/cli/actions/ (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-08T09:27:08Z",
+     "updatedAt": "2026-11-09T22:53:05Z",
+     "closedAt": "2026-11-09T22:52:55Z",
+     "author": {
+      "login": "cli-triage",
+      "__typename": "Bot"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "agentic-workflows",
+        "color": "ededed"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T22:52:55Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABcRj54w",
+     "number": 14931,
+     "title": "[aw] Issue Triage (skills-driven): timed out",
+     "body": "### What happened\n\n**Issue Triage (skills-driven)** timed out.\n\n[View run \\#41730497368](https://github.com/cli/cli/actions/runs/41730497368) · [Workflow source (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-03T22:38:15Z",
+     "updatedAt": "2026-11-09T20:30:42Z",
+     "closedAt": "2026-11-09T20:30:31Z",
+     "author": {
+      "login": "cli-triage",
+      "__typename": "Bot"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "agentic-workflows",
+        "color": "ededed"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T20:30:31Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABdY6jpA",
+     "number": 14991,
+     "title": "gh auth git-credential get fails (exit 1) when Git passes username=<account> for a logged-in non-active account",
+     "body": "### Describe the bug\n\nWhen multiple accounts are authenticated on `github.com` in GitHub CLI (for example, an Enterprise Managed User `<user>_<org>` and a perso (cut)",
+     "state": "CLOSED",
+     "stateReason": "DUPLICATE",
+     "createdAt": "2026-11-08T03:39:46Z",
+     "updatedAt": "2026-11-09T20:30:41Z",
+     "closedAt": "2026-11-09T20:30:32Z",
+     "author": {
+      "login": "fabioc-aloha",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "duplicate",
+        "color": "fef2c0"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": {
+      "number": 9111,
+      "repository": {
+       "databaseId": 212613049,
+       "nameWithOwner": "cli/cli"
+      }
+     },
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T20:30:32Z",
+        "stateReason": "DUPLICATE",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABdx5lew",
+     "number": 14999,
+     "title": "ad",
+     "body": "### Describe the feature or problem you’d like to solve\n\nA clear and concise description of what the feature or problem is.\n\n### Proposed solution\n\nHow will it  (cut)",
+     "state": "CLOSED",
+     "stateReason": "NOT_PLANNED",
+     "createdAt": "2026-11-09T19:46:57Z",
+     "updatedAt": "2026-11-09T19:54:05Z",
+     "closedAt": "2026-11-09T19:54:05Z",
+     "author": {
+      "login": "misha1528",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T19:54:05Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABdlsHeQ",
+     "number": 14993,
+     "title": "@sanakhan__x011",
+     "body": "https://www.instagram.com/sanakhan__x011?mdxt=NWU3Ym42MGs3OWk0 please help us this account is logging code",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-09T05:40:28Z",
+     "updatedAt": "2026-11-09T09:17:00Z",
+     "closedAt": "2026-11-09T05:41:05Z",
+     "author": {
+      "login": "sefialex07-prog",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "suspected-spam",
+        "color": "c62946"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T05:41:05Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "sefialex07-prog",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    }
+   ]
+  }
+ }
+}

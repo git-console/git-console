@@ -19,6 +19,7 @@ pub mod drift;
 pub mod file_lists;
 pub mod files;
 mod gate;
+pub mod issues;
 pub mod landed;
 pub mod links;
 pub mod paths;
@@ -48,6 +49,11 @@ pub(crate) struct Queries {
     pub detail: &'static str,
     pub detail_batch: &'static str,
     pub by_number: &'static str,
+    /// The issue tabs' search, an issue's detail by node ID and by number
+    /// (NEX-421): GHES 3.19 has no full dependency summary.
+    pub issue_search: &'static str,
+    pub issue_detail: &'static str,
+    pub issue_by_number: &'static str,
     /// The host has native stacks: the queries ask for them.
     pub stacks: bool,
 }
@@ -59,6 +65,9 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     detail: detail::QUERY,
     detail_batch: detail::BATCH,
     by_number: detail::BY_NUMBER,
+    issue_search: issues::SEARCH,
+    issue_detail: issues::DETAIL,
+    issue_by_number: issues::BY_NUMBER,
     stacks: true,
 };
 
@@ -69,6 +78,9 @@ pub(crate) static NO_STACKS: Queries = Queries {
     detail: detail::QUERY_NO_STACK,
     detail_batch: detail::BATCH_NO_STACK,
     by_number: detail::BY_NUMBER_NO_STACK,
+    issue_search: issues::SEARCH_NO_DEPS,
+    issue_detail: issues::DETAIL_NO_DEPS,
+    issue_by_number: issues::BY_NUMBER_NO_DEPS,
     stacks: false,
 };
 
@@ -123,12 +135,25 @@ impl GitHub {
         first: u64,
         after: &Option<String>,
     ) -> Result<client::Answer<search::SearchData>> {
+        self.search_page_of(self.queries.search, query, first, after)
+            .await
+    }
+
+    /// `search_page` for any search document: the PR list's or the
+    /// issue tabs' (NEX-421).
+    async fn search_page_of<T: serde::de::DeserializeOwned>(
+        &self,
+        document: &str,
+        query: &str,
+        first: u64,
+        after: &Option<String>,
+    ) -> Result<client::Answer<T>> {
         use std::sync::atomic::Ordering;
         let vars = serde_json::json!({ "q": query, "first": first, "after": after });
         if !self.basic_search.load(Ordering::Relaxed) {
             match self
                 .client
-                .graphql_partial::<search::SearchData>(self.queries.search, vars.clone())
+                .graphql_partial::<T>(document, vars.clone())
                 .await
             {
                 Err(Error::Host { message, .. }) if message.contains("ISSUE_ADVANCED") => {
@@ -146,7 +171,7 @@ impl GitHub {
             ));
         }
         self.client
-            .graphql_partial::<search::SearchData>(&search::basic_query(self.queries.search), vars)
+            .graphql_partial::<T>(&search::basic_query(document), vars)
             .await
     }
 }
@@ -718,6 +743,28 @@ impl Provider for GitHub {
 
     async fn merge_base(&self, repo_db_id: u64, a: &str, b: &str) -> Result<String> {
         landed::merge_base(&self.client, repo_db_id, a, b).await
+    }
+
+    async fn search_issues(&self, query: &str) -> Result<ngt_core::issues::IssueSearch> {
+        issues::search(self, query).await
+    }
+
+    async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {
+        issues::detail(&self.client, self.queries.issue_detail, node_id).await
+    }
+
+    async fn issue_by_number(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> Result<ngt_core::issues::IssueDetailRecord> {
+        issues::by_number(
+            &self.client,
+            self.queries.issue_by_number,
+            full_name,
+            number,
+        )
+        .await
     }
 
     async fn search_prs_paged(&self, query: &str, paging: Paging<'_>) -> Result<SearchResult> {

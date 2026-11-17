@@ -1,0 +1,7 @@
+# An issue's dependency summary (NEX-421). GHES 3.19 has no
+# `totalBlockedBy` or `totalBlocking`, and refuses a query that names
+# them: queries for a GitHub Enterprise Server leave this fragment out,
+# and the summary stays not known there.
+fragment IssueDependencies on Issue {
+  issueDependenciesSummary { blockedBy totalBlockedBy blocking totalBlocking }
+}

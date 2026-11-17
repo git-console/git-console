@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Nothing is built yet.
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`). No view, CLI command or MCP tool yet.
 
 ## Why
 
@@ -62,7 +62,10 @@ config error.
   state, in this order of precedence: `✓` merged, `✗` CI failing,
   `☑` approved, `◉` open, `◦` draft. Several PRs: the first by that
   order, and `+N` after the number. Blank: no PR links the issue. `?`:
-  the links were not read.
+  the links were not read. When GitHub links more PRs than ngt stored
+  (`fixes_total` above the stored fixes), the view treats which PR
+  merged first as uncertain: a PR it did not read can have merged
+  before the stored ones.
 - **Ship tag**, after the title: `in vX` (good) when a stored release
   holds the fix's merge commit; `not released` (notable) when the repo
   has stored releases and none holds it yet; nothing when the repo has
@@ -93,8 +96,12 @@ Facts, in this order (a part with nothing to say leaves no row):
    of the read.
 3. **Fix**: one line per closing PR, with its title, author, and a
    second line with its CI (and why it fails, from the PR view's red-main
-   facts), review and open threads. A close by hand: "closed by hand by
-   alice, no PR links it". A close by a commit: "closed by commit
+   facts), review and open threads. A close with no visible closer:
+   "closed by alice, no PR links it". GitHub gives no closer both when
+   none closed it and when the token cannot see the PR or commit that
+   did, so the view never says "closed by hand" (review of NEX-421). A
+   closer that is not known (an access error) says so. A close by a
+   commit: "closed by commit
    4f2a91c". A close by a PR that GitHub does not list as closing: that
    PR, marked "closed it".
 4. **Ship**: `in v3.8.0, released 2d ago`, or `merged 1d ago, not

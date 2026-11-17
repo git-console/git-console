@@ -483,3 +483,22 @@ actionable.
   (MeshMC#9). To find a slow field, time `reviewThreads(first: 100) {
   nodes { id <field> } }` one field at a time. `diffHunk` is most of
   the bytes (89% on #137050), not the time.
+- Issues (NEX-421, live 2026-11-16, cli/cli and astral-sh/uv): a
+  search page of 25 issues with the row's facts, bodies, the first 3
+  closing PRs and the last close event costs 1 point (50: 2) and took
+  2.3 to 3.9 s; with bodies it is 64 to 230 KB (cli/cli's sub-issue
+  parents have long bodies). A detail by number (100 comments, 100
+  timeline events) and each older comment page cost 1 point.
+  GHES 3.19 has `issueDependenciesSummary` but no `totalBlockedBy` or
+  `totalBlocking`: the server queries leave the `IssueDependencies`
+  fragment out (`the_server_queries_lack_only_the_dependencies`). Run
+  `scripts/check_graphql_schemas.py` on a new query before the PR: it
+  also found that the row's `comments { totalCount }` and the detail's
+  `comments(last: 100)` conflict in one query (alias one).
+  GitHub's issue search answers 0 rows, with no error, for
+  `closed:>@today-30d`: ngt sends UTC dates (`issues::Tab::search_query`).
+  `closedByPullRequestsReferences` lists PRs of other repos too (uv-dev
+  for uv#23202), and a reopened issue keeps its old `CLOSED_EVENT`: a
+  closer is read only for a closed issue. `repository.issue(number:)`
+  for a PR's number is `NOT_FOUND`, and so is a transferred issue's old
+  number (REST redirects; ADR 0034 notes).

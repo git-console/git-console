@@ -86,6 +86,27 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "my_teams", crate::asks::TEAMS.into()),
         (All, "since_my_reviews", crate::review_since::QUERY.into()),
         (All, "issue_links", crate::links::QUERY.into()),
+        (Cloud, "issue_search", WITH_STACKS.issue_search.into()),
+        (Server, "issue_search", NO_STACKS.issue_search.into()),
+        (
+            Cloud,
+            "issue_search_basic",
+            crate::search::basic_query(WITH_STACKS.issue_search),
+        ),
+        (
+            Server,
+            "issue_search_basic",
+            crate::search::basic_query(NO_STACKS.issue_search),
+        ),
+        (Cloud, "issue_detail", WITH_STACKS.issue_detail.into()),
+        (Server, "issue_detail", NO_STACKS.issue_detail.into()),
+        (Cloud, "issue_by_number", WITH_STACKS.issue_by_number.into()),
+        (Server, "issue_by_number", NO_STACKS.issue_by_number.into()),
+        (
+            All,
+            "issue_comments_page",
+            crate::issues::COMMENTS_PAGE.into(),
+        ),
         (All, "pr_rollups", crate::links::ROLLUPS.into()),
         (All, "states", crate::states::STATES.into()),
         (All, "file_lists", crate::file_lists::QUERY.into()),
@@ -187,12 +208,10 @@ mod tests {
     /// call site, or one that sends another query, fails the test below
     /// until it is listed here and its document is in `documents()`.
     const SENT: &[(&str, &str, &str)] = &[
-        ("lib.rs", "self.queries.search", "search"),
-        (
-            "lib.rs",
-            "&search::basic_query(self.queries.search)",
-            "search_basic",
-        ),
+        // `search_page_of` sends `self.queries.search` and the issue
+        // tabs' `issues::SEARCH` (`issue_search`, `issue_search_basic`).
+        ("lib.rs", "document", "search"),
+        ("lib.rs", "&search::basic_query(document)", "search_basic"),
         ("lib.rs", "VIEWER", "viewer"),
         ("lib.rs", "self.queries.detail", "detail"),
         ("lib.rs", "self.queries.detail_batch", "detail_batch"),
@@ -210,6 +229,9 @@ mod tests {
         ("asks.rs", "TEAMS", "my_teams"),
         ("review_since.rs", "QUERY", "since_my_reviews"),
         ("links.rs", "QUERY", "issue_links"),
+        ("issues.rs", "detail_doc", "issue_detail"),
+        ("issues.rs", "by_number_doc", "issue_by_number"),
+        ("issues.rs", "COMMENTS_PAGE", "issue_comments_page"),
         ("links.rs", "ROLLUPS", "pr_rollups"),
         ("states.rs", "STATES", "states"),
         ("file_lists.rs", "QUERY", "file_lists"),

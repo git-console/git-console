@@ -1,0 +1,212 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "__typename": "Issue",
+    "id": "I_kwDOKbIFZc8AAAABd-Ff3g",
+    "number": 23202,
+    "title": "uv auth login: credentials file and directory permissions follow umask instead of being owner-only",
+    "body": "@woodruffw (as requested after a private report to security@astral.sh)\n\n## Summary\n\n`uv auth login` stores credentials in a plaintext file whose permissions com (cut)",
+    "state": "CLOSED",
+    "stateReason": "COMPLETED",
+    "createdAt": "2026-11-10T11:51:43Z",
+    "updatedAt": "2026-11-10T19:55:45Z",
+    "closedAt": "2026-11-10T19:55:45Z",
+    "author": {
+     "login": "trimitri",
+     "__typename": "User"
+    },
+    "authorAssociation": "NONE",
+    "repository": {
+     "databaseId": 699532645,
+     "id": "R_kgDOKbIFZQ",
+     "nameWithOwner": "astral-sh/uv",
+     "isPrivate": false
+    },
+    "issueType": null,
+    "labels": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "name": "security",
+       "color": "1d76db"
+      },
+      {
+       "name": "area:authentication",
+       "color": "C5DEF5"
+      }
+     ]
+    },
+    "assignedActors": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "__typename": "User",
+       "login": "woodruffw"
+      }
+     ]
+    },
+    "comments": {
+     "totalCount": 1
+    },
+    "reactions": {
+     "totalCount": 0
+    },
+    "subIssuesSummary": {
+     "total": 0,
+     "completed": 0
+    },
+    "parent": null,
+    "duplicateOf": null,
+    "closedByPullRequestsReferences": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "id": "PR_kwDOTZ2h588AAAABOJMQ2A",
+       "number": 3122,
+       "state": "CLOSED",
+       "isDraft": false,
+       "createdAt": "2026-11-10T15:38:51Z",
+       "mergedAt": null,
+       "reviewDecision": null,
+       "mergeCommit": null,
+       "author": {
+        "login": "ww-oai",
+        "__typename": "User"
+       },
+       "repository": {
+        "databaseId": 1302176231,
+        "nameWithOwner": "astral-sh/uv-dev"
+       },
+       "statusCheckRollup": {
+        "state": "SUCCESS"
+       }
+      },
+      {
+       "id": "PR_kwDOKbIFZc8AAAABOJ56XA",
+       "number": 23209,
+       "state": "MERGED",
+       "isDraft": false,
+       "createdAt": "2026-11-10T16:25:17Z",
+       "mergedAt": "2026-11-10T19:55:44Z",
+       "reviewDecision": null,
+       "mergeCommit": {
+        "oid": "1c4fe21a188f83e4c1b9f216e9f291adb6c68e16"
+       },
+       "author": {
+        "login": "astral-automations-bot",
+        "__typename": "Bot"
+       },
+       "repository": {
+        "databaseId": 699532645,
+        "nameWithOwner": "astral-sh/uv"
+       },
+       "statusCheckRollup": {
+        "state": "SUCCESS"
+       }
+      }
+     ]
+    },
+    "closeEvent": {
+     "nodes": [
+      {
+       "__typename": "ClosedEvent",
+       "createdAt": "2026-11-10T19:55:45Z",
+       "stateReason": "COMPLETED",
+       "actor": {
+        "login": "woodruffw",
+        "__typename": "User"
+       },
+       "closer": {
+        "__typename": "PullRequest",
+        "number": 23209,
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        }
+       }
+      }
+     ]
+    },
+    "issueDependenciesSummary": {
+     "blockedBy": 0,
+     "totalBlockedBy": 0,
+     "blocking": 0,
+     "totalBlocking": 0
+    },
+    "conversation": {
+     "totalCount": 1,
+     "pageInfo": {
+      "hasPreviousPage": false,
+      "startCursor": "Y3Vyc29yOnYyOpHPAAAAAZOZAJY="
+     },
+     "nodes": [
+      {
+       "id": "IC_kwDOKbIFZc8AAAABk5kAlg",
+       "body": "Hi @trimitri, thanks for opening an issue for this. I'll look at it shortly.",
+       "createdAt": "2026-11-10T15:20:45Z",
+       "updatedAt": "2026-11-10T15:20:45Z",
+       "isMinimized": false,
+       "minimizedReason": null,
+       "authorAssociation": "MEMBER",
+       "author": {
+        "login": "woodruffw",
+        "__typename": "User"
+       }
+      }
+     ]
+    },
+    "transfers": {
+     "nodes": []
+    },
+    "timeline": {
+     "filteredCount": 4,
+     "nodes": [
+      {
+       "__typename": "AssignedEvent",
+       "createdAt": "2026-11-10T15:20:48Z",
+       "actor": {
+        "login": "woodruffw",
+        "__typename": "User"
+       },
+       "assignee": {
+        "__typename": "User",
+        "login": "woodruffw"
+       }
+      },
+      {
+       "__typename": "LabeledEvent",
+       "createdAt": "2026-11-10T15:20:50Z",
+       "actor": {
+        "login": "woodruffw",
+        "__typename": "User"
+       },
+       "label": {
+        "name": "security"
+       }
+      },
+      {
+       "__typename": "LabeledEvent",
+       "createdAt": "2026-11-10T16:29:17Z",
+       "actor": {
+        "login": "woodruffw",
+        "__typename": "User"
+       },
+       "label": {
+        "name": "area:authentication"
+       }
+      },
+      {
+       "__typename": "ClosedEvent",
+       "createdAt": "2026-11-10T19:55:45Z",
+       "actor": {
+        "login": "woodruffw",
+        "__typename": "User"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

@@ -90,6 +90,14 @@ const SKIPPED: &[(&str, &str)] = &[
         "mutation answers: a write is never replayed (NEX-167)",
     ),
     (
+        "issue_comments_cli_14090_2.json",
+        "an older comment page needs the cursor of the page after it (NEX-421); its shape is replayed by the conversation of issue_detail_cli_14090.json",
+    ),
+    (
+        "issue_comments_cli_14090_3.json",
+        "an older comment page needs the cursor of the page after it (NEX-421); its shape is replayed by the conversation of issue_detail_cli_14090.json",
+    ),
+    (
         "pr_commits_prek_3014_main.json",
         "the answer before a base change, rebuilt from the answer after it (NEX-239); its shape is replayed by pr_commits_prek_3014.json",
     ),
@@ -148,7 +156,50 @@ fn cases() -> Vec<Case> {
         twenty_vars[format!("e{i}")] =
             format!("10d0a4591217edf0fb74d8a73c393645b87c6c17^{{tree}}:{path}").into();
     }
+    let issue_search = |q: &str| {
+        Replay::Graphql(
+            crate::issues::SEARCH.into(),
+            json!({ "q": q, "first": 25, "after": null }),
+        )
+    };
+    let issue = |owner: &str, name: &str, number: u64| {
+        Replay::Graphql(
+            crate::issues::BY_NUMBER.into(),
+            json!({ "owner": owner, "name": name, "number": number }),
+        )
+    };
     vec![
+        // NEX-421: issue tabs and an issue's detail.
+        Case {
+            fixtures: &["issue_search_uv_closed_linked.json"],
+            replay: issue_search(
+                "repo:astral-sh/uv is:issue is:closed linked:pr sort:updated-desc",
+            ),
+        },
+        Case {
+            fixtures: &["issue_search_cli_parent.json"],
+            replay: issue_search("repo:cli/cli is:issue has:parent-issue sort:updated-desc"),
+        },
+        Case {
+            fixtures: &["issue_search_cli_reopened.json"],
+            replay: issue_search("repo:cli/cli is:issue is:open reason:reopened sort:updated-desc"),
+        },
+        Case {
+            fixtures: &["issue_search_cli_closed.json"],
+            replay: issue_search("repo:cli/cli is:issue is:closed sort:updated-desc"),
+        },
+        Case {
+            fixtures: &["issue_detail_uv_23202.json"],
+            replay: issue("astral-sh", "uv", 23202),
+        },
+        Case {
+            fixtures: &["issue_detail_uv_22579.json"],
+            replay: issue("astral-sh", "uv", 22579),
+        },
+        Case {
+            fixtures: &["issue_detail_cli_14090.json"],
+            replay: issue("cli", "cli", 14090),
+        },
         Case {
             fixtures: &["pr_detail_cli_13788.json"],
             replay: by_id("PR_kwDODKw3uc7tijZP"),

@@ -14,7 +14,7 @@ prints the path.
 - A bad value is a config error: every command but `ngt doctor` stops, with
   the file and line. A file TOML cannot read gives its first error. A
   file it reads gives every error of the checks after it (sections,
-  aliases, scopes, `[changes] repos`), each with its line, in file order:
+  aliases, scopes, `[changes] repos`, issue tabs), each with its line, in file order:
   `line 4: sections[0]: …; line 17: changes.repos: …` (NEX-224).
 - Choices made in the TUI are not config: the draft switch (Ctrl-D),
   each section's order (`s`, NEX-159), the diff's files pane hidden
@@ -226,6 +226,47 @@ query = "is:pr is:open involves:@me -author:@me archived:false"
 The section on screen syncs on the schedule of ADR 0015. Another section
 shows its cached rows at once when chosen, and syncs then if its data is
 older than one interval.
+
+## `[[issues.tabs]]`
+
+The issue tabs (NEX-420, `docs/specs/issues.md`). When the file has
+`[[issues.tabs]]`, these replace the default tabs, in this order, as
+sections do: to keep a default, copy it.
+
+| Key | Meaning |
+|---|---|
+| `title` | The tab name. Required, not empty. |
+| `query` | A GitHub search query. Required. `is:issue` is added when no word of the query is `is:issue` or `type:issue` (a word in parentheses does not count). `OR` and parentheses work, as in sections. `@today` and `@today-<n>d` are read as UTC dates (`closed:>@today-30d`): GitHub's issue search finds no issue for them. |
+
+A query with `is:pr` or `type:pr`, or with `-is:issue` or `-type:issue`,
+in parentheses too, is a config error: a tab lists issues. `-is:pr` is
+allowed. A read whose answer holds a pull request fails with an error
+and changes nothing.
+Two tabs with the same title (in any case), or with the same query
+(after whitespace is collapsed), are a config error. ngt sends
+`sort:updated-desc` with a query that has no `sort:`. The normalized
+query, with `@today` as written, is the tab's cache key: changing a query
+starts that tab's cache afresh. `[[sections]]` still refuses an issue
+query: a section lists pull requests.
+
+Defaults (the Triage tab comes with NEX-420 step 4):
+
+```toml
+[[issues.tabs]]
+title = "Assigned"
+query = "is:issue is:open assignee:@me archived:false"
+
+[[issues.tabs]]
+title = "Reported"
+query = "is:issue author:@me archived:false (is:open OR closed:>@today-30d)"
+
+[[issues.tabs]]
+title = "Mentioned"
+query = "is:issue is:open mentions:@me archived:false"
+```
+
+ngt reads and checks this key now; the issues view that shows the tabs
+comes with NEX-420 step 2.
 
 ## `[aliases]`
 

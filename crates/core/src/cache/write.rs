@@ -37,7 +37,7 @@ pub struct RepoRecord {
     pub is_private: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Label {
     pub name: String,
     /// Hex colour without `#`, as GitHub sends it.
@@ -520,7 +520,7 @@ fn upsert(table: &str, key: &str, columns: &[&str]) -> String {
     )
 }
 
-fn execute_cached(
+pub(super) fn execute_cached(
     conn: &Connection,
     sql: &str,
     values: impl rusqlite::Params,
@@ -609,6 +609,26 @@ pub(super) fn record_section_failure(
     message: &str,
     next_allowed_ms: Option<i64>,
 ) -> Result<()> {
+    record_scope_failure(
+        conn,
+        &section_scope(section_key),
+        started_ms,
+        code,
+        message,
+        next_allowed_ms,
+    )
+}
+
+/// `record_section_failure` for any `sync_state` scope: a section's, or
+/// an issue tab's (NEX-421).
+pub(super) fn record_scope_failure(
+    conn: &Connection,
+    scope: &str,
+    started_ms: i64,
+    code: &str,
+    message: &str,
+    next_allowed_ms: Option<i64>,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_state (scope, last_attempt_at_ms, last_error, last_error_code,
                                  next_allowed_at_ms)
@@ -631,7 +651,7 @@ pub(super) fn record_section_failure(
                     AND coalesce(sync_state.last_attempt_at_ms, 0)
                         - excluded.last_attempt_at_ms <= ?6)",
         params![
-            section_scope(section_key),
+            scope,
             started_ms,
             message,
             code,
@@ -848,7 +868,7 @@ pub(super) fn hold_sections(conn: &Connection, section_key: &str, until_ms: i64)
     .map_err(|e| Error::cache("hold the section", e))?;
     conn.execute(
         "UPDATE sync_state SET next_allowed_at_ms = max(coalesce(next_allowed_at_ms, 0), ?1)
-         WHERE scope LIKE 'section:%'",
+         WHERE scope LIKE 'section:%' OR scope LIKE 'issues:%'",
         [until_ms],
     )
     .map_err(|e| Error::cache("hold the sections", e))?;
@@ -868,7 +888,7 @@ pub(super) fn hold_events(conn: &Connection, until_ms: i64) -> Result<()> {
     .map_err(|e| Error::cache("hold the event sync", e))?;
     conn.execute(
         "UPDATE sync_state SET next_allowed_at_ms = max(coalesce(next_allowed_at_ms, 0), ?1)
-         WHERE scope LIKE 'section:%'",
+         WHERE scope LIKE 'section:%' OR scope LIKE 'issues:%'",
         [until_ms],
     )
     .map_err(|e| Error::cache("hold the sections", e))?;
@@ -1284,13 +1304,13 @@ pub(super) fn section_scope(section_key: &str) -> String {
 // the stored order is not trusted (NEX-91).
 use crate::time::CLOCK_STEP_MS;
 
-fn clock_stepped(started: i64, stored: i64) -> bool {
+pub(super) fn clock_stepped(started: i64, stored: i64) -> bool {
     stored - started > CLOCK_STEP_MS
 }
 
 /// Whether a fetch that started at `started` is older news than what was
 /// stored at `stored`.
-fn older(started: i64, stored: i64) -> bool {
+pub(super) fn older(started: i64, stored: i64) -> bool {
     started < stored && !clock_stepped(started, stored)
 }
 
@@ -3224,7 +3244,7 @@ pub(super) fn record_config_repo(
 }
 
 /// A repo and its name, inside the caller's transaction.
-fn upsert_repo(tx: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
+pub(super) fn upsert_repo(tx: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
     tx.execute(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -3460,6 +3480,16 @@ fn prune_in(
             [cutoff],
         )
         .map_err(|e| Error::cache("prune pull requests", e))?;
+    // Issues in no tab leave as PRs do (NEX-421), with their bodies,
+    // fixes, comments and search terms.
+    let deleted = deleted
+        + tx.execute(
+            "DELETE FROM issues
+             WHERE pk NOT IN (SELECT issue_pk FROM issue_members)
+               AND max(fetched_at_ms, coalesce(last_opened_ms, 0)) < ?1",
+            [cutoff],
+        )
+        .map_err(|e| Error::cache("prune issues", e))?;
     // The files of their diffs went with them; their text goes too
     // (NEX-107): blobs live only while a stored diff names them.
     tx.execute(
@@ -3512,7 +3542,8 @@ fn prune_in(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM world)
-           AND repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)",
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM issues)",
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;
@@ -3525,7 +3556,7 @@ fn prune_in(
     Ok((deleted, commit_files + path_rows))
 }
 
-fn labels_json(labels: &[Label]) -> String {
+pub(super) fn labels_json(labels: &[Label]) -> String {
     serde_json::Value::Array(
         labels
             .iter()

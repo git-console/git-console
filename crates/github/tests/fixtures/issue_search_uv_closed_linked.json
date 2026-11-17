@@ -1,0 +1,2751 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 2775,
+   "pageInfo": {
+    "hasNextPage": true,
+    "endCursor": "Y3Vyc29yOjI1"
+   },
+   "nodes": [
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABda4gZw",
+     "number": 23149,
+     "title": "activate.bat sets wrong VIRTUAL_ENV when the path contains an apostrophe",
+     "body": "### Summary\n\nWhen the venv path contains an apostrophe, activate.bat writes VIRTUAL_ENV with bash-style escaping ('\"'\"'), so the venv doesn't actually activate  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-08T08:55:39Z",
+     "updatedAt": "2026-11-10T21:50:27Z",
+     "closedAt": "2026-11-10T21:50:27Z",
+     "author": {
+      "login": "FIFER-Mods",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABNtXSyA",
+        "number": 23152,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-11-08T20:42:15Z",
+        "mergedAt": "2026-11-10T21:50:25Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "cb44dfa2757fbf52952119c0e4b55d2a3c9be4ec"
+        },
+        "author": {
+         "login": "2Zest",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T21:50:28Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 23152,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABd-Ff3g",
+     "number": 23202,
+     "title": "uv auth login: credentials file and directory permissions follow umask instead of being owner-only",
+     "body": "@woodruffw (as requested after a private report to security@astral.sh)\n\n## Summary\n\n`uv auth login` stores credentials in a plaintext file whose permissions com (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-10T11:51:43Z",
+     "updatedAt": "2026-11-10T19:55:45Z",
+     "closedAt": "2026-11-10T19:55:45Z",
+     "author": {
+      "login": "trimitri",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "security",
+        "color": "1d76db"
+       },
+       {
+        "name": "area:authentication",
+        "color": "C5DEF5"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "woodruffw"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOTZ2h588AAAABOJMQ2A",
+        "number": 3122,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-11-10T15:38:51Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "ww-oai",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 1302176231,
+         "nameWithOwner": "astral-sh/uv-dev"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABOJ56XA",
+        "number": 23209,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-11-10T16:25:17Z",
+        "mergedAt": "2026-11-10T19:55:44Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "1c4fe21a188f83e4c1b9f216e9f291adb6c68e16"
+        },
+        "author": {
+         "login": "astral-automations-bot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-10T19:55:45Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "woodruffw",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 23209,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABceUa7Q",
+     "number": 23103,
+     "title": "BUG: `exclude-newer-package` is ignored with `index-exclude-newer` ",
+     "body": "### Summary\n\nWhat follows is a set of 4 example scripts that all set a global `exclude-newer` to a fixed day that intentionally predates uv `0.13.7`.\nAll but th (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-04T15:26:32Z",
+     "updatedAt": "2026-11-06T09:05:35Z",
+     "closedAt": "2026-11-05T19:44:25Z",
+     "author": {
+      "login": "neutrinoceros",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "BurntSushi"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABM4ZsBQ",
+        "number": 23110,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-11-04T18:24:17Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "myhubstat",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-05T19:44:25Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BurntSushi",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABcmDw-g",
+     "number": 23115,
+     "title": "Concurrent uvx runs on a cold cache each build their own environment, orphaning all but one",
+     "body": "### Summary\n\nWhen several `uvx` invocations of the same tool start at the same time against a cold cache, each one builds its own cached environment under `arch (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-11-05T00:12:14Z",
+     "updatedAt": "2026-11-05T19:37:56Z",
+     "closedAt": "2026-11-05T19:37:56Z",
+     "author": {
+      "login": "t4dhg",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABNI8OdQ",
+        "number": 23123,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-11-05T18:38:43Z",
+        "mergedAt": "2026-11-05T19:37:54Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "37fabce3c70fc1f1d59e234543ab82622f5f3965"
+        },
+        "author": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-05T19:37:57Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 23123,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc6O5LUw",
+     "number": 4917,
+     "title": "`uv pip install https://...zip` fails where `pip install` works",
+     "body": "```\r\n$ uv pip install https://github.com/python/mypy/archive/refs/heads/release-1.11.zip\r\nerror: Failed to download and build: `release @ https://github.com/pyt (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-07-09T07:17:30Z",
+     "updatedAt": "2026-11-05T08:54:33Z",
+     "closedAt": "2024-07-09T17:30:44Z",
+     "author": {
+      "login": "bersbersbers",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "compatibility",
+        "color": "C2E0C6"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "charliermarsh"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc503RTY",
+        "number": 4928,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2024-07-09T17:22:51Z",
+        "mergedAt": "2024-07-09T17:30:43Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "2e307d90811b594a8b79b0f4233d27803d693dce"
+        },
+        "author": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-07-09T17:30:44Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 4928,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc7k0feb",
+     "number": 17642,
+     "title": "Add platform dependence to `exclude-dependencies`",
+     "body": "### Summary\n\nGDAL is notoriously difficult to install on Windows, so we're using the OSGeo4W shell in our project CI because it comes with GDAL already installe (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-01-21T16:10:11Z",
+     "updatedAt": "2026-11-03T08:33:32Z",
+     "closedAt": "2026-04-13T01:05:59Z",
+     "author": {
+      "login": "jontwo",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "D4C5F9"
+       },
+       {
+        "name": "question",
+        "color": "BFD4F2"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "charliermarsh"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 8
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc7R1sa2",
+        "number": 18979,
+        "state": "CLOSED",
+        "isDraft": true,
+        "createdAt": "2026-04-13T01:02:59Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-04-13T01:05:59Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABbBW6gw",
+     "number": 22989,
+     "title": "`uvx` \"Failed to spawn\" on CPython dev builds with `+dev` version suffix",
+     "body": "### Summary\n\nDev builds of Python 3.14 and earlier have a version ending in `+`:\n\n```console\n❯ ./python.exe --version\nPython 3.14.8+\n```\n\nAnd uvx runs tools fin (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-29T20:56:10Z",
+     "updatedAt": "2026-11-02T14:38:09Z",
+     "closedAt": "2026-11-02T14:38:09Z",
+     "author": {
+      "login": "hugovk",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "charliermarsh"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABLzwqbg",
+        "number": 23013,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-30T16:15:17Z",
+        "mergedAt": "2026-11-02T14:38:08Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "516effbcdf6460d13352b9a25eed9dffae51dc9e"
+        },
+        "author": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-02T14:38:10Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 23013,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc7bpWLF",
+     "number": 16924,
+     "title": "`uv::it lock::lock_relative_index` can time out after 60s on Linux",
+     "body": "\n```\n     TIMEOUT [ 120.019s] uv::it lock::lock_relative_index\n  stdout ───\n\n    running 1 test\n    test lock::lock_relative_index has been running for over 60  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-12-02T09:56:48Z",
+     "updatedAt": "2026-10-30T16:54:57Z",
+     "closedAt": "2026-10-30T16:54:57Z",
+     "author": {
+      "login": "zanieb",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "internal:ci-flake",
+        "color": "f9d0c4"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOTZ2h588AAAABC6lzsQ",
+        "number": 1149,
+        "state": "CLOSED",
+        "isDraft": true,
+        "createdAt": "2026-09-10T00:27:37Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "zaniebot",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 1302176231,
+         "nameWithOwner": "astral-sh/uv-dev"
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABLz3P0w",
+        "number": 23014,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-30T16:23:23Z",
+        "mergedAt": "2026-10-30T16:54:56Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "d8039fa2a2debb162308e4fe4db10729f1dfc805"
+        },
+        "author": {
+         "login": "astral-automations-bot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-30T16:54:58Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 23014,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABa85aTA",
+     "number": 22985,
+     "title": "`uv audit` reports duplicate advisory with wrong fix version",
+     "body": "### Summary\n\nIf you run `uv audit` in [rust-lang/fls@2f683b0678541a1900e8b6fa2877c4eeff27344a](https://github.com/rust-lang/fls/tree/2f683b0678541a1900e8b6fa287 (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-29T16:04:12Z",
+     "updatedAt": "2026-10-29T22:25:40Z",
+     "closedAt": "2026-10-29T22:25:40Z",
+     "author": {
+      "login": "hashcatHitman",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "area:uv-audit",
+        "color": "c5def5"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "woodruffw"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOTZ2h588AAAABLnRXbQ",
+        "number": 3031,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-10-29T19:32:02Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "ww-oai",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 1302176231,
+         "nameWithOwner": "astral-sh/uv-dev"
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABLoe0Vg",
+        "number": 22990,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-29T21:12:24Z",
+        "mergedAt": "2026-10-29T22:25:38Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "d041e5700a7bb39bff687ebbba4f6f6f2bda5cc8"
+        },
+        "author": {
+         "login": "astral-automations-bot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-29T22:25:40Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "woodruffw",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22990,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABaf7sOA",
+     "number": 22966,
+     "title": "Windows trampoline can close its own child or job handle when started through the C runtime's spawn, so the child is lost",
+     "body": "### Summary\n\nWhen a venv's `python.exe` (the uv trampoline) is started through the C runtime's spawn functions, such as Python's `os.spawnv(os.P_WAIT, ...)`, it (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-28T05:36:47Z",
+     "updatedAt": "2026-10-29T22:04:43Z",
+     "closedAt": "2026-10-29T22:04:43Z",
+     "author": {
+      "login": "SergiiShcherbak",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "area:windows",
+        "color": "0078d4"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOTZ2h588AAAABLUWEvA",
+        "number": 3006,
+        "state": "OPEN",
+        "isDraft": true,
+        "createdAt": "2026-10-28T17:04:31Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "zaniebot",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 1302176231,
+         "nameWithOwner": "astral-sh/uv-dev"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABLYg9Yg",
+        "number": 22977,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-28T22:43:31Z",
+        "mergedAt": "2026-10-29T22:04:41Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "52ff39db058e14a2c1f500bf5003d3852cd353ac"
+        },
+        "author": {
+         "login": "EliteTK",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-29T22:04:43Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22977,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABVzePsw",
+     "number": 22353,
+     "title": "Export only the package dependencies",
+     "body": "### Summary\n\nHi there, \n\nWe'd like to get a list of package dependencies for use in our vulnerability tracker. We were using `uv export --no-dev` to omit the de (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-08T08:02:18Z",
+     "updatedAt": "2026-10-28T07:14:56Z",
+     "closedAt": "2026-10-14T00:42:57Z",
+     "author": {
+      "login": "ckutlu",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "D4C5F9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABHuUFJg",
+        "number": 22462,
+        "state": "OPEN",
+        "isDraft": false,
+        "createdAt": "2026-10-10T17:56:18Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "alok-108",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-14T00:42:58Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc7hnkpE",
+     "number": 17335,
+     "title": "UV_INIT_BUILD_BACKEND invalidates --app flag",
+     "body": "### Summary\n\nAccording to [the docs](https://docs.astral.sh/uv/concepts/projects/init/#applications) \"Applications are the default target for `uv init`, but can (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-01-06T14:00:13Z",
+     "updatedAt": "2026-10-26T18:42:27Z",
+     "closedAt": "2026-10-26T18:42:27Z",
+     "author": {
+      "login": "jpkolsen",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc7zqkRt",
+        "number": 20529,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-07-20T03:09:17Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "feiiiiii5",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABKddrYA",
+        "number": 22907,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-24T16:06:48Z",
+        "mergedAt": "2026-10-26T18:42:26Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "7b5d227102f51c311cdfed3370b473331144b2c6"
+        },
+        "author": {
+         "login": "dualfroz",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-26T18:42:27Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22907,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABZ4FPfA",
+     "number": 22920,
+     "title": "`--python-platform x86_64-pc-windows-msvc` sets `platform_machine` to `x86_64` instead of `AMD64`",
+     "body": "### Summary\n\nOn 64-bit Windows, CPython reports `platform.machine()` as `AMD64`, but uv's `x86_64-pc-windows-msvc` and `windows` targets evaluate markers with ` (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-26T01:10:05Z",
+     "updatedAt": "2026-10-26T15:35:25Z",
+     "closedAt": "2026-10-26T15:35:25Z",
+     "author": {
+      "login": "gaborbernat",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "charliermarsh"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABKzTk5w",
+        "number": 22935,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-26T15:14:00Z",
+        "mergedAt": "2026-10-26T15:35:24Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "7a57801d1fa890d714f614255d44b6ee26a476b0"
+        },
+        "author": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-26T15:35:25Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22935,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABO0ycVA",
+     "number": 21364,
+     "title": "`uv run --active --script` deletes the contents of a non-virtual-environment `VIRTUAL_ENV`",
+     "body": "### Summary\n\nWhen using the `--active` flag with the script interface, uv will treat `$VIRTUAL_ENV` as the script's environment, and provided it doesn't find a  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-08-30T01:50:39Z",
+     "updatedAt": "2026-10-23T17:23:32Z",
+     "closedAt": "2026-10-23T17:23:32Z",
+     "author": {
+      "login": "caschb",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABCNOO2Q",
+        "number": 21464,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-09-04T13:41:06Z",
+        "mergedAt": "2026-10-23T17:23:30Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "fc17caa96ecb44b0466b51cef629dd1054211325"
+        },
+        "author": {
+         "login": "zsol",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-23T17:23:32Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zsol",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 21464,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABZDS4jg",
+     "number": 22831,
+     "title": "`uv python upgrade` doesn't upgrade free-threaded versions",
+     "body": "### Summary\n\nDue to recent infosec hilarity I would like to avoid having old certificate bundles on my system, and as such I would like to upgrade all the avail (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-22T08:50:16Z",
+     "updatedAt": "2026-10-23T14:36:41Z",
+     "closedAt": "2026-10-23T14:36:41Z",
+     "author": {
+      "login": "mgedmin",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABKBaWLA",
+        "number": 22836,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-22T12:42:51Z",
+        "mergedAt": "2026-10-23T14:36:40Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "503ac8d6447be901210fe43c58e5479097631aca"
+        },
+        "author": {
+         "login": "montionugera",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-23T14:36:42Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22836,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABY7cOzg",
+     "number": 22804,
+     "title": "Panic (`OperatorLocalCombo`) when `python_full_version not in '<version>+local'` is combined with an upper bound",
+     "body": "### Summary\n\nuv panics instead of reporting an error when a marker excludes a version with a local segment (`python_full_version not in '3.20+x'`) and is combin (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-21T20:21:53Z",
+     "updatedAt": "2026-10-22T03:41:32Z",
+     "closedAt": "2026-10-22T03:41:32Z",
+     "author": {
+      "login": "WTT555",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABJ71pag",
+        "number": 22815,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-22T03:34:39Z",
+        "mergedAt": "2026-10-22T03:41:31Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "ac12718e679c31a4ec24edfa4dc26bd4cbe0385d"
+        },
+        "author": {
+         "login": "astral-automations-bot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-22T03:41:32Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22815,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABY7woOw",
+     "number": 22805,
+     "title": "packages with android wheels but no sdist fail to resolve",
+     "body": "### Summary\ntl;dr: locking does not consider android wheels to be android. we never see this in tests because sdist covers \"is android\". android wheels, if the  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-10-21T20:45:29Z",
+     "updatedAt": "2026-10-21T22:24:15Z",
+     "closedAt": "2026-10-21T22:24:15Z",
+     "author": {
+      "login": "ethernet8023",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABJ4mnBA",
+        "number": 22806,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-21T21:01:08Z",
+        "mergedAt": "2026-10-21T22:24:13Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "e3810e1e6daf06095ac58a27dd422eb095ea4ed6"
+        },
+        "author": {
+         "login": "ethernet8023",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-21T22:24:15Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 22806,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABS1JuKw",
+     "number": 21954,
+     "title": "`uv lock` scales exponentially with the size of a single `[tool.uv] conflicts` group",
+     "body": "### Summary\n\n`uv lock` time grows exponentially with the number of extras declared mutually-exclusive in one `[tool.uv] conflicts` group — but only when the pro (cut)",
+     "state": "CLOSED",
+     "stateReason": "DUPLICATE",
+     "createdAt": "2026-09-23T19:48:30Z",
+     "updatedAt": "2026-10-20T15:43:24Z",
+     "closedAt": "2026-09-24T21:22:34Z",
+     "author": {
+      "login": "Samoed",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 5
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": {
+      "number": 18317,
+      "repository": {
+       "databaseId": 699532645,
+       "nameWithOwner": "astral-sh/uv"
+      }
+     },
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABHtrFYQ",
+        "number": 22460,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-10-10T16:11:48Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "Samoed",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-09-24T21:22:34Z",
+        "stateReason": "DUPLICATE",
+        "actor": {
+         "login": "charliermarsh",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc5_c7On",
+     "number": 1474,
+     "title": "How to run uv behind a corporate proxy?",
+     "body": "Our corporate proxy inspects traffic and thus inserts its own certificate that has to be configured to trust across applications on the system. I do this by set (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-02-16T10:20:58Z",
+     "updatedAt": "2026-10-16T17:44:06Z",
+     "closedAt": "2024-02-16T19:07:20Z",
+     "author": {
+      "login": "NiklasRosenstein",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "question",
+        "color": "BFD4F2"
+       },
+       {
+        "name": "area:network",
+        "color": "C5DEF5"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 21
+     },
+     "reactions": {
+      "totalCount": 22
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc5nG1p0",
+        "number": 1512,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2024-02-16T16:40:01Z",
+        "mergedAt": "2024-02-16T19:07:19Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "9737b93b79eb1d6f0a20e2a558dc1b7913edfc5e"
+        },
+        "author": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-02-16T19:07:20Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BurntSushi",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 1512,
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABD_ja1A",
+     "number": 19631,
+     "title": "activate.fish changes the shell's current working directory for relocatable venvs",
+     "body": "### Summary\n\nSourcing `activate.fish` from a **relocatable** virtual environment changes the shell's current working directory to the venv's `bin/` directory on (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-06-01T12:05:50Z",
+     "updatedAt": "2026-10-16T17:42:18Z",
+     "closedAt": "2026-10-16T17:42:18Z",
+     "author": {
+      "login": "tkukushkin",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc7hW1Ft",
+        "number": 19632,
+        "state": "OPEN",
+        "isDraft": false,
+        "createdAt": "2026-06-01T12:17:55Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "godfengliang",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc73Ceg5",
+        "number": 20743,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-07-27T17:24:35Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "ewdurbin",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:42:18Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc7ugXNy",
+     "number": 18215,
+     "title": "Missing documentation for uv workspace commands",
+     "body": "### Summary\n\nSeveral uv workspace commands have been labeled as stable in the [uv 0.10.0 release](https://github.com/astral-sh/uv/releases/tag/0.10.0). \nBut the (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-02-27T15:04:57Z",
+     "updatedAt": "2026-10-16T17:42:04Z",
+     "closedAt": "2026-10-16T17:42:03Z",
+     "author": {
+      "login": "sebadevo",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "documentation",
+        "color": "BFD4F2"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 2
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc7I0k3Z",
+        "number": 18368,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-03-08T05:21:54Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "goingforstudying-ctrl",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:42:04Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc67YOkO",
+     "number": 14025,
+     "title": "Consider setting a global value for preview mode",
+     "body": "In order to put new features behind the `--preview` flag, we currently need to thread `PreviewMode` through numerous places in the codebase. The more complex th (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-06-13T14:00:19Z",
+     "updatedAt": "2026-10-16T17:41:44Z",
+     "closedAt": "2026-10-16T17:41:44Z",
+     "author": {
+      "login": "jtfmumm",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "internal",
+        "color": "153FC0"
+       },
+       {
+        "name": "needs-design",
+        "color": "f7e98b"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 1
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc7BTrb_",
+        "number": 17844,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-02-03T22:07:33Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:41:44Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc6PMV2a",
+     "number": 4988,
+     "title": "uv python list doesn't show all possible combinations of python installation",
+     "body": "<!--\r\nThank you for taking the time to report an issue! We're glad to have you involved with uv.\r\n\r\nIf you're filing a bug report, please consider including the (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2024-07-11T06:37:47Z",
+     "updatedAt": "2026-10-16T17:41:01Z",
+     "closedAt": "2026-10-16T17:41:01Z",
+     "author": {
+      "login": "KhazAkar",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "help wanted",
+        "color": "008672"
+       },
+       {
+        "name": "area:cli",
+        "color": "5319E7"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc51S1ll",
+        "number": 5036,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2024-07-13T14:31:25Z",
+        "mergedAt": "2024-07-14T16:14:57Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "720ae195a1b246908961cb6e1af7a44c0599300a"
+        },
+        "author": {
+         "login": "Di-Is",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:41:02Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc8AAAABPxuOjA",
+     "number": 21477,
+     "title": "Windows: uv pip install --overrides fails when requirements file path contains spaces",
+     "body": "### Summary\n\nWhen `uv pip install --overrides` is given a requirements file whose path contains a space, uv appears to split the path at the space, despite the  (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2026-09-04T22:31:14Z",
+     "updatedAt": "2026-10-16T17:06:33Z",
+     "closedAt": "2026-10-16T17:06:33Z",
+     "author": {
+      "login": "damonlynch",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOKbIFZc8AAAABCSaLUg",
+        "number": 21481,
+        "state": "OPEN",
+        "isDraft": false,
+        "createdAt": "2026-09-05T03:36:22Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "veerareddyvishal144",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABDaLjNg",
+        "number": 21669,
+        "state": "OPEN",
+        "isDraft": false,
+        "createdAt": "2026-09-14T06:57:18Z",
+        "mergedAt": null,
+        "reviewDecision": null,
+        "mergeCommit": null,
+        "author": {
+         "login": "Tyagiquamar",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:06:33Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDOKbIFZc6w4U90",
+     "number": 12639,
+     "title": "Constraints files with spaces",
+     "body": "### Summary\n\n`uv pip` doesn't support constraint files with spaces:\n\n```console\n$ echo \"pytest~=7\" > \"constraints file.txt\"\n$ uv pip install pytest -c \"constrai (cut)",
+     "state": "CLOSED",
+     "stateReason": "COMPLETED",
+     "createdAt": "2025-04-02T21:09:48Z",
+     "updatedAt": "2026-10-16T17:06:14Z",
+     "closedAt": "2026-10-16T17:06:14Z",
+     "author": {
+      "login": "henryiii",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 699532645,
+      "id": "R_kgDOKbIFZQ",
+      "nameWithOwner": "astral-sh/uv",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "external",
+        "color": "F9D0C4"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "id": "PR_kwDOTZ2h587yTZXs",
+        "number": 158,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-07-16T02:11:56Z",
+        "mergedAt": null,
+        "reviewDecision": "APPROVED",
+        "mergeCommit": null,
+        "author": {
+         "login": "zaniebot",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 1302176231,
+         "nameWithOwner": "astral-sh/uv-dev"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDOKbIFZc8AAAABHLGOFg",
+        "number": 22290,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-10-07T17:48:44Z",
+        "mergedAt": "2026-10-07T18:10:11Z",
+        "reviewDecision": null,
+        "mergeCommit": {
+         "oid": "23e87e6a3d6cf595760d11b75bfe0d45d251ade2"
+        },
+        "author": {
+         "login": "astral-automations-bot",
+         "__typename": "Bot"
+        },
+        "repository": {
+         "databaseId": 699532645,
+         "nameWithOwner": "astral-sh/uv"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-16T17:06:14Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "zanieb",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    }
+   ]
+  }
+ }
+}

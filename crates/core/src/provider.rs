@@ -334,6 +334,38 @@ pub trait Provider {
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
+    /// Every issue that matches a host search query (NEX-421, ADR 0034),
+    /// with the facts of the issue list's row and the closing PRs.
+    fn search_issues(
+        &self,
+        _query: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
+        async { Err(Error::NotImplemented("issues")) }
+    }
+
+    /// One issue by the host's node ID, with its body, newest comments
+    /// and timeline events (NEX-421). An issue that does not exist or that
+    /// the token cannot see is `NotFound`. An ID from before a transfer
+    /// can answer with the issue where it lives now, under a new ID
+    /// (ADR 0034 notes).
+    fn issue_detail(
+        &self,
+        _node_id: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
+        async { Err(Error::NotImplemented("issues")) }
+    }
+
+    /// The same, by `owner/repo` and number: for an issue the cache does
+    /// not hold. A number that is a pull request is `NotFound`, and so is
+    /// a transferred issue's old number (GitHub, 2026-11-16).
+    fn issue_by_number(
+        &self,
+        _full_name: &str,
+        _number: u64,
+    ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
+        async { Err(Error::NotImplemented("issues")) }
+    }
+
     /// The workflows that wait for a maintainer's approval on the heads
     /// of these PRs (node IDs), at most 10 (NEX-89). GitHub's rollup
     /// leaves them out: a head whose tests never ran reads "passing". A PR
@@ -832,6 +864,28 @@ impl<P: Provider> Provider for Guarded<P> {
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send {
         self.inner.pr_by_number(full_name, number)
+    }
+
+    fn search_issues(
+        &self,
+        query: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
+        self.inner.search_issues(query)
+    }
+
+    fn issue_detail(
+        &self,
+        node_id: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
+        self.inner.issue_detail(node_id)
+    }
+
+    fn issue_by_number(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
+        self.inner.issue_by_number(full_name, number)
     }
 
     fn waiting_workflows(

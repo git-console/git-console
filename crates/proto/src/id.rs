@@ -4,8 +4,12 @@
 //! - `pr:gh:<repo_db_id>:<number>` on github.com
 //! - `pr:gh@<host>:<repo_db_id>:<number>` on GitHub Enterprise
 //!
+//! `IssueId` has the same form with `issue:` in front (ADR 0034).
+//!
 //! The repo database ID and the PR number both survive renames and transfers
-//! (checked on a transferred repo, see ADR 0006). Names do not.
+//! (checked on a transferred repo, see ADR 0006). Names do not. An issue
+//! transfer gives the issue a new repo and number: the cache marks the
+//! old row moved (ADR 0034).
 
 use std::fmt;
 use std::str::FromStr;
@@ -105,36 +109,83 @@ impl FromStr for PrId {
     type Err = IdError;
 
     fn from_str(s: &str) -> Result<Self, IdError> {
-        let err = |reason| bad("pull request ID", s, reason);
-        let rest = s
-            .strip_prefix("pr:")
-            .ok_or_else(|| err("must start with `pr:`"))?;
-        // The host may contain `:` (a port), so split the two numbers off the end.
-        let (rest, number) = rest.rsplit_once(':').ok_or_else(|| err("missing number"))?;
-        let (code, repo) = rest
-            .rsplit_once(':')
-            .ok_or_else(|| err("missing repo ID"))?;
-        let host = match code {
-            "gh" => Host::github_com(),
-            _ => {
-                let domain = code
-                    .strip_prefix("gh@")
-                    .ok_or_else(|| err("host must be `gh` or `gh@<domain>`"))?;
-                let host = Host::parse(domain).map_err(|_| err("invalid host"))?;
-                if host.is_github_com() {
-                    return Err(err("github.com is written as `gh`"));
-                }
-                host
-            }
-        };
+        let (host, repo_db_id, number) = parse_typed(s, "pr:", "pull request ID")?;
         Ok(Self {
             host,
-            repo_db_id: canonical_number(repo)
-                .ok_or_else(|| err("repo ID must be a positive number"))?,
-            number: canonical_number(number)
-                .ok_or_else(|| err("number must be a positive number"))?,
+            repo_db_id,
+            number,
         })
     }
+}
+
+/// The frozen, stable ID of an issue (ADR 0034): the form of [`PrId`]
+/// with `issue:` in front. Issue and PR numbers share one sequence per
+/// repo, so a number is one or the other, never both.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IssueId {
+    pub host: Host,
+    pub repo_db_id: u64,
+    pub number: u64,
+}
+
+impl fmt::Display for IssueId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "issue:{}:{}:{}",
+            self.host.id_code(),
+            self.repo_db_id,
+            self.number
+        )
+    }
+}
+
+impl FromStr for IssueId {
+    type Err = IdError;
+
+    fn from_str(s: &str) -> Result<Self, IdError> {
+        let (host, repo_db_id, number) = parse_typed(s, "issue:", "issue ID")?;
+        Ok(Self {
+            host,
+            repo_db_id,
+            number,
+        })
+    }
+}
+
+/// `<prefix><host code>:<repo_db_id>:<number>`, one text per value.
+fn parse_typed(s: &str, prefix: &str, what: &'static str) -> Result<(Host, u64, u64), IdError> {
+    let err = |reason| bad(what, s, reason);
+    let rest = s.strip_prefix(prefix).ok_or_else(|| {
+        err(if prefix == "pr:" {
+            "must start with `pr:`"
+        } else {
+            "must start with `issue:`"
+        })
+    })?;
+    // The host may contain `:` (a port), so split the two numbers off the end.
+    let (rest, number) = rest.rsplit_once(':').ok_or_else(|| err("missing number"))?;
+    let (code, repo) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| err("missing repo ID"))?;
+    let host = match code {
+        "gh" => Host::github_com(),
+        _ => {
+            let domain = code
+                .strip_prefix("gh@")
+                .ok_or_else(|| err("host must be `gh` or `gh@<domain>`"))?;
+            let host = Host::parse(domain).map_err(|_| err("invalid host"))?;
+            if host.is_github_com() {
+                return Err(err("github.com is written as `gh`"));
+            }
+            host
+        }
+    };
+    Ok((
+        host,
+        canonical_number(repo).ok_or_else(|| err("repo ID must be a positive number"))?,
+        canonical_number(number).ok_or_else(|| err("number must be a positive number"))?,
+    ))
 }
 
 /// Digits only, no sign, no leading zero, not zero. One text per value, so
@@ -148,6 +199,7 @@ fn canonical_number(s: &str) -> Option<u64> {
 
 /// A readable reference: `owner/repo#123`, with `host/` in front off github.com.
 /// For display and input only; it changes when a repo is renamed (ADR 0006).
+/// An issue's reference has the same form ([`IssueRef`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrRef {
     pub host: Host,
@@ -164,6 +216,11 @@ impl fmt::Display for PrRef {
         }
     }
 }
+
+/// An issue's readable reference (ADR 0034): `owner/repo#123`, as a PR's.
+/// Issue and PR numbers share one sequence per repo, so the text alone
+/// does not say which one it is.
+pub type IssueRef = PrRef;
 
 #[cfg(test)]
 mod tests {
@@ -221,6 +278,58 @@ mod tests {
         ] {
             assert!(bad.parse::<PrId>().is_err(), "{bad}");
         }
+    }
+
+    /// ADR 0034: an issue's ID has the PR ID's form and rules, with
+    /// `issue:` in front, and neither parses as the other.
+    #[test]
+    fn issue_ids_have_the_pr_form_and_rules() {
+        let issue = |host: &str, repo, number| IssueId {
+            host: Host::parse(host).unwrap(),
+            repo_db_id: repo,
+            number,
+        };
+        assert_eq!(
+            issue("github.com", 212613049, 15063).to_string(),
+            "issue:gh:212613049:15063"
+        );
+        assert_eq!(
+            issue("GHE.corp:8443", 7, 9).to_string(),
+            "issue:gh@ghe.corp:8443:7:9"
+        );
+        for i in [
+            issue("github.com", 1, 1),
+            issue("github.com", u64::MAX, u64::MAX),
+            issue("ghe.corp:8443", 42, 7),
+        ] {
+            let text = i.to_string();
+            assert_eq!(text.parse::<IssueId>().unwrap(), i, "{text}");
+        }
+        for bad in [
+            "",
+            "issue:gh:1",
+            "issue:gh:01:2",
+            "issue:gh:1:0",
+            "issue:gh:1:2:3",
+            "issue:gl:1:2",
+            "issue:gh@github.com:1:2",
+            "issue:gh@:1:2",
+            "issue:gh:18446744073709551616:1",
+            "pr:gh:1:2",
+            "Issue:gh:1:2",
+        ] {
+            assert!(bad.parse::<IssueId>().is_err(), "{bad}");
+        }
+        let err = "pr:gh:1:2".parse::<IssueId>().unwrap_err().to_string();
+        assert!(
+            err.contains("issue ID") && err.contains("`issue:`"),
+            "{err}"
+        );
+        let err = "issue:gh:1:2".parse::<PrId>().unwrap_err().to_string();
+        assert!(
+            err.contains("pull request ID") && err.contains("`pr:`"),
+            "{err}"
+        );
     }
 
     #[test]

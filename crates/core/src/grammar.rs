@@ -764,51 +764,17 @@ impl PrTarget {
     /// tail such as `/files` or `#discussion` is ignored) or a stable ID.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
-        let err = || {
-            Error::Usage(format!(
-                "`{text}` is not a pull request; use owner/repo#123, a PR URL or a pr: ID"
-            ))
-        };
         if text.starts_with("pr:") {
             return text
                 .parse()
                 .map(Self::Id)
                 .map_err(|e: ngt_proto::IdError| Error::Usage(e.to_string()));
         }
-        let (host, full_name, number) = if let Some(rest) = text
-            .strip_prefix("https://")
-            .or_else(|| text.strip_prefix("http://"))
-        {
-            let mut parts = rest.split(['/', '?', '#']);
-            let host = parts.next().and_then(|h| Host::parse(h).ok());
-            let (owner, repo, pull, number) =
-                (parts.next(), parts.next(), parts.next(), parts.next());
-            match (host, owner, repo, pull, number) {
-                (Some(host), Some(owner), Some(repo), Some("pull"), Some(number)) => {
-                    (Some(host), format!("{owner}/{repo}"), number)
-                }
-                _ => return Err(err()),
-            }
-        } else {
-            let (name, number) = text.rsplit_once('#').ok_or_else(err)?;
-            (None, name.to_owned(), number)
-        };
-        let number = number
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n > 0 && !number.starts_with(['0', '+']))
-            .ok_or_else(err)?;
-        let ok_name = full_name.split_once('/').is_some_and(|(owner, repo)| {
-            let part = |s: &str| {
-                !s.is_empty()
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            };
-            part(owner) && part(repo)
-        });
-        if !ok_name {
-            return Err(err());
-        }
+        let (host, full_name, number) = parse_ref(text, "pull").ok_or_else(|| {
+            Error::Usage(format!(
+                "`{text}` is not a pull request; use owner/repo#123, a PR URL or a pr: ID"
+            ))
+        })?;
         Ok(Self::Ref {
             host,
             full_name,
@@ -829,6 +795,83 @@ impl PrTarget {
             ))),
             (false, _) => Self::parse(text),
         }
+    }
+}
+
+/// `owner/repo#123` (no host) or `https://<host>/owner/repo/<kind>/123`
+/// with any tail: the host, `owner/repo` and the number. `kind` is the
+/// URL's path word: `pull` for a PR, `issues` for an issue.
+fn parse_ref(text: &str, kind: &str) -> Option<(Option<Host>, String, u64)> {
+    let (host, full_name, number) = if let Some(rest) = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"))
+    {
+        let mut parts = rest.split(['/', '?', '#']);
+        let host = parts.next().and_then(|h| Host::parse(h).ok());
+        let (owner, repo, word, number) = (parts.next(), parts.next(), parts.next(), parts.next());
+        match (host, owner, repo, word, number) {
+            (Some(host), Some(owner), Some(repo), Some(word), Some(number)) if word == kind => {
+                (Some(host), format!("{owner}/{repo}"), number)
+            }
+            _ => return None,
+        }
+    } else {
+        let (name, number) = text.rsplit_once('#')?;
+        (None, name.to_owned(), number)
+    };
+    let number = number
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && !number.starts_with(['0', '+']))?;
+    let ok_name = full_name.split_once('/').is_some_and(|(owner, repo)| {
+        let part = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        part(owner) && part(repo)
+    });
+    ok_name.then_some((host, full_name, number))
+}
+
+/// An issue a command names (ADR 0034): its stable ID, or a readable
+/// reference. `owner/repo#123` can also be a pull request: issue and PR
+/// numbers share one sequence per repo, so the caller asks the cache,
+/// then the host, which one it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueTarget {
+    /// A stable ID such as `issue:gh:212613049:15063`.
+    Id(ngt_proto::IssueId),
+    /// `owner/repo#123` (host: the account's) or an issue URL (host: the
+    /// URL's).
+    Ref {
+        host: Option<Host>,
+        full_name: String,
+        number: u64,
+    },
+}
+
+impl IssueTarget {
+    /// Parse `owner/repo#123`, `https://<host>/owner/repo/issues/123` (any
+    /// tail such as `#issuecomment-1` is ignored) or a stable ID.
+    pub fn parse(text: &str) -> Result<Self> {
+        let text = text.trim();
+        if text.starts_with("issue:") {
+            return text
+                .parse()
+                .map(Self::Id)
+                .map_err(|e: ngt_proto::IdError| Error::Usage(e.to_string()));
+        }
+        let (host, full_name, number) = parse_ref(text, "issues").ok_or_else(|| {
+            Error::Usage(format!(
+                "`{text}` is not an issue; use owner/repo#123, an issue URL or an issue: ID"
+            ))
+        })?;
+        Ok(Self::Ref {
+            host,
+            full_name,
+            number,
+        })
     }
 }
 
@@ -1787,9 +1830,55 @@ mod tests {
             "https://github.com/o/r/issues/1",
             "https://github.com/o/r/pull/",
             "pr:gh:x:1",
+            "issue:gh:1:2",
             "",
         ] {
             assert!(PrTarget::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// ADR 0034: one parser for issues too: `issue:` IDs, issue URLs and
+    /// `owner/repo#n`. A PR's ID or URL is not an issue.
+    #[test]
+    fn issue_targets() {
+        let r = |host: Option<&str>, name: &str, number| IssueTarget::Ref {
+            host: host.map(|h| Host::parse(h).unwrap()),
+            full_name: name.into(),
+            number,
+        };
+        assert_eq!(
+            IssueTarget::parse(" cli/cli#15063 ").unwrap(),
+            r(None, "cli/cli", 15063)
+        );
+        assert_eq!(
+            IssueTarget::parse("https://github.com/astral-sh/uv/issues/23202#issuecomment-1")
+                .unwrap(),
+            r(Some("github.com"), "astral-sh/uv", 23202)
+        );
+        assert_eq!(
+            IssueTarget::parse("http://GHE.corp:8443/o/r/issues/3?q=1").unwrap(),
+            r(Some("ghe.corp:8443"), "o/r", 3)
+        );
+        assert_eq!(
+            IssueTarget::parse("issue:gh:212613049:15063").unwrap(),
+            IssueTarget::Id("issue:gh:212613049:15063".parse().unwrap())
+        );
+        for bad in [
+            "cli/cli",
+            "cli/cli#0",
+            "cli/cli#012",
+            "cli#1",
+            "https://github.com/o/r/pull/1",
+            "https://github.com/o/r/issues/",
+            "https://github.com/o/r/issues/x",
+            "pr:gh:1:2",
+            "issue:gh:1",
+            "",
+        ] {
+            let err = IssueTarget::parse(bad).unwrap_err().to_string();
+            assert!(!err.is_empty(), "{bad}");
+        }
+        let err = IssueTarget::parse("o/r").unwrap_err().to_string();
+        assert!(err.contains("not an issue"), "{err}");
     }
 }

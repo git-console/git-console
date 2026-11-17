@@ -81,6 +81,13 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("landed_sync", "last_success_ms"),
     ("workflow_runs", "fetched_at_ms"),
     ("blobs", "fetched_at_ms"),
+    // Issues (schema step 74, NEX-421).
+    ("issues", "fetched_at_ms"),
+    ("issues", "fixes_at_ms"),
+    ("issues", "last_opened_ms"),
+    ("issue_details", "fetched_at_ms"),
+    ("issue_members", "last_seen_ms"),
+    ("issue_triage", "decided_at_ms"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

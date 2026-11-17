@@ -7,6 +7,7 @@
 //! Spec: `docs/specs/cache-schema.md`.
 
 pub mod inspect;
+mod issues;
 mod read;
 mod schema;
 mod write;
@@ -16,6 +17,7 @@ mod seed;
 #[cfg(test)]
 mod tests;
 
+pub use issues::{IssueTabView, StoredIssue, StoredIssueDetail};
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
@@ -351,6 +353,91 @@ impl Cache {
                 &message,
                 next_allowed_ms,
             )
+        })
+        .await
+    }
+
+    /// Store one whole read of an issue tab in one transaction (rule 74).
+    pub async fn record_issue_tab(&self, fetch: crate::issues::TabFetch) -> Result<FetchResult> {
+        let host = self.account.host.clone();
+        self.call(move |conn| issues::record_tab(conn, &host, &fetch))
+            .await
+    }
+
+    /// A failed read of an issue tab: the rows stay; the error and the
+    /// next allowed try are stored.
+    pub async fn record_issue_tab_failure(
+        &self,
+        tab_key: String,
+        started_ms: i64,
+        error: &Error,
+        next_allowed_ms: Option<i64>,
+    ) -> Result<()> {
+        let code = error.code().as_str();
+        let message = error.to_string();
+        self.call(move |conn| {
+            issues::record_tab_failure(conn, &tab_key, started_ms, code, &message, next_allowed_ms)
+        })
+        .await
+    }
+
+    /// Hold an issue tab and every other tab and section until `until_ms`
+    /// or later: a rate limit binds the account.
+    pub async fn hold_issue_tab(&self, tab_key: String, until_ms: i64) -> Result<()> {
+        self.call(move |conn| issues::hold_tab(conn, &tab_key, until_ms))
+            .await
+    }
+
+    /// Claim the next automatic sync of a `sync_state` scope until
+    /// `until_ms`: an issue tab's (`issues:<key>`). See
+    /// [`write::claim_scope`].
+    pub async fn claim_scope(
+        &self,
+        scope: String,
+        now_ms: i64,
+        until_ms: i64,
+        force: bool,
+    ) -> Result<bool> {
+        self.call(move |conn| write::claim_scope(conn, &scope, now_ms, until_ms, force))
+            .await
+    }
+
+    /// An issue tab's sync status; `None`: never tried.
+    pub async fn issue_tab_status(&self, tab_key: String) -> Result<Option<SyncStatus>> {
+        self.read(move |conn| read::sync_status_of(conn, &issues::tab_scope(&tab_key)))
+            .await
+    }
+
+    /// An issue tab as stored, at most `limit` issues, newest update first.
+    pub async fn issue_tab(&self, tab_key: String, limit: usize) -> Result<IssueTabView> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::tab(conn, &host, &tab_key, limit))
+            .await
+    }
+
+    /// One stored issue by its stable ID, a moved one too.
+    pub async fn issue(&self, id: ngt_proto::IssueId) -> Result<Option<StoredIssue>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::issue(conn, &host, &id)).await
+    }
+
+    /// One issue's last detail read; `None`: not read yet.
+    pub async fn issue_detail(&self, id: ngt_proto::IssueId) -> Result<Option<StoredIssueDetail>> {
+        self.read(move |conn| issues::detail(conn, &id)).await
+    }
+
+    /// Store one issue detail read that started at `started_ms`. `asked`:
+    /// the issue the read asked for; its row is marked moved only when the
+    /// answer is another issue that names a transfer from its repo.
+    pub async fn record_issue_detail(
+        &self,
+        started_ms: i64,
+        detail: crate::issues::IssueDetailRecord,
+        asked: Option<ngt_proto::IssueId>,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| {
+            issues::record_detail(conn, &host, started_ms, &detail, asked.as_ref())
         })
         .await
     }

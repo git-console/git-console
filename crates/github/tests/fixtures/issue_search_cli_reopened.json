@@ -1,0 +1,2338 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 27,
+   "pageInfo": {
+    "hasNextPage": true,
+    "endCursor": "Y3Vyc29yOjI1"
+   },
+   "nodes": [
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5LX_gB",
+     "number": 5773,
+     "title": "Feature: approve environment deployments for GitHub Actions workflows",
+     "body": "### Describe the feature or problem you’d like to solve\r\n\r\nApprove GitHub Actions workflows deployments from the CLI.\r\n\r\n### Proposed solution\r\n\r\nIt will make i (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-06-08T11:13:27Z",
+     "updatedAt": "2026-10-26T15:31:55Z",
+     "closedAt": null,
+     "author": {
+      "login": "HariSekhon",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-run",
+        "color": "1B818A"
+       },
+       {
+        "name": "gh-workflow",
+        "color": "09630E"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 15
+     },
+     "reactions": {
+      "totalCount": 36
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-06-09T12:23:40Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "mislav",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7R78lc",
+     "number": 11942,
+     "title": "`gh pr view` finds cross-repo PR when branch is checked out, but `gh pr view <branchname>` does not",
+     "body": "### Describe the bug\n\nGiven a branch for a cross-repo PR (from a fork); let's call it \"feature1\". Viewing the PR works when the branch is checked out and `gh pr (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-10-16T14:27:54Z",
+     "updatedAt": "2026-10-12T14:57:41Z",
+     "closedAt": null,
+     "author": {
+      "login": "stefanhaller",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 8
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc8AAAABH0cSjA",
+        "number": 14646,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-10-11T14:19:06Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "735yarik",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-01-01T03:32:09Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc61wl3f",
+     "number": 10951,
+     "title": "`gh pr list` exits with the incorrect status when the output is captured",
+     "body": "### Describe the bug\n\nIf stdout of the command is piped to `/dev/null`, or captured with Python's `subprocess.PIPE`, the exit code is 0 even when it should be 1 (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-05-08T15:45:59Z",
+     "updatedAt": "2026-10-08T11:06:49Z",
+     "closedAt": null,
+     "author": {
+      "login": "sfc-gh-bhannel",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "blocked",
+        "color": "ff5451"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "platform",
+        "color": "6E4A8E"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 7
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-10-08T09:40:29Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "williammartin",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5C7g59",
+     "number": 5162,
+     "title": "Configuration for custom fork name",
+     "body": "### Describe the feature or problem you’d like to solve\r\n\r\nIt is currently possible to set a custom remote name when forking a repository, using the `--remote-n (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-02-03T10:18:02Z",
+     "updatedAt": "2026-09-03T15:20:42Z",
+     "closedAt": null,
+     "author": {
+      "login": "waldyrious",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 7
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-03-31T12:52:19Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "mislav",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5tAeC_",
+     "number": 7770,
+     "title": "Exit status 5 from git when running `gh repo set-default`",
+     "body": "### Describe the bug\r\n\r\nI have a local clone of repository which I forked to submit a PR. However, when running `gh pr create`, I mistakenly selected my fork in (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2023-07-31T10:01:15Z",
+     "updatedAt": "2026-09-03T13:02:25Z",
+     "closedAt": null,
+     "author": {
+      "login": "waldyrious",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "gh-repo",
+        "color": "d4c5f9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 20
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-01-16T13:24:30Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "williammartin",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc8AAAABBKIlSQ",
+     "number": 13335,
+     "title": "`CLICOLOR=0` and `NO_COLOR=1` environment variables are being ignored",
+     "body": "### Describe the bug\n\nIn spite of both `CLICOLOR=0` and `NO_COLOR=1` being set calls to `gh` produce color output.\n\n### Affected version\n\n```\ngh version 2.92.0  (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2026-05-03T19:09:06Z",
+     "updatedAt": "2026-07-27T15:45:31Z",
+     "closedAt": null,
+     "author": {
+      "login": "brass75",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "accessibility",
+        "color": "9ce9f4"
+       },
+       {
+        "name": "stale",
+        "color": "333333"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 12
+     },
+     "reactions": {
+      "totalCount": 2
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-05-03T19:37:21Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "brass75",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc72FzCv",
+     "number": 13022,
+     "title": "Bug with the --exclude option for pr diff",
+     "body": "### Describe the bug\n\nWhen doing: `gh pr diff 123 --name-only --exclude '*.md'` only the first two file names are printed.\n\n### Affected version\n\ngh version 2.8 (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2026-03-24T15:21:21Z",
+     "updatedAt": "2026-07-25T05:15:57Z",
+     "closedAt": null,
+     "author": {
+      "login": "saxomagic",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 6
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7oD6QO",
+        "number": 13684,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-06-18T17:39:26Z",
+        "mergedAt": null,
+        "reviewDecision": "CHANGES_REQUESTED",
+        "mergeCommit": null,
+        "author": {
+         "login": "toller892",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7rDre5",
+        "number": 13741,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-06-26T16:38:53Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "mahirhir",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7sa48d",
+        "number": 13761,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-06-30T21:44:04Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "bigshotClay",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-04-13T22:24:37Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc63dOFR",
+     "number": 11005,
+     "title": "Implement proper waiting for kwallet authentication",
+     "body": "### Describe the feature or problem you’d like to solve\n\nWhen using gh cli after the kwallet has closed I need to type the password for opening it again.\nFor al (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-05-20T18:28:26Z",
+     "updatedAt": "2026-07-18T17:13:34Z",
+     "closedAt": null,
+     "author": {
+      "login": "Quanalogy",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "needs-investigation",
+        "color": "d45bd8"
+       },
+       {
+        "name": "gh-auth",
+        "color": "9A3D69"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 8
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7teWgw",
+        "number": 13787,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-07-03T07:25:03Z",
+        "mergedAt": "2026-07-16T14:42:13Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "2af8c115be240a8018add33bf5c7a9ba5070a62c"
+        },
+        "author": {
+         "login": "kofuk",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-07-16T14:42:15Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 13787,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7lFaE2",
+     "number": 12522,
+     "title": "Explore: making `gh` better for agents",
+     "body": "## Description\n\nThis house believes that a lot of `gh` usage and growth is being driven by agentic software and over time, this is only likely to continue incre (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2026-01-22T15:14:46Z",
+     "updatedAt": "2026-07-13T08:25:29Z",
+     "closedAt": null,
+     "author": {
+      "login": "williammartin",
+      "__typename": "User"
+     },
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 19
+     },
+     "reactions": {
+      "totalCount": 14
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-01-22T15:15:25Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "cliAutomation",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7kCAM1",
+     "number": 12489,
+     "title": "Feature: Add ability to ask a re-review of PR from the cli",
+     "body": "## Feature Request: Add ability to PR re-review requests\n\n### Description\n\nIt would be useful to have the ability to re-request reviews for a pull request throu (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2026-01-17T19:59:43Z",
+     "updatedAt": "2026-06-14T12:18:46Z",
+     "closedAt": null,
+     "author": {
+      "login": "VedantMadane",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 7
+     },
+     "reactions": {
+      "totalCount": 2
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-01-17T20:02:14Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "VedantMadane",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6bLOWY",
+     "number": 9798,
+     "title": "Can't delete or query packages with forward slash in their names",
+     "body": "### Describe the bug\r\n\r\nCan't delete or query packages with forward slash in their names\r\n\r\n### Steps to reproduce the behavior\r\n\r\nList packages:\r\n\r\n```\r\ngh api (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2024-10-21T18:58:32Z",
+     "updatedAt": "2026-04-24T21:16:52Z",
+     "closedAt": null,
+     "author": {
+      "login": "Skarlso",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "discuss",
+        "color": "C9DC07"
+       },
+       {
+        "name": "gh-api",
+        "color": "92486D"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 11
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6KYulB",
+        "number": 10384,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-02-07T08:29:28Z",
+        "mergedAt": "2025-02-25T19:12:48Z",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": {
+         "oid": "ed2c322a73f150fd424f4fd21b95edab7d129a2e"
+        },
+        "author": {
+         "login": "iamazeem",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-02-25T19:12:49Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "jtmcg",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10384,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7nETl4",
+     "number": 12585,
+     "title": "Confusing error message on scopes",
+     "body": "```\n$ gh issue create --project abc\n\nCreating issue in org/repo\n\n? Title (required) test\n? Choose a template Open a blank issue\n? Body <Received>\n? What's next? (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2026-01-30T17:28:17Z",
+     "updatedAt": "2026-03-18T16:22:43Z",
+     "closedAt": null,
+     "author": {
+      "login": "letmaik",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 5,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7AxSQ5",
+        "number": 12596,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-02-01T22:34:42Z",
+        "mergedAt": "2026-03-02T18:12:35Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "e725e383701d67a63fd67d53fce0933a30019ce5"
+        },
+        "author": {
+         "login": "elijahthis",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7BCfzW",
+        "number": 12601,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-02-03T00:41:45Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "kyyril",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       },
+       {
+        "id": "PR_kwDODKw3uc7G_dfm",
+        "number": 12803,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-02-28T09:41:20Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "gcomneno",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-03-02T18:12:37Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "BagToad",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 12596,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5N_vjN",
+     "number": 5961,
+     "title": "Clarify \"an authentication token will be stored internally\" -- where is the token stored?",
+     "body": "https://cli.github.com/manual/gh_auth_login\r\n\r\n> an authentication token will be stored internally\r\n\r\nWhere and how exactly is the token stored? Is it in plaint (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-07-18T20:27:24Z",
+     "updatedAt": "2026-03-10T17:48:50Z",
+     "closedAt": null,
+     "author": {
+      "login": "hickford",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "docs",
+        "color": "6cafc9"
+       },
+       {
+        "name": "gh-auth",
+        "color": "9A3D69"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 21
+     },
+     "reactions": {
+      "totalCount": 5
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-07-20T12:01:17Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "mislav",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7DAluI",
+     "number": 11402,
+     "title": "`gh browse` command fails with \"file does not exist\" when browser path contains spaces",
+     "body": "### Describe the bug\n\nWhen attempting to use the `gh browse` command on Windows PowerShell 7.5, the command fails with a \"file does not exist\" error if the conf (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-07-29T02:11:33Z",
+     "updatedAt": "2026-03-09T20:35:23Z",
+     "closedAt": null,
+     "author": {
+      "login": "cloud-aspect",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "docs",
+        "color": "6cafc9"
+       },
+       {
+        "name": "gh-browse",
+        "color": "3595BB"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 16
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-10-16T03:16:49Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc48DRwl",
+     "number": 4369,
+     "title": "Add ability to strip git trailers when creating a pull request with --fill",
+     "body": "### Describe the feature or problem you’d like to solve\r\n\r\nCurrently, when using `gh pr create --fill`, all content from any trailers generated or added by git  (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2021-09-26T20:19:17Z",
+     "updatedAt": "2026-03-09T19:28:00Z",
+     "closedAt": null,
+     "author": {
+      "login": "bruxisma",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 5
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-10-23T20:52:36Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "bruxisma",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6Ku2Q2",
+     "number": 9152,
+     "title": "`gh pr list` doesn't write output anywhere if stdout or stderr is piped",
+     "body": "### Describe the bug\r\n\r\nWhen you pipe the stdout or stderr of `gh` somewhere, it no longer writes useful output to the stderr.\r\n\r\n### Steps to reproduce the beh (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2024-05-31T10:48:42Z",
+     "updatedAt": "2025-10-23T22:57:47Z",
+     "closedAt": null,
+     "author": {
+      "login": "gibfahn",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "needs-triage",
+        "color": "D6393F"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 22
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-05-31T12:43:39Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "williammartin",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc7F3Wkt",
+     "number": 11502,
+     "title": "Digest and size mismatch in artifacts downloaded from Action and uploaded to a Release",
+     "body": "### Describe the bug\n\nContext: https://github.blog/changelog/2025-03-18-github-actions-now-supports-a-digest-for-validating-your-artifacts-at-runtime/\n\nArtifact (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-08-13T19:38:11Z",
+     "updatedAt": "2025-10-22T14:15:09Z",
+     "closedAt": null,
+     "author": {
+      "login": "vvolkgang",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "needs-triage",
+        "color": "D6393F"
+       },
+       {
+        "name": "gh-run",
+        "color": "1B818A"
+       },
+       {
+        "name": "gh-release",
+        "color": "B242E9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 6
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-10-20T03:22:56Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "github-actions",
+         "__typename": "Bot"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6sTeao",
+     "number": 10527,
+     "title": "`gh pr create --web` does not respect `title` and `body` arguments",
+     "body": "with `gh pr create --fill --title \"test\" --body \"ticket number\"` the `title` and `body` options take precedence and overwrite any autofilled content as stated i (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-03-03T10:15:07Z",
+     "updatedAt": "2025-08-07T15:01:16Z",
+     "closedAt": null,
+     "author": {
+      "login": "sislr",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "__typename": "User",
+        "login": "babakks"
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc6NSw0N",
+        "number": 10533,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2025-03-04T11:18:11Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "S1NJED",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       },
+       {
+        "id": "PR_kwDODKw3uc6NlcUR",
+        "number": 10547,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2025-03-06T05:16:35Z",
+        "mergedAt": "2025-06-24T12:54:44Z",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": {
+         "oid": "b31f38c9460ad452d75bc97a1b38525afe1f8f1e"
+        },
+        "author": {
+         "login": "dankrzeminski32",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       },
+       {
+        "id": "PR_kwDODKw3uc6e-fbe",
+        "number": 11306,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2025-07-15T12:16:58Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": null
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-06-24T12:54:45Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": {
+         "__typename": "PullRequest",
+         "number": 10547,
+         "repository": {
+          "databaseId": 212613049,
+          "nameWithOwner": "cli/cli"
+         }
+        }
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc61m8af",
+     "number": 10945,
+     "title": "`gh pr list`: no support for `--head <owner>:<branch>` syntax",
+     "body": "### Describe the bug\n\n`gh pr list` only supports the `--head <branch>` syntax but not `--head <owner>:<branch>`.\n\nMeanwhile, `gh pr create --head <owner>:<branc (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-05-07T18:49:10Z",
+     "updatedAt": "2025-05-28T11:57:27Z",
+     "closedAt": null,
+     "author": {
+      "login": "muzimuzhi",
+      "__typename": "User"
+     },
+     "authorAssociation": "CONTRIBUTOR",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "core",
+        "color": "e25944"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 4
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-05-09T09:21:07Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "babakks",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5UDlEi",
+     "number": 6440,
+     "title": "`gh issue list -S` returns no results and exits with 0 when maximum search query length is exceeded",
+     "body": "### Describe the bug\r\n\r\n```console\r\n% gh --version\r\ngh version 2.17.0 (2022-10-07)\r\nhttps://github.com/cli/cli/releases/tag/v2.17.0\r\n%\r\n```\r\nWhen the [maximum s (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-10-15T16:44:03Z",
+     "updatedAt": "2025-04-10T17:33:55Z",
+     "closedAt": null,
+     "author": {
+      "login": "wknapik",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-3",
+        "color": "eded04"
+       },
+       {
+        "name": "platform",
+        "color": "6E4A8E"
+       },
+       {
+        "name": "gh-issue",
+        "color": "430568"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 11
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2023-04-19T13:46:42Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "mislav",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5MGn1h",
+     "number": 5820,
+     "title": "support read stdin to `gh release upload`",
+     "body": "I hope could do this command:\r\n```\r\ngh release -R xxx/xxx upload <release_name> --name test_file_name  <  info.json\r\n```\r\nIf I used this command, filename will  (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-06-20T11:47:17Z",
+     "updatedAt": "2025-04-10T17:33:40Z",
+     "closedAt": null,
+     "author": {
+      "login": "zhangguanzhang",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "name": "enhancement",
+        "color": "0dd8ac"
+       },
+       {
+        "name": "gh-release",
+        "color": "B242E9"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 18
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-06-29T17:01:06Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "mislav",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6mG0_d",
+     "number": 10240,
+     "title": "HTTP 429 Error When Setting Environment Variable Using GitHub CLI",
+     "body": "### Describe the bug\n\nWhen attempting to set a variable using the GitHub CLI, I receive an error code indicating \"HTTP 429: Too Many Requests\". This occurs with (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2025-01-14T10:41:40Z",
+     "updatedAt": "2025-04-08T10:41:26Z",
+     "closedAt": null,
+     "author": {
+      "login": "teofilomonteiro",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "needs-triage",
+        "color": "D6393F"
+       },
+       {
+        "name": "gh-variable",
+        "color": "47D124"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 6
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2025-01-15T04:39:41Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "andyfeller",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5NVpH2",
+     "number": 5896,
+     "title": "gh pr create --fill fails with confusing error: could not compute title or body defaults: fatal: ambiguous argument ",
+     "body": "### Describe the bug\r\n\r\nI got an error below when running `gh pr create --label skip-changelog --fill` from inside a github action.\r\n\r\nIt is quite weird because (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2022-07-07T14:12:44Z",
+     "updatedAt": "2025-03-01T10:35:23Z",
+     "closedAt": null,
+     "author": {
+      "login": "ssbarnea",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "priority-2",
+        "color": "FFA501"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 15
+     },
+     "reactions": {
+      "totalCount": 4
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "id": "PR_kwDODKw3uc7KMbtz",
+        "number": 12924,
+        "state": "CLOSED",
+        "isDraft": false,
+        "createdAt": "2026-03-12T22:56:03Z",
+        "mergedAt": null,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "mergeCommit": null,
+        "author": {
+         "login": "rwstauner",
+         "__typename": "User"
+        },
+        "repository": {
+         "databaseId": 212613049,
+         "nameWithOwner": "cli/cli"
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      ]
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2022-10-20T12:54:53Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "samcoe",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc6HAYYB",
+     "number": 9003,
+     "title": "`gh cs ssh` output `error getting ssh server details: error connecting to internal server: context deadline exceeded`",
+     "body": "### Describe the bug\r\n\r\n`gh cs ssh` output `getting full codespace details: error making request: received response with status code 500`\r\n\r\n\r\n```sh\r\n❯ gh --ver (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2024-04-26T06:02:26Z",
+     "updatedAt": "2024-11-16T03:37:50Z",
+     "closedAt": null,
+     "author": {
+      "login": "char8x",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "needs-triage",
+        "color": "D6393F"
+       },
+       {
+        "name": "gh-codespace",
+        "color": "373A15"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 12
+     },
+     "reactions": {
+      "totalCount": 1
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-06-13T12:59:09Z",
+        "stateReason": "COMPLETED",
+        "actor": {
+         "login": "char8x",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    },
+    {
+     "__typename": "Issue",
+     "id": "I_kwDODKw3uc5-Xd0P",
+     "number": 8670,
+     "title": "Can not open pullrequests containing other peoples changes",
+     "body": "### Describe the bug\r\n\r\n```\r\ngh version 2.43.1 (2024-01-31)\r\nhttps://github.com/cli/cli/releases/tag/v2.43.1\r\n```\r\n\r\nIn the UI one can create pullrequests from  (cut)",
+     "state": "OPEN",
+     "stateReason": "REOPENED",
+     "createdAt": "2024-02-06T06:46:34Z",
+     "updatedAt": "2024-02-17T03:48:33Z",
+     "closedAt": null,
+     "author": {
+      "login": "ChillerDragon",
+      "__typename": "User"
+     },
+     "authorAssociation": "NONE",
+     "repository": {
+      "databaseId": 212613049,
+      "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+      "nameWithOwner": "cli/cli",
+      "isPrivate": false
+     },
+     "issueType": null,
+     "labels": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "discuss",
+        "color": "C9DC07"
+       },
+       {
+        "name": "gh-pr",
+        "color": "DD04FD"
+       }
+      ]
+     },
+     "assignedActors": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 8
+     },
+     "reactions": {
+      "totalCount": 0
+     },
+     "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+     },
+     "parent": null,
+     "duplicateOf": null,
+     "closedByPullRequestsReferences": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "closeEvent": {
+      "nodes": [
+       {
+        "__typename": "ClosedEvent",
+        "createdAt": "2024-02-14T14:04:38Z",
+        "stateReason": "NOT_PLANNED",
+        "actor": {
+         "login": "andyfeller",
+         "__typename": "User"
+        },
+        "closer": null
+       }
+      ]
+     },
+     "issueDependenciesSummary": {
+      "blockedBy": 0,
+      "totalBlockedBy": 0,
+      "blocking": 0,
+      "totalBlocking": 0
+     }
+    }
+   ]
+  }
+ }
+}

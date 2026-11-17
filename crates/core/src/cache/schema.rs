@@ -23,6 +23,10 @@ pub const SEARCH_INDEXES: &[&str] = &[
     "landed_trigram",
     "pr_commit_fts",
     "pr_commit_trigram",
+    "issue_fts",
+    "issue_trigram",
+    "issue_comment_fts",
+    "issue_comment_trigram",
 ];
 
 pub const STEPS: &[&str] = &[
@@ -1914,6 +1918,284 @@ ALTER TABLE pr_base_drift ADD COLUMN prs_error TEXT
   CHECK (prs_error IS NULL OR (prs_error <> '' AND head_oid IS NOT NULL));
 ALTER TABLE pr_base_drift ADD COLUMN prs_error_at_ms INTEGER
   CHECK ((prs_error IS NULL) = (prs_error_at_ms IS NULL));
+"#,
+    // Step 74 (NEX-421, ADR 0034): issues. One row per issue, keyed like
+    // `pull_requests`; the node ID is unique among rows not marked moved
+    // (a transfer gives the issue a new repo and number, and the old row
+    // keeps its last data with `moved_to`). Counts and parts a read did not
+    // give are NULL, never 0: `type_known` 0, no sub-issue or dependency
+    // summary (a host without them), `parent_json` or `duplicate_of_json`
+    // NULL (JSON `null`: none), `fixes_total` NULL (the closing PRs not
+    // read). `closer_json`: how a closed issue closed, from its last close
+    // event. The body lives in `issue_bodies` (as `pr_bodies`, step 58),
+    // the comments and timeline of the last detail read in
+    // `issue_comments` and `issue_details`, tab membership in
+    // `issue_members`, the viewer's own triage decisions in `issue_triage`
+    // (behaviour: NEX-420 step 4). Issue tabs keep their sync in
+    // `sync_state` under `issues:<tab key>`.
+    r#"
+CREATE TABLE issues (
+  pk                 INTEGER PRIMARY KEY,
+  repo_db_id         INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  number             INTEGER NOT NULL CHECK (number > 0),
+  node_id            TEXT NOT NULL CHECK (node_id <> ''),
+  title              TEXT NOT NULL,
+  state              TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+  state_reason       TEXT CHECK (state_reason IN ('COMPLETED', 'NOT_PLANNED', 'DUPLICATE', 'REOPENED')),
+  state_reason_known INTEGER NOT NULL CHECK (state_reason_known IN (0, 1)),
+  type_known         INTEGER NOT NULL CHECK (type_known IN (0, 1)),
+  type_name          TEXT CHECK (type_name IS NULL OR (type_name <> '' AND type_known = 1)),
+  author_login       TEXT,
+  author_kind        TEXT
+    CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL)),
+  author_association TEXT NOT NULL CHECK (author_association <> ''),
+  labels_json        TEXT NOT NULL
+    CHECK (json_valid(labels_json) AND json_type(labels_json) = 'array'),
+  labels_total       INTEGER NOT NULL CHECK (labels_total >= json_array_length(labels_json)),
+  assignees_json     TEXT NOT NULL
+    CHECK (json_valid(assignees_json) AND json_type(assignees_json) = 'array'),
+  assignees_total    INTEGER NOT NULL CHECK (assignees_total >= json_array_length(assignees_json)),
+  comments_total     INTEGER CHECK (comments_total >= 0),
+  thumbs_up          INTEGER CHECK (thumbs_up >= 0),
+  sub_total          INTEGER CHECK (sub_total >= 0),
+  sub_completed      INTEGER CHECK (sub_completed >= 0 AND sub_completed <= sub_total),
+  blocked_by_open    INTEGER CHECK (blocked_by_open >= 0 AND blocked_by_open <= blocked_by_total),
+  blocked_by_total   INTEGER CHECK (blocked_by_total >= 0),
+  blocking_open      INTEGER CHECK (blocking_open >= 0 AND blocking_open <= blocking_total),
+  blocking_total     INTEGER CHECK (blocking_total >= 0),
+  parent_json        TEXT CHECK (parent_json IS NULL OR (json_valid(parent_json)
+    AND (json_type(parent_json) = 'null'
+         OR (json_type(parent_json, '$.repo_db_id') IS 'integer'
+             AND json_type(parent_json, '$.full_name') IS 'text'
+             AND json_type(parent_json, '$.number') IS 'integer')))),
+  duplicate_of_json  TEXT CHECK (duplicate_of_json IS NULL OR (json_valid(duplicate_of_json)
+    AND (json_type(duplicate_of_json) = 'null'
+         OR (json_type(duplicate_of_json, '$.repo_db_id') IS 'integer'
+             AND json_type(duplicate_of_json, '$.full_name') IS 'text'
+             AND json_type(duplicate_of_json, '$.number') IS 'integer')))),
+  closer_json        TEXT CHECK (closer_json IS NULL OR (json_valid(closer_json)
+    AND coalesce(json_extract(closer_json, '$.kind'), '')
+        IN ('pr', 'commit', 'no_closer', 'project', 'unknown')
+    AND (json_extract(closer_json, '$.kind') IS NOT 'pr'
+         OR (json_type(closer_json, '$.pr.repo_db_id') IS 'integer'
+             AND json_type(closer_json, '$.pr.full_name') IS 'text'
+             AND json_type(closer_json, '$.pr.number') IS 'integer'))
+    AND (json_extract(closer_json, '$.kind') IS NOT 'commit'
+         OR json_type(closer_json, '$.oid') IS 'text'))),
+  created_at_ms      INTEGER NOT NULL,
+  updated_at_ms      INTEGER NOT NULL,
+  host_updated_at    TEXT NOT NULL,
+  closed_at_ms       INTEGER,
+  fetched_at_ms      INTEGER NOT NULL,
+  fixes_total        INTEGER CHECK (fixes_total >= 0),
+  fixes_at_ms        INTEGER,
+  moved_to           TEXT CHECK (moved_to IS NULL OR (moved_to GLOB 'issue:*'
+    AND moved_to NOT GLOB ('issue:*:' || repo_db_id || ':' || number))),
+  last_opened_ms     INTEGER,
+  UNIQUE (repo_db_id, number),
+  CHECK ((state = 'closed') = (closed_at_ms IS NOT NULL)),
+  CHECK (state = 'closed' OR closer_json IS NULL),
+  CHECK (state_reason_known = 1 OR state_reason IS NULL),
+  CHECK (state_reason IS NULL OR (state = 'open') = (state_reason = 'REOPENED')),
+  CHECK ((sub_total IS NULL) = (sub_completed IS NULL)),
+  CHECK ((blocked_by_total IS NULL) = (blocked_by_open IS NULL)
+     AND (blocked_by_total IS NULL) = (blocking_total IS NULL)
+     AND (blocked_by_total IS NULL) = (blocking_open IS NULL)),
+  CHECK ((fixes_total IS NULL) = (fixes_at_ms IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX issues_node ON issues (node_id) WHERE moved_to IS NULL;
+CREATE INDEX issues_updated ON issues (updated_at_ms);
+
+CREATE TABLE issue_fixes (
+  issue_pk        INTEGER NOT NULL REFERENCES issues (pk) ON DELETE CASCADE,
+  position        INTEGER NOT NULL CHECK (position >= 0),
+  pr_node_id      TEXT NOT NULL CHECK (pr_node_id <> ''),
+  pr_repo_db_id   INTEGER NOT NULL CHECK (pr_repo_db_id > 0),
+  pr_full_name    TEXT NOT NULL CHECK (pr_full_name LIKE '%_/_%'),
+  pr_number       INTEGER NOT NULL CHECK (pr_number > 0),
+  state           TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+  is_draft        INTEGER NOT NULL CHECK (is_draft IN (0, 1)),
+  created_at_ms   INTEGER NOT NULL,
+  merged_at_ms    INTEGER,
+  merge_oid       TEXT CHECK (merge_oid IS NULL
+    OR (length(merge_oid) IN (40, 64) AND merge_oid NOT GLOB '*[^0-9a-f]*')),
+  review_decision TEXT CHECK (review_decision IN ('approved', 'changes_requested', 'review_required')),
+  review_known    INTEGER NOT NULL CHECK (review_known IN (0, 1)),
+  ci_state        TEXT CHECK (ci_state IN ('success', 'failure', 'pending', 'error', 'expected')),
+  ci_known        INTEGER NOT NULL CHECK (ci_known IN (0, 1)),
+  author_login    TEXT,
+  author_kind     TEXT
+    CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL)),
+  PRIMARY KEY (issue_pk, position),
+  UNIQUE (issue_pk, pr_node_id),
+  CHECK ((state = 'merged') = (merged_at_ms IS NOT NULL)),
+  CHECK (state = 'merged' OR merge_oid IS NULL),
+  CHECK (review_known = 1 OR review_decision IS NULL),
+  CHECK (ci_known = 1 OR ci_state IS NULL)
+) STRICT, WITHOUT ROWID;
+-- A fix row only within a read of the closing PRs, and not beyond the
+-- host's count of them, when written and when moved.
+CREATE TRIGGER issue_fixes_read BEFORE INSERT ON issue_fixes
+  WHEN coalesce(NEW.position >= (SELECT fixes_total FROM issues WHERE pk = NEW.issue_pk), 1)
+  BEGIN SELECT RAISE(ABORT, 'a fix PR outside the read of the closing PRs'); END;
+CREATE TRIGGER issue_fixes_moved BEFORE UPDATE OF issue_pk, position ON issue_fixes
+  WHEN coalesce(NEW.position >= (SELECT fixes_total FROM issues WHERE pk = NEW.issue_pk), 1)
+  BEGIN SELECT RAISE(ABORT, 'a fix PR outside the read of the closing PRs'); END;
+
+CREATE TABLE issue_bodies (
+  issue_pk INTEGER PRIMARY KEY REFERENCES issues (pk) ON DELETE CASCADE,
+  body     TEXT NOT NULL CHECK (body <> '')
+) STRICT;
+CREATE TRIGGER issue_body_stays BEFORE UPDATE OF issue_pk ON issue_bodies
+  WHEN NEW.issue_pk IS NOT OLD.issue_pk
+  BEGIN SELECT RAISE(ABORT, 'a body moves to another issue'); END;
+CREATE VIEW issue_text (pk, title, body) AS
+  SELECT i.pk, i.title, coalesce(b.body, '') FROM issues i
+  LEFT JOIN issue_bodies b ON b.issue_pk = i.pk;
+CREATE VIRTUAL TABLE issue_fts USING fts5 (
+  title, body,
+  content = 'issue_text', content_rowid = 'pk',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE issue_trigram USING fts5 (
+  title, body,
+  content = 'issue_text', content_rowid = 'pk',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER issue_ai AFTER INSERT ON issues BEGIN
+  INSERT INTO issue_fts (rowid, title, body) SELECT pk, title, body FROM issue_text WHERE pk = new.pk;
+  INSERT INTO issue_trigram (rowid, title, body) SELECT pk, title, body FROM issue_text WHERE pk = new.pk;
+END;
+CREATE TRIGGER issue_bd BEFORE DELETE ON issues BEGIN
+  INSERT INTO issue_fts (issue_fts, rowid, title, body)
+    SELECT 'delete', pk, title, body FROM issue_text WHERE pk = old.pk;
+  INSERT INTO issue_trigram (issue_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, body FROM issue_text WHERE pk = old.pk;
+END;
+CREATE TRIGGER issue_au AFTER UPDATE OF title ON issues
+  WHEN old.title IS NOT new.title BEGIN
+  INSERT INTO issue_fts (issue_fts, rowid, title, body)
+    SELECT 'delete', pk, old.title, body FROM issue_text WHERE pk = old.pk;
+  INSERT INTO issue_fts (rowid, title, body) SELECT pk, title, body FROM issue_text WHERE pk = new.pk;
+  INSERT INTO issue_trigram (issue_trigram, rowid, title, body)
+    SELECT 'delete', pk, old.title, body FROM issue_text WHERE pk = old.pk;
+  INSERT INTO issue_trigram (rowid, title, body) SELECT pk, title, body FROM issue_text WHERE pk = new.pk;
+END;
+CREATE TRIGGER issue_body_ai AFTER INSERT ON issue_bodies BEGIN
+  INSERT INTO issue_fts (issue_fts, rowid, title, body)
+    SELECT 'delete', pk, title, '' FROM issues WHERE pk = new.issue_pk;
+  INSERT INTO issue_fts (rowid, title, body)
+    SELECT pk, title, new.body FROM issues WHERE pk = new.issue_pk;
+  INSERT INTO issue_trigram (issue_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, '' FROM issues WHERE pk = new.issue_pk;
+  INSERT INTO issue_trigram (rowid, title, body)
+    SELECT pk, title, new.body FROM issues WHERE pk = new.issue_pk;
+END;
+CREATE TRIGGER issue_body_au AFTER UPDATE OF body ON issue_bodies
+  WHEN old.body IS NOT new.body BEGIN
+  INSERT INTO issue_fts (issue_fts, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM issues WHERE pk = old.issue_pk;
+  INSERT INTO issue_fts (rowid, title, body)
+    SELECT pk, title, new.body FROM issues WHERE pk = new.issue_pk;
+  INSERT INTO issue_trigram (issue_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM issues WHERE pk = old.issue_pk;
+  INSERT INTO issue_trigram (rowid, title, body)
+    SELECT pk, title, new.body FROM issues WHERE pk = new.issue_pk;
+END;
+-- A body deleted by its issue's delete finds no issue: `issue_bd` took
+-- its terms.
+CREATE TRIGGER issue_body_ad AFTER DELETE ON issue_bodies BEGIN
+  INSERT INTO issue_fts (issue_fts, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM issues WHERE pk = old.issue_pk;
+  INSERT INTO issue_fts (rowid, title, body)
+    SELECT pk, title, '' FROM issues WHERE pk = old.issue_pk;
+  INSERT INTO issue_trigram (issue_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM issues WHERE pk = old.issue_pk;
+  INSERT INTO issue_trigram (rowid, title, body)
+    SELECT pk, title, '' FROM issues WHERE pk = old.issue_pk;
+END;
+
+CREATE TABLE issue_details (
+  issue_pk       INTEGER PRIMARY KEY REFERENCES issues (pk) ON DELETE CASCADE,
+  fetched_at_ms  INTEGER NOT NULL,
+  comments_total INTEGER NOT NULL CHECK (comments_total >= 0),
+  older          INTEGER NOT NULL CHECK (older IN (0, 1)),
+  timeline_json  TEXT NOT NULL CHECK (json_valid(timeline_json)
+    AND json_type(timeline_json, '$.total') IS 'integer'
+    AND json_type(timeline_json, '$.items') IS 'array'
+    AND json_extract(timeline_json, '$.total') >= json_array_length(timeline_json, '$.items'))
+) STRICT;
+
+CREATE TABLE issue_comments (
+  comment_pk         INTEGER PRIMARY KEY,
+  issue_pk           INTEGER NOT NULL REFERENCES issue_details (issue_pk) ON DELETE CASCADE,
+  node_id            TEXT NOT NULL CHECK (node_id <> ''),
+  author_login       TEXT,
+  author_kind        TEXT
+    CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL)),
+  author_association TEXT NOT NULL CHECK (author_association <> ''),
+  body               TEXT NOT NULL,
+  created_at_ms      INTEGER NOT NULL,
+  updated_at_ms      INTEGER NOT NULL,
+  is_minimized       INTEGER NOT NULL CHECK (is_minimized IN (0, 1)),
+  minimized_reason   TEXT CHECK (minimized_reason IS NULL OR is_minimized = 1),
+  UNIQUE (issue_pk, node_id)
+) STRICT;
+CREATE INDEX issue_comments_time ON issue_comments (issue_pk, created_at_ms);
+CREATE VIRTUAL TABLE issue_comment_fts USING fts5 (
+  body,
+  content = 'issue_comments', content_rowid = 'comment_pk',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE issue_comment_trigram USING fts5 (
+  body,
+  content = 'issue_comments', content_rowid = 'comment_pk',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER issue_comment_ai AFTER INSERT ON issue_comments BEGIN
+  INSERT INTO issue_comment_fts (rowid, body) VALUES (new.comment_pk, new.body);
+  INSERT INTO issue_comment_trigram (rowid, body) VALUES (new.comment_pk, new.body);
+END;
+CREATE TRIGGER issue_comment_ad AFTER DELETE ON issue_comments BEGIN
+  INSERT INTO issue_comment_fts (issue_comment_fts, rowid, body)
+    VALUES ('delete', old.comment_pk, old.body);
+  INSERT INTO issue_comment_trigram (issue_comment_trigram, rowid, body)
+    VALUES ('delete', old.comment_pk, old.body);
+END;
+CREATE TRIGGER issue_comment_au AFTER UPDATE OF body ON issue_comments
+  WHEN old.body IS NOT new.body BEGIN
+  INSERT INTO issue_comment_fts (issue_comment_fts, rowid, body)
+    VALUES ('delete', old.comment_pk, old.body);
+  INSERT INTO issue_comment_fts (rowid, body) VALUES (new.comment_pk, new.body);
+  INSERT INTO issue_comment_trigram (issue_comment_trigram, rowid, body)
+    VALUES ('delete', old.comment_pk, old.body);
+  INSERT INTO issue_comment_trigram (rowid, body) VALUES (new.comment_pk, new.body);
+END;
+
+CREATE TABLE issue_members (
+  tab_key       TEXT NOT NULL CHECK (tab_key <> ''),
+  issue_pk      INTEGER NOT NULL REFERENCES issues (pk) ON DELETE CASCADE,
+  first_seen_ms INTEGER NOT NULL,
+  last_seen_ms  INTEGER NOT NULL CHECK (last_seen_ms >= first_seen_ms),
+  PRIMARY KEY (tab_key, issue_pk)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX issue_members_issue ON issue_members (issue_pk);
+
+CREATE TABLE issue_triage (
+  issue_id      TEXT NOT NULL CHECK (issue_id GLOB 'issue:*'),
+  kind          TEXT NOT NULL CHECK (kind IN ('snooze', 'staged')),
+  seq           INTEGER NOT NULL UNIQUE CHECK (seq > 0),
+  decided_at_ms INTEGER NOT NULL,
+  until_ms      INTEGER,
+  fingerprint   TEXT CHECK (fingerprint IS NULL OR fingerprint <> ''),
+  writes_json   TEXT CHECK (writes_json IS NULL OR (json_valid(writes_json)
+    AND json_type(writes_json) = 'array' AND json_array_length(writes_json) > 0)),
+  PRIMARY KEY (issue_id, kind),
+  CHECK ((kind = 'snooze') = (until_ms IS NOT NULL)),
+  CHECK ((kind = 'staged') = (writes_json IS NOT NULL))
+) STRICT, WITHOUT ROWID;
 "#,
 ];
 

@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The config takes issue tabs, `[[issues.tabs]]` with a `title` and a
+  `query` (NEX-421), for the issues view to come (NEX-420). A tab
+  that searches pull requests, an empty list, or two tabs with one
+  title or one query are config errors, each with its line.
+  `@today-30d` in a tab's query is sent as a UTC date: GitHub's issue
+  search finds nothing for it. The cache keeps issues, their closing
+  PRs and how each closed, ready for the view.
 - `/` in the job log shows only the lines that hold a text (NEX-413),
   as the diff's `/` shows only the hunks with a match: one literal text
   with smart case, the matches marked, and a row at the bottom that

@@ -661,6 +661,16 @@ PR's head, and the last failed read; rule 72 says how it is written and
 read. Schema step 73 (NEX-410) keeps the head and base a failed compare
 was for, and a failed read of the merged PRs apart from it.
 
+Schema step 74 (NEX-421, ADR 0034) adds issues: `issues` (one row per
+issue, keyed like `pull_requests`), `issue_bodies` with the
+`issue_text` view and the two search indexes `issue_fts` and
+`issue_trigram`, `issue_fixes` (the PRs GitHub links as closing an
+issue), `issue_details` and `issue_comments` (the last detail read, with
+`issue_comment_fts` and `issue_comment_trigram`), `issue_members` (tab
+membership, the twin of `section_members`) and `issue_triage` (the
+viewer's own snoozes and staged decisions). Rule 74 says how they are
+written and read.
+
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
 thread has `viewer_can_resolve` 0 and `viewer_can_unresolve` 1. Rows
@@ -2417,6 +2427,110 @@ only when the stored field of its own direction is 0.
       the PR's files for its head (rule 37); with a cut list on either
       side and no shared file it may touch them, never "does not".
 
+
+73. A failed base drift read keeps its head and base (schema step 73,
+    NEX-410). See rule 72.
+74. Issues (schema step 74, NEX-421, ADR 0034, `docs/specs/issues.md`).
+    - `issues` holds one row per issue, keyed by `(repo_db_id, number)`.
+      The node ID is unique among rows with no `moved_to` (a partial
+      unique index): a transfer gives the issue a new repo and number,
+      and the old row keeps its last data and gets `moved_to`, the new
+      issue's stable ID. ngt never merges two rows by guess.
+    - `state` is `open` or `closed`; `state_reason` is GitHub's
+      `stateReason` (`IssueStateReason`): `REOPENED` only on an open
+      issue, `COMPLETED`, `NOT_PLANNED` or `DUPLICATE` only on a closed
+      one. NULL with `state_reason_known` 1: GitHub gave none; with 0:
+      GitHub gave a value ngt does not know or one that does not fit the
+      state, and a view says the reason is not known. A closed issue has
+      a close time (GitHub gave one for each of 500 closed issues back
+      to 2009, 2026-11-16); an open issue has no close time and no
+      closer. `moved_to` never names the row itself, and a fix row
+      cannot move beyond the count of its read.
+    - Who wrote it: `author_login` (NULL: GitHub gave no account),
+      `author_kind` (`user` or `bot` from `__typename`; NULL: not known)
+      and `author_association`, verbatim.
+    - `labels_json` and `assignees_json` are JSON arrays.
+      `labels_total` and `assignees_total` are GitHub's counts and are
+      never less than their lists; a list cut (labels at 100, assignees
+      at 20) says so.
+    - A part a read did not give is NULL, never 0 or "none":
+      `comments_total`, `thumbs_up`, the sub-issue summary (`sub_total`,
+      `sub_completed`, both or neither) and the dependency summary (the
+      four `blocked_by_*` and `blocking_*` columns, all or none). A
+      summary whose part GitHub counts above its total is not true: it
+      is stored as not known, never cut to fit.
+      `type_known` 0: the issue type was not read; 1 with no
+      `type_name`: the issue has no type. `parent_json` and
+      `duplicate_of_json`: NULL not read, JSON `null` none, else
+      `{repo_db_id, full_name, number}`.
+    - `closer_json`, for a closed issue only: how its last close event
+      says it closed, `{kind, at, actor, reason}` with `kind` `pr` (and
+      `pr`: `{repo_db_id, full_name, number}`), `commit` (and `oid`),
+      `no_closer`, `project` or `unknown`. `no_closer`: the event names
+      no closer, so no PR or commit that closed it is visible to the
+      token (GitHub gives `null` when none did and when the token cannot
+      see the one that did); `actor` closed it, and a view never says
+      "closed by hand" from it. `unknown`: no close event in the answer,
+      or an access error on it. A linked PR did not always close the
+      issue: the closer is kept apart from the fixes.
+    - `issue_fixes`: the PRs of `closedByPullRequestsReferences`, in
+      GitHub's order, each with its state, draft flag, merge time and
+      merge commit, review decision and CI rollup at the read (with
+      `review_known` and `ci_known` as in rule 3). `fixes_total` is
+      GitHub's count and `fixes_at_ms` the read's start; both NULL: not
+      read. A trigger refuses a fix row with no read or at a place at or
+      beyond the count. More PRs than rows: GitHub has more than ngt
+      read.
+    - The body is in `issue_bodies` (no row: empty), and search reads
+      title and body through `issue_text`, as for PRs (rule 58).
+    - `issue_details`: the last detail read's start, GitHub's comment
+      count, whether older comments were not read (`older`), and the
+      timeline events (`timeline_json`: `{total, items}`, with `total`
+      GitHub's count of the asked kinds, never less than the items).
+      The timeline holds the newest 100 events of the read kinds, as the
+      comments are the newest; `total` above the items: older events
+      were not read. `issue_comments` belong to that read; a comment's
+      `minimized_reason` is kept only on a hidden comment.
+    - `issue_members(tab_key, issue_pk)`: which issues a tab shows now.
+      A tab's sync state is the `sync_state` row `issues:<tab key>`.
+    - Writes (`cache/issues.rs`). One read of a tab is one
+      transaction: its issues, its members and the tab's
+      `issues:<key>` sync row (rule 1). Members leave only after a
+      complete read, by set difference (rule 6); the issue rows stay.
+      A read that started before the tab's last stored read changes no
+      membership and no freshness. A failed read stores its error and
+      the next allowed try, and changes no row. A rate limit on a tab
+      holds every tab and section of the account, and a section's
+      holds the tabs (`world_hold` reads both).
+    - An issue's row follows rule 3: an older `updatedAt` never
+      overwrites newer facts, and on a tie the later-started read wins.
+      Its closing PRs change without moving the issue's `updatedAt` (CI,
+      a merge): they follow the read's start alone, and one read
+      replaces them whole. A read that did not ask for them keeps them.
+    - A transfer: a read that stores an issue whose node ID a live row
+      of another repo and number holds marks that row `moved_to` (unless
+      that row's `updatedAt` is newer). A detail read for a stored issue
+      (by its node ID or by number) that the host answers with another
+      issue marks the row asked for only when the answer names a
+      transfer from that row's repo (`TransferredEvent.fromRepository`).
+      Else the answer is its own row and the row asked for stays: a
+      renamed or reused repo name gives an unrelated issue. The marked
+      row keeps its last data, and no later write of its row clears
+      `moved_to`: a late read of the old ref (the search index lags)
+      changes the row's facts and leaves it moved.
+    - A detail read replaces the stored comments and timeline whole,
+      unless the stored detail is from a later read. Its row and closing
+      PRs are stored as a list read stores them.
+    - Retention: the daily prune deletes an issue in no tab that no read
+      or open touched for 30 days, with its body, fixes, comments and
+      search terms, as for PRs (rule 5). A repo with a stored issue stays.
+      Members of a tab that the config no longer has are not forgotten
+      yet: the TUI's tabs come with NEX-420 step 2.
+    - `issue_triage`: the viewer's own decisions, by the issue's stable
+      ID, so a pruned issue row does not lose them. At most one snooze
+      (with its end) and one staged decision (with its writes, a
+      non-empty JSON array) per issue; `seq` orders them for undo.
+      Behaviour comes with the Triage tab (NEX-420 step 4).
 
 ### Background detail batches
 

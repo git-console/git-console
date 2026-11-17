@@ -1,0 +1,419 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Issue",
+   "comments": {
+    "totalCount": 231,
+    "pageInfo": {
+     "hasPreviousPage": false,
+     "startCursor": "Y3Vyc29yOnYyOpHPAAAAATZJLTM="
+    },
+    "nodes": [
+     {
+      "id": "IC_kwDODKw3uc8AAAABNkktMw",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-06T14:04:57Z",
+      "updatedAt": "2026-08-06T14:04:57Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABNknfjw",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-06T14:08:26Z",
+      "updatedAt": "2026-08-06T14:08:26Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABN6K1jQ",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-08T21:54:47Z",
+      "updatedAt": "2026-08-08T21:54:47Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABN7HByg",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-09T02:26:05Z",
+      "updatedAt": "2026-08-09T02:26:05Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABN8u08w",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-09T10:37:01Z",
+      "updatedAt": "2026-08-09T10:37:01Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABODSb8Q",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-10T08:47:49Z",
+      "updatedAt": "2026-08-10T08:47:49Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOJ0DNA",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-10T19:11:55Z",
+      "updatedAt": "2026-08-10T19:11:55Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOWJh7g",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-11T19:15:32Z",
+      "updatedAt": "2026-08-11T19:15:32Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOYFdRA",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-11T22:48:24Z",
+      "updatedAt": "2026-08-11T22:48:24Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOaH2sg",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **failure** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-12T03:21:54Z",
+      "updatedAt": "2026-08-12T03:21:54Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOcFRKQ",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **failure** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-12T07:56:24Z",
+      "updatedAt": "2026-08-12T07:56:24Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOrE5Ew",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-13T11:12:34Z",
+      "updatedAt": "2026-08-13T11:12:34Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOwV37g",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T19:05:36Z",
+      "updatedAt": "2026-08-13T19:05:36Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOw4HyQ",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T20:00:32Z",
+      "updatedAt": "2026-08-13T20:00:32Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOxcSdw",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T21:00:31Z",
+      "updatedAt": "2026-08-13T21:00:31Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOx-5AQ",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T22:01:06Z",
+      "updatedAt": "2026-08-13T22:01:06Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOyanOw",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T23:01:29Z",
+      "updatedAt": "2026-08-13T23:01:29Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOyyyQw",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-13T23:59:13Z",
+      "updatedAt": "2026-08-13T23:59:13Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOzPrCw",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T01:07:10Z",
+      "updatedAt": "2026-08-14T01:07:10Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABOzvh-g",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T02:33:51Z",
+      "updatedAt": "2026-08-14T02:33:51Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO0DnbQ",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T03:31:13Z",
+      "updatedAt": "2026-08-14T03:31:13Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO0VrAg",
+      "body": "### Issue Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Value |\n|--- (cut)",
+      "createdAt": "2026-08-14T04:12:48Z",
+      "updatedAt": "2026-08-14T04:12:48Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO0auXA",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T04:23:30Z",
+      "updatedAt": "2026-08-14T04:23:30Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO0u5ug",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T05:18:59Z",
+      "updatedAt": "2026-08-14T05:18:59Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO1BrSQ",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T06:08:15Z",
+      "updatedAt": "2026-08-14T06:08:15Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO1dSXA",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T07:07:04Z",
+      "updatedAt": "2026-08-14T07:07:04Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO17QFA",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T08:08:10Z",
+      "updatedAt": "2026-08-14T08:08:10Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO2ZKtA",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T09:05:51Z",
+      "updatedAt": "2026-08-14T09:05:51Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO26DxA",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T10:04:39Z",
+      "updatedAt": "2026-08-14T10:04:39Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO3Z3og",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T11:05:38Z",
+      "updatedAt": "2026-08-14T11:05:38Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "id": "IC_kwDODKw3uc8AAAABO30lZQ",
+      "body": "### Dependabot PR Triage (skills-driven)\n\nThreat detection produced a **warning** result for this run.\n\n<details>\n<summary>Run details</summary>\n\n| Field | Valu (cut)",
+      "createdAt": "2026-08-14T11:58:30Z",
+      "updatedAt": "2026-08-14T11:58:30Z",
+      "isMinimized": false,
+      "minimizedReason": null,
+      "authorAssociation": "NONE",
+      "author": {
+       "login": "cli-triage",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

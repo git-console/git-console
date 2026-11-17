@@ -1,7 +1,8 @@
 # 0034. Issues: identity, cache and sync
 
 Date: 2026-11-16
-Status: Accepted 2026-11-16 by the founder (NEX-420)
+Status: Accepted 2026-11-16 by the founder (NEX-420). Amended
+2026-11-16 by NEX-421: see the notes at the end.
 
 ## Context
 ngt adds GitHub issues (NEX-420, founder 2026-11-16): a top-level view on
@@ -110,7 +111,8 @@ Query text stays inside the GitHub crate (ADR 0026's direction).
   paint for 1 extra point per 50 rows.
 - The measured close data shows that "no linked PR" is the usual case for
   a closed issue. Storing the closer apart lets the view say what happened
-  ("closed by hand by alice") instead of "unknown" or a guess.
+  ("closed by alice", with no visible closer; see the notes) instead of
+  "unknown" or a guess.
 
 ## Consequences
 - `section_members` stays PR-only; issue tabs have their own tables, and
@@ -124,3 +126,49 @@ Query text stays inside the GitHub crate (ADR 0026's direction).
 - GHES: sub-issues, issue types and dependencies need GHES 3.18 or 3.19.
   The GHES schema check (NEX-193) decides per host which fields a query
   asks for, and a field a host lacks is "not known", never empty.
+
+## Amended 2026-11-16 (NEX-421): details found while building
+
+- GHES 3.19 has `issueDependenciesSummary` but not its
+  `totalBlockedBy` and `totalBlocking`; GHES 3.20 to 3.22 have both
+  (github/docs schemas, `scripts/check_graphql_schemas.py`). The queries
+  differ by kind of host, not by GHES version (NEX-193): a GitHub
+  Enterprise Server's queries leave the dependency summary out, and it
+  stays "not known" there. Sub-issues, issue types, parents, duplicates
+  and the closing PRs are valid on every supported host.
+- GitHub's issue search answers 0 rows, with no error, for a relative
+  date such as `closed:>@today-30d`. The Reported tab needs one: ngt
+  sends `@today` and `@today-<n>d` as UTC dates, and the tab's key keeps
+  them as written (`docs/specs/config.md`).
+- A reopened issue keeps its last close event: a closer is stored only
+  for a closed issue.
+- The tab sync is built in core (`issues::sync_tab`): the account's
+  stored rate limit and the tab's own backoff hold it, a claim on the
+  tab's `sync_state` row (`issues:<key>`) shares the slot, and a
+  background read waits while the GraphQL budget keeps its tenth. When
+  the session runs it (timers, presence, the tab on screen) comes with
+  the issues view (NEX-420 step 2).
+- Transfers on the host (2026-11-16, public repos): GraphQL
+  `repository(owner, name) { issue(number) }` for a transferred issue's
+  old number answers `NOT_FOUND` (microsoft/vscode#265083, now
+  microsoft/vscode-remote-release#11184); REST answers 301 to the new
+  issue, and 301 with an empty `Location` when the new repo is one the
+  token cannot see. The new issue's node ID holds its repo's database ID
+  (`I_` and MessagePack `[0, repo_db_id, issue_db_id]`), so a transfer
+  changes it, and the "same node ID" rule above rarely fires. A node ID
+  built from the old repo's ID and the issue's database ID answered with
+  the new issue under its new ID. Its `TransferredEvent` names the old
+  repo (`fromRepository.databaseId`). So ngt marks a row asked for as
+  moved only when the answer names a transfer from that row's repo; an
+  answer for another issue with no such event is stored as its own row
+  (review of NEX-421).
+- A close event's `closer` is `null` both when no PR or commit closed
+  the issue and when the token cannot see the one that did. ngt stores
+  it as "no visible closer" (`no_closer`), with the actor who closed
+  it, never as "closed by hand". An access error on the event makes the
+  closer not known (review of NEX-421).
+- GitHub gave `closedAt` and a `stateReason` for each of 500 closed
+  issues (rails/rails, jquery/jquery, cli/cli, microsoft/vscode and the
+  oldest on github.com, back to 2009, 2026-11-16), and no `closedAt` for
+  100 open ones (`stateReason` null or `REOPENED`). The schema now
+  refuses a closed issue with no close time, and the read fails on one.

@@ -851,3 +851,26 @@ actionable.
   (`record_section_fetch`). A session test that checks the stored wait
   after `r` races the sync `r` starts: meet the limit on an open, which
   starts no sync (review of #580, `a_rate_limit_on_the_drift_read_holds_the_account`).
+
+- Issues (NEX-421): `cache/issues.rs` writes and reads the step-74
+  tables; `issues.rs` holds the records, `Tab` and `sync_tab`. A tab's
+  `sync_state` scope is `issues:<key>`: `world_hold`, `hold_sections`
+  and `hold_events` include it, so a rate limit on a tab or a section
+  holds both. `hold_sections(key)` inserts a `section:<key>` row: hold a
+  tab with `hold_issue_tab`, never `hold_sections` with a tab key. The
+  issue model test (`cache::tests::issue_model`) drives the tab store,
+  not `sync_tab`: the claims and holds there would need a model of
+  their own. Each new schema step adds empty pages:
+  `a_rebuilt_cache_counts_the_pages_it_uses` needs its data to outweigh
+  the empty schema four times (step 74 took it from 176 to 661 pages).
+- Issue `moved_to` (review of NEX-421): only a transfer with evidence
+  sets it (the same node ID, or a detail answer whose `TransferredEvent`
+  names the asked row's repo); it is not in `ROW_COLUMNS`, so no row
+  write clears it. A transfer changes the node ID (it holds the repo's
+  database ID), and GraphQL answers `NOT_FOUND` for the old number.
+- A live check of issue tabs: `NGT_LIVE_CACHE_DIR=<scratch> cargo test
+  -p ngt-github --lib -- --ignored --exact
+  issues::tests::live_tab_sync_on_public_repos --nocapture`. Comparing
+  with `gh issue view --json closedByPullRequestsReferences`: gh leaves
+  closed PRs out (`includeClosedPrs` false), ngt asks for them; gh
+  prints an app's login as `app/<name>`, GraphQL as `<name>`.

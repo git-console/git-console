@@ -9992,6 +9992,412 @@ mod sync_recovery {
     }
 }
 
+/// Issue tabs and details (NEX-421) end to end: the GitHub client on
+/// real answers, core's tab sync and the cache.
+mod issues {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::issues::{Skipped, Synced, Tab, sync_tab};
+    use ngt_proto::{AccountId, Host, IssueId};
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    static CLOCK: AtomicI64 = AtomicI64::new(1_800_000_000_000);
+
+    fn clock() -> i64 {
+        CLOCK.fetch_add(1_000, Ordering::SeqCst)
+    }
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("ngt-issues-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn cache(root: &std::path::Path) -> Cache {
+        Cache::open(
+            root,
+            &Owner {
+                account: AccountId {
+                    host: Host::github_com(),
+                    user_db_id: 1,
+                },
+                login: "user1".into(),
+                scopes: "repo".into(),
+            },
+        )
+        .unwrap()
+    }
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn tab() -> Tab {
+        Tab::new("Parents", "repo:cli/cli is:issue has:parent-issue").unwrap()
+    }
+
+    /// What a failed read must leave as it was: the row counts of the
+    /// issue tables (a row outside every tab too), each member's last
+    /// sighting, and the tab's sync watermark.
+    async fn stored(cache: &Cache) -> (Vec<i64>, Vec<(i64, i64)>, (Option<i64>, Option<i64>)) {
+        fn fail(e: impl std::fmt::Display) -> ngt_core::Error {
+            ngt_core::Error::Internal(e.to_string())
+        }
+        let scope = tab().scope();
+        cache
+            .call(move |c| {
+                let mut counts = Vec::new();
+                for table in ["issues", "issue_fixes", "issue_bodies", "issue_comments"] {
+                    counts.push(
+                        c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                            .map_err(fail)?,
+                    );
+                }
+                let members = c
+                    .prepare("SELECT issue_pk, last_seen_ms FROM issue_members ORDER BY issue_pk")
+                    .and_then(|mut s| {
+                        s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .map_err(fail)?;
+                let watermark = c
+                    .query_row(
+                        "SELECT last_synced_at_ms, last_synced_end_ms FROM sync_state
+                         WHERE scope = ?1",
+                        [scope],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(fail)?;
+                Ok((counts, members, watermark))
+            })
+            .await
+            .unwrap()
+    }
+
+    /// A complete tab read stores every issue of the real page, its
+    /// members and the tab's sync, in one read.
+    #[tokio::test]
+    async fn a_tab_sync_stores_a_real_page() {
+        let dir = scratch("tab-sync");
+        let cache = cache(&dir.0);
+        let (server, gh) = setup().await;
+        let search = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("search(query: $q, type: ISSUE_ADVANCED");
+                then.status(200)
+                    .json_body(fixture("issue_search_cli_parent.json"));
+            })
+            .await;
+        let done = sync_tab(&gh, &cache, &tab(), clock, 0, false)
+            .await
+            .unwrap();
+        let Synced::Stored(r) = done else {
+            panic!("{done:?}")
+        };
+        assert_eq!(r.inserted, 24);
+        search.assert_async().await;
+        let view = cache.issue_tab(tab().key, 100).await.unwrap();
+        assert_eq!(view.issues.len(), 24);
+        let sync = view.sync.unwrap();
+        assert_eq!((sync.complete, sync.total), (Some(true), Some(24)));
+        let i = cache
+            .issue(IssueId {
+                host: Host::github_com(),
+                repo_db_id: 212613049,
+                number: 14529,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(i.record.sub_issues.unwrap().total, 6);
+        assert_eq!(i.record.parent.unwrap().unwrap().number, 14563);
+    }
+
+    /// A search that ends with fewer rows than GitHub counts is not
+    /// complete: it drops no member.
+    #[tokio::test]
+    async fn a_short_tab_read_drops_no_member() {
+        let dir = scratch("tab-short");
+        let cache = cache(&dir.0);
+        let (server, gh) = setup().await;
+        let full = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(fixture("issue_search_cli_parent.json"));
+            })
+            .await;
+        sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        full.delete_async().await;
+        let mut short = fixture("issue_search_cli_parent.json");
+        short["data"]["search"]["issueCount"] = 30.into();
+        short["data"]["search"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(10);
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.status(200).json_body(short.clone());
+            })
+            .await;
+        sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        let view = cache.issue_tab(tab().key, 100).await.unwrap();
+        assert_eq!(view.issues.len(), 24, "no member left");
+        assert_eq!(view.sync.unwrap().complete, Some(false));
+    }
+
+    /// The spec's failure paths (rule 74): a partial walk, 403, 429, a
+    /// timeout, malformed JSON and a page with a pull request (the query
+    /// found PRs) change and remove no stored row, keep
+    /// the last good read's time, and show the error. A rate limit holds
+    /// the account; the next good read recovers.
+    #[tokio::test]
+    async fn a_failed_tab_read_changes_nothing() {
+        let cases = [
+            (
+                "forbidden",
+                403,
+                "{\"message\":\"Forbidden\"}",
+                ErrorCode::Host,
+            ),
+            ("rate-limit", 429, "slow down", ErrorCode::RateLimited),
+            ("malformed", 200, "{\"data\":", ErrorCode::Host),
+            ("timeout", 200, "{}", ErrorCode::Network),
+            // A last page with a pull request: the query found PRs.
+            (
+                "pr-row",
+                200,
+                "{\"data\":{\"search\":{\"issueCount\":27,\
+                 \"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\
+                 \"nodes\":[{\"__typename\":\"PullRequest\"}]}}}",
+                ErrorCode::Host,
+            ),
+        ];
+        for (name, status, body, code) in cases {
+            let dir = scratch(&format!("tab-fail-{name}"));
+            let cache = cache(&dir.0);
+            let (server, gh) = setup().await;
+            let seed = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200)
+                        .json_body(fixture("issue_search_cli_parent.json"));
+                })
+                .await;
+            sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+            seed.delete_async().await;
+            let before = cache.issue_tab(tab().key, 100).await.unwrap();
+            let rows = stored(&cache).await;
+            assert!(rows.0[0] > 0 && !rows.1.is_empty(), "{name}: seeded");
+            // Page 1 is a real first page with a next page; page 2 fails.
+            let first = fixture("issue_search_cli_reopened.json");
+            let cursor = first["data"]["search"]["pageInfo"]["endCursor"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            server
+                .mock_async(move |when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({"variables":{"after":null}}).to_string());
+                    then.status(200).json_body(first.clone());
+                })
+                .await;
+            let page2 = server
+                .mock_async(move |when, then| {
+                    when.method("POST").json_body_includes(
+                        json!({"variables":{"after":cursor.clone()}}).to_string(),
+                    );
+                    let then = then.status(status).body(body);
+                    if name == "timeout" {
+                        then.delay(Duration::from_secs(10));
+                    }
+                })
+                .await;
+            let fault = GitHub::new(
+                Client::for_local_test(
+                    &format!("{}/graphql", server.base_url()),
+                    SecretString::from(TOKEN.to_owned()),
+                    Pacing {
+                        request_timeout: Duration::from_secs(2),
+                        retries: 0,
+                        ..fast()
+                    },
+                )
+                .unwrap(),
+            );
+            let failure = sync_tab(&fault, &cache, &tab(), clock, 0, true)
+                .await
+                .unwrap_err();
+            assert_eq!(failure.error.code(), code, "{name}");
+            assert!(page2.calls_async().await >= 1, "{name}: page 2 was asked");
+            let after = cache.issue_tab(tab().key, 100).await.unwrap();
+            // Page 1's issues are not in the tab: only the counts show
+            // them if they were stored.
+            assert_eq!(stored(&cache).await, rows, "{name}: tables unchanged");
+            assert_eq!(after.issues, before.issues, "{name}: rows stay whole");
+            let (old, new) = (before.sync.unwrap(), after.sync.unwrap());
+            assert_eq!(new.last_synced_at_ms, old.last_synced_at_ms, "{name}");
+            assert_eq!(new.complete, old.complete, "{name}");
+            assert!(new.last_error.is_some(), "{name}: the error shows");
+            assert!(new.next_allowed_at_ms.is_some(), "{name}: a backoff");
+            if name == "rate-limit" {
+                assert!(
+                    cache.world_hold().await.unwrap().is_some(),
+                    "a rate limit holds the account"
+                );
+            }
+            // Held: the next sync sends nothing, even when asked.
+            server.reset_async().await;
+            let none = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(500);
+                })
+                .await;
+            let held = sync_tab(&gh, &cache, &tab(), clock, 1, true).await.unwrap();
+            assert!(
+                matches!(held, Synced::Skipped(Skipped::Held(_))),
+                "{name}: {held:?}"
+            );
+            none.assert_calls_async(0).await;
+        }
+    }
+
+    /// The shared schedule: a slot another process claimed is not read
+    /// again; asking (`manual`) takes it.
+    #[tokio::test]
+    async fn a_claimed_tab_is_left_to_its_holder() {
+        let dir = scratch("tab-claim");
+        let cache = cache(&dir.0);
+        let (server, gh) = setup().await;
+        let search = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(fixture("issue_search_cli_parent.json"));
+            })
+            .await;
+        let now = clock();
+        assert!(
+            cache
+                .claim_scope(tab().scope(), now, now + 60_000, false)
+                .await
+                .unwrap()
+        );
+        let skipped = sync_tab(&gh, &cache, &tab(), clock, 0, false)
+            .await
+            .unwrap();
+        assert_eq!(skipped, Synced::Skipped(Skipped::Claimed));
+        search.assert_calls_async(0).await;
+        let done = sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        assert!(matches!(done, Synced::Stored(_)), "{done:?}");
+        search.assert_calls_async(1).await;
+    }
+
+    /// An issue's detail reads its older comment pages, newest page
+    /// first, and stores all 231 comments of cli/cli#14090 oldest first.
+    /// A failed page fails the read, and the stored detail stays.
+    #[tokio::test]
+    async fn a_detail_reads_every_comment_page() {
+        let dir = scratch("detail-pages");
+        let cache = cache(&dir.0);
+        let (server, gh) = setup().await;
+        let first = fixture("issue_detail_cli_14090.json");
+        let page2 = fixture("issue_comments_cli_14090_2.json");
+        let c1 = first["data"]["repository"]["issue"]["conversation"]["pageInfo"]["startCursor"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let c2 = page2["data"]["node"]["comments"]["pageInfo"]["startCursor"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        server
+            .mock_async(move |when, then| {
+                when.method("POST").body_includes("issue(number: $number)");
+                then.status(200).json_body(first.clone());
+            })
+            .await;
+        server
+            .mock_async(move |when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({"variables":{"before":c1.clone()}}).to_string());
+                then.status(200).json_body(page2.clone());
+            })
+            .await;
+        let last = server
+            .mock_async(move |when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({"variables":{"before":c2.clone()}}).to_string());
+                then.status(200)
+                    .json_body(fixture("issue_comments_cli_14090_3.json"));
+            })
+            .await;
+        let started = clock();
+        let d = gh.issue_by_number("cli/cli", 14090).await.unwrap();
+        assert_eq!(
+            (d.comments.len(), d.comments_total, d.older),
+            (231, 231, false)
+        );
+        assert!(
+            d.comments
+                .windows(2)
+                .all(|w| w[0].created_at_ms <= w[1].created_at_ms),
+            "oldest first"
+        );
+        cache.record_issue_detail(started, d, None).await.unwrap();
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 212613049,
+            number: 14090,
+        };
+        let stored = cache.issue_detail(id.clone()).await.unwrap().unwrap();
+        assert_eq!(stored.comments.len(), 231);
+
+        last.delete_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("before: $before");
+                then.status(502).body("<html>timeout</html>");
+            })
+            .await;
+        assert!(gh.issue_by_number("cli/cli", 14090).await.is_err());
+        assert_eq!(cache.issue_detail(id).await.unwrap().unwrap(), stored);
+    }
+
+    /// A number that is no issue (a PR, or none) is not found.
+    #[tokio::test]
+    async fn a_number_that_is_no_issue_is_not_found() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": { "repository": { "issue": null } },
+                    "errors": [{
+                        "type": "NOT_FOUND",
+                        "path": ["repository", "issue"],
+                        "message": "Could not resolve to an Issue with the number of 14951."
+                    }]
+                }));
+            })
+            .await;
+        let err = gh.issue_by_number("cli/cli", 14951).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound);
+    }
+}
+
 mod base_tip {
     //! NEX-386: the tip of a PR's base branch now, its first parents and
     //! its contexts, from real answers (2026-11-14), and what a failed

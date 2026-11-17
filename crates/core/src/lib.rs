@@ -27,6 +27,7 @@ pub mod files;
 pub mod filter;
 pub mod grammar;
 pub mod history;
+pub mod issues;
 pub mod journey;
 pub mod landed;
 pub mod life;

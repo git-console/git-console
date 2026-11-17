@@ -37,6 +37,12 @@ text_enum!(
 );
 
 text_enum!(
+    /// An issue's state (ADR 0034). Why it closed is GitHub's
+    /// `stateReason`, kept verbatim next to it.
+    IssueState { Open = "open", Closed = "closed" }
+);
+
+text_enum!(
     /// GitHub `reviewDecision`. A fetched `None` means the repo requires no review.
     ReviewDecision {
         Approved = "approved",
@@ -103,6 +109,9 @@ mod tests {
         }
         for s in AuthorKind::ALL {
             assert_eq!(AuthorKind::parse(s.as_str()), Some(*s));
+        }
+        for s in IssueState::ALL {
+            assert_eq!(IssueState::parse(s.as_str()), Some(*s));
         }
         assert_eq!(CiState::parse("SUCCESS"), None, "stored form is lower case");
     }

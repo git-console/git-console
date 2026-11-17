@@ -1,0 +1,43 @@
+# One issue's row in the issue list (NEX-421, ADR 0034; measured in
+# docs/research/engineering/67-issues.md part 3): the Flow row's facts,
+# the closing PRs with their state, review and CI, and the last close
+# event with its closer. The dependency summary is its own fragment
+# (`issue_dependencies.graphql`): GHES 3.19 lacks its total counts.
+fragment IssueRow on Issue {
+  id number title body state stateReason createdAt updatedAt closedAt
+  author { login __typename }
+  authorAssociation
+  repository { databaseId id nameWithOwner isPrivate }
+  issueType { name }
+  labels(first: 100) { totalCount nodes { name color } }
+  assignedActors(first: 20) { totalCount nodes { __typename ... on Actor { login } } }
+  comments { totalCount }
+  reactions(content: THUMBS_UP) { totalCount }
+  subIssuesSummary { total completed }
+  parent { number repository { databaseId nameWithOwner } }
+  duplicateOf { number repository { databaseId nameWithOwner } }
+  closedByPullRequestsReferences(first: 3, includeClosedPrs: true) {
+    totalCount
+    nodes {
+      id number state isDraft createdAt mergedAt reviewDecision
+      mergeCommit { oid }
+      author { login __typename }
+      repository { databaseId nameWithOwner }
+      statusCheckRollup { state }
+    }
+  }
+  closeEvent: timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+    nodes {
+      __typename
+      ... on ClosedEvent {
+        createdAt stateReason
+        actor { login __typename }
+        closer {
+          __typename
+          ... on PullRequest { number repository { databaseId nameWithOwner } }
+          ... on Commit { oid }
+        }
+      }
+    }
+  }
+}
