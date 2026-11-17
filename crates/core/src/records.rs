@@ -1709,6 +1709,13 @@ pub struct CiMeta {
     pub branches_unknown: usize,
     /// The stalest landed sync of my world; `null`: a repo never synced.
     pub landed_synced_at_ms: Option<i64>,
+    /// Repos of my world whose last landed sync failed (NEX-406), as in
+    /// `landed`: their default branch's state is from an older sync, or
+    /// not known. Their good data stays.
+    pub failing_repos: u64,
+    /// Repos of my world never synced (NEX-406), as in `landed`: their
+    /// default branch is not on the board.
+    pub unsynced_repos: u64,
     /// My PRs of the board not listed (NEX-416): `--json` and `--ndjson`
     /// keep the board's rows under `agent::BOARD_MAX_BYTES` of JSON, so
     /// that it fits an MCP result. Past that size each PR lists at most
@@ -1744,6 +1751,22 @@ pub struct CheckFacts {
     pub completed_at_ms: Option<i64>,
     /// The check's page on the host.
     pub url: Option<String>,
+    /// It must pass before the PR can merge (NEX-406): its name is one
+    /// of the base branch's required checks, as `pr status` names them
+    /// (`required_checks`). `false`: the rules, read whole, do not name
+    /// it. `null` where `pr status` says `required_checks` is unknown:
+    /// the rules were not read for the PR's head, or GitHub listed them
+    /// in part.
+    pub required: Option<bool>,
+    /// A check run's workflow run attempt: 1 for the first run, more after
+    /// a re-run (NEX-406). `null`: not a workflow run, read from a GitHub
+    /// Enterprise Server (ngt does not ask: 3.19 to 3.21 lack it), or
+    /// stored before ngt read it.
+    pub attempt: Option<u32>,
+    /// What the check says it found, verbatim: a check run's output title
+    /// or a commit status's description (NEX-406). Host text. `null`:
+    /// GitHub gave none, or stored before ngt read it.
+    pub description: Option<String>,
 }
 
 /// One of my open PRs whose CI fails, runs or waits: for a maintainer's
@@ -1935,6 +1958,10 @@ pub struct CiCheck {
     pub started_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
     pub url: Option<String>,
+    /// As in `CheckFacts` (NEX-406).
+    pub required: Option<bool>,
+    pub attempt: Option<u32>,
+    pub description: Option<String>,
     pub trust: Trust,
 }
 

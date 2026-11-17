@@ -63,6 +63,8 @@ impl JobInfo {
             started_at_ms: self.started_at_ms,
             completed_at_ms: self.completed_at_ms,
             url: None,
+            attempt: None,
+            description: None,
         }
     }
 }

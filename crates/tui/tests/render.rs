@@ -1135,6 +1135,8 @@ fn check(key: &str, name: &str, status: &str, conclusion: Option<&str>, ago: i64
         started_at_ms: Some(NOW - ago - MIN),
         completed_at_ms: conclusion.map(|_| NOW - ago),
         url: None,
+        attempt: None,
+        description: None,
     }
 }
 
@@ -17224,6 +17226,8 @@ mod ci_view {
                 started_at_ms: Some(NOW - 5 * MIN),
                 completed_at_ms: None,
                 url: None,
+                attempt: None,
+                description: None,
             },
         ];
         d.checks_total = 7;
@@ -18320,6 +18324,8 @@ mod ci_board {
             branches_unknown: 1,
             landed_synced_at_ms: Some(NOW - 2 * MIN),
             branch_synced_at_ms: Default::default(),
+            failing_repos: 0,
+            unsynced_repos: 0,
             queue: vec![QueueRow {
                 pr: q[2].clone(),
                 entry: ngt_core::merge::QueueEntry {

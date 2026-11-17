@@ -13,16 +13,27 @@ use crate::client::Client;
 use crate::time::parse_ms;
 
 /// The next page of a commit's contexts, by the commit's node ID.
-pub(crate) const PAGE: &str = concat!(
-    "query ($id: ID!, $after: String!) {\n",
-    "  node(id: $id) { __typename ... on Commit { statusCheckRollup {\n",
-    "    contexts(first: 100, after: $after) {\n",
-    "      totalCount pageInfo { hasNextPage endCursor } nodes { ...Context }\n",
-    "    }\n",
-    "  } } }\n",
-    "}\n",
-    include_str!("context.graphql")
-);
+macro_rules! page {
+    ($context:literal) => {
+        concat!(
+            "query ($id: ID!, $after: String!) {\n",
+            "  node(id: $id) { __typename ... on Commit { statusCheckRollup {\n",
+            "    contexts(first: 100, after: $after) {\n",
+            "      totalCount pageInfo { hasNextPage endCursor } nodes { ...Context }\n",
+            "    }\n",
+            "  } } }\n",
+            "}\n",
+            include_str!($context)
+        )
+    };
+}
+
+/// For github.com and GHE.com.
+pub(crate) const PAGE: &str = page!("context.graphql");
+
+/// For a GitHub Enterprise Server: without `runAttempt`, which 3.19 to
+/// 3.21 do not have (NEX-406).
+pub(crate) const PAGE_SERVER: &str = page!("context_server.graphql");
 
 /// The waiting workflows of some PRs' heads, by PR node ID (NEX-89).
 pub(crate) const WAITING: &str = concat!(
@@ -105,6 +116,8 @@ struct GqlCheck {
     started_at: Option<String>,
     completed_at: Option<String>,
     details_url: Option<String>,
+    /// The check run's output title: what the app says the check found.
+    title: Option<String>,
     check_suite: Option<CheckSuite>,
     // StatusContext
     id: Option<String>,
@@ -112,6 +125,20 @@ struct GqlCheck {
     state: Option<String>,
     target_url: Option<String>,
     created_at: Option<String>,
+    description: Option<String>,
+}
+
+/// The most characters of a check's description ngt keeps (NEX-406):
+/// any app that can write checks sets this text, and one long title
+/// must not push other PRs out of a byte-limited board. Longer text ends
+/// in `…`.
+const DESCRIPTION_CHARS: usize = 256;
+
+fn capped(s: String) -> String {
+    match s.char_indices().nth(DESCRIPTION_CHARS) {
+        None => s,
+        Some((at, _)) => format!("{}…", &s[..at]),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,6 +150,8 @@ struct CheckSuite {
 #[derive(Debug, Deserialize)]
 struct WorkflowRun {
     event: Option<String>,
+    #[serde(rename = "runAttempt")]
+    run_attempt: Option<u32>,
     workflow: Workflow,
 }
 
@@ -215,13 +244,14 @@ impl Read {
         struct PageRollup {
             contexts: Contexts,
         }
+        let document = crate::Queries::of(client.host()).checks_page;
         let mut used = 0;
         while used < pages
             && let Some((id, after)) = self.next.take()
         {
             used += 1;
             let answer = client
-                .graphql::<Data>(PAGE, serde_json::json!({ "id": id, "after": after }))
+                .graphql::<Data>(document, serde_json::json!({ "id": id, "after": after }))
                 .await?;
             let bad = |what: &str| Error::Host {
                 host: client.host().to_string(),
@@ -376,12 +406,14 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
                 kind: CheckKind::Run,
                 name: c.name.ok_or("check run name")?,
                 event: run.as_ref().and_then(|r| r.event.clone()),
+                attempt: run.as_ref().and_then(|r| r.run_attempt),
                 workflow: run.map(|r| r.workflow.name),
                 status: Some(c.status.ok_or("check run status")?),
                 conclusion: c.conclusion,
                 started_at_ms: time(c.started_at, "check start time")?,
                 completed_at_ms: time(c.completed_at, "check end time")?,
                 url: c.details_url,
+                description: c.title.map(capped),
             }))
         }
         "StatusContext" => Ok(Some(CheckRecord {
@@ -398,6 +430,8 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
             started_at_ms: time(c.created_at, "status time")?,
             completed_at_ms: None,
             url: c.target_url,
+            attempt: None,
+            description: c.description.map(capped),
         })),
         _ => {
             tracing::warn!("unknown check kind; not shown");
@@ -436,6 +470,8 @@ mod tests {
             "page_3" => include_str!("../tests/fixtures/checks_page_pytorch_196435_3.json"),
             "page_4" => include_str!("../tests/fixtures/checks_page_pytorch_196435_4.json"),
             "waiting" => include_str!("../tests/fixtures/waiting_three_prs.json"),
+            "grafana_137900" => include_str!("../tests/fixtures/checks_page_grafana_137900.json"),
+            "uv_23223" => include_str!("../tests/fixtures/checks_page_uv_23223.json"),
             _ => unreachable!(),
         };
         serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
@@ -490,6 +526,59 @@ mod tests {
         let (d, _) = detail("cli_14474");
         assert_eq!(rollup(&d), Some(CiState::Success));
         assert_eq!(d.waiting, Some(1));
+    }
+
+    /// A check's description is host text any app can set: it is kept up
+    /// to `DESCRIPTION_CHARS` characters, cut on a character, never a
+    /// byte, and ends in `…` when cut.
+    #[test]
+    fn a_long_description_is_cut() {
+        assert_eq!(capped("passed".into()), "passed");
+        let exact = "é".repeat(DESCRIPTION_CHARS);
+        assert_eq!(capped(exact.clone()), exact);
+        let long = capped("é".repeat(DESCRIPTION_CHARS + 1));
+        assert_eq!(long.chars().count(), DESCRIPTION_CHARS + 1);
+        assert!(long.ends_with("é…"));
+    }
+
+    /// One page of real contexts, as `Read::add` keeps them.
+    fn page(name: &str) -> Vec<CheckRecord> {
+        let contexts = fixture(name)["node"]["statusCheckRollup"]["contexts"].clone();
+        let mut read = Read {
+            checks: Vec::new(),
+            total: 0,
+            waiting: None,
+            next: None,
+        };
+        read.add(serde_json::from_value(contexts).unwrap(), None)
+            .unwrap();
+        read.checks
+    }
+
+    /// NEX-406 (real answers, 2026-11-15): a check run's output title and
+    /// a commit status's description are kept verbatim as what the check
+    /// found (grafana#137900); a re-run's workflow attempt is kept (uv#23223
+    /// ran twice). An app's check run with no workflow has no attempt.
+    #[test]
+    fn a_check_keeps_its_description_and_attempt() {
+        let grafana = page("grafana_137900");
+        let by_name = |name: &str| grafana.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(
+            by_name("Socket Security: Pull Request Alerts")
+                .description
+                .as_deref(),
+            Some("Pull Request #137900 Alerts: Skipped")
+        );
+        let policy = by_name("policy-bot");
+        assert_eq!(policy.kind, CheckKind::Status);
+        assert_eq!(policy.description.as_deref(), Some("0/1 rules approved"));
+        assert_eq!(policy.attempt, None, "a status has no attempt");
+        assert_eq!(by_name("signed-commits").attempt, Some(1));
+        assert_eq!(by_name("signed-commits").description, None);
+        assert_eq!(by_name("Cursor Bugbot").attempt, None, "not a workflow run");
+        let uv = page("uv_23223");
+        assert_eq!(uv.len(), 6);
+        assert!(uv.iter().all(|c| c.attempt == Some(2)), "{uv:?}");
     }
 
     /// pytorch#196435 has 340 contexts; its one failure is on page 3.

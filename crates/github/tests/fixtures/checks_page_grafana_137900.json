@@ -1,0 +1,181 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Commit",
+      "statusCheckRollup": {
+        "contexts": {
+          "totalCount": 11,
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MTE"
+          },
+          "nodes": [
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879942709,
+              "name": "main",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:55Z",
+              "completedAt": "2026-11-15T16:37:03Z",
+              "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433402/job/132879942709",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request_target",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Auto-milestone"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879943556,
+              "name": "signed-commits",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:33Z",
+              "completedAt": "2026-11-15T16:36:39Z",
+              "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433413/job/132879943556",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request_target",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Display info box when PR contains unsigned commits"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879943419,
+              "name": "Capture PR metadata for handler",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:37:25Z",
+              "completedAt": "2026-11-15T16:37:38Z",
+              "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433390/job/132879943419",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request_target",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "External PR Notify Trigger"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879943250,
+              "name": "main",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:49Z",
+              "completedAt": "2026-11-15T16:36:57Z",
+              "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433427/job/132879943250",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request_target",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "PR automation"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOAOaWjc8AAAANusuZKg",
+              "context": "policy-bot",
+              "state": "PENDING",
+              "targetUrl": "https://github-policy-bot-grafana.grafana-ops.net/details/grafana/grafana/137900",
+              "createdAt": "2026-11-15T16:36:33Z",
+              "description": "0/1 rules approved"
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOAOaWjc8AAAANusuXSw",
+              "context": "policy-bot: main",
+              "state": "PENDING",
+              "targetUrl": "https://github-policy-bot-grafana.grafana-ops.net/details/grafana/grafana/137900",
+              "createdAt": "2026-11-15T16:36:32Z",
+              "description": "0/1 rules approved"
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879994798,
+              "name": "Cursor Bugbot",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:42Z",
+              "completedAt": "2026-11-15T16:41:02Z",
+              "detailsUrl": "https://cursor.com/docs/bugbot",
+              "title": "Bugbot Review",
+              "checkSuite": {
+                "workflowRun": null
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879950872,
+              "name": "Socket Security: Project Report",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:33Z",
+              "completedAt": "2026-11-15T16:36:53Z",
+              "detailsUrl": "https://socket.dev/dashboard/org/grafana/sbom/5a76c8dd-4bc5-4836-84cf-73073cbbbdff",
+              "title": "Project Report: Success",
+              "checkSuite": {
+                "workflowRun": null
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132880052744,
+              "name": "Socket Security: Pull Request Alerts",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:53Z",
+              "completedAt": "2026-11-15T16:37:00Z",
+              "detailsUrl": "https://socket.dev",
+              "title": "Pull Request #137900 Alerts: Skipped",
+              "checkSuite": {
+                "workflowRun": null
+              }
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOAOaWjc8AAAANusyAnQ",
+              "context": "license/cla",
+              "state": "SUCCESS",
+              "targetUrl": "https://cla-assistant.io/grafana/grafana?pullRequest=137900",
+              "createdAt": "2026-11-15T16:38:20Z",
+              "description": "Contributor License Agreement is signed."
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 132879935890,
+              "name": "semgrep-cloud-platform/scan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-15T16:36:30Z",
+              "completedAt": "2026-11-15T16:37:13Z",
+              "detailsUrl": "https://semgrep.dev/orgs/grafana_labs/projects/3521502/scans/269325310",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": null
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

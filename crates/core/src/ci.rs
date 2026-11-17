@@ -130,6 +130,11 @@ pub struct CiBoard {
     /// Each synced repo's last successful landed sync, by `owner/name`:
     /// how old a branch's row is (NEX-403). `None`: it never had one.
     pub branch_synced_at_ms: std::collections::HashMap<String, Option<i64>>,
+    /// Repos of my world whose last landed sync failed, and repos never
+    /// synced, as the landed feed counts them (NEX-406): their default
+    /// branch's state may be old or missing.
+    pub failing_repos: usize,
+    pub unsynced_repos: usize,
     /// My PRs in a merge queue, by repo and position.
     pub queue: Vec<QueueRow>,
     /// Repos of my world the TUI's scope hides (NEX-321), whose branches

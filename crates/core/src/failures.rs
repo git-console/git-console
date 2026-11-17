@@ -438,6 +438,8 @@ mod tests {
             started_at_ms: None,
             completed_at_ms: None,
             url: None,
+            attempt: None,
+            description: None,
         };
         let read = |n: u64, skipped: bool| JobRead {
             check: check(n),

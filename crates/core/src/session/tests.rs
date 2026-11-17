@@ -2936,6 +2936,8 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
             started_at_ms: None,
             completed_at_ms: None,
             url: None,
+            attempt: None,
+            description: None,
         }],
         checks_total: 1,
         waiting: None,

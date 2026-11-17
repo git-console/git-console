@@ -1420,6 +1420,32 @@ pub fn verdict_code(state: ngt_proto::PrState, verdict: &crate::merge::Verdict) 
     }
 }
 
+/// The merge facts of the stored detail, while it is for the row's head:
+/// a push makes them old.
+fn head_facts<'a>(
+    s: &crate::cache::PrSummary,
+    detail: Option<&'a crate::cache::PrDetailView>,
+) -> Option<&'a crate::merge::MergeFacts> {
+    let head = s.details.as_ref().and_then(|r| r.head_sha.as_deref());
+    detail
+        .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
+        .and_then(|d| d.merge.as_ref())
+}
+
+/// The base branch's required checks, as `pr status` says them and `ngt
+/// ci` marks them (NEX-406): from rules read for the row's head. `None`:
+/// not read, or GitHub listed the rule sets in part, which cannot name
+/// every required check.
+fn required_checks<'a>(
+    s: &crate::cache::PrSummary,
+    detail: Option<&'a crate::cache::PrDetailView>,
+) -> Option<&'a [String]> {
+    head_facts(s, detail)
+        .and_then(|f| f.rules.as_ref())
+        .filter(|r| r.complete)
+        .map(|r| r.required_checks.as_slice())
+}
+
 /// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
 /// and the facts they come from. What ngt does not know for the PR's
 /// head is `"unknown"`, never a guess.
@@ -1439,13 +1465,8 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
     let row = s.details.as_ref();
     let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
     let verdict_code = verdict_code(s.state, &verdict);
-    // The facts of the stored detail, while it is for the row's head.
     let head = row.and_then(|r| r.head_sha.as_deref());
-    let facts = pr
-        .detail
-        .as_ref()
-        .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
-        .and_then(|d| d.merge.as_ref());
+    let facts = head_facts(s, pr.detail.as_ref());
     let known = |v: Option<&String>| v.map_or(OrUnknown::UNKNOWN, |v| OrUnknown::Known(clean(v)));
     let rules = facts.and_then(|f| f.rules.as_ref());
     r::PrStatus {
@@ -1472,12 +1493,9 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
                 eta_secs: q.eta_secs,
             }))
         }),
-        // A rule set GitHub listed in part cannot name every required check.
-        required_checks: rules
-            .filter(|r| r.complete)
-            .map_or(OrUnknown::UNKNOWN, |r| {
-                OrUnknown::Known(r.required_checks.iter().map(|n| clean(n)).collect())
-            }),
+        required_checks: required_checks(s, pr.detail.as_ref()).map_or(OrUnknown::UNKNOWN, |n| {
+            OrUnknown::Known(n.iter().map(|n| clean(n)).collect())
+        }),
         approvals_required: rules.map_or(OrUnknown::UNKNOWN, |r| {
             OrUnknown::Known(r.required_approvals)
         }),
@@ -4173,6 +4191,7 @@ pub const UNTRUSTED_CI: &[&str] = &[
     "name",
     "workflow",
     "url",
+    "description",
 ];
 
 /// The checks a board row lists at most (NEX-404); `checks_left_out`
@@ -4187,9 +4206,12 @@ pub const BOARD_CHECKS_CUT: usize = 5;
 /// The JSON bytes the rows of `ngt ci --json` hold at most (NEX-416):
 /// past it, each PR lists [`BOARD_CHECKS_CUT`] checks, then the last PRs
 /// go, counted in `meta.mine_left_out`. The rest of an MCP result's 64
-/// KiB is room for `meta` and `end`. Measured with pytorch-like checks:
-/// 15 red PRs with 10 checks each were 62 KB, 20 were 82 KB.
-pub const BOARD_MAX_BYTES: usize = 48 * 1024;
+/// KiB is room for `meta` (510 bytes) and `end`. Measured with
+/// pytorch-like checks: 15 red PRs with 10 checks each were 62 KB, 20
+/// were 82 KB. NEX-406 raised it from 48 KiB: `required`, `attempt` and
+/// `description` add about 45 bytes to each check, and 20 PRs with 5
+/// checks each grew from about 45.6 KB to 50,102 bytes.
+pub const BOARD_MAX_BYTES: usize = 52 * 1024;
 
 /// The running checks `ngt ci <PR> --needs-look` lists at most (NEX-416):
 /// 400 running pytorch checks were 171,754 bytes, over an MCP result's
@@ -4210,10 +4232,28 @@ fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
 }
 
 /// Fields of `ngt ci <PR>` that hold host text.
-pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url"];
+pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "description"];
+
+/// Whether a check must pass before the PR can merge (NEX-406): its name
+/// is one of the base branch's required checks that `pr status` names
+/// (`required_checks`), matched by name as `merge` matches them for the
+/// blockers. `None` where `pr status` says `"unknown"`: the rules were
+/// not read for the row's head, or GitHub listed them in part, so a name
+/// may be missing.
+fn required_of<'a>(
+    pr: &crate::cache::PrSummary,
+    detail: &'a crate::cache::PrDetailView,
+) -> impl Fn(&str) -> Option<bool> + 'a {
+    let known = required_checks(pr, Some(detail));
+    move |name| known.map(|names| names.iter().any(|n| n == name))
+}
 
 /// One stored check as GitHub reported it, with ngt's word for it.
-fn check_facts(o: crate::checks::Outcome, c: &crate::cache::CheckRecord) -> r::CheckFacts {
+fn check_facts(
+    o: crate::checks::Outcome,
+    c: &crate::cache::CheckRecord,
+    required: Option<bool>,
+) -> r::CheckFacts {
     r::CheckFacts {
         name: clean(&c.name),
         workflow: c.workflow.as_deref().map(clean),
@@ -4228,6 +4268,9 @@ fn check_facts(o: crate::checks::Outcome, c: &crate::cache::CheckRecord) -> r::C
         started_at_ms: c.started_at_ms,
         completed_at_ms: c.completed_at_ms,
         url: c.url.as_deref().map(clean),
+        required,
+        attempt: c.attempt,
+        description: c.description.as_deref().map(clean),
     }
 }
 
@@ -4259,10 +4302,11 @@ pub fn ci_board_records(
             let (sorted, _) = crate::checks::worst_first(&d.checks, d.events_known);
             let look: Vec<_> = sorted.into_iter().filter(|(o, _)| o.needs_look()).collect();
             let left_out = look.len().saturating_sub(at_most);
+            let required = required_of(pr, d);
             let shown = look
                 .into_iter()
                 .take(at_most)
-                .map(|(o, c)| check_facts(o, c))
+                .map(|(o, c)| check_facts(o, c, required(&c.name)))
                 .collect::<Vec<_>>();
             (shown, left_out)
         });
@@ -4382,6 +4426,8 @@ pub fn ci_board_records(
         branches: board.branches,
         branches_unknown: board.branches_unknown,
         landed_synced_at_ms: board.landed_synced_at_ms,
+        failing_repos: board.failing_repos as u64,
+        unsynced_repos: board.unsynced_repos as u64,
         mine_left_out,
         untrusted_fields: UNTRUSTED_CI,
         trust,
@@ -4437,10 +4483,11 @@ pub fn ci_checks_records(
             running <= NEEDS_LOOK_RUNNING
         });
     }
+    let required = required_of(pr, detail);
     let mut checks: Vec<C> = sorted
         .into_iter()
         .map(|(o, c)| {
-            let f = check_facts(o, c);
+            let f = check_facts(o, c, required(&c.name));
             C::Check(Box::new(r::CiCheck {
                 name: f.name,
                 workflow: f.workflow,
@@ -4452,6 +4499,9 @@ pub fn ci_checks_records(
                 started_at_ms: f.started_at_ms,
                 completed_at_ms: f.completed_at_ms,
                 url: f.url,
+                required: f.required,
+                attempt: f.attempt,
+                description: f.description,
                 trust,
             }))
         })
@@ -5075,6 +5125,8 @@ mod golden {
                 "https://github.com/pytorch/pytorch/actions/runs/19234567890/job/{}",
                 54_987_654_000u64 + i as u64
             )),
+            attempt: Some(1),
+            description: None,
         };
         PrDetailView {
             base_oid: None,
@@ -5167,6 +5219,122 @@ mod golden {
             assert_eq!(all[0]["left_out"], 0);
             assert_eq!(all.len(), failing + running + 2);
         }
+    }
+
+    /// NEX-406: a check says whether the base branch requires it, from
+    /// the rules `pr status` reads: `true` when they name it, `false` when
+    /// they were read whole and do not, `null` where `pr status` says its
+    /// `required_checks` are unknown: not read, listed in part, or read
+    /// for an older head. Its attempt and description come as GitHub
+    /// gave them; the description is host text, cleaned.
+    #[test]
+    fn a_check_says_whether_it_is_required() {
+        use crate::merge::{BaseRules, MergeFacts};
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let mut detail = checks_detail(3, |i| match i {
+            0 => ("COMPLETED", Some("FAILURE")),
+            _ => ("COMPLETED", Some("SUCCESS")),
+        });
+        detail.checks[0].description = Some("coverage dropped 2%\u{1b}[31m".into());
+        let failing = detail.checks[0].name.clone();
+        let with_rules = |complete: Option<bool>| {
+            let mut d = detail.clone();
+            d.merge = complete.map(|complete| MergeFacts {
+                rules: Some(BaseRules {
+                    required_checks: vec![failing.clone()],
+                    complete,
+                    ..BaseRules::default()
+                }),
+                ..MergeFacts::default()
+            });
+            d
+        };
+        let required = |d: &crate::cache::PrDetailView| -> Vec<Value> {
+            let records = ci_checks_records("me@github.com", &pr, d, false, 10, &vis);
+            records[1..records.len() - 1]
+                .iter()
+                .map(|c| c["required"].clone())
+                .collect()
+        };
+        // Worst first: the failing, required check leads.
+        let null = Value::Null;
+        assert_eq!(
+            required(&with_rules(None)),
+            [null.clone(), null.clone(), null.clone()]
+        );
+        assert_eq!(
+            required(&with_rules(Some(true))),
+            [Value::Bool(true), Value::Bool(false), Value::Bool(false)]
+        );
+        // A partial list names this check, but `pr status` does not
+        // trust it: neither does `ci`.
+        assert_eq!(
+            required(&with_rules(Some(false))),
+            [null.clone(), null.clone(), null.clone()]
+        );
+        // Rules read whole, but for an older head.
+        let mut old_head = with_rules(Some(true));
+        old_head.head_sha = Some("b".repeat(40));
+        assert_eq!(required(&old_head), [null.clone(), null.clone(), null]);
+        // The same answer as `pr status`.
+        let view = crate::cache::PrView {
+            drift: None,
+            summary: pr.clone(),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_7".into(),
+            detail: Some(with_rules(Some(true))),
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        };
+        assert_eq!(
+            pr_status(&view, 10, &vis)["required_checks"],
+            serde_json::json!([failing])
+        );
+        let records = ci_checks_records(
+            "me@github.com",
+            &pr,
+            &with_rules(Some(true)),
+            false,
+            10,
+            &vis,
+        );
+        assert_eq!(records[1]["attempt"], 1);
+        assert_eq!(records[1]["description"], "coverage dropped 2% [31m");
+        assert_eq!(records[2]["description"], Value::Null);
+        assert!(
+            records[0]["untrusted_fields"]
+                .as_array()
+                .unwrap()
+                .contains(&"description".into())
+        );
+        // The board's rows say the same.
+        use crate::ci::{BoardRow, CiBoard};
+        let board = CiBoard {
+            mine: vec![BoardRow {
+                pr: summary(7, true),
+                ci: ngt_proto::CiState::Failure,
+                detail: Some(with_rules(Some(true))),
+            }],
+            mine_total: 1,
+            ..CiBoard::default()
+        };
+        let rows = ci_board_records("me@github.com", &board, 10, &vis, None);
+        assert_eq!(rows[1]["checks"][0]["required"], true);
+        assert_eq!(
+            rows[1]["checks"][0]["description"],
+            "coverage dropped 2% [31m"
+        );
+        assert!(
+            rows[0]["untrusted_fields"]
+                .as_array()
+                .unwrap()
+                .contains(&"description".into())
+        );
     }
 
     /// NEX-416 (review of #594): `--needs-look` also stops at
@@ -5976,6 +6144,8 @@ mod golden {
                 started_at_ms: None,
                 completed_at_ms: None,
                 url: Some("https://github.com/o/r/actions/runs/1/job/5".into()),
+                attempt: None,
+                description: None,
             };
             let log = "2026-09-12T23:56:21.1Z Compiling app\n\
                        2026-09-12T23:56:21.2Z error[E0308]: mismatched types\n\
@@ -6224,6 +6394,8 @@ mod golden {
                 started_at_ms: Some(4),
                 completed_at_ms: conclusion.map(|_| 5),
                 url: Some("https://github.com/o/r/actions/runs/1/job/9".into()),
+                attempt: None,
+                description: None,
             };
             let detail = PrDetailView {
                 base_oid: None,
@@ -6250,6 +6422,8 @@ mod golden {
                         started_at_ms: Some(4),
                         completed_at_ms: None,
                         url: None,
+                        attempt: None,
+                        description: None,
                     },
                 ],
                 checks_total: 9,
@@ -6347,6 +6521,8 @@ mod golden {
                 branches_unknown: 1,
                 landed_synced_at_ms: Some(5),
                 branch_synced_at_ms: [("o/r".to_owned(), Some(6)), ("o/s".to_owned(), None)].into(),
+                failing_repos: 1,
+                unsynced_repos: 2,
                 queue: vec![QueueRow {
                     pr: summary(9, true),
                     entry: QueueEntry {

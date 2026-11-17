@@ -367,6 +367,28 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-406: check-run titles and status descriptions (grafana), and
+        // runs on their second attempt (uv; the page is cut to 6 checks).
+        Case {
+            fixtures: &["checks_page_grafana_137900.json"],
+            replay: Replay::Graphql(
+                crate::checks::PAGE.into(),
+                json!({
+                    "id": "C_kwDOAOaWjdoAKDM5NzIzMzRjOTk0ODIxNTI3OGM4MWMwNjRjNjFhZjZhNTgyZDQyNGY",
+                    "after": "MA==",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["checks_page_uv_23223.json"],
+            replay: Replay::Graphql(
+                crate::checks::PAGE.into(),
+                json!({
+                    "id": "C_kwDOKbIFZdoAKDBjODA2YTMyMjNkMjA1NGRmYzliODFjODI3MGU1YmIwZDBjYjA4MjQ",
+                    "after": "MA==",
+                }),
+            ),
+        },
         Case {
             fixtures: &["waiting_three_prs.json"],
             replay: Replay::Graphql(

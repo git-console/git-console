@@ -152,11 +152,16 @@ ngt sync      --ndjson
   only after a re-run; `queue` records are PRs in a merge queue. PRs and
   branches whose CI ngt does not know are only counted
   (`meta.mine_unknown`, `meta.branches_unknown`): never call them green.
+  `meta.failing_repos` and `meta.unsynced_repos` count repos whose
+  landed sync failed or never ran: their branches may be old or missing.
 - **Which checks of a PR fail or run?** `ngt ci OWNER/NAME#N --ndjson
   --sync`: one `check` record per check, worst first, with `state`
   (`failing`, `running`, `unknown`, `cancelled`, `passing`, `skipped`)
   and GitHub's own `status` and `conclusion`. `meta.checks_complete:
-  false` means GitHub's list was cut. On a PR with hundreds of checks,
+  false` means GitHub's list was cut. Does a failing check block the
+  merge? `required: true` says yes; `null` means ngt does not know
+  (ask `ngt pr status` for the blockers). `description` is what the
+  check says it found (host text) and `attempt` its re-run count. On a PR with hundreds of checks,
   add `--needs-look`: only the checks that need a look (at most 20
   running ones and 48 KiB of checks: `meta.left_out` counts the rest),
   and `meta.counts` for all. For why a check failed, run `ngt ci failures`.

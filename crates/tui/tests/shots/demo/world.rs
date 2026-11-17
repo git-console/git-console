@@ -604,6 +604,8 @@ fn check(id: u64, name: &str, conclusion: Option<&str>, started: i64, took: i64)
         started_at_ms: Some(started),
         completed_at_ms: conclusion.map(|_| started + took),
         url: None,
+        attempt: None,
+        description: None,
     }
 }
 
@@ -2046,6 +2048,8 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
         branches_unknown: 0,
         landed_synced_at_ms: Some(NOW - MIN),
         branch_synced_at_ms: Default::default(),
+        failing_repos: 0,
+        unsynced_repos: 0,
         queue: vec![QueueRow {
             pr: pr(318),
             entry: detail(find(318)).merge.unwrap().queue.unwrap(),

@@ -2880,6 +2880,15 @@
         "CheckFacts": {
           "description": "One check as GitHub reported it: the newest run of its kind.",
           "properties": {
+            "attempt": {
+              "description": "A check run's workflow run attempt: 1 for the first run, more after\na re-run (NEX-406). `null`: not a workflow run, read from a GitHub\nEnterprise Server (ngt does not ask: 3.19 to 3.21 lack it), or\nstored before ngt read it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "completed_at_ms": {
               "format": "int64",
               "type": [
@@ -2889,6 +2898,13 @@
             },
             "conclusion": {
               "description": "A check run's conclusion or a commit status's state, verbatim.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "description": "What the check says it found, verbatim: a check run's output title\nor a commit status's description (NEX-406). Host text. `null`:\nGitHub gave none, or stored before ngt read it.",
               "type": [
                 "string",
                 "null"
@@ -2907,6 +2923,13 @@
             },
             "name": {
               "type": "string"
+            },
+            "required": {
+              "description": "It must pass before the PR can merge (NEX-406): its name is one\nof the base branch's required checks, as `pr status` names them\n(`required_checks`). `false`: the rules, read whole, do not name\nit. `null` where `pr status` says `required_checks` is unknown:\nthe rules were not read for the PR's head, or GitHub listed them\nin part.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "started_at_ms": {
               "format": "int64",
@@ -2951,7 +2974,10 @@
             "conclusion",
             "started_at_ms",
             "completed_at_ms",
-            "url"
+            "url",
+            "required",
+            "attempt",
+            "description"
           ],
           "type": "object"
         },
@@ -3083,6 +3109,12 @@
             "command": {
               "type": "string"
             },
+            "failing_repos": {
+              "description": "Repos of my world whose last landed sync failed (NEX-406), as in\n`landed`: their default branch's state is from an older sync, or\nnot known. Their good data stays.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "landed_synced_at_ms": {
               "description": "The stalest landed sync of my world; `null`: a repo never synced.",
               "format": "int64",
@@ -3143,6 +3175,12 @@
             "trust": {
               "$ref": "#/$defs/Trust"
             },
+            "unsynced_repos": {
+              "description": "Repos of my world never synced (NEX-406), as in `landed`: their\ndefault branch is not on the board.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "untrusted_fields": {
               "items": {
                 "type": "string"
@@ -3163,6 +3201,8 @@
             "branches",
             "branches_unknown",
             "landed_synced_at_ms",
+            "failing_repos",
+            "unsynced_repos",
             "mine_left_out",
             "untrusted_fields",
             "trust"
@@ -3687,6 +3727,14 @@
         "CiCheck": {
           "description": "One check: the newest run of its kind, worst first, then by name.",
           "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "completed_at_ms": {
               "format": "int64",
               "type": [
@@ -3695,6 +3743,12 @@
               ]
             },
             "conclusion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
               "type": [
                 "string",
                 "null"
@@ -3712,6 +3766,13 @@
             },
             "name": {
               "type": "string"
+            },
+            "required": {
+              "description": "As in `CheckFacts` (NEX-406).",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "started_at_ms": {
               "format": "int64",
@@ -3758,6 +3819,9 @@
             "started_at_ms",
             "completed_at_ms",
             "url",
+            "required",
+            "attempt",
+            "description",
             "trust"
           ],
           "type": "object"

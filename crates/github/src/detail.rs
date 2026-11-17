@@ -20,15 +20,17 @@ use crate::checks::{self, HeadCi};
 use crate::search;
 use crate::time::parse_ms;
 
-/// The fragments every detail query uses; the stack's are apart.
+/// The fragments every detail query uses; the stack's are apart. A
+/// GitHub Enterprise Server gets `context_server.graphql`, without the
+/// fields it lacks (NEX-406).
 macro_rules! detail_fragments {
-    () => {
+    ($context:literal) => {
         concat!(
             include_str!("detail.graphql"),
             include_str!("threads.graphql"),
             include_str!("base_rules.graphql"),
             include_str!("ci.graphql"),
-            include_str!("context.graphql"),
+            include_str!($context),
             include_str!("waiting.graphql")
         )
     };
@@ -38,26 +40,27 @@ macro_rules! detail_fragments {
 /// github.com and GHE.com (NEX-193).
 pub const QUERY: &str = concat!(
     "query ($id: ID!) { node(id: $id) { __typename ...Detail ...StackLayers } }\n",
-    detail_fragments!(),
+    detail_fragments!("context.graphql"),
     include_str!("stack_layers.graphql")
 );
 
 /// `QUERY` for a host without native stacks (GitHub Enterprise Server):
-/// it refuses a whole query that names `stack` (NEX-193).
+/// it refuses a whole query that names `stack` (NEX-193), or, before
+/// 3.22, `runAttempt` (NEX-406).
 pub const QUERY_NO_STACK: &str = concat!(
     "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
-    detail_fragments!()
+    detail_fragments!("context_server.graphql")
 );
 
 /// Bounded background detail reads, with the same fields as one detail.
 pub const BATCH: &str = concat!(
     "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail ...StackLayers } }\n",
-    detail_fragments!(),
+    detail_fragments!("context.graphql"),
     include_str!("stack_layers.graphql")
 );
 pub const BATCH_NO_STACK: &str = concat!(
     "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail } }\n",
-    detail_fragments!()
+    detail_fragments!("context_server.graphql")
 );
 
 #[derive(Deserialize)]
@@ -73,7 +76,7 @@ pub const BY_NUMBER: &str = concat!(
     "    pullRequest(number: $number) { __typename ...Detail ...StackLayers }\n",
     "  }\n",
     "}\n",
-    detail_fragments!(),
+    detail_fragments!("context.graphql"),
     include_str!("stack_layers.graphql")
 );
 
@@ -84,7 +87,7 @@ pub const BY_NUMBER_NO_STACK: &str = concat!(
     "    pullRequest(number: $number) { __typename ...Detail }\n",
     "  }\n",
     "}\n",
-    detail_fragments!()
+    detail_fragments!("context_server.graphql")
 );
 
 /// The next page of a PR's review threads, by the PR's node ID (#411).

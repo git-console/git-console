@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt ci` and `ngt ci <PR>` give each check `required` (`true` when the
+  base branch's rules name it, as `pr status` reads them; `null` where
+  `pr status` says `required_checks` is unknown: the rules were not read
+  for the PR's head, or came in part), `attempt` (a re-run's
+  workflow attempt; not asked of GitHub Enterprise Server, whose 3.19
+  to 3.21 refuse it) and `description` (a check run's output title or a
+  status's description, host text in `untrusted_fields`, at most 256
+  characters) (NEX-406).
+  The board's `meta` counts `failing_repos` and `unsynced_repos` as
+  `landed` does, and the human board says them: a repo whose landed
+  sync failed is not shown as fresh. The GitHub page of checks asks for
+  three more fields: no more rate-limit points, 7 to 10% more bytes
+  (uv, grafana). The board's `--json` budget rises from 48 to 52 KiB:
+  the new fields made 20 red pytorch-like PRs with 5 checks each 50,102
+  bytes without descriptions; long descriptions can still push the
+  last PRs out, counted in `meta.mine_left_out`.
 - Every command's `--help` ends with 1 to 3 examples, as gh's does
   (NEX-245): a review write and `ci rerun` show the dry run, then the
   send with `--confirm`. `ngt --help` also lists `GH_HOST`, `GH_REPO`,

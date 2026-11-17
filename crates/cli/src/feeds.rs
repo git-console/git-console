@@ -1744,8 +1744,19 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
     let meta = &records[0];
     let shown = |kind: &str| records.iter().filter(|r| r["type"] == kind).count();
     let red = records.iter().filter(|r| r["state"] == "red").count();
+    // NEX-406: as `landed` says them; never a stale branch as fresh.
+    let n = |k: &str| meta[k].as_u64().unwrap_or(0);
+    let mut stale = String::new();
+    if n("failing_repos") > 0 {
+        let repos = count(n("failing_repos"), "repo", "repos");
+        stale.push_str(&format!(" · {repos} failed to sync"));
+    }
+    if n("unsynced_repos") > 0 {
+        let repos = count(n("unsynced_repos"), "repo", "repos");
+        stale.push_str(&format!(" · {repos} not synced yet"));
+    }
     lines.push(format!(
-        "{} of {} open PRs of mine fail, run or wait ({} not known) · {red} of {} default branches red ({} not known) · my PRs {} · branches {} · from the cache · {account}",
+        "{} of {} open PRs of mine fail, run or wait ({} not known) · {red} of {} default branches red ({} not known){stale} · my PRs {} · branches {} · from the cache · {account}",
         shown("pr"),
         meta["mine_total"],
         meta["mine_unknown"],
@@ -2573,6 +2584,22 @@ mod tests {
              o/r#9  Docs  [failing · checks read 1h ago]\n\
              \x20   failing  lint · pull\n\
              2 of 2 open PRs of mine fail, run or wait (0 not known) · 0 of 0 default branches red (0 not known) · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
+        );
+    }
+
+    /// NEX-406: the board says which repos' syncs failed or never ran,
+    /// in `landed`'s words: their branches are not fresh.
+    #[test]
+    fn ci_says_when_a_repo_failed_to_sync() {
+        let records = vec![
+            serde_json::json!({ "type": "meta", "mine_total": 0, "mine_unknown": 0,
+                "branches": 3, "branches_unknown": 0, "mine_synced_at_ms": NOW - HOUR,
+                "landed_synced_at_ms": NOW - HOUR, "failing_repos": 1, "unsynced_repos": 2 }),
+            serde_json::json!({ "type": "end", "count": 0 }),
+        ];
+        assert_eq!(
+            ci_board_human(&records, NOW, "me@github.com"),
+            "0 of 0 open PRs of mine fail, run or wait (0 not known) · 0 of 3 default branches red (0 not known) · 1 repo failed to sync · 2 repos not synced yet · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
         );
     }
 

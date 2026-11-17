@@ -1,0 +1,138 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Commit",
+      "statusCheckRollup": {
+        "contexts": {
+          "totalCount": 69,
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Njk"
+          },
+          "nodes": [
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730134396,
+              "name": "plan / plan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-11T15:55:32Z",
+              "completedAt": "2026-11-11T15:56:07Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730134396",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730135300,
+              "name": "check | cargo lockfile changes",
+              "status": "COMPLETED",
+              "conclusion": "SKIPPED",
+              "startedAt": "2026-11-11T18:41:11Z",
+              "completedAt": "2026-11-11T15:55:28Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730135300",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730137470,
+              "name": "check | crates / cargo-vet in .",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-11T15:56:12Z",
+              "completedAt": "2026-11-11T15:56:16Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730137470",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730136193,
+              "name": "check | fmt / rust",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-11T15:56:10Z",
+              "completedAt": "2026-11-11T15:56:28Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730136193",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730137083,
+              "name": "check | fmt / prettier",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-11T15:56:11Z",
+              "completedAt": "2026-11-11T15:56:33Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730137083",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 130730137201,
+              "name": "check | fmt / python",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-11T15:56:10Z",
+              "completedAt": "2026-11-11T15:56:22Z",
+              "detailsUrl": "https://github.com/astral-sh/uv/actions/runs/43053158244/job/130730137201",
+              "title": null,
+              "checkSuite": {
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 2,
+                  "workflow": {
+                    "name": "CI"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

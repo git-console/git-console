@@ -454,6 +454,8 @@ fn a_green_push_run_does_not_hide_a_red_pull_request_run() {
         started_at_ms: None,
         completed_at_ms: None,
         url: None,
+        attempt: None,
+        description: None,
     };
     let mixed = mixed_events(&[check("run:30", "pull_request"), check("run:31", "push")]);
     assert!(mixed.contains(&k));

@@ -690,6 +690,10 @@ struct BranchRows {
     never: bool,
     /// The stalest sync.
     oldest: Option<i64>,
+    /// Repos whose last landed sync failed, and repos never synced (no
+    /// sync row), as the landed feed counts them (NEX-406).
+    failing: usize,
+    unsynced: usize,
 }
 
 /// Each synced repo of `world`.
@@ -699,17 +703,26 @@ fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows
     let mut synced = Vec::new();
     let mut never = false;
     let mut oldest: Option<i64> = None;
+    let (mut failing, mut unsynced) = (0, 0);
     {
         let mut stmt = tx
-            .prepare_cached("SELECT last_success_ms FROM landed_sync WHERE repo_db_id = ?1")
+            .prepare_cached(
+                "SELECT last_success_ms, last_error IS NOT NULL FROM landed_sync
+                 WHERE repo_db_id = ?1",
+            )
             .map_err(|e| Error::cache("prepare landed state", e))?;
         for id in world {
             let repo = to_i64(*id, "repo ID")?;
-            let state: Option<Option<i64>> = stmt
-                .query_row([repo], |r| r.get(0))
+            let state: Option<(Option<i64>, bool)> = stmt
+                .query_row([repo], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()
                 .map_err(|e| Error::cache("read landed state", e))?;
             match state {
+                Some((_, true)) => failing += 1,
+                Some((_, false)) => {}
+                None => unsynced += 1,
+            }
+            match state.map(|(at, _)| at) {
                 Some(Some(at)) => {
                     in_sync.push(repo);
                     synced.push(Some(at));
@@ -738,6 +751,8 @@ fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows
         synced,
         never,
         oldest,
+        failing,
+        unsynced,
     })
 }
 
@@ -776,6 +791,8 @@ pub(super) fn ci_board(
         synced,
         never,
         oldest,
+        failing,
+        unsynced,
     } = branch_rows(&tx, world, now_ms)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
@@ -798,6 +815,8 @@ pub(super) fn ci_board(
         branches_unknown,
         landed_synced_at_ms: if never { None } else { oldest },
         branch_synced_at_ms,
+        failing_repos: failing,
+        unsynced_repos: unsynced,
         queue,
     })
 }
@@ -4017,7 +4036,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut stmt = conn
         .prepare(
             "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
-                    completed_at_ms, url, event
+                    completed_at_ms, url, event, attempt, description
              FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
         )
         .map_err(err("read checks"))?;
@@ -4038,6 +4057,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 completed_at_ms: r.get(7)?,
                 url: r.get(8)?,
                 event: r.get(9)?,
+                attempt: r.get(10)?,
+                description: r.get(11)?,
             })
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)

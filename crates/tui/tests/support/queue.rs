@@ -422,6 +422,8 @@ fn every_thread_of(
             started_at_ms: Some(NOW - 600_000),
             completed_at_ms: Some(NOW - 300_000),
             url: None,
+            attempt: None,
+            description: None,
         })
         .collect();
     app.update(&ngt_core::session::Update::Pr(Box::new(PrView {

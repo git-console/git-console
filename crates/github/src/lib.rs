@@ -54,6 +54,9 @@ pub(crate) struct Queries {
     pub issue_search: &'static str,
     pub issue_detail: &'static str,
     pub issue_by_number: &'static str,
+    /// The next page of a commit's checks (NEX-406): GHES 3.19 to 3.21
+    /// have no `runAttempt`.
+    pub checks_page: &'static str,
     /// The host has native stacks: the queries ask for them.
     pub stacks: bool,
 }
@@ -68,6 +71,7 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     issue_search: issues::SEARCH,
     issue_detail: issues::DETAIL,
     issue_by_number: issues::BY_NUMBER,
+    checks_page: checks::PAGE,
     stacks: true,
 };
 
@@ -81,6 +85,7 @@ pub(crate) static NO_STACKS: Queries = Queries {
     issue_search: issues::SEARCH_NO_DEPS,
     issue_detail: issues::DETAIL_NO_DEPS,
     issue_by_number: issues::BY_NUMBER_NO_DEPS,
+    checks_page: checks::PAGE_SERVER,
     stacks: false,
 };
 
@@ -896,8 +901,8 @@ mod tests {
     }
 
     /// The queries without stacks are the others less the stack fragment
-    /// and its spread, and nothing else: both kinds of host get the same
-    /// fields otherwise (NEX-193).
+    /// and its spread, and `runAttempt` (NEX-406), and nothing else: both
+    /// kinds of host get the same fields otherwise (NEX-193).
     #[test]
     fn the_queries_without_stacks_lack_only_the_stack() {
         let place = include_str!("stack_place.graphql");
@@ -922,8 +927,21 @@ mod tests {
             let spread = format!(" ...{name}");
             assert_eq!(with.matches(&spread).count(), 1, "{with}");
             assert_eq!(with.matches(fragment).count(), 1, "{with}");
-            assert_eq!(with.replace(&spread, "").replace(fragment, ""), without);
+            let attempts = with.matches(" runAttempt").count();
+            assert_eq!(attempts, usize::from(name == "StackLayers"), "{with}");
+            assert_eq!(
+                with.replace(&spread, "")
+                    .replace(fragment, "")
+                    .replace(" runAttempt", ""),
+                without
+            );
         }
+        // The page of checks differs by `runAttempt` alone.
+        assert_eq!(WITH_STACKS.checks_page.matches(" runAttempt").count(), 1);
+        assert_eq!(
+            WITH_STACKS.checks_page.replace(" runAttempt", ""),
+            NO_STACKS.checks_page
+        );
     }
 
     fn fixture(name: &str) -> Value {
@@ -1043,6 +1061,8 @@ mod tests {
     /// `stack`, `stackEntry` or `PullRequestStack`. ngt never sends one
     /// there: the list, the detail and a merge load, and each stack stays
     /// unknown, never "not in a stack". The stack base is never asked.
+    /// Nor is a check's `runAttempt`, which GHES 3.19 to 3.21 refuse
+    /// (NEX-406).
     #[tokio::test]
     async fn a_server_is_never_asked_for_stacks() {
         let (stacks, no_stacks, queries) = read_all(Some("git.corp:8443")).await;
@@ -1051,6 +1071,7 @@ mod tests {
             // Comments are not fields: drop them.
             let fields: String = q.lines().map(|l| l.split('#').next().unwrap()).collect();
             assert!(!fields.to_lowercase().contains("stack"), "{q}");
+            assert!(!fields.contains("runAttempt"), "{q}");
         }
         assert_eq!(stacks.len(), 8);
         assert!(stacks.iter().all(Option::is_none), "{stacks:?}");

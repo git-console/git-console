@@ -5311,6 +5311,8 @@ mod tests {
                 started_at_ms: Some(1),
                 completed_at_ms: conclusion.map(|_| 2),
                 url: None,
+                attempt: None,
+                description: None,
             };
             view.update(&Update::Pr(Box::new(PrView {
                 drift: None,
@@ -5365,6 +5367,8 @@ mod tests {
             started_at_ms: None,
             completed_at_ms: None,
             url: None,
+            attempt: None,
+            description: None,
         };
         let mut view = crate::components::log::LogView::new(
             "o/r".into(),

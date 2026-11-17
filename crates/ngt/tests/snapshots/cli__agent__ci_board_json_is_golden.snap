@@ -15,11 +15,14 @@ expression: v
       "author_kind": "user",
       "checks": [
         {
+          "attempt": null,
           "completed_at_ms": "[time]",
           "conclusion": "FAILURE",
+          "description": null,
           "event": null,
           "kind": "run",
           "name": "build (macos-latest)",
+          "required": null,
           "started_at_ms": "[time]",
           "state": "failing",
           "status": "COMPLETED",
@@ -27,11 +30,14 @@ expression: v
           "workflow": "Unit and Integration Tests"
         },
         {
+          "attempt": null,
           "completed_at_ms": "[time]",
           "conclusion": "FAILURE",
+          "description": null,
           "event": null,
           "kind": "run",
           "name": "build (ubuntu-latest)",
+          "required": null,
           "started_at_ms": "[time]",
           "state": "failing",
           "status": "COMPLETED",
@@ -39,11 +45,14 @@ expression: v
           "workflow": "Unit and Integration Tests"
         },
         {
+          "attempt": null,
           "completed_at_ms": "[time]",
           "conclusion": "FAILURE",
+          "description": null,
           "event": null,
           "kind": "run",
           "name": "build (windows-latest)",
+          "required": null,
           "started_at_ms": "[time]",
           "state": "failing",
           "status": "COMPLETED",
@@ -140,6 +149,7 @@ expression: v
     "branches": 1,
     "branches_unknown": 0,
     "command": "ci",
+    "failing_repos": 0,
     "landed_synced_at_ms": null,
     "mine_complete": true,
     "mine_error": null,
@@ -154,6 +164,7 @@ expression: v
       "integrity": "untrusted"
     },
     "type": "meta",
+    "unsynced_repos": 1,
     "untrusted_fields": [
       "repo",
       "title",
@@ -166,7 +177,8 @@ expression: v
       "checks",
       "name",
       "workflow",
-      "url"
+      "url",
+      "description"
     ]
   }
 }

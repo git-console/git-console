@@ -11,11 +11,14 @@ expression: v
   },
   "items": [
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "FAILURE",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "build (macos-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -28,11 +31,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "FAILURE",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "build (ubuntu-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -45,11 +51,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "FAILURE",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "build (windows-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -62,11 +71,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "CodeQL",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -79,11 +91,14 @@ expression: v
       "workflow": null
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "CodeQL-Build (actions)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -96,11 +111,14 @@ expression: v
       "workflow": "Code Scanning"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "CodeQL-Build (go)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -113,11 +131,14 @@ expression: v
       "workflow": "Code Scanning"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "govulncheck",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -130,11 +151,14 @@ expression: v
       "workflow": "Lint"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "integration-tests (macos-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -147,11 +171,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "integration-tests (ubuntu-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -164,11 +191,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "integration-tests (windows-latest)",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -181,11 +211,14 @@ expression: v
       "workflow": "Unit and Integration Tests"
     },
     {
+      "attempt": null,
       "completed_at_ms": "[time]",
       "conclusion": "SUCCESS",
+      "description": null,
       "event": null,
       "kind": "run",
       "name": "lint",
+      "required": null,
       "started_at_ms": "[time]",
       "state": "passing",
       "status": "COMPLETED",
@@ -233,7 +266,8 @@ expression: v
       "pr",
       "name",
       "workflow",
-      "url"
+      "url",
+      "description"
     ],
     "waiting": null
   }

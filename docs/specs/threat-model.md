@@ -341,7 +341,10 @@ Controls:
   opened, never built into a request. `--sync` reads what `next --sync`
   and `landed --sync` (the board) or `pr show --sync` (a PR) read, under
   the same caps. Test `every_record_shape_is_golden` (a bidi character
-  in a workflow name).
+  in a workflow name). Each check's `description` (NEX-406: a check
+  run's output title or a status's description, set by any app with
+  check or status access) is host text too: cleaned, in
+  `untrusted_fields`, never acted on.
 - The MCP tools `pr_show`, `xray_path`, `ci` and `ci_checks` (NEX-404)
   return the records of `ngt pr show`, `ngt xray path`, `ngt ci` and
   `ngt ci <PR>`: the same cleaned host text, named in

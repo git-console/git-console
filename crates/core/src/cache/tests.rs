@@ -25,10 +25,22 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 76 (NEX-401, NEX-428): no branch names of base changes.
-/// Run it first in a test that sets `user_version` below 76 and does not
-/// run `UNDO_70` or `UNDO_58` (they hold it), before `UNDO_75`.
+/// Undoes step 77 (NEX-406): no check attempt or description. Run it
+/// first in a test that sets `user_version` below 77 and does not run
+/// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
+const UNDO_77: &str = "
+ALTER TABLE pr_checks DROP COLUMN description;
+ALTER TABLE pr_checks DROP COLUMN attempt;
+";
+
+/// Undoes steps 77 and 76: no check attempt or description (step 77,
+/// NEX-406), no branch names of base changes (step 76, NEX-401,
+/// NEX-428). Run it first in a test that sets `user_version` below 76
+/// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
+/// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_checks DROP COLUMN description;
+ALTER TABLE pr_checks DROP COLUMN attempt;
 ALTER TABLE pr_timeline_events DROP COLUMN automatic;
 ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
 ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
@@ -51,13 +63,16 @@ DROP TABLE issue_fts; DROP TABLE issue_trigram; DROP VIEW issue_text;
 DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 ";
 
-/// Undoes steps 76 to 70: no branch names of base changes (step 76,
-/// NEX-401, NEX-428), no time a review comment was sent (step 75,
-/// NEX-318), no issues (step 74, NEX-421), no base drift (steps 73 and
+/// Undoes steps 77 to 70: no check attempt or description (step 77,
+/// NEX-406), no branch names of base changes (step 76, NEX-401,
+/// NEX-428), no time a review comment was sent (step 75, NEX-318), no
+/// issues (step 74, NEX-421), no base drift (steps 73 and
 /// 72, NEX-410, NEX-387), no journey rule on the life line (step 71,
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_checks DROP COLUMN description;
+ALTER TABLE pr_checks DROP COLUMN attempt;
 ALTER TABLE pr_timeline_events DROP COLUMN automatic;
 ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
 ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
@@ -81,7 +96,8 @@ DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 76 to 58, as a cache from an older release holds them:
+/// Undoes steps 77 to 58, as a cache from an older release holds them:
+/// no check attempt or description (step 77, NEX-406),
 /// no branch names of base changes (step 76, NEX-401, NEX-428),
 /// no time a review comment was sent (step 75, NEX-318),
 /// no issues (step 74, NEX-421),
@@ -98,6 +114,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_checks DROP COLUMN description;
+ALTER TABLE pr_checks DROP COLUMN attempt;
 ALTER TABLE pr_timeline_events DROP COLUMN automatic;
 ALTER TABLE pr_timeline_events DROP COLUMN to_ref;
 ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
@@ -2319,6 +2337,8 @@ fn check(key: &str, conclusion: &str) -> CheckRecord {
         started_at_ms: Some(10),
         completed_at_ms: Some(20),
         url: Some("https://example.com/run".into()),
+        attempt: None,
+        description: None,
     }
 }
 
@@ -2859,6 +2879,66 @@ async fn a_comment_stored_before_its_sent_time_reads_as_before() {
         times(stored(&cache).await),
         [(5, Some(40), 40), (6, None, 6)]
     );
+}
+
+/// NEX-406: the step that stores a check's attempt and description keeps
+/// the checks stored before it, with neither (`null`, never a guess);
+/// the next detail read stores them. The schema refuses an attempt below
+/// 1 or on a commit status, and a refused write leaves the stored detail
+/// as it was.
+#[tokio::test]
+async fn a_check_stored_before_its_attempt_reads_with_none() {
+    let dir = Dir::new("check-attempt-upgrade");
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let d = detail(vec![check("run:1", "FAILURE")], vec![]);
+        cache.record_pr_detail(200, d).await.unwrap();
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // The cache as the release before the step left it.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_77).unwrap();
+    conn.execute_batch("PRAGMA user_version = 76;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let facts = |d: PrDetailView| -> Vec<(Option<u32>, Option<String>)> {
+        d.checks
+            .iter()
+            .map(|c| (c.attempt, c.description.clone()))
+            .collect()
+    };
+    assert_eq!(facts(stored(&cache).await), [(None, None)]);
+    let mut c = check("run:1", "FAILURE");
+    c.attempt = Some(2);
+    c.description = Some("2 tests failed".into());
+    cache
+        .record_pr_detail(300, detail(vec![c.clone()], vec![]))
+        .await
+        .unwrap();
+    let good = [(Some(2), Some("2 tests failed".to_owned()))];
+    assert_eq!(facts(stored(&cache).await), good);
+    for bad in [
+        CheckRecord {
+            attempt: Some(0),
+            ..c.clone()
+        },
+        CheckRecord {
+            key: "status:ci/legacy".into(),
+            kind: CheckKind::Status,
+            ..c.clone()
+        },
+    ] {
+        let refused = cache
+            .record_pr_detail(400, detail(vec![bad.clone()], vec![]))
+            .await;
+        assert!(refused.is_err(), "{bad:?}");
+        assert_eq!(facts(stored(&cache).await), good);
+    }
 }
 
 /// #418: a detail read keeps threads and comments by their host IDs. An
@@ -7957,6 +8037,24 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
             .collect::<Vec<_>>()
     );
     assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap(), []);
+    // NEX-406: repo 2 never synced; no sync failed yet.
+    assert_eq!((board.failing_repos, board.unsynced_repos), (0, 1));
+    // Repo 1's next sync fails: the board counts it as failing, keeps its
+    // red branch, and gives the row the old sync's time, never a new one.
+    cache
+        .record_landed_failure(1, at + 30, "rate_limited".into())
+        .await
+        .unwrap();
+    let failed = cache
+        .ci_board(vec![1, 2], None, 100, at + 40)
+        .await
+        .unwrap();
+    assert_eq!((failed.failing_repos, failed.unsynced_repos), (1, 1));
+    assert_eq!(failed.red.len(), 1, "the good rows stay");
+    assert_eq!(
+        failed.branch_synced_at_ms.get(&failed.red[0].tip.repo),
+        Some(&Some(at + 10))
+    );
     // NEX-321: my PRs the TUI's scope hides are counted, not on the board.
     let scope = crate::scope::Scope::parse(None, "-org/repo1").unwrap();
     let scoped = cache
@@ -15634,6 +15732,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_77).unwrap();
         conn.execute_batch(
             "DELETE FROM pr_timeline_events WHERE automatic = 1;
              ALTER TABLE pr_timeline_events DROP COLUMN automatic;

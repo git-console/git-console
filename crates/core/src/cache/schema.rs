@@ -2224,6 +2224,15 @@ ALTER TABLE pr_timeline_events ADD COLUMN to_ref TEXT
 ALTER TABLE pr_timeline_events ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0
   CHECK (automatic = 0 OR (automatic = 1 AND kind = 'base_change'));
 "#,
+    // Step 77 (NEX-406): a check run's workflow run attempt (1 for the
+    // first run), and what the check says it found: a check run's output
+    // title or a commit status's description, verbatim. NULL: GitHub gave
+    // none, or the check was stored before this step.
+    r#"
+ALTER TABLE pr_checks ADD COLUMN attempt INTEGER
+  CHECK (attempt IS NULL OR (attempt >= 1 AND kind = 'run'));
+ALTER TABLE pr_checks ADD COLUMN description TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

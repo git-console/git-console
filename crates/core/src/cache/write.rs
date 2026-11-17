@@ -142,6 +142,14 @@ pub struct CheckRecord {
     pub started_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
     pub url: Option<String>,
+    /// A check run's workflow run attempt: 1 for the first run, more
+    /// after a re-run (NEX-406). `None` for other checks, and for checks
+    /// stored before ngt read it.
+    pub attempt: Option<u32>,
+    /// What the check says it found: a check run's output title or a
+    /// commit status's description, verbatim (NEX-406). `None`: GitHub
+    /// gave none, or the check was stored before ngt read it.
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1102,8 +1110,9 @@ pub(super) fn record_pr_detail(
         execute_cached(
             &tx,
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
-                                    started_at_ms, completed_at_ms, url, event)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                    started_at_ms, completed_at_ms, url, event, attempt,
+                                    description)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 pk,
                 c.key,
@@ -1119,6 +1128,8 @@ pub(super) fn record_pr_detail(
                 c.completed_at_ms,
                 c.url,
                 c.event,
+                c.attempt,
+                c.description,
             ],
         )
         .map_err(|e| Error::cache("store a check", e))?;

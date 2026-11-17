@@ -3219,6 +3219,8 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             started_at_ms: Some(1_000),
             completed_at_ms: Some(61_000),
             url: None,
+            attempt: None,
+            description: None,
         })
         .collect();
     let view = PrView {
@@ -3480,6 +3482,8 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             started_at_ms: Some(1_000),
             completed_at_ms: Some(61_000),
             url: None,
+            attempt: None,
+            description: None,
         })
         .collect();
     let detail = PrDetailView {
@@ -3697,6 +3701,8 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
         started_at_ms: Some(1),
         completed_at_ms: Some(2),
         url: None,
+        attempt: None,
+        description: None,
     }];
     app.update(&ngt_core::session::Update::Pr(Box::new(
         ngt_core::cache::PrView {
@@ -4736,6 +4742,8 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
             started_at_ms: Some(queue::NOW - 600_000),
             completed_at_ms: Some(queue::NOW - 300_000),
             url: None,
+            attempt: None,
+            description: None,
         })
         .collect();
     let view = |n: u64| PrView {
@@ -4829,6 +4837,8 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
             started_at_ms: Some(queue::NOW - 600_000),
             completed_at_ms: Some(queue::NOW - 300_000),
             url: None,
+            attempt: None,
+            description: None,
         })
         .collect();
     PrView {

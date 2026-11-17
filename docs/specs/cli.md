@@ -937,11 +937,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   and `queue` records for my PRs in a merge queue. A PR whose CI ngt
   does not know is counted in `meta.mine_unknown`, and a branch with no
   settled CI in `meta.branches_unknown`: never listed, never passing.
+  `meta.failing_repos` counts repos whose last landed sync failed (their
+  branch rows keep the older sync's time) and `meta.unsynced_repos`
+  those never synced, as in `landed` (NEX-406); the human board says
+  `1 repo failed to sync` and `2 repos not synced yet`.
   `--sync` reads what `r` on the board reads: `next --sync`'s searches
   and details, then my world as `landed --sync` does. `--after`,
   `--fields` and `--limit` are refused (2). `--json` and `--ndjson`
-  keep the rows under 48 KiB of JSON, so that the board fits an MCP
-  result (NEX-416): past that size each PR lists at most 5 checks (the
+  keep the rows under 52 KiB of JSON (48 KiB before NEX-406), so that
+  the board fits an MCP result (NEX-416): past that size each PR lists at most 5 checks (the
   TUI's number); if the rows are still too large, the last PRs in the
   board's order are not listed and `meta.mine_left_out` counts them.
   `ngt pr list --mine --ndjson` lists all my open PRs with their CI,
@@ -951,8 +955,23 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   check, worst first, then by name. `state` is ngt's word (`failing`,
   `running`, `unknown`, `cancelled`, `passing`, `skipped`); `status` and
   `conclusion` are GitHub's, verbatim, so `unknown` says what GitHub
-  sent. `meta.replaced` counts older runs a newer run of the same check
-  replaced (not printed, as GitHub's merge box does not count them),
+  sent. Each check (and each check of a board row) has `required`
+  (NEX-406): `true` when the base branch's rules name it, as `pr
+  status`'s `required_checks` (by name; a rule that binds a check to one
+  app is not told apart, so another app's check of that name also says
+  `true`); `false`
+  when those rules were read whole and do not; `null` where `pr status`
+  says `required_checks` is `"unknown"`: the rules were not read for the
+  PR's head, or GitHub listed them in part. `attempt` is the workflow
+  run's attempt (1, or more after a re-run; `null` for another app's
+  check, a status, or a GitHub Enterprise Server, where ngt does not ask
+  for it: 3.19 to 3.21 refuse the field) and `description` what the
+  check says it found (a check run's output title, a status's
+  description; host text, cleaned, at most 256 characters, a longer
+  one cut and ended with `…`). Checks stored before ngt read these
+  say `null` until the next detail read. `meta.replaced` counts older
+  runs a newer run of the same check replaced (not printed, as GitHub's
+  merge box does not count them),
   `meta.checks_complete: false` says GitHub's list was cut, and
   `meta.checks_stale` that the checks are for an older commit than the
   PR's head. No check records with `meta.ci: "unknown"` is not "no
@@ -1165,7 +1184,7 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   most 20 running checks and at most 48 KiB of check rows, and counts
   the rest in `meta.left_out` (NEX-416): the number of checks never
   makes it refused. `ci` lists at most 10 checks per PR; on a board
-  over 48 KiB, 5 per PR, then it leaves out the last PRs and counts
+  over 52 KiB, 5 per PR, then it leaves out the last PRs and counts
   them in `meta.mine_left_out` (NEX-416); `ngt pr list --mine
   --ndjson` lists them with their CI.
 - **Errors** are results with `isError: true` and one text block: the
