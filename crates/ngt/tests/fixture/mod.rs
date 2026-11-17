@@ -1007,6 +1007,7 @@ impl Events {
                 fixes: Some(Fixes {
                     total: 1,
                     prs: vec![FixPr {
+                        title: None,
                         node_id: format!("PR_{pr}"),
                         repo: IssueLinkRepo {
                             db_id: fix_repo.0,

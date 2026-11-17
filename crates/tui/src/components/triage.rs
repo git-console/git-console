@@ -546,6 +546,11 @@ pub struct TriageTab {
     /// The viewer's login, for "me".
     pub(super) viewer: Option<String>,
     now_ms: Cell<i64>,
+    /// The issue view's one issue (NEX-423): a decision on it opens its
+    /// confirm at once, and that confirm sends this issue only.
+    only: Option<IssueId>,
+    /// A decision on `only` was staged: its confirm opens next.
+    confirm: bool,
 }
 
 impl Default for TriageTab {
@@ -579,7 +584,52 @@ impl TriageTab {
             read_only: false,
             viewer: None,
             now_ms: Cell::new(0),
+            only: None,
+            confirm: false,
         }
+    }
+
+    /// The issue view's triage (NEX-423): the keys act on issue `id`
+    /// alone, and each decision's confirm shows at once.
+    pub fn for_issue(id: IssueId) -> Self {
+        Self {
+            only: Some(id),
+            ..Self::new()
+        }
+    }
+
+    /// The issue view's issue, when this is its triage.
+    pub fn issue(&self) -> Option<&IssueId> {
+        self.only.as_ref()
+    }
+
+    /// Choose the row of the issue the view shows; `false`: the queue
+    /// does not list it.
+    pub fn focus(&mut self) -> bool {
+        let Some(id) = self.only.clone() else {
+            return false;
+        };
+        match (0..self.rows.len()).find(|p| self.row(*p).is_some_and(|r| r.issue.id == id)) {
+            Some(p) => {
+                self.cursor.select(p);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// After a decision on the issue view's issue: open its confirm, as
+    /// `w` does, for that issue alone.
+    pub fn take_confirm(&mut self) -> Option<Action> {
+        if !std::mem::take(&mut self.confirm) {
+            return None;
+        }
+        Some(self.send())
+    }
+
+    /// The time the pickers count from, where the tab is not drawn.
+    pub fn set_now(&self, now_ms: i64) {
+        self.now_ms.set(now_ms);
     }
 
     /// Another account: nothing of the old one stays.
@@ -913,14 +963,18 @@ impl TriageTab {
     }
 
     /// `w`: the send dialog opens at once; the prepare step reads every
-    /// staged issue again.
+    /// staged issue again. The issue view's prepares its issue alone: the
+    /// other staged decisions are not read, sent or shown (review of
+    /// #611).
     fn send(&mut self) -> Action {
         if self.read_only {
             self.note = Some(Message::failure(ngt_core::Error::ReadOnly.to_string()));
             return Action::Consumed;
         }
         self.dialog = Some(Dialog::Send(Send::Reading { early: false }));
-        Action::Send(Command::TriagePrepare)
+        Action::Send(Command::TriagePrepare {
+            only: self.only.clone(),
+        })
     }
 
     fn snooze_picker(&mut self) {
@@ -1944,6 +1998,13 @@ impl TriageTab {
             Update::TriageStaged(done) if !done.is_empty() => {
                 self.undo.push(done.clone());
                 self.inverse.clear();
+                if self
+                    .only
+                    .as_ref()
+                    .is_some_and(|id| done.iter().any(|(d, _)| d == id))
+                {
+                    self.confirm = true;
+                }
             }
             Update::TriageReplies { replies, error } => {
                 self.replies = Some((replies.clone(), error.clone()));
@@ -2642,7 +2703,7 @@ impl TriageTab {
     }
 
     /// The open dialog, over the view.
-    fn render_dialog(&self, frame: &mut Frame, ctx: &Ctx<'_>) {
+    pub fn render_dialog(&self, frame: &mut Frame, ctx: &Ctx<'_>) {
         let Some(dialog) = &self.dialog else { return };
         let t = ctx.theme;
         let area = frame.area();

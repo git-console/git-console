@@ -16108,6 +16108,30 @@ mod landed_view {
             !of("Rewrite the deploy script").contains("closes"),
             "{screen}"
         );
+        // NEX-423: `i` opens the issue a landing closes; with several, a
+        // picker first.
+        let sent = |h: &mut Harness| -> Vec<Command> {
+            std::iter::from_fn(|| h.commands.try_recv().ok()).collect()
+        };
+        sent(&mut h);
+        h.press(KeyCode::Char('i'));
+        let picker = h.screen(160, 34);
+        assert!(picker.contains("issues it closes"), "{picker}");
+        assert!(
+            picker.contains("#14090") && picker.contains("cli/go-gh#12"),
+            "{picker}"
+        );
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        let asked = sent(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c,
+                Command::OpenIssue {
+                    target: ngt_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
+                    ..
+                } if full_name == "cli/go-gh")),
+            "{asked:?}"
+        );
     }
 }
 
@@ -16178,6 +16202,17 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             with_keys(ci_board::shown(IconSet::Unicode), &[KeyCode::Char('f')]),
         ),
         ("landed", landed_view::opened(IconSet::Unicode)),
+        (
+            "issue",
+            issue_view::opened(IconSet::Unicode, issue_view::sessions()),
+        ),
+        (
+            "issue fix picker",
+            with_keys(
+                issue_view::opened(IconSet::Unicode, issue_view::sessions()),
+                &[KeyCode::Char('d')],
+            ),
+        ),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("tree", xray_view::unfolded(IconSet::Unicode)),
         ("path", xray_path_view::shown(IconSet::Unicode)),
@@ -16293,7 +16328,8 @@ fn the_cursor_sits_on_the_selection() {
         "ci facets",
     ];
     // The reviewer picker of `every_view` has no reviewers to choose.
-    let none = ["diff", "confirm", "reviewer picker"];
+    // The issue view has no rows to choose (NEX-423).
+    let none = ["diff", "confirm", "reviewer picker", "issue"];
     for (name, mut h) in views {
         let (before, _) = draw(&h);
         h.app.set_cursor(Cursor::Selection);
@@ -24014,6 +24050,7 @@ mod status_row {
             ("activity", activity_view::opened(IconSet::Unicode), true),
             ("landed", landed_view::opened(IconSet::Unicode), true),
             ("issues", issues_view::open(IconSet::Unicode), true),
+            ("issue", issue_view::from_issues(IconSet::Unicode), true),
             ("runs", runs_view::shown(IconSet::Unicode), true),
             (":next", next_view::with_queue(IconSet::Unicode), true),
             (":ci", ci_board::shown(IconSet::Unicode), true),
@@ -24165,6 +24202,7 @@ mod status_row {
                     "activity" => ("· activity ", "· activity "),
                     "landed" => ("· landed ", "· landed "),
                     "issues" => ("· issues ", "· issues "),
+                    "issue" => ("· issues › #4788 ", "· issues › #4788 "),
                     "runs" => ("· landed › ccccccc runs ", "· landed › ccccccc runs "),
                     ":next" => ("· next ", "· next "),
                     ":ci" => ("· ci ", "· ci "),
@@ -30722,6 +30760,10 @@ mod header_size {
             ("landed", landed_view::opened(IconSet::Unicode)),
             ("issues", issues_view::open(IconSet::Unicode)),
             (
+                "issue",
+                issue_view::opened(IconSet::Unicode, issue_view::sessions()),
+            ),
+            (
                 "landed filtered",
                 filtered(landed_view::opened(IconSet::Unicode), "ci:fail"),
             ),
@@ -31469,6 +31511,17 @@ mod shots {
             view("issues", &|| issues_view::open(IconSet::Unicode)),
             view("issues, failed sync", &|| {
                 issues_view::failed(IconSet::Unicode)
+            }),
+            // NEX-423: the issue view, in one and two columns.
+            view("issue", &|| issue_view::from_issues(IconSet::Unicode)),
+            (
+                "issue, two columns",
+                in_theme(t, || issue_view::from_issues(IconSet::Unicode)),
+                200,
+                50,
+            ),
+            view("issue, released", &|| {
+                issue_view::opened(IconSet::Unicode, issue_view::released())
             }),
             // Founder 2026-11-05: the preview beside landed and activity,
             // its PR from the cache, and a landing with no PR.
@@ -36675,6 +36728,18 @@ mod theme_picker {
         only_colours_of(&h, 140, 35, ThemeName::Primer, dark);
         h.app.set_look(ThemeName::Kanagawa);
         only_colours_of(&h, 140, 35, ThemeName::Kanagawa, dark);
+        // NEX-423: the issue view caches its description and comments.
+        let h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false));
+        let mut p = super::issue_view::sessions();
+        p.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+            "## Why\n\nSee [the issue](https://example.com) and `lock()`.\n\n<!-- note -->",
+        ));
+        let mut h = super::issue_view::open_with(h, p);
+        only_colours_of(&h, 200, 50, ThemeName::Primer, dark);
+        h.app.set_look(ThemeName::Kanagawa);
+        only_colours_of(&h, 200, 50, ThemeName::Kanagawa, dark);
+        h.app.set_mode(Mode::Light);
+        only_colours_of(&h, 200, 50, ThemeName::Kanagawa, Background::Light);
     }
 }
 
@@ -39320,6 +39385,7 @@ mod issues_view {
     pub(super) fn fix(repo_name: &str, number: u64, by: &str) -> FixPr {
         let r = repo(repo_name);
         FixPr {
+            title: None,
             node_id: format!("PR_{number}"),
             repo: IssueLinkRepo {
                 db_id: r.db_id,
@@ -39901,8 +39967,9 @@ mod issues_view {
     }
 
     /// `I` and `:issues` open the view, which asks for its first tab; `r`
-    /// syncs it; Enter and `o` open the issue in the browser until the
-    /// issue view comes (NEX-423); Tab shows the next tab.
+    /// syncs it; `o` opens the issue in the browser (Enter opens the
+    /// issue view, NEX-423: `issue_view::enter_in_the_issues_view_opens_the_issue`);
+    /// Tab shows the next tab.
     #[test]
     fn keys_reach_the_session() {
         let mut h = Harness::new(IconSet::Unicode);
@@ -39916,7 +39983,7 @@ mod issues_view {
         h.drawn(80, 24);
         commands_of(&mut h);
         h.press(KeyCode::Char('r'));
-        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('o'));
         h.press(KeyCode::Tab);
         let sent = commands_of(&mut h);
         assert!(
@@ -40038,6 +40105,21 @@ mod issues_view {
         assert!(at("? acme/web#12") > fixes, "{screen}");
         assert!(fixes < at("Size"), "first in the facts: {screen}");
         insta::assert_snapshot!(screen);
+        // NEX-423: `i` opens the issue: a picker of the two, then the
+        // stored one by its ID, with its row.
+        commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(h.screen(80, 24).contains("issues it closes"));
+        h.press(KeyCode::Enter);
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.iter().any(|c| matches!(c,
+                Command::OpenIssue { target: ngt_core::grammar::IssueTarget::Id(id), .. }
+                    if id.number == 4788)),
+            "{sent:?}"
+        );
+        let view = h.screen(80, 24);
+        assert!(view.contains("Sessions drop after token refresh"), "{view}");
     }
 
     /// Commands the app sent, without `Active`.
@@ -40531,7 +40613,7 @@ mod triage_view {
         h.drawn(120, 34);
         sent(&mut h);
         h.press(KeyCode::Char('w'));
-        assert!(sent(&mut h).contains(&Command::TriagePrepare));
+        assert!(sent(&mut h).contains(&Command::TriagePrepare { only: None }));
         let reading = h.screen(120, 34);
         assert!(reading.contains("again on GitHub"), "{reading}");
         let q = queue(&staged_two());
@@ -40607,6 +40689,114 @@ mod triage_view {
             stopped: Some("not sent: the answer to the step before was lost".into()),
         })));
         insta::assert_snapshot!("triage_sent", h.screen(120, 34));
+    }
+
+    /// NEX-423: the issue view's triage keys are the Triage tab's: on an
+    /// issue the queue lists, `=` stages the same decision, and its
+    /// confirm opens at once for this issue alone: the prepare step reads
+    /// only it (review of #611), so the dialog and its end name only it,
+    /// and the tab's other decision stays staged, never read or held. On
+    /// an issue the queue does not list, the key says why.
+    #[test]
+    fn the_issue_view_decides_with_the_tabs_keys() {
+        let staged = vec![(
+            4834,
+            vec![Write::Close {
+                why: CloseWhy::NotPlanned,
+                duplicate_of: None,
+            }],
+        )];
+        let q = queue(&staged);
+        let row = q
+            .rows()
+            .find(|r| r.issue.record.number == 1219)
+            .unwrap()
+            .clone();
+        let mut h = super::issue_view::open_with(
+            Harness::new(IconSet::Unicode),
+            super::issue_view::page(row.issue.clone(), "", None),
+        );
+        h.app.update(&Update::TriageQueue(Arc::new(q.clone())));
+        h.drawn(120, 34);
+        sent(&mut h);
+        h.press(KeyCode::Char('='));
+        assert!(h.screen(120, 34).contains("#1190"), "the tab's picker");
+        h.press(KeyCode::Enter);
+        let got = sent(&mut h);
+        let Some(Command::TriageStage { items }) = got
+            .into_iter()
+            .find(|c| matches!(c, Command::TriageStage { .. }))
+        else {
+            panic!("nothing staged");
+        };
+        assert_eq!(items[0].id, row.issue.id);
+        // Staged: its confirm at once, read again as `w` does.
+        h.app
+            .update(&Update::TriageStaged(vec![(row.issue.id.clone(), None)]));
+        let got = sent(&mut h);
+        assert!(
+            got.contains(&Command::TriagePrepare {
+                only: Some(row.issue.id.clone()),
+            }),
+            "{got:?}"
+        );
+        let issue = |r: &Row, line: &str| BatchIssue {
+            id: r.issue.id.clone(),
+            reference: format!(
+                "{}#{}",
+                r.issue.record.repo.full_name, r.issue.record.number
+            ),
+            title: r.issue.record.title.clone(),
+            lines: vec![line.to_owned()],
+            notes: Vec::new(),
+            writes: Vec::new(),
+            changed: None,
+            refused: None,
+        };
+        h.app.update(&Update::TriagePrepared(Arc::new(Batch {
+            read_at_ms: NOW - 1_000,
+            viewer: "torben".into(),
+            issues: vec![issue(&row, "close ochre-labs/billing#1219 as a duplicate")],
+        })));
+        let dialog = h.screen(120, 34);
+        assert!(dialog.contains("Send 1 staged decision"), "{dialog}");
+        assert!(dialog.contains("billing#1219 as a duplicate"), "{dialog}");
+        assert!(!dialog.contains("#4834 as not planned"), "{dialog}");
+        h.press(KeyCode::Char('y'));
+        let got = sent(&mut h);
+        let Some(Command::TriageSend { held, .. }) = got
+            .into_iter()
+            .find(|c| matches!(c, Command::TriageSend { .. }))
+        else {
+            panic!("nothing sent");
+        };
+        assert!(held.is_empty(), "{held:?}");
+        h.app.update(&Update::TriageSent(Arc::new(Sent {
+            issues: vec![SentIssue {
+                id: row.issue.id.clone(),
+                reference: "ochre-labs/billing#1219".into(),
+                steps: vec![("close as a duplicate".into(), Outcome::Sent)],
+                inverse: Vec::new(),
+                refresh_failed: None,
+            }],
+            done: true,
+            stopped: None,
+        })));
+        let done = h.screen(120, 34);
+        assert!(done.contains("billing#1219"), "{done}");
+        assert!(!done.contains("#4834"), "{done}");
+        assert!(!done.contains("held"), "{done}");
+
+        // An issue the queue does not list: the key says why.
+        let mut h = super::issue_view::opened(IconSet::Unicode, super::issue_view::sessions());
+        h.app.update(&Update::TriageQueue(Arc::new(q)));
+        h.drawn(120, 34);
+        h.press(KeyCode::Char('x'));
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("this issue is not in the Triage tab · o opens it on GitHub"),
+            "{screen}"
+        );
     }
 
     /// Nothing waits: says so, with the repos and the data's age, never a
@@ -40794,12 +40984,1060 @@ mod triage_view {
         h.press(KeyCode::Char('w'));
         let got = sent(&mut h);
         assert!(
-            !got.iter()
-                .any(|c| matches!(c, Command::TriagePrepare | Command::TriageSend { .. })),
+            !got.iter().any(|c| matches!(
+                c,
+                Command::TriagePrepare { .. } | Command::TriageSend { .. }
+            )),
             "{got:?}"
         );
     }
 
     #[allow(dead_code)]
     fn unused(_: Act, _: Actor, _: RepoRecord) {}
+}
+
+/// NEX-423: the issue view (docs/specs/issues.md, the mockups in
+/// docs/research/engineering/67-mockups): facts, Journey, description and
+/// conversation, at common widths, in ascii and in colour; the failure
+/// and not-stored states; its keys.
+mod issue_view {
+    use super::issues_view::{fix, issue, repo};
+    use super::*;
+    use ngt_core::cache::{IssuePage, RelatedRows, StoredIssue, StoredIssueDetail, StoredRelated};
+    use ngt_core::grammar::IssueTarget;
+    use ngt_core::issues::{
+        Actor, ClosedBy, Closer, Dependencies, Fixes, IssueComment, IssueLink, Ship, StateReason,
+        SubIssues, Timeline, TimelineItem,
+    };
+    use ngt_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release, RevertLink};
+    use ngt_proto::{AuthorKind, IssueState};
+    use std::sync::Arc;
+
+    fn link(name: &str, number: u64) -> IssueLink {
+        let r = repo(name);
+        IssueLink {
+            repo_db_id: r.db_id,
+            full_name: r.full_name,
+            number,
+        }
+    }
+
+    fn comment(
+        n: u64,
+        who: &str,
+        kind: AuthorKind,
+        assoc: &str,
+        ago: i64,
+        body: &str,
+    ) -> IssueComment {
+        IssueComment {
+            node_id: format!("IC_{n}"),
+            author_login: Some(who.into()),
+            author_kind: kind,
+            author_association: assoc.into(),
+            body: body.into(),
+            created_at_ms: NOW - ago,
+            updated_at_ms: NOW - ago,
+            is_minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    fn event(kind: &str, who: &str, subject: Option<&str>, ago: i64) -> TimelineItem {
+        TimelineItem {
+            kind: kind.into(),
+            at_ms: NOW - ago,
+            actor: Some(Actor {
+                login: who.into(),
+                kind: AuthorKind::User,
+            }),
+            subject: subject.map(Into::into),
+        }
+    }
+
+    fn detail(comments: Vec<IssueComment>, events: Vec<TimelineItem>) -> StoredIssueDetail {
+        StoredIssueDetail {
+            fetched_at_ms: NOW - MIN,
+            comments_total: comments.len() as u64,
+            comments,
+            older: false,
+            timeline: Timeline {
+                total: events.len() as u64,
+                items: events,
+            },
+        }
+    }
+
+    pub(super) fn page(
+        issue: StoredIssue,
+        body: &str,
+        detail: Option<StoredIssueDetail>,
+    ) -> IssuePage {
+        let comment_docs = detail
+            .iter()
+            .flat_map(|d| &d.comments)
+            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .collect();
+        IssuePage {
+            issue,
+            doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+            detail,
+            comment_docs,
+            related: None,
+            parent: None,
+            landing: None,
+            moved_ref: None,
+            intake: None,
+        }
+    }
+
+    const SESSIONS_BODY: &str = "Under load, about 1 in 200 requests gets a 401 right after \
+the access token is refreshed. Two requests refresh at once, and the second one stores \
+the old token.\n\n<details><summary>steps to reproduce</summary>\n\n1. Run the load script \
+with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</details>\n";
+
+    /// The mockup's open issue (#4788): two closing PRs (one failing, one
+    /// a draft), a parent, a blocker, three sub-issues, a conversation
+    /// with bot comments and events, two comments new since the visit.
+    pub(super) fn sessions() -> IssuePage {
+        let mut i = issue(
+            "api-gateway",
+            4788,
+            "Sessions drop after token refresh under load",
+            12 * MIN,
+        );
+        let mut failing = fix("api-gateway", 4812, "max-ochre");
+        failing.title = Some("Fix token refresh race in session middleware".into());
+        failing.ci_state = Some(CiState::Failure);
+        // Off the track's cell edges: a frame later draws the same.
+        failing.created_at_ms = NOW - 3 * DAY + 17 * MIN;
+        let mut draft = fix("api-gateway", 4829, "nina-ochre");
+        draft.title = Some("Retry refresh once on 401".into());
+        draft.is_draft = true;
+        i.record.fixes = Some(Fixes {
+            total: 2,
+            prs: vec![draft, failing],
+        });
+        i.ship = Ship::NotMerged;
+        i.record.issue_type = Some(Some("bug".into()));
+        i.record.labels = ["bug", "area/auth", "p1"]
+            .iter()
+            .map(|n| Label {
+                name: (*n).into(),
+                color: "ededed".into(),
+            })
+            .collect();
+        i.record.labels_total = 3;
+        i.record.assignees = vec![Actor {
+            login: "max-ochre".into(),
+            kind: AuthorKind::User,
+        }];
+        i.record.assignees_total = 1;
+        i.record.comments_total = Some(7);
+        i.record.thumbs_up = Some(4);
+        i.record.parent = Some(Some(link("api-gateway", 4770)));
+        i.record.sub_issues = Some(SubIssues {
+            total: 3,
+            completed: 1,
+        });
+        i.record.dependencies = Some(Dependencies {
+            blocked_by_open: 0,
+            blocked_by_total: 1,
+            blocking_open: 0,
+            blocking_total: 0,
+        });
+        let comments = vec![
+            comment(
+                1,
+                "lena-ochre",
+                AuthorKind::User,
+                "MEMBER",
+                6 * DAY - 2 * HOUR,
+                "Reproduced with the load script. The refresh is not guarded.",
+            ),
+            comment(
+                2,
+                "max-ochre",
+                AuthorKind::User,
+                "MEMBER",
+                3 * DAY,
+                "Fix in #4812. It holds a lock around the refresh.",
+            ),
+            comment(
+                3,
+                "github-actions",
+                AuthorKind::Bot,
+                "NONE",
+                3 * DAY - HOUR,
+                "CI report: 1 failing",
+            ),
+            comment(
+                4,
+                "coderabbitai",
+                AuthorKind::Bot,
+                "NONE",
+                3 * DAY - 2 * HOUR,
+                "Summary of the PR",
+            ),
+            comment(
+                5,
+                "akira-ochre",
+                AuthorKind::User,
+                "MEMBER",
+                40 * MIN,
+                "The PR's CI fails on main's TLS test (#4790), not on the fix.",
+            ),
+            comment(
+                6,
+                "max-ochre",
+                AuthorKind::User,
+                "MEMBER",
+                12 * MIN,
+                "Waiting for main to go green, then I merge.",
+            ),
+        ];
+        let mut hidden = comment(7, "passer-by", AuthorKind::User, "NONE", 2 * DAY, "buy now");
+        hidden.is_minimized = true;
+        hidden.minimized_reason = Some("SPAM".into());
+        let mut comments = comments;
+        comments.insert(4, hidden);
+        let events = vec![
+            event("labeled", "lena-ochre", Some("bug"), 6 * DAY - 5 * HOUR),
+            event("assigned", "lena-ochre", Some("max-ochre"), 4 * DAY),
+            event(
+                "connected",
+                "max-ochre",
+                Some("ochre-labs/api-gateway#4812"),
+                3 * DAY,
+            ),
+        ];
+        let mut p = page(i, SESSIONS_BODY, Some(detail(comments, events)));
+        let mut parent = issue("api-gateway", 4770, "Auth hardening", DAY);
+        parent.record.sub_issues = Some(SubIssues {
+            total: 7,
+            completed: 3,
+        });
+        p.parent = Some(parent);
+        let mut blocker =
+            super::issues_view::issue("api-gateway", 4790, "Bump the TLS crate to 0.24", DAY);
+        blocker.record.state = IssueState::Closed;
+        blocker.record.state_reason = Some(StateReason::Completed);
+        blocker.record.closed_at_ms = Some(NOW - DAY);
+        let mut tls = fix("api-gateway", 4791, "jo-ochre");
+        tls.state = PrState::Merged;
+        tls.merged_at_ms = Some(NOW - DAY);
+        tls.merge_oid = Some(format!("{:040x}", 4791));
+        blocker.record.fixes = Some(Fixes {
+            total: 1,
+            prs: vec![tls],
+        });
+        let sub = |n: u64, title: &str, done: bool| {
+            let mut s = issue("api-gateway", n, title, HOUR);
+            if done {
+                s.record.state = IssueState::Closed;
+                s.record.state_reason = Some(StateReason::Completed);
+                s.record.closed_at_ms = Some(NOW - HOUR);
+            }
+            (link("api-gateway", n), Some(s))
+        };
+        p.related = Some(StoredRelated {
+            fetched_at_ms: NOW - MIN,
+            sub_issues: RelatedRows {
+                total: 3,
+                issues: vec![
+                    sub(4801, "Guard the refresh with a lock", true),
+                    sub(4802, "Retry once on a 401 after refresh", false),
+                    (link("api-gateway", 4803), None),
+                ],
+            },
+            blocked_by: Some(RelatedRows {
+                total: 1,
+                issues: vec![(link("api-gateway", 4790), Some(blocker))],
+            }),
+        });
+        p
+    }
+
+    fn landed(oid: &str, at: i64, ci: Ci, release: Release, after: Option<i64>) -> LandedRow {
+        LandedRow {
+            closes: Vec::new(),
+            repo_db_id: repo("billing").db_id,
+            mapped_seq: 1,
+            new: false,
+            seq: Some(10),
+            released_after_ms: after,
+            fetched_at_ms: NOW - MIN,
+            repo: repo("billing").full_name,
+            oid: oid.into(),
+            headline: "Retry invoice sync on 5xx".into(),
+            author_login: Some("jo-ochre".into()),
+            landed_at_ms: at,
+            kind: "pr_merge".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::Pr(1212),
+            ci,
+            failed: vec![],
+            release,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: ngt_core::ci::Retention { days: Some(90) },
+            pr_facts: None,
+            size: None,
+            ci_on: None,
+            cancelled: vec![],
+            checks: Vec::new(),
+            passed_on_retry: vec![],
+            timing: ngt_core::landed::CiTiming {
+                took_ms: Some(9 * MIN),
+                queued_ms: None,
+                ended_at_ms: Some(at + 9 * MIN),
+            },
+            failed_checks: Vec::new(),
+        }
+    }
+
+    /// The mockup's shipped issue (#1190): closed as done by #1212,
+    /// merged, CI on main passed, in v3.8.0 two days ago.
+    pub(super) fn released() -> IssuePage {
+        let mut i = issue(
+            "billing",
+            1190,
+            "Invoice sync fails on a provider 502",
+            2 * DAY,
+        );
+        i.record.created_at_ms = NOW - 9 * DAY;
+        i.record.state = IssueState::Closed;
+        i.record.state_reason = Some(StateReason::Completed);
+        i.record.closed_at_ms = Some(NOW - 4 * DAY);
+        i.record.issue_type = Some(Some("bug".into()));
+        let mut pr = fix("billing", 1212, "jo-ochre");
+        pr.title = Some("Retry invoice sync on 5xx".into());
+        pr.created_at_ms = NOW - 8 * DAY;
+        pr.state = PrState::Merged;
+        pr.merged_at_ms = Some(NOW - 4 * DAY);
+        pr.merge_oid = Some(format!("{:040x}", 1212));
+        i.record.fixes = Some(Fixes {
+            total: 1,
+            prs: vec![pr],
+        });
+        i.record.closer = Some(Closer {
+            by: ClosedBy::Pr {
+                pr: link("billing", 1212),
+            },
+            at_ms: Some(NOW - 4 * DAY),
+            actor: Some(Actor {
+                login: "jo-ochre".into(),
+                kind: AuthorKind::User,
+            }),
+            reason: Some("COMPLETED".into()),
+        });
+        i.ship = Ship::In {
+            release: "v3.8.0".into(),
+            prerelease: false,
+        };
+        i.ship_at = Some(0);
+        i.record.comments_total = Some(2);
+        let comments = vec![
+            comment(
+                11,
+                "jo-ochre",
+                AuthorKind::User,
+                "MEMBER",
+                9 * DAY - 40 * MIN,
+                "Seen it too. The client gives up on the first 502.",
+            ),
+            comment(
+                12,
+                "torben",
+                AuthorKind::User,
+                "MEMBER",
+                2 * DAY,
+                "Works in v3.8.0, thanks!",
+            ),
+        ];
+        let events = vec![event("labeled", "jo-ochre", Some("bug"), 9 * DAY - HOUR)];
+        let mut p = page(
+            i,
+            "The nightly invoice sync stops on the first provider 502.",
+            Some(detail(comments, events)),
+        );
+        let landed_at = NOW - 4 * DAY + 2 * MIN;
+        p.landing = Some(PrLanding {
+            commits: vec![landed(
+                &format!("{:040x}", 1212),
+                landed_at,
+                Ci::Pass,
+                Release::Tag {
+                    name: "v3.8.0".into(),
+                    prerelease: false,
+                },
+                Some(2 * DAY),
+            )],
+            branch: Some("main".into()),
+            synced: true,
+        });
+        p
+    }
+
+    /// `h` with the issue view of `p` open, its last visit two hours ago.
+    pub(super) fn open_with(h: Harness, p: IssuePage) -> Harness {
+        open_on(h, p)
+    }
+
+    fn open_on(mut h: Harness, p: IssuePage) -> Harness {
+        let target = IssueTarget::Id(p.issue.id.clone());
+        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+            Box::new(target.clone()),
+            None,
+        ));
+        h.app.update(&Update::IssuePage {
+            target: target.clone(),
+            page: Some(Arc::new(p)),
+        });
+        h.app.update(&Update::IssueOpened {
+            target,
+            opened: Some(ngt_core::seen::Opened {
+                at_ms: NOW - 2 * HOUR,
+                data_ms: NOW - 2 * HOUR,
+                head: None,
+            }),
+            left: 0,
+        });
+        h
+    }
+
+    pub(super) fn opened(icons: IconSet, p: IssuePage) -> Harness {
+        open_on(Harness::new(icons), p)
+    }
+
+    /// The issue view over the issues view, as Enter on its row opens it.
+    pub(super) fn from_issues(icons: IconSet) -> Harness {
+        open_on(super::issues_view::open(icons), sessions())
+    }
+
+    /// The Journey's words: its rows under the track, joined.
+    fn journey_words(screen: &str) -> String {
+        screen
+            .lines()
+            .skip_while(|l| !l.contains("Journey"))
+            .skip(1)
+            .take_while(|l| l.starts_with("\"         "))
+            .collect()
+    }
+
+    fn line_of(screen: &str, text: &str) -> String {
+        screen
+            .lines()
+            .find(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text}: {screen}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn issue_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Unicode, sessions()).screen(80, 24));
+    }
+
+    #[test]
+    fn issue_ascii_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Ascii, sessions()).screen(80, 24));
+    }
+
+    /// One column at 120x40: every fact, then the description and the
+    /// conversation, as the mockup's v1.
+    #[test]
+    fn issue_120x60() {
+        insta::assert_snapshot!(opened(IconSet::Unicode, sessions()).screen(120, 60));
+    }
+
+    /// Two columns from 160 (the mockup's v2): facts left, the words right.
+    #[test]
+    fn issue_200x50() {
+        insta::assert_snapshot!(opened(IconSet::Unicode, sessions()).screen(200, 50));
+    }
+
+    #[test]
+    fn issue_painted() {
+        let h = open_on(
+            Harness::themed(Theme::new(IconSet::Unicode, true)),
+            sessions(),
+        );
+        insta::assert_snapshot!(super::diff_view::painted(&h, 100, 34));
+    }
+
+    /// The shipped issue: closed by its PR, CI on main, the release and
+    /// report to release.
+    #[test]
+    fn a_released_fix_120x34() {
+        let screen = opened(IconSet::Unicode, released()).screen(120, 34);
+        assert!(
+            line_of(&screen, "State").contains("✓ closed as done by #1212 · 4d ago"),
+            "{screen}"
+        );
+        assert!(
+            line_of(&screen, "Ship").contains("in v3.8.0, released"),
+            "{screen}"
+        );
+        let words = journey_words(&screen);
+        for part in [
+            "first reply +40m (jo-ochre, member)",
+            "merged +4d",
+            "CI on main ✓ +11m",
+            "v3.8.0 +2d",
+        ] {
+            assert!(words.contains(part), "{part}: {screen}");
+        }
+        assert!(
+            line_of(&screen, "report to release").contains("7d"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// A reverted fix ships in no release: the Ship line and the Journey
+    /// say so; the merge stays a fact.
+    #[test]
+    fn a_reverted_fix_ships_nowhere() {
+        let mut p = released();
+        p.issue.ship = Ship::Reverted;
+        p.landing = None;
+        let screen = opened(IconSet::Unicode, p).screen(120, 34);
+        assert!(
+            line_of(&screen, "Ship").contains("merged, but its merge was reverted"),
+            "{screen}"
+        );
+        let words = journey_words(&screen);
+        assert!(
+            words.contains("merged +4d") && words.contains("· reverted"),
+            "{screen}"
+        );
+        assert!(
+            !words.contains("closed as done +"),
+            "a merge closed it: {screen}"
+        );
+        assert!(
+            !screen.contains("v3.8.0 +") && !screen.contains("report to release"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// A fix in another repo names that repo: in the Fix line and in the
+    /// release it ships in.
+    #[test]
+    fn a_fix_in_another_repo_names_it() {
+        let mut p = released();
+        let pr = &mut p.issue.record.fixes.as_mut().unwrap().prs[0];
+        let go = repo("go-gh");
+        pr.repo = ngt_core::issues::IssueLinkRepo {
+            db_id: go.db_id,
+            full_name: go.full_name,
+        };
+        pr.number = 12;
+        p.issue.record.closer = None;
+        p.issue.ship = Ship::In {
+            release: "v2.11.0".into(),
+            prerelease: false,
+        };
+        p.landing = None;
+        let screen = opened(IconSet::Unicode, p).screen(120, 34);
+        assert!(
+            line_of(&screen, "Fix").contains("✓ ochre-labs/go-gh#12 Retry invoice sync on 5xx"),
+            "{screen}"
+        );
+        assert!(
+            line_of(&screen, "Ship").contains("in ochre-labs/go-gh v2.11.0"),
+            "{screen}"
+        );
+        // Landed has not placed the merge in that repo: CI on its
+        // default branch is not known, and the release time too.
+        assert!(
+            screen.contains("CI on the default branch not known (not read yet)"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// A transferred issue: its old row says where it lives now.
+    #[test]
+    fn a_moved_issue_says_where_it_went() {
+        let mut p = released();
+        let web = repo("web-app");
+        p.issue.moved_to = Some(ngt_proto::IssueId {
+            host: Host::github_com(),
+            repo_db_id: web.db_id,
+            number: 77,
+        });
+        p.moved_ref = Some("ochre-labs/web-app#77".into());
+        let screen = opened(IconSet::Unicode, p).screen(120, 34);
+        assert!(
+            line_of(&screen, "#1190 · closed").contains("moved to ochre-labs/web-app#77"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// `s` unfolds the sub-issues: each row with its S and FIX, and the
+    /// one the cache no longer holds by its ref.
+    #[test]
+    fn sub_issues_unfold_with_s() {
+        let mut h = opened(IconSet::Unicode, sessions());
+        let folded = h.screen(120, 60);
+        assert!(line_of(&folded, "Subs").contains("▸ 3 sub-issues · 1 closed · s unfolds"));
+        assert!(!folded.contains("#4802"), "{folded}");
+        h.press(KeyCode::Char('s'));
+        let open = h.screen(120, 60);
+        assert!(
+            line_of(&open, "Subs").contains("▾ 3 sub-issues · 1 closed · s folds"),
+            "{open}"
+        );
+        assert!(
+            line_of(&open, "#4801").contains("✓   #4801 Guard the refresh with a lock"),
+            "{open}"
+        );
+        assert!(
+            line_of(&open, "#4802").contains("◦   #4802 Retry once on a 401"),
+            "{open}"
+        );
+        assert!(
+            line_of(&open, "#4803").contains("(not in the cache)"),
+            "{open}"
+        );
+        insta::assert_snapshot!(open);
+    }
+
+    /// A read that failed keeps what is stored, with its age; the
+    /// header says the sync failed (spec: failure states).
+    #[test]
+    fn a_failed_read_keeps_the_stored_issue() {
+        let mut h = opened(IconSet::Unicode, sessions());
+        let target = IssueTarget::Id(sessions().issue.id);
+        h.app.update(&Update::IssueRead {
+            target: target.clone(),
+            reading: true,
+            failed: None,
+        });
+        assert!(
+            h.screen(120, 30).contains("updating"),
+            "{}",
+            h.screen(120, 30)
+        );
+        h.app.update(&Update::IssueRead {
+            target,
+            reading: false,
+            failed: Some("github.com: timed out".into()),
+        });
+        let screen = h.screen(120, 30);
+        assert!(line_of(&screen, " ngt").contains("sync failed"), "{screen}");
+        assert!(
+            line_of(&screen, "Sync")
+                .contains("✗ sync failed: github.com: timed out · data from 1m ago"),
+            "{screen}"
+        );
+        assert!(
+            line_of(&screen, "Fix").contains("#4812"),
+            "the stored facts stay: {screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Review of #611: Esc before the view drew a detail for the dwell
+    /// saves no visit but still tells the session it left, so its reads
+    /// stop. A ref the cache never held leaves by its ref.
+    #[test]
+    fn a_quick_leave_stops_the_reads() {
+        let mut h = opened(IconSet::Unicode, sessions());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.contains(&Command::IssueLeft {
+                target: IssueTarget::Id(sessions().issue.id),
+            }),
+            "{sent:?}"
+        );
+        assert!(
+            !sent.iter().any(|c| matches!(c, Command::LeftIssue { .. })),
+            "no visit drawn, none saved: {sent:?}"
+        );
+
+        let mut h = Harness::new(IconSet::Unicode);
+        let target = IssueTarget::Ref {
+            host: None,
+            full_name: "cli/cli".into(),
+            number: 14510,
+        };
+        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+            Box::new(target.clone()),
+            None,
+        ));
+        h.app.update(&Update::IssuePage {
+            target: target.clone(),
+            page: None,
+        });
+        let _ = h.screen(80, 24);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        let sent = commands_of(&mut h);
+        assert!(sent.contains(&Command::IssueLeft { target }), "{sent:?}");
+    }
+
+    /// As `a_reopen_while_busy_counts_the_kept_visit` for the PR view: a
+    /// kept `LeftIssue` that `resend` sends counts as taken, so the next
+    /// open refuses the answer from before that save.
+    #[test]
+    fn a_resent_issue_visit_counts_as_taken() {
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx.clone(),
+        );
+        app.set_now(NOW);
+        let h = open_on(Harness { app, commands }, sessions());
+        let mut h = h;
+        h.dwelt(120, 40);
+        while h.commands.try_recv().is_ok() {}
+        while tx.try_send(Command::Active).is_ok() {}
+        h.press(KeyCode::Esc);
+        // The session takes commands again and gets the kept visit.
+        loop {
+            while h.commands.try_recv().is_ok() {}
+            if !h.app.resend() {
+                break;
+            }
+        }
+        let target = IssueTarget::Id(sessions().issue.id);
+        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+            Box::new(target.clone()),
+            None,
+        ));
+        h.app.update(&Update::IssuePage {
+            target: target.clone(),
+            page: Some(Arc::new(sessions())),
+        });
+        let answer = |h: &mut Harness, left| {
+            h.app.update(&Update::IssueOpened {
+                target: target.clone(),
+                opened: Some(ngt_core::seen::Opened {
+                    at_ms: NOW - 2 * HOUR,
+                    data_ms: NOW - 2 * HOUR,
+                    head: None,
+                }),
+                left,
+            });
+            h.screen(200, 50).contains("new since you looked")
+        };
+        assert!(!answer(&mut h, 0), "an answer from before the save");
+        assert!(answer(&mut h, 1), "the reopened view's own answer");
+    }
+
+    /// An issue the cache does not hold, which the read could not find:
+    /// it says so, never a blank view.
+    #[test]
+    fn an_issue_not_stored_says_so() {
+        let mut h = Harness::new(IconSet::Unicode);
+        let target = IssueTarget::Ref {
+            host: None,
+            full_name: "cli/cli".into(),
+            number: 1,
+        };
+        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+            Box::new(target.clone()),
+            None,
+        ));
+        h.app.update(&Update::IssuePage {
+            target: target.clone(),
+            page: None,
+        });
+        h.app.update(&Update::IssueRead {
+            target: target.clone(),
+            reading: true,
+            failed: None,
+        });
+        let waiting = h.waited(80, 24);
+        assert!(waiting.contains("Reading the issue"), "{waiting}");
+        assert!(
+            !waiting.contains("not in this account's cache"),
+            "{waiting}"
+        );
+        h.app.update(&Update::IssueRead {
+            target,
+            reading: false,
+            failed: Some("issue not found".into()),
+        });
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("not in this account's cache"), "{screen}");
+        assert!(screen.contains("sync failed · issue not found"), "{screen}");
+    }
+
+    /// The Journey never guesses: with 11 comments on GitHub and the
+    /// newest 10 read, the first reply is not known; events cut, the
+    /// triage too; an open issue no member answered says so.
+    #[test]
+    fn the_journey_says_what_it_does_not_know() {
+        let mut p = sessions();
+        p.detail.as_mut().unwrap().comments_total = 11;
+        p.detail.as_mut().unwrap().timeline.total = 120;
+        let screen = opened(IconSet::Unicode, p).screen(120, 60);
+        let both = journey_words(&screen);
+        assert!(
+            both.contains("? first reply not known (older comments not read)"),
+            "{screen}"
+        );
+        assert!(
+            both.contains("? triage not known (older events not read)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("the last 7 of 11 comments · o opens the issue on GitHub"),
+            "{screen}"
+        );
+        // Every comment read, none by a member: "no member reply yet".
+        let mut quiet = sessions();
+        let d = quiet.detail.as_mut().unwrap();
+        d.comments.retain(|c| c.author_association == "NONE");
+        d.comments_total = d.comments.len() as u64;
+        quiet.comment_docs.truncate(d.comments.len());
+        d.timeline.items.clear();
+        d.timeline.total = 0;
+        let screen = opened(IconSet::Unicode, quiet).screen(120, 60);
+        let words = journey_words(&screen);
+        assert!(words.contains("no member reply yet"), "{screen}");
+        assert!(words.contains("not triaged"), "{screen}");
+    }
+
+    /// Review of #611: a wait that counts from a stage other than the
+    /// one listed before it names that stage. Triage 5 h after the
+    /// report, the first reply 8 h after: listed reply first, so the
+    /// triage says "after opened".
+    #[test]
+    fn a_wait_names_the_stage_it_counts_from() {
+        let mut p = sessions();
+        let d = p.detail.as_mut().unwrap();
+        d.comments[0].created_at_ms = NOW - (6 * DAY - 8 * HOUR);
+        let words = journey_words(&opened(IconSet::Unicode, p).screen(120, 60));
+        assert!(
+            words.contains("first reply +8h (lena-ochre, member) · triaged +5h after opened · PR"),
+            "{words}"
+        );
+        // In order: no stage named.
+        let words = journey_words(&opened(IconSet::Unicode, sessions()).screen(120, 60));
+        assert!(words.contains("triaged +3h · PR +2d"), "{words}");
+    }
+
+    /// The comments new since the last visit: marked, counted, and `n`
+    /// and `N` go to them.
+    #[test]
+    fn n_goes_to_the_new_comments() {
+        // The viewer's own comments after them, never new: the new ones
+        // can scroll to the top.
+        let mut p = sessions();
+        let d = p.detail.as_mut().unwrap();
+        let mine: Vec<IssueComment> = (0..30)
+            .map(|n| {
+                comment(
+                    100 + n,
+                    "torben",
+                    AuthorKind::User,
+                    "MEMBER",
+                    5 * MIN - n as i64 * 1_000,
+                    "Noted.",
+                )
+            })
+            .collect();
+        d.comments.extend(mine);
+        d.comments_total = d.comments.len() as u64;
+        p.comment_docs = d
+            .comments
+            .iter()
+            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .collect();
+        let mut h = opened(IconSet::Unicode, p);
+        let first = h.screen(120, 30);
+        assert!(line_of(&first, "CONVERSATION").contains("2 new since you looked"));
+        h.press(KeyCode::Char('n'));
+        let at_new = h.screen(120, 30);
+        let rows: Vec<&str> = at_new.lines().collect();
+        // The first new comment's head sits one row below the top of
+        // the view's body (the title and its ref line are pinned).
+        assert!(
+            rows[4].contains("akira-ochre member · 40m ago · new"),
+            "{at_new}"
+        );
+        h.press(KeyCode::Char('n'));
+        let second = h.screen(120, 30);
+        assert!(
+            second
+                .lines()
+                .nth(4)
+                .unwrap()
+                .contains("max-ochre member · 12m ago · new"),
+            "{second}"
+        );
+        h.press(KeyCode::Char('N'));
+        assert_eq!(h.screen(120, 30), at_new);
+    }
+
+    /// Review of #611: a new bot comment the header counts is said on
+    /// its fold line, and `n` stops there, as the PR view counts it.
+    #[test]
+    fn n_stops_on_new_bot_comments() {
+        let mut p = sessions();
+        let d = p.detail.as_mut().unwrap();
+        let at = d
+            .comments
+            .iter()
+            .position(|c| c.created_at_ms == NOW - 12 * MIN)
+            .unwrap();
+        d.comments.insert(
+            at,
+            comment(
+                50,
+                "renovate",
+                AuthorKind::Bot,
+                "NONE",
+                30 * MIN,
+                "Update the TLS crate",
+            ),
+        );
+        let mine: Vec<IssueComment> = (0..30)
+            .map(|n| {
+                comment(
+                    100 + n,
+                    "torben",
+                    AuthorKind::User,
+                    "MEMBER",
+                    5 * MIN - n as i64 * 1_000,
+                    "Noted.",
+                )
+            })
+            .collect();
+        d.comments.extend(mine);
+        d.comments_total = d.comments.len() as u64;
+        p.comment_docs = d
+            .comments
+            .iter()
+            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .collect();
+        let mut h = opened(IconSet::Unicode, p);
+        let first = h.screen(120, 30);
+        assert!(
+            line_of(&first, "CONVERSATION").contains("3 new since you looked"),
+            "{first}"
+        );
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('n'));
+        let fold = h.screen(120, 30);
+        assert!(
+            fold.lines()
+                .nth(4)
+                .unwrap()
+                .contains("1 bot comment (renovate) · 1 new · b shows them"),
+            "{fold}"
+        );
+        h.press(KeyCode::Char('n'));
+        assert!(
+            h.screen(120, 30)
+                .lines()
+                .nth(4)
+                .unwrap()
+                .contains("max-ochre member · 12m ago · new"),
+        );
+    }
+
+    /// Enter opens the fix PR; with several, a picker first. `d`, `C`
+    /// and `T` open its diff, checks and x-ray the same way. `r` reads
+    /// the issue from GitHub; `o` opens it in the browser.
+    #[test]
+    fn the_keys_open_the_fix_and_read_the_issue() {
+        use ngt_core::grammar::PrTarget;
+        let find = |h: &mut Harness| {
+            std::iter::from_fn(|| h.commands.try_recv().ok()).find_map(|c| match c {
+                Command::Find(PrTarget::Ref {
+                    full_name, number, ..
+                }) => Some((full_name, number)),
+                _ => None,
+            })
+        };
+        let mut one = released();
+        one.issue.record.fixes.as_mut().unwrap().total = 1;
+        let mut h = opened(IconSet::Unicode, one);
+        h.drawn(120, 30);
+        h.press(KeyCode::Enter);
+        assert_eq!(find(&mut h), Some(("ochre-labs/billing".into(), 1212)));
+
+        let mut h = opened(IconSet::Unicode, sessions());
+        h.drawn(120, 30);
+        h.press(KeyCode::Char('d'));
+        let picker = h.screen(120, 30);
+        assert!(picker.contains("fix PRs"), "{picker}");
+        assert!(picker.contains("#4812 Fix token refresh race"), "{picker}");
+        assert_eq!(find(&mut h), None, "nothing until a choice");
+        h.press(KeyCode::Enter);
+        assert_eq!(find(&mut h), Some(("ochre-labs/api-gateway".into(), 4812)));
+        assert!(!h.screen(120, 30).contains("fix PRs"));
+        h.press(KeyCode::Char('r'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter()
+                .any(|c| matches!(c, Command::OpenIssue { refresh: true, .. })),
+            "{sent:?}"
+        );
+        h.press(KeyCode::Char('o'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::Browse(ngt_core::web::Page::Issue { number: 4788, .. })
+            )),
+            "{sent:?}"
+        );
+    }
+
+    /// Enter on a row of the `I` view opens the issue view of that row,
+    /// and the view asks the session for it by its ID.
+    #[test]
+    fn enter_in_the_issues_view_opens_the_issue() {
+        let mut h = super::issues_view::open(IconSet::Unicode);
+        h.drawn(80, 24);
+        let _ = std::iter::from_fn(|| h.commands.try_recv().ok()).count();
+        h.press(KeyCode::Enter);
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        let first = super::issues_view::rows().remove(0);
+        assert!(
+            sent.iter().any(|c| matches!(c,
+                Command::OpenIssue { target: IssueTarget::Id(id), refresh: false } if *id == first.id)),
+            "{sent:?}"
+        );
+        // The row's facts show before the cache read comes.
+        let screen = h.screen(80, 24);
+        assert!(line_of(&screen, "State").contains("◦ open"), "{screen}");
+        assert!(
+            screen.contains("reading the description") || screen.contains("DESCRIPTION"),
+            "{screen}"
+        );
+    }
+
+    /// `:issue <ref>` opens the issue view; the other issue commands run
+    /// in a shell.
+    #[test]
+    fn the_bar_opens_an_issue() {
+        let mut h = Harness::new(IconSet::Unicode);
+        h.drawn(80, 24);
+        h.press(KeyCode::Char(':'));
+        for c in "issue cli/cli#14053".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|c| matches!(c,
+                Command::OpenIssue { target: IssueTarget::Ref { full_name, number: 14053, .. }, .. }
+                    if full_name == "cli/cli")),
+            "{sent:?}"
+        );
+    }
 }

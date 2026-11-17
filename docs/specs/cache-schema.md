@@ -2625,6 +2625,23 @@ only when the stored field of its own direction is 0.
       new decision or a drop ends it.
     - The queue (`triage::judge`) is computed when it is read, from
       these rows, the config and the time: never stored.
+79. An issue's links and its fixes' titles (schema step 79, NEX-423,
+    `docs/specs/issues.md` "The issue view").
+    - `issue_fixes.title`: the closing PR's title as the read gave it,
+      host text. NULL: not read (a fix stored before step 79); the issue
+      view then shows no title, never an empty one.
+    - `issue_related`: what the last read of an issue's links named
+      (`issue_records::read_related`, `Cache::record_issue_related`):
+      its sub-issues and the issues that block it, each as GitHub's
+      count and the issues read (`{total, items}`, items as
+      `parent_json`). `blocked_json` NULL: not read (GitHub Enterprise
+      Server has no issue dependencies). The issues themselves, and the
+      parent, are rows of `issues`, written by `upsert_issue` with the
+      read's start (a newer stored row stays). One read is one snapshot
+      that replaces the stored one, unless that is from a later-started
+      read. An issue the cache does not hold stores no links. The row's
+      own summary (`sub_total`, `blocked_by_total`) decides whether the
+      view shows the part; the links give its rows.
 
 ### Background detail batches
 

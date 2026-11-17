@@ -33,6 +33,7 @@ use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
 mod issue_tabs;
+mod issue_view;
 pub mod schedule;
 mod triage;
 
@@ -257,6 +258,29 @@ pub enum Update {
     IssuePreviewFailed {
         id: ngt_proto::IssueId,
         message: String,
+    },
+    /// The issue view's issue as stored (NEX-423), sent after each
+    /// `OpenIssue` and after each read of it. `None`: not in this
+    /// account's cache.
+    IssuePage {
+        target: crate::grammar::IssueTarget,
+        page: Option<Arc<crate::cache::IssuePage>>,
+    },
+    /// A read of the issue view's issue (NEX-423): `reading` while the
+    /// host read runs. `failed`: why the last read failed, the cache's or
+    /// the host's; the stored page stays, with its age.
+    IssueRead {
+        target: crate::grammar::IssueTarget,
+        reading: bool,
+        failed: Option<String>,
+    },
+    /// The user's last visit of this issue's view before it opened now
+    /// (NEX-423, as `PrOpened`): what came after it is marked new. `left`:
+    /// the `LeftPr` and `LeftIssue` commands the session had taken then.
+    IssueOpened {
+        target: crate::grammar::IssueTarget,
+        opened: Option<crate::seen::Opened>,
+        left: u64,
     },
     /// The Triage tab as stored (NEX-424): after the view asks for it,
     /// after each repo its sync stores, and after each decision.
@@ -740,6 +764,9 @@ impl Update {
             Self::IssueSyncing(_) => "IssueSyncing",
             Self::IssuePreview { .. } => "IssuePreview",
             Self::IssuePreviewFailed { .. } => "IssuePreviewFailed",
+            Self::IssuePage { .. } => "IssuePage",
+            Self::IssueRead { .. } => "IssueRead",
+            Self::IssueOpened { .. } => "IssueOpened",
             Self::PrFixes { .. } => "PrFixes",
             Self::TriageQueue(_) => "TriageQueue",
             Self::TriageFailed(_) => "TriageFailed",
@@ -1104,6 +1131,28 @@ pub enum Command {
     /// (NEX-422). Nothing is read from the host. Answered with
     /// `IssuePreview` or `IssuePreviewFailed`.
     IssuePreview(ngt_proto::IssueId),
+    /// The issue view shows issue `target` (NEX-423): send it as stored
+    /// and the last visit, then read it from the host when `refresh`
+    /// (`r`), when the cache does not hold it, or when its detail is older
+    /// than a focused poll, and again each poll while it stays on screen.
+    /// Answered with `IssuePage`, `IssueRead` and `IssueOpened`, each for
+    /// `target`.
+    OpenIssue {
+        target: crate::grammar::IssueTarget,
+        refresh: bool,
+    },
+    /// The user leaves issue `id`'s view (NEX-423, as `LeftPr`): keep the
+    /// visit in the local state. `data_ms`: when the newest detail the
+    /// view showed was read. Sent only when the view drew a detail long
+    /// enough; `IssueLeft` stops the reads.
+    LeftIssue {
+        id: ngt_proto::IssueId,
+        data_ms: i64,
+    },
+    /// The issue view of `target` left the stack (NEX-423): its reads
+    /// stop. Sent on every leave, also when the cache never held the
+    /// issue or the view drew nothing.
+    IssueLeft { target: crate::grammar::IssueTarget },
     /// Stage a triage decision on issues (NEX-424): nothing goes to
     /// GitHub. Answered with `TriageStaged` and `TriageQueue`.
     TriageStage { items: Vec<crate::triage::Stage> },
@@ -1122,9 +1171,10 @@ pub enum Command {
     /// The saved replies: the config's and the viewer's on GitHub (read
     /// once a session). Answered with `TriageReplies`.
     TriageReplies,
-    /// `w`: read every staged issue again (ADR 0019's prepare step).
-    /// Answered with `TriagePrepared` or `TriageRefused`.
-    TriagePrepare,
+    /// `w`: read every staged issue again (ADR 0019's prepare step);
+    /// `only`: the issue view's issue alone, the others not read (review
+    /// of #611). Answered with `TriagePrepared` or `TriageRefused`.
+    TriagePrepare { only: Option<ngt_proto::IssueId> },
     /// `y` in the send dialog: send the prepared batch once, one write at
     /// a time, without the issues in `held` (changed since decided, not
     /// kept). Answered with `TriageSent` after each issue, then the
@@ -2172,6 +2222,14 @@ enum Done<P> {
         usize,
         std::result::Result<crate::issues::Synced, Failure>,
     ),
+    /// A read of the issue view's issue (NEX-423): the cache it wrote to,
+    /// the issue asked, and what it did; a failure says whether the
+    /// issue's links failed after its detail was stored.
+    IssueRead(
+        PathBuf,
+        crate::grammar::IssueTarget,
+        std::result::Result<(), (Error, bool)>,
+    ),
     Warmed(String, Result<()>),
     /// The Triage tab's send (NEX-424): the prepare step's read for the
     /// cache it read, and the batch as sent.
@@ -2526,6 +2584,8 @@ struct Session<P> {
     sections: Vec<Section>,
     /// The issues view's tabs and their schedule (NEX-422).
     issue_tabs: issue_tabs::IssueTabs,
+    /// The issue the issue view shows, and when it reads next (NEX-423).
+    issue_view: Option<issue_view::OnScreen>,
     /// The Triage tab's config and its saved replies (NEX-424).
     triage: triage::Triage,
     warm_enabled: bool,
@@ -4608,8 +4668,12 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// directory. A file that cannot be read is an empty entry: every
     /// hunk shows as not seen.
     async fn seen_entry(&self, id: &PrId) -> Option<crate::seen::Entry> {
+        self.seen_entry_of(id.to_string()).await
+    }
+
+    /// The seen file's entry under `key`: a PR's or an issue's stable ID.
+    async fn seen_entry_of(&self, key: String) -> Option<crate::seen::Entry> {
         let path = self.seen_file()?;
-        let key = id.to_string();
         Some(
             tokio::task::spawn_blocking(move || {
                 crate::seen::load(&path).remove(&key).unwrap_or_default()
@@ -4672,10 +4736,16 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// loop. A save that fails is logged; the next visit then marks from
     /// the visit kept before, so it may mark more, never less.
     async fn save_opened(&self, id: PrId, data_ms: i64, head: Option<String>) {
+        self.save_opened_of(id.to_string(), data_ms, head).await;
+    }
+
+    /// The view of `key` (a PR's or an issue's stable ID) left (NEX-315,
+    /// NEX-423): keep the visit.
+    async fn save_opened_of(&self, key: String, data_ms: i64, head: Option<String>) {
         let Some(path) = self.seen_file() else {
             return;
         };
-        let (key, now) = (id.to_string(), (self.clock)());
+        let now = (self.clock)();
         let saved = tokio::task::spawn_blocking(move || {
             crate::seen::update(&path, |seen| {
                 crate::seen::open(seen, &key, now, data_ms, head.as_deref());
@@ -7263,6 +7333,7 @@ pub async fn run<P, C, F>(
     let mut s: Session<P> = Session {
         sections,
         issue_tabs: issue_tabs::IssueTabs::new(issue_tabs),
+        issue_view: None,
         triage: triage::Triage::new(triage),
         warm_enabled: warm_sections,
         warm_account: None,
@@ -7467,6 +7538,10 @@ pub async fn run<P, C, F>(
     // it names; an open of another PR replaces it.
     let mut drift_pending: Option<Pending<'_, P>> = None;
     let mut drift_for: Option<PrId> = None;
+    // The issue view's read (NEX-423): the issue and the cache it writes.
+    let mut issue_read_pending: Option<Pending<'_, P>> = None;
+    let mut issue_read_for: Option<crate::grammar::IssueTarget> = None;
+    let mut issue_read_path: Option<PathBuf> = None;
     let mut events_pending: Option<Pending<'_, P>> = None;
     let events_progress = s.events_progress.clone();
     let mut warm_pending: Option<(PathBuf, String, Pending<'_, P>)> = None;
@@ -7613,13 +7688,37 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
+        // The old account's issue read stops, as its tab sync does.
+        if issue_read_path.as_ref().is_some_and(|path| {
+            s.shown
+                .as_ref()
+                .is_none_or(|(cache, _)| cache.path() != path)
+        }) {
+            issue_read_pending = None;
+            issue_read_for = None;
+            issue_read_path = None;
+        }
+        // The issue view's issue is due a read (NEX-423): start it.
+        if issue_read_pending.is_none()
+            && let Some((read, id, path)) = s.start_issue_read().await
+        {
+            issue_read_pending = Some(read);
+            issue_read_for = Some(id);
+            issue_read_path = Some(path);
+        }
+        // The loop starts the read itself: the timer only wakes it.
+        let issue_view_wake = if issue_read_pending.is_none() {
+            s.issue_view_wake_ms()
+        } else {
+            None
+        };
         let claim_wake = s.claim_renew_ms(pending.is_some(), events_pending.is_some());
         let wake_ms = earliest(
             earliest(
                 earliest(earliest(section_wake, detail_wake), events_wake),
                 earliest(earliest(prefetch_wake, next_wake), claim_wake),
             ),
-            issues_wake,
+            earliest(issues_wake, issue_view_wake),
         );
         if warm_pending.as_ref().is_some_and(|(path, key, _)| {
             s.shown
@@ -8083,6 +8182,28 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::IssuePreview(id)) => s.send_issue_preview(id).await,
+                Some(Command::OpenIssue { target, refresh }) => {
+                    // Another issue: its read waits for nobody now.
+                    if issue_read_for.as_ref().is_some_and(|f| *f != target) {
+                        issue_read_pending = None;
+                        issue_read_for = None;
+                        issue_read_path = None;
+                    }
+                    s.open_issue(target, refresh, issue_read_pending.is_some()).await
+                }
+                Some(Command::LeftIssue { id, data_ms }) => {
+                    s.left_count += 1;
+                    s.save_opened_of(id.to_string(), data_ms, None).await;
+                    true
+                }
+                Some(Command::IssueLeft { target }) => {
+                    if s.left_issue(&target) {
+                        issue_read_pending = None;
+                        issue_read_for = None;
+                        issue_read_path = None;
+                    }
+                    true
+                }
                 Some(Command::TriageStage { items }) => s.triage_stage(items).await,
                 Some(Command::TriageUnstage { items }) => s.triage_unstage(items).await,
                 Some(Command::TriageSnooze { items }) => s.triage_snooze(items).await,
@@ -8334,11 +8455,11 @@ pub async fn run<P, C, F>(
                     ahead_queue.retain(|(queued, _)| *queued != id);
                     true
                 }
-                Some(Command::TriagePrepare) => {
+                Some(Command::TriagePrepare { only }) => {
                     if write_pending.is_some() {
                         s.send(Update::TriageRefused("another write is still running; nothing was sent".into())).await
                     } else {
-                        match s.triage_prepare().await {
+                        match s.triage_prepare(only).await {
                             Ok(fut) => {
                                 write_pending = Some(fut);
                                 true
@@ -8480,6 +8601,7 @@ pub async fn run<P, C, F>(
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
                     | Done::IssuesSynced(..)
+                    | Done::IssueRead(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
                     | Done::TriagePrepared(..)
@@ -8546,6 +8668,15 @@ pub async fn run<P, C, F>(
                         s.issue_synced(cache, index, result).await
                     }
                     _ => unreachable!("only issue tab syncs run here"),
+                }
+            },
+            done = async { issue_read_pending.as_mut().expect("guarded").await }, if issue_read_pending.is_some() => {
+                issue_read_pending = None;
+                issue_read_for = None;
+                issue_read_path = None;
+                match done {
+                    Done::IssueRead(cache, id, result) => s.issue_read_done(cache, id, result).await,
+                    _ => unreachable!("only issue reads run here"),
                 }
             },
             done = async { next_pending.as_mut().expect("guarded").await }, if next_pending.is_some() => {

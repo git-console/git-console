@@ -43,6 +43,13 @@ pub enum Action {
     /// Find a PR in the cache or on the host, then open its view, its
     /// diff or its checks on top of the current view (NEX-51, NEX-289).
     Find(PrTarget, Goal),
+    /// Open one issue's view (NEX-423): by its stable ID or its ref, with
+    /// the row it was chosen from when there is one (its facts show until
+    /// the cache read comes).
+    OpenIssue(
+        Box<ngt_core::grammar::IssueTarget>,
+        Option<Box<ngt_core::cache::StoredIssue>>,
+    ),
     /// Ask the session to do something, for example sync now.
     Send(Command),
     /// Ctrl-Z: give the terminal back to the shell until `fg`.
@@ -68,6 +75,7 @@ impl std::fmt::Debug for Action {
             Self::CopyMenu(..) => "CopyMenu",
             Self::Write(..) => "Write",
             Self::Find(..) => "Find",
+            Self::OpenIssue(..) => "OpenIssue",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",
             Self::Edit(_) => "Edit",
@@ -85,6 +93,8 @@ pub enum Goal {
     Diff,
     /// The checks (`Action::Ci`).
     Checks,
+    /// The x-ray (NEX-423: `T` on an issue's fix PR).
+    Xray,
 }
 
 impl Goal {
@@ -94,6 +104,7 @@ impl Goal {
             Self::Pr => Action::Open(pr),
             Self::Diff => Action::Diff(pr),
             Self::Checks => Action::Ci(pr),
+            Self::Xray => Action::Push(Box::new(crate::components::xray::XrayView::new(*pr, None))),
         }
     }
 }

@@ -100,6 +100,41 @@ pub const BY_NUMBER_NO_DEPS: &str = concat!(
     include_str!("issue_comments.graphql")
 );
 
+/// What an issue names beyond its row (NEX-423): its first 25
+/// sub-issues, the first 10 issues that block it, and its parent, each
+/// as a row of the issue list, so the issue view shows each one's S and
+/// FIX from the same facts as the list. One request, read only when the
+/// issue's own row names some.
+pub const RELATED: &str = concat!(
+    "query ($id: ID!) {\n",
+    "  node(id: $id) {\n",
+    "    __typename\n",
+    "    ... on Issue {\n",
+    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow ...IssueDependencies } }\n",
+    "      blockedBy(first: 10) { totalCount nodes { __typename ...IssueRow ...IssueDependencies } }\n",
+    "      parent { __typename ...IssueRow ...IssueDependencies }\n",
+    "    }\n",
+    "  }\n",
+    "}\n",
+    include_str!("issue_row.graphql"),
+    include_str!("issue_dependencies.graphql")
+);
+
+/// `RELATED` for a GitHub Enterprise Server: no dependencies, so no
+/// blockers (`IssueDependencies`).
+pub const RELATED_NO_DEPS: &str = concat!(
+    "query ($id: ID!) {\n",
+    "  node(id: $id) {\n",
+    "    __typename\n",
+    "    ... on Issue {\n",
+    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow } }\n",
+    "      parent { __typename ...IssueRow }\n",
+    "    }\n",
+    "  }\n",
+    "}\n",
+    include_str!("issue_row.graphql")
+);
+
 /// An older page of an issue's comments.
 pub const COMMENTS_PAGE: &str = concat!(
     "query ($id: ID!, $before: String!) {\n",
@@ -134,6 +169,31 @@ pub struct ByNumberData {
 #[derive(Debug, Deserialize)]
 pub struct ByNumberRepo {
     pub issue: Option<Node>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RelatedData {
+    pub node: Option<RelatedNode>,
+}
+
+/// An issue's links as `RELATED` gives them.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedNode {
+    #[serde(rename = "__typename")]
+    typename: String,
+    sub_issues: Option<RelatedList>,
+    /// Missing: not asked (a GitHub Enterprise Server).
+    blocked_by: Option<RelatedList>,
+    #[serde(default, deserialize_with = "present")]
+    parent: Option<Option<Node>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RelatedList {
+    total_count: u64,
+    nodes: Vec<Option<Node>>,
 }
 
 /// An issue as the queries give it.
@@ -323,6 +383,8 @@ struct FixList {
 struct GqlFix {
     id: String,
     number: u64,
+    /// Missing: not asked (an answer from before NEX-423).
+    title: Option<String>,
     state: String,
     is_draft: bool,
     created_at: String,
@@ -668,6 +730,7 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             },
             node_id: f.id,
             number: f.number,
+            title: f.title,
             state,
             is_draft: f.is_draft,
             created_at_ms: parse_ms(&f.created_at).ok_or_else(|| bad("PR creation time"))?,
@@ -1071,6 +1134,89 @@ pub async fn detail(
     })?;
     let (d, older) = to_detail(client.host(), node)?;
     more_comments(client, d, older).await
+}
+
+/// What issue `node_id` names beyond its row (NEX-423). `related_doc`:
+/// `RELATED`, or `RELATED_NO_DEPS` for the host. An issue an
+/// organization keeps from the token is a `null` node: GitHub's count
+/// holds it, the list does not, and the read goes on (NEX-63).
+pub async fn related(
+    client: &crate::Client,
+    related_doc: &str,
+    node_id: &str,
+) -> Result<ngt_core::issues::IssueRelated> {
+    let answer = client
+        .graphql_partial::<RelatedData>(related_doc, serde_json::json!({ "id": node_id }))
+        .await?;
+    let node = answer.data.node.ok_or_else(|| Error::NotFound {
+        what: "issue".into(),
+    })?;
+    to_related(client.host(), node, &answer.denied_paths)
+}
+
+/// The links of an issue from `RELATED`'s answer. `denied`: the paths of
+/// its access errors; a row whose close event has one has a closer that
+/// is not known, as in a search page.
+pub fn to_related(
+    host: &Host,
+    n: RelatedNode,
+    denied: &[Vec<serde_json::Value>],
+) -> Result<ngt_core::issues::IssueRelated> {
+    use ngt_core::issues::{IssueRelated, Related};
+    if n.typename != "Issue" {
+        return Err(Error::NotFound {
+            what: "issue".into(),
+        });
+    }
+    let closer_hidden = |field: &str, index: Option<usize>| {
+        denied.iter().any(|path| {
+            let path: Vec<serde_json::Value> = path.iter().skip(1).cloned().collect();
+            match (path.as_slice(), index) {
+                ([f, nodes, i, event, ..], Some(index)) => {
+                    f.as_str() == Some(field)
+                        && nodes.as_str() == Some("nodes")
+                        && i.as_u64() == Some(index as u64)
+                        && event.as_str() == Some("closeEvent")
+                }
+                ([f, event, ..], None) => {
+                    f.as_str() == Some(field) && event.as_str() == Some("closeEvent")
+                }
+                _ => false,
+            }
+        })
+    };
+    let list = |field: &str, l: RelatedList| -> Result<Related> {
+        let mut issues = Vec::with_capacity(l.nodes.len());
+        for (i, node) in l.nodes.into_iter().enumerate() {
+            let Some(node) = node else { continue };
+            if node.typename != "Issue" {
+                return Err(bad(host, "related issue"));
+            }
+            issues.push(to_record(host, node, closer_hidden(field, Some(i)))?);
+        }
+        Ok(Related {
+            total: l.total_count.max(issues.len() as u64),
+            issues,
+        })
+    };
+    let sub_issues = list(
+        "subIssues",
+        n.sub_issues.ok_or_else(|| bad(host, "sub-issues"))?,
+    )?;
+    let blocked_by = n.blocked_by.map(|b| list("blockedBy", b)).transpose()?;
+    let parent = match n.parent {
+        None => return Err(bad(host, "parent")),
+        Some(None) => None,
+        Some(Some(p)) if p.typename == "Issue" => {
+            Some(to_record(host, p, closer_hidden("parent", None))?)
+        }
+        Some(Some(_)) => return Err(bad(host, "parent")),
+    };
+    Ok(IssueRelated {
+        sub_issues,
+        blocked_by,
+        parent,
+    })
 }
 
 /// The detail of one issue by repo and number. `by_number_doc`:

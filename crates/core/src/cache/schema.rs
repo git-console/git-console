@@ -2309,6 +2309,29 @@ CREATE TABLE issue_triage_asked (
   asked_at_ms INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 79 (NEX-423): the issue view. `issue_fixes.title`: the closing
+    // PR's title at the read, host text; NULL: stored before this step.
+    // `issue_related`: what the last read of an issue's links named, its
+    // sub-issues and the issues that block it, each as GitHub's count and
+    // the issues read (`{total, items}`, items as `parent_json`); the
+    // issues themselves are rows of `issues`. `blocked_json` NULL: not
+    // read (a host without issue dependencies).
+    r#"
+ALTER TABLE issue_fixes ADD COLUMN title TEXT;
+
+CREATE TABLE issue_related (
+  issue_pk      INTEGER PRIMARY KEY REFERENCES issues (pk) ON DELETE CASCADE,
+  fetched_at_ms INTEGER NOT NULL,
+  subs_json     TEXT NOT NULL CHECK (json_valid(subs_json)
+    AND json_type(subs_json, '$.total') IS 'integer'
+    AND json_type(subs_json, '$.items') IS 'array'
+    AND json_extract(subs_json, '$.total') >= json_array_length(subs_json, '$.items')),
+  blocked_json  TEXT CHECK (blocked_json IS NULL OR (json_valid(blocked_json)
+    AND json_type(blocked_json, '$.total') IS 'integer'
+    AND json_type(blocked_json, '$.items') IS 'array'
+    AND json_extract(blocked_json, '$.total') >= json_array_length(blocked_json, '$.items')))
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

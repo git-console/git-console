@@ -535,6 +535,42 @@ pub async fn read_issue<P: Provider>(
     Ok(())
 }
 
+/// After a read of issue `id` (`read_issue`), what it names beyond its
+/// row (NEX-423): its sub-issues, blockers and parent, read only when its
+/// stored row names some. Returns whether it read. A moved issue reads
+/// nothing: its row is the old one. A rate limit it meets holds the
+/// account.
+pub async fn read_related<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    id: &ngt_proto::IssueId,
+    clock: crate::session::Clock,
+) -> Result<bool> {
+    let Some(stored) = cache.issue(id.clone()).await? else {
+        return Ok(false);
+    };
+    let r = &stored.record;
+    let names = r.sub_issues.is_some_and(|s| s.total > 0)
+        || matches!(r.parent, Some(Some(_)))
+        || r.dependencies.is_some_and(|d| d.blocked_by_total > 0);
+    if stored.moved_to.is_some() || !names {
+        return Ok(false);
+    }
+    let started = clock();
+    let related = match provider.issue_related(&r.node_id).await {
+        Ok(r) => r,
+        Err(e) => {
+            crate::events::hold_rate_limit(cache, &e, clock).await;
+            return Err(e);
+        }
+    };
+    cache
+        .record_issue_related(started, id.clone(), related)
+        .await?;
+    tracing::info!("one issue's links read for the issue view");
+    Ok(true)
+}
+
 /// GitHub's count of closing PRs, or `unknown` when not read.
 fn fixes_total(i: &IssueRecord) -> OrUnknown<u64> {
     i.fixes
@@ -965,6 +1001,7 @@ mod tests {
 
     fn pr(n: u64, state: PrState, merged_at_ms: Option<i64>) -> FixPr {
         FixPr {
+            title: None,
             node_id: format!("PR_{n}"),
             repo: IssueLinkRepo {
                 db_id: 1,

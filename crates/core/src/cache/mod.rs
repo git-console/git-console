@@ -20,7 +20,8 @@ mod seed;
 mod tests;
 
 pub use issues::{
-    ClosedIssue, IssuePreview, IssueTabSize, IssueTabView, StoredIssue, StoredIssueDetail,
+    ClosedIssue, IssuePage, IssuePreview, IssueTabSize, IssueTabView, RelatedRows, StoredIssue,
+    StoredIssueDetail, StoredRelated,
 };
 pub use read::Window;
 pub use read::bodies_code;
@@ -588,6 +589,32 @@ impl Cache {
     pub async fn issue_preview(&self, id: ngt_proto::IssueId) -> Result<Option<IssuePreview>> {
         let host = self.account.host.clone();
         self.read(move |conn| issues::preview(conn, &host, &id))
+            .await
+    }
+
+    /// What the issue view shows of issue `id` (NEX-423), parsed here,
+    /// off the UI loop; `None`: not in the cache. `triage`: the config
+    /// that may name the repo's intake label.
+    pub async fn issue_page(
+        &self,
+        id: ngt_proto::IssueId,
+        triage: crate::triage::TriageConfig,
+    ) -> Result<Option<IssuePage>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::page(conn, &host, &id, &triage))
+            .await
+    }
+
+    /// Store one read of what issue `id` names (NEX-423): its sub-issues,
+    /// blockers and parent, from a read that started at `started_ms`.
+    pub async fn record_issue_related(
+        &self,
+        started_ms: i64,
+        id: ngt_proto::IssueId,
+        related: crate::issues::IssueRelated,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| issues::record_related(conn, &host, started_ms, &id, &related))
             .await
     }
 

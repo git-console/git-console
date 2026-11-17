@@ -834,3 +834,23 @@ actionable.
   view's keymap while it is on screen (`IssuesView::keymap`); its
   dialogs take every key and set `typing`, so the footer leaves its
   hints to the dialog's border.
+
+- The issue view (NEX-423, `components/issue.rs`) words core's facts
+  only: `fix_of`, the stored `ship`, `issue_journey::of`. It names its
+  issue by `IssueTarget` (an ID, or a ref the cache may not hold), and
+  every answer (`IssuePage`, `IssueRead`, `IssueOpened`) names that
+  target. Its leave (`on_leave`: `IssueLeft` by target) stops the
+  session's reads on every leave; `saves` (`LeftIssue`) only keeps the
+  visit and is sent only after a detail was drawn (review of #611: a
+  quick Esc kept the poll for ever). Its text column is `Parts`: the description and each comment's
+  text are cached `Rc`s (keyed on width, `Theme::stamp` and `texts`,
+  which moves only for a new page or `b`); a comment's head (its age,
+  ` · new`) is built again only when those words change. A frame copies
+  only the rows on screen. Its triage keys run an embedded
+  `TriageTab::for_issue`: same staging, same send; its prepare names
+  the issue (`TriagePrepare { only }`), so the batch holds it alone
+  and the other staged decisions are neither read nor shown (review
+  of #611: holding them read every staged issue for one decision).
+- Test directory names are per crate: two `Dir::new("issues-page")`
+  in one crate removed each other's cache mid-run.
+

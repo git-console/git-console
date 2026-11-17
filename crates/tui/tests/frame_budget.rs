@@ -5201,6 +5201,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
     let number = 10_000 + i as u64;
     let closed = i % 4 == 3;
     let fix = |n: u64, state: PrState| FixPr {
+        title: None,
         node_id: format!("PR_{n}"),
         repo: IssueLinkRepo {
             db_id: repo_id,
@@ -5583,4 +5584,151 @@ fn a_full_triage_queue_repaints_within_budget() {
         })
         .collect();
     within_budget("triage: labels picker", picker);
+}
+
+/// NEX-423: the issue view at a long conversation: the newest 1,000
+/// comments a read keeps (10 pages of 100), each a few lines of markdown,
+/// 100 timeline events between them (the newest 100 a read keeps), and a
+/// description at GitHub's limit (65,536 characters), in lines wider than
+/// the screen. Its arrival, a key on it, `b` (every text again), a new
+/// visit's marks and the per-second rebuild of the ages each fit the
+/// frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
+    use ngt_core::cache::{IssuePage, StoredIssueDetail};
+    use ngt_core::grammar::IssueTarget;
+    use ngt_core::issues::{Actor, IssueComment, Timeline, TimelineItem};
+    use ngt_core::session::Update;
+    use ngt_proto::AuthorKind;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let mut issue = full_issue(1);
+    let word = "w".repeat(30);
+    let mut body: Vec<String> = Vec::new();
+    let mut size = 0;
+    for i in 0.. {
+        let line = format!("line {i}: {word} {word} {word} {word} {word} {word}");
+        if size + line.len() + 1 > 65_536 {
+            break;
+        }
+        size += line.len() + 1;
+        body.push(line);
+    }
+    issue.record.body = Some(body.join("\n"));
+    let comments: Vec<IssueComment> = (0..1_000)
+        .map(|i| IssueComment {
+            node_id: format!("IC_{i}"),
+            author_login: Some(format!("user{}", i % 60)),
+            author_kind: if i % 9 == 0 { AuthorKind::Bot } else { AuthorKind::User },
+            author_association: if i % 3 == 0 { "MEMBER" } else { "NONE" }.into(),
+            body: format!(
+                "Comment {i}: the refresh **still** drops sessions.\n\n- step one {word}\n- step two\n\n```\nlog line {i} {word} {word}\n```"
+            ),
+            created_at_ms: queue::NOW - 20 * 86_400_000 + i as i64 * 1_000_000,
+            updated_at_ms: queue::NOW,
+            is_minimized: i % 50 == 0,
+            minimized_reason: (i % 50 == 0).then(|| "SPAM".into()),
+        })
+        .collect();
+    let events: Vec<TimelineItem> = (0..100)
+        .map(|i| TimelineItem {
+            kind: ["labeled", "assigned", "connected"][i % 3].into(),
+            at_ms: queue::NOW - 20 * 86_400_000 + i as i64 * 9_000_000,
+            actor: Some(Actor {
+                login: format!("user{}", i % 7),
+                kind: AuthorKind::User,
+            }),
+            subject: Some(format!("label-{i}")),
+        })
+        .collect();
+    let docs = comments
+        .iter()
+        .map(|c| std::sync::Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+        .collect();
+    let target = IssueTarget::Id(issue.id.clone());
+    let page = Update::IssuePage {
+        target: target.clone(),
+        page: Some(std::sync::Arc::new(IssuePage {
+            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body.join("\n"))),
+            issue,
+            detail: Some(StoredIssueDetail {
+                fetched_at_ms: queue::NOW - 60_000,
+                comments_total: 1_000,
+                comments,
+                older: false,
+                timeline: Timeline {
+                    total: 100,
+                    items: events,
+                },
+            }),
+            comment_docs: docs,
+            related: None,
+            parent: None,
+            landing: None,
+            moved_ref: None,
+            intake: None,
+        })),
+    };
+    app.handle_action(ngt_tui::action::Action::OpenIssue(
+        Box::new(target.clone()),
+        None,
+    ));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    // Each arrival a new read: a new page, so every text is built again.
+    let arrivals: Vec<Duration> = (0..RUNS)
+        .map(|_| {
+            let fresh = match &page {
+                Update::IssuePage { target, page } => Update::IssuePage {
+                    target: target.clone(),
+                    page: page.as_ref().map(|p| std::sync::Arc::new((**p).clone())),
+                },
+                _ => unreachable!(),
+            };
+            let start = Instant::now();
+            app.update(&fresh);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    // The visit: 500 comments new since it.
+    app.update(&Update::IssueOpened {
+        target,
+        opened: Some(ngt_core::seen::Opened {
+            at_ms: queue::NOW - 10 * 86_400_000,
+            data_ms: queue::NOW - 10 * 86_400_000,
+            head: None,
+        }),
+        left: 0,
+    });
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('n'),
+        KeyCode::Char('G'),
+        KeyCode::Char('N'),
+        KeyCode::Char('g'),
+        KeyCode::Char('b'),
+    ];
+    let times: Vec<Duration> = (0..210)
+        .map(|i| {
+            // Each run a new second: the ages are built again.
+            app.set_now(queue::NOW + i as i64 * 1_000);
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let screen = {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| app.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    assert!(
+        screen.contains("CONVERSATION") || screen.contains("Comment"),
+        "{screen}"
+    );
+    within_budget("issue view: arrival", arrivals);
+    within_budget("issue view: key to frame", times);
 }

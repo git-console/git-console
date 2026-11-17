@@ -76,6 +76,9 @@ pub struct FixPr {
     pub node_id: String,
     pub repo: IssueLinkRepo,
     pub number: u64,
+    /// The PR's title at the read (NEX-423), host text. `None`: not read
+    /// (a fix stored before schema step 79).
+    pub title: Option<String>,
     pub state: PrState,
     pub is_draft: bool,
     pub created_at_ms: i64,
@@ -313,6 +316,27 @@ pub struct IssueDetailRecord {
     /// `TransferredEvent`s name them; a repo the token cannot see is
     /// left out. The evidence that an old ref is this issue (ADR 0034).
     pub transferred_from: Vec<u64>,
+}
+
+/// Issues one issue names (NEX-423): its sub-issues, or the issues that
+/// block it, as one read gave them. `total` is GitHub's count: more than
+/// `issues` when the read stopped at its page or the token cannot see
+/// some (GitHub then gives a `null` node, counted, not listed).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Related {
+    pub total: u64,
+    pub issues: Vec<IssueRecord>,
+}
+
+/// What an issue names beyond its own row (NEX-423, the issue view's
+/// Blocked, Parent and Sub-issues): each issue as a list read gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueRelated {
+    pub sub_issues: Related,
+    /// `None`: not read (a host without issue dependencies).
+    pub blocked_by: Option<Related>,
+    /// The parent's row; `None`: no parent, or the token cannot see it.
+    pub parent: Option<IssueRecord>,
 }
 
 /// One tab query, all pages.
@@ -1100,9 +1124,13 @@ pub enum Reply {
 }
 
 /// The first member reply among the comments of `detail`, the last
-/// detail read of `issue`.
+/// detail read of `issue`. Only a read that reaches back to the first
+/// comment can name the first reply: with 11 comments and the newest 10
+/// read, the first member reply among those read may not be the first
+/// (NEX-423). GitHub's count above the comments held says so too, also
+/// when the read found no older page.
 pub fn first_reply(issue: &IssueRecord, detail: &crate::cache::StoredIssueDetail) -> Reply {
-    if detail.older {
+    if detail.older || detail.comments_total > detail.comments.len() as u64 {
         return Reply::NotKnown;
     }
     let member = |a: &str| matches!(a, "OWNER" | "MEMBER" | "COLLABORATOR");
@@ -1313,6 +1341,7 @@ mod tests {
     /// A closing PR as stored, open and ready, its CI and review not read.
     fn pr(number: u64) -> FixPr {
         FixPr {
+            title: None,
             node_id: format!("PR_{number}"),
             repo: IssueLinkRepo {
                 db_id: 7,
@@ -1519,6 +1548,12 @@ mod tests {
             first_reply(&record, &detail(unknown, false)),
             Reply::NotKnown
         );
+        // NEX-423: GitHub counts more comments than the read holds (11,
+        // and the newest 10 read): lena's reply is the first read, not
+        // known to be the first.
+        let mut cut = detail(all[1..].to_vec(), false);
+        cut.comments_total = all.len() as u64;
+        assert_eq!(first_reply(&record, &cut), Reply::NotKnown);
     }
 
     /// NEX-422: a read marks a row new to the tab, a newer update and a

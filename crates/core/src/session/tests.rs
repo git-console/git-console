@@ -264,6 +264,10 @@ struct State {
     issue_first_pages: Mutex<Vec<Option<u64>>>,
     issue_walks: Mutex<Vec<bool>>,
     issue_pages_before_error: Mutex<Vec<crate::issues::IssueRecord>>,
+    /// `issue_detail` and `issue_related` answers (NEX-423); with none
+    /// queued, `NotFound`.
+    issue_details: Mutex<VecDeque<Result<crate::issues::IssueDetailRecord>>>,
+    issue_related: Mutex<VecDeque<Result<crate::issues::IssueRelated>>>,
     walk_pages: AtomicU32,
     /// Pages of a paged search come this far apart (NEX-169); each search
     /// records the first page size it was asked for.
@@ -1045,6 +1049,48 @@ impl Provider for Fake {
         self.0.state_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.states.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn issue_detail(&self, _node_id: &str) -> Result<crate::issues::IssueDetailRecord> {
+        self.0.request("issue_detail").await;
+        let next = self.0.issue_details.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Err(Error::NotFound {
+                what: "issue".into(),
+            })
+        })
+    }
+
+    async fn issue_write_context(
+        &self,
+        _ask: &crate::issue_writes::Ask,
+    ) -> Result<crate::issue_writes::Context> {
+        self.0.request("issue_write_context").await;
+        Err(Error::NotImplemented("issue writes"))
+    }
+
+    async fn issue_by_number(
+        &self,
+        _full_name: &str,
+        _number: u64,
+    ) -> Result<crate::issues::IssueDetailRecord> {
+        self.0.request("issue_by_number").await;
+        let next = self.0.issue_details.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Err(Error::NotFound {
+                what: "issue".into(),
+            })
+        })
+    }
+
+    async fn issue_related(&self, _node_id: &str) -> Result<crate::issues::IssueRelated> {
+        self.0.request("issue_related").await;
+        let next = self.0.issue_related.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Err(Error::NotFound {
+                what: "issue".into(),
+            })
+        })
     }
 
     async fn search_issues_paged(
@@ -21546,6 +21592,352 @@ fn issue(number: u64) -> crate::issues::IssueRecord {
     }
 }
 
+/// NEX-423: the issue view sends its issue as stored and the last
+/// visit, then reads the detail and the links from the host in the
+/// user's lane and sends it again; it reads again each focused poll
+/// while on screen, never after it left. A failed read keeps the stored
+/// page and says why.
+#[tokio::test(start_paused = true)]
+async fn the_issue_view_reads_its_issue_and_keeps_it_on_a_failure() {
+    use crate::issues::{IssueComment, IssueDetailRecord, IssueRelated, Related, SubIssues};
+    fresh_clock();
+    let (mut run, state, dir) = open_session("issue-view").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut row = issue(5);
+    row.sub_issues = Some(SubIssues {
+        total: 1,
+        completed: 0,
+    });
+    cache
+        .record_issue_tab(crate::issues::TabFetch {
+            tab_key: "t".into(),
+            started_ms: clock(),
+            finished_ms: clock(),
+            search: issues_found(vec![row.clone()]),
+        })
+        .await
+        .unwrap();
+    let id = row.id(&ngt_proto::Host::github_com());
+    let detail = IssueDetailRecord {
+        issue: row.clone(),
+        comments: vec![IssueComment {
+            node_id: "C_1".into(),
+            author_login: Some("lena".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            author_association: "MEMBER".into(),
+            body: "seen it".into(),
+            created_at_ms: 1_500,
+            updated_at_ms: 1_500,
+            is_minimized: false,
+            minimized_reason: None,
+        }],
+        comments_total: 1,
+        older: false,
+        timeline: crate::issues::Timeline::default(),
+        transferred_from: Vec::new(),
+    };
+    state
+        .issue_details
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail.clone()));
+    state
+        .issue_related
+        .lock()
+        .unwrap()
+        .push_back(Ok(IssueRelated {
+            sub_issues: Related {
+                total: 1,
+                issues: vec![issue(6)],
+            },
+            blocked_by: None,
+            parent: None,
+        }));
+    let page = |u: &Update| match u {
+        Update::IssuePage { page: Some(p), .. } => Some(p.clone()),
+        _ => None,
+    };
+    let target = crate::grammar::IssueTarget::Id(id.clone());
+    run.send(Command::OpenIssue {
+        target: target.clone(),
+        refresh: false,
+    })
+    .await;
+    let first = run.until(|u| page(u).is_some()).await;
+    assert!(page(&first).unwrap().detail.is_none(), "as stored first");
+    let Update::IssueOpened { opened, left, .. } =
+        run.until(|u| matches!(u, Update::IssueOpened { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!((opened, left), (None, 0), "a first visit");
+    run.until(|u| matches!(u, Update::IssueRead { reading: true, .. }))
+        .await;
+    let reading_at = run.seen.len();
+    let read = run
+        .until(|u| page(u).is_some_and(|p| p.detail.is_some()))
+        .await;
+    let read = page(&read).unwrap();
+    assert_eq!(read.detail.as_ref().unwrap().comments.len(), 1);
+    assert_eq!(
+        read.related.as_ref().map(|r| r.sub_issues.issues.len()),
+        Some(1)
+    );
+    let Update::IssueRead { failed, .. } = run
+        .until(|u| matches!(u, Update::IssueRead { reading: false, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(failed, None);
+    assert_eq!(
+        state.lanes_of("issue_detail"),
+        [crate::provider::Lane::User],
+        "the user waits for it"
+    );
+    // Review of #611: the queue again after the read stored the issue,
+    // so a decision staged now keeps its newest update.
+    assert!(
+        run.seen[reading_at..]
+            .iter()
+            .any(|u| matches!(u, Update::TriageQueue(_))),
+        "the queue after the read"
+    );
+
+    // `r` while the host fails: the stored page stays, with why.
+    state
+        .issue_details
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+    run.send(Command::OpenIssue {
+        target: target.clone(),
+        refresh: true,
+    })
+    .await;
+    let Update::IssueRead { failed, .. } = run
+        .until(|u| matches!(u, Update::IssueRead { reading: false, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(failed.is_some_and(|f| f.contains("timed out")));
+    let kept = run.seen.iter().rev().find_map(page).unwrap();
+    assert_eq!(kept.detail, read.detail, "the stored detail stays");
+
+    // The poll reads it again while it is on screen, in the background.
+    // Its links fail: the stored detail is new, the view says which part
+    // failed.
+    state
+        .issue_details
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail.clone()));
+    tokio::time::advance(Duration::from_secs(40)).await;
+    let Update::IssueRead { failed, .. } = run
+        .until(|u| {
+            matches!(
+                u,
+                Update::IssueRead {
+                    reading: false,
+                    failed: Some(_),
+                    ..
+                }
+            )
+        })
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(failed.is_some_and(|f| f.starts_with("sub-issues and blockers not read")));
+    assert_eq!(state.lanes_of("issue_detail").len(), 3);
+    assert_eq!(
+        state.lanes_of("issue_detail")[2],
+        crate::provider::Lane::Background
+    );
+
+    // Left: no read after it. The view saves its visit, then leaves.
+    run.send(Command::LeftIssue {
+        id: id.clone(),
+        data_ms: 1,
+    })
+    .await;
+    run.send(Command::IssueLeft {
+        target: target.clone(),
+    })
+    .await;
+    // The session takes both before the clock moves, as in the app.
+    run.send(Command::IssuePreview(id.clone())).await;
+    run.until(|u| matches!(u, Update::IssuePreview { .. }))
+        .await;
+    let left_at = run.seen.len();
+    tokio::time::advance(Duration::from_secs(120)).await;
+    // Two round trips: a read due now would have started, and said so.
+    for _ in 0..2 {
+        run.send(Command::IssuePreview(id.clone())).await;
+        run.until(|u| matches!(u, Update::IssuePreview { .. }))
+            .await;
+    }
+    assert!(
+        !run.seen[left_at..]
+            .iter()
+            .any(|u| matches!(u, Update::IssueRead { reading: true, .. })),
+        "no read starts after it left"
+    );
+    assert_eq!(
+        state.lanes_of("issue_detail").len(),
+        3,
+        "none after it left"
+    );
+
+    // A ref the cache does not hold: as not stored, then read by number.
+    let mut nine = detail.clone();
+    nine.issue = issue(9);
+    state.issue_details.lock().unwrap().push_back(Ok(nine));
+    let by_ref = crate::grammar::IssueTarget::Ref {
+        host: None,
+        full_name: "org/app".into(),
+        number: 9,
+    };
+    run.send(Command::OpenIssue {
+        target: by_ref.clone(),
+        refresh: false,
+    })
+    .await;
+    let first = run
+        .until(|u| matches!(u, Update::IssuePage { target, .. } if *target == by_ref))
+        .await;
+    assert!(matches!(first, Update::IssuePage { page: None, .. }));
+    let stored = run
+        .until(|u| matches!(u, Update::IssuePage { target, page: Some(_) } if *target == by_ref))
+        .await;
+    let Update::IssuePage { page: Some(p), .. } = stored else {
+        unreachable!()
+    };
+    assert_eq!(p.issue.record.number, 9);
+    run.until(|u| matches!(u, Update::IssueOpened { target, .. } if *target == by_ref))
+        .await;
+    assert_eq!(state.lanes_of("issue_by_number").len(), 1);
+
+    // Review of #611: a ref the cache never held, whose read failed, so
+    // the view drew no detail and saved no visit. Its leave alone stops
+    // the poll.
+    state
+        .issue_details
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+    let gone = crate::grammar::IssueTarget::Ref {
+        host: None,
+        full_name: "org/app".into(),
+        number: 12,
+    };
+    run.send(Command::OpenIssue {
+        target: gone.clone(),
+        refresh: false,
+    })
+    .await;
+    run.until(
+        |u| matches!(u, Update::IssueRead { target, reading: false, failed: Some(_) } if *target == gone),
+    )
+    .await;
+    assert_eq!(state.lanes_of("issue_by_number").len(), 2);
+    run.send(Command::IssueLeft {
+        target: gone.clone(),
+    })
+    .await;
+    run.send(Command::IssuePreview(id.clone())).await;
+    run.until(|u| matches!(u, Update::IssuePreview { .. }))
+        .await;
+    let left_at = run.seen.len();
+    tokio::time::advance(Duration::from_secs(120)).await;
+    for _ in 0..2 {
+        run.send(Command::IssuePreview(id.clone())).await;
+        run.until(|u| matches!(u, Update::IssuePreview { .. }))
+            .await;
+    }
+    assert!(
+        !run.seen[left_at..]
+            .iter()
+            .any(|u| matches!(u, Update::IssueRead { reading: true, .. })),
+        "no read of the ref starts after it left"
+    );
+    assert_eq!(state.lanes_of("issue_by_number").len(), 2);
+}
+
+/// Review of #611: with other decisions staged from the Triage tab, a
+/// decision in the issue view prepares its issue alone: one read of the
+/// host, a batch of one; the others stay staged, never read. `w` in the
+/// tab still reads every staged issue.
+#[tokio::test(start_paused = true)]
+async fn the_issue_views_prepare_reads_its_issue_alone() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("issue-view-prepare").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let rows: Vec<_> = [5, 6, 7].into_iter().map(issue).collect();
+    cache
+        .record_issue_tab(crate::issues::TabFetch {
+            tab_key: "t".into(),
+            started_ms: clock(),
+            finished_ms: clock(),
+            search: issues_found(rows.clone()),
+        })
+        .await
+        .unwrap();
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|r| r.id(&ngt_proto::Host::github_com()))
+        .collect();
+    for (id, r) in ids.iter().zip(&rows) {
+        cache
+            .stage_triage(
+                id.clone(),
+                r.host_updated_at.clone(),
+                vec![crate::triage::Write::Lock],
+                1,
+            )
+            .await
+            .unwrap();
+    }
+    run.send(Command::TriagePrepare {
+        only: Some(ids[1].clone()),
+    })
+    .await;
+    let Update::TriagePrepared(batch) = run
+        .until(|u| matches!(u, Update::TriagePrepared(_) | Update::TriageRefused(_)))
+        .await
+    else {
+        panic!("refused")
+    };
+    let prepared: Vec<_> = batch.issues.iter().map(|i| i.id.clone()).collect();
+    assert_eq!(prepared, [ids[1].clone()]);
+    assert_eq!(state.lanes_of("issue_write_context").len(), 1, "one read");
+    let staged: Vec<_> = cache
+        .triage_staged()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.issue)
+        .collect();
+    assert_eq!(staged, ids, "every decision stays staged");
+    // The tab's `w`: every staged issue.
+    run.send(Command::TriagePrepare { only: None }).await;
+    let Update::TriagePrepared(batch) = run
+        .until(|u| matches!(u, Update::TriagePrepared(b) if b.issues.len() != 1))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(batch.issues.len(), 3);
+    assert_eq!(state.lanes_of("issue_write_context").len(), 4);
+}
+
 /// The issue numbers of an `IssueTab` update for `key`, and its sync.
 fn issue_tab(u: &Update, key: &str) -> Option<(Vec<u64>, Option<crate::cache::SyncStatus>)> {
     match u {
@@ -22007,6 +22399,7 @@ async fn the_fixes_line_follows_the_prs_own_links() {
     fixed.fixes = Some(crate::issues::Fixes {
         total: 1,
         prs: vec![crate::issues::FixPr {
+            title: None,
             node_id: "PR_1".into(),
             repo: crate::issues::IssueLinkRepo {
                 db_id: 7,

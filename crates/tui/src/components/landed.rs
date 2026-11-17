@@ -37,7 +37,7 @@ use crate::theme::Theme;
 
 mod health;
 
-const ENTRIES: [Entry; 17] = [
+const ENTRIES: [Entry; 18] = [
     Entry {
         keys: &[
             Key::char('j'),
@@ -170,6 +170,15 @@ const ENTRIES: [Entry; 17] = [
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-423: the issue the landing's `closes` tag names.
+    Entry {
+        keys: &[Key::char('i')],
+        hint: "i",
+        label: "the issue it closes",
+        priority: 5,
+        group: Group::GoTo,
+        short: "issue",
+    },
 ];
 
 const KEYS: &[Entry] = &ENTRIES;
@@ -362,6 +371,7 @@ const DIFF: usize = 13;
 const CHECKS: usize = 14;
 const PREVIEW: usize = 15;
 const SCROLL_PREVIEW: usize = 16;
+const ISSUE: usize = 17;
 
 /// From this width on, rows show the commit's short ID (NEX-262).
 const OID_FROM: usize = 160;
@@ -433,6 +443,11 @@ pub struct LandedView {
     /// A row shown opens something: its PR, or its runs. Enter and `C`
     /// keep their cells on the others (NEX-290).
     any_open: bool,
+    /// A row shown closes an issue: `i` keeps its cell on the others
+    /// (NEX-423).
+    any_closes: bool,
+    /// `i` on a landing that closes several issues (NEX-423).
+    issue_picker: Option<super::issue::IssuePicker>,
     /// The quick filter on screen, its query per tab, and how many rows
     /// each would show with the `/` filter (NEX-262).
     tab: usize,
@@ -722,6 +737,8 @@ impl LandedView {
             scope: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
+            any_closes: false,
+            issue_picker: None,
             any_open: false,
             tab: 0,
             tab_queries: TABS
@@ -1050,7 +1067,7 @@ impl LandedView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
-        let (mut any_pr, mut any_open) = (false, false);
+        let (mut any_pr, mut any_open, mut any_closes) = (false, false, false);
         let mut counts = [0; TABS.len()];
         let mut heads = Heads::new(feed);
         for (i, r) in feed
@@ -1071,6 +1088,7 @@ impl LandedView {
             passing += 1;
             any_pr |= matches!(r.pr, PrLink::Pr(_));
             any_open |= opens(r);
+            any_closes |= !r.closes.is_empty();
             if let Some(d) = local(r.landed_at_ms, &self.tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -1085,6 +1103,7 @@ impl LandedView {
         self.passing = passing;
         self.any_pr = any_pr;
         self.any_open = any_open;
+        self.any_closes = any_closes;
         self.tab_counts = counts;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
@@ -2511,7 +2530,7 @@ impl LandedView {
         let runs = match goal {
             Goal::Pr => opens_runs(row),
             Goal::Checks => c_opens_runs(row, self.now_ms.get()),
-            Goal::Diff => false,
+            Goal::Diff | Goal::Xray => false,
         };
         if runs {
             // NEX-335: a commit inside a push shows its tip's runs.
@@ -2559,6 +2578,7 @@ pub(super) fn opening(goal: Goal, number: u64) -> String {
         Goal::Pr => format!("opening #{number}"),
         Goal::Diff => format!("opening the diff of #{number}"),
         Goal::Checks => format!("opening the checks of #{number}"),
+        Goal::Xray => format!("opening the x-ray of #{number}"),
     }
 }
 
@@ -2633,6 +2653,7 @@ impl Component for LandedView {
             // with no PR number both open its runs (NEX-290).
             OPEN | CHECKS => !self.typing() && self.chosen().is_some_and(opens),
             DIFF => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
+            ISSUE => !self.typing() && self.chosen().is_some_and(|r| !r.closes.is_empty()),
             CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
@@ -2657,6 +2678,9 @@ impl Component for LandedView {
     /// They keep their cells on such a commit while another row shown
     /// can use them; with none, they drop out.
     fn reserved(&self, index: usize) -> bool {
+        if index == ISSUE {
+            return !self.typing() && self.chosen().is_some() && self.any_closes;
+        }
         self.answers(index)
             && if index == DIFF {
                 self.any_pr
@@ -2677,6 +2701,13 @@ impl Component for LandedView {
     }
 
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        if let Some(picker) = self.issue_picker.as_mut() {
+            let done = picker.key(key);
+            if done.is_some() {
+                self.issue_picker = None;
+            }
+            return done.unwrap_or(Action::Consumed);
+        }
         if self.facets.is_open() {
             if let Some(word) = self.facets.key(key) {
                 let step = filter_line::toggle(&mut self.query, &word);
@@ -2932,6 +2963,23 @@ impl Component for LandedView {
             (OPEN, _) => return self.find(Goal::Pr),
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
+            (ISSUE, _) => {
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                let items = row
+                    .closes
+                    .iter()
+                    .map(|(repo, n)| super::issue::Closes::new(repo, *n, None, &row.repo))
+                    .collect();
+                return match super::issue::IssuePicker::open(items) {
+                    Ok(action) => action,
+                    Err(picker) => {
+                        self.issue_picker = Some(picker);
+                        Action::Consumed
+                    }
+                };
+            }
             // New data comes back through `on_events_changed`.
             (SYNC, _) => {
                 self.preview.retry();
@@ -3077,6 +3125,9 @@ impl Component for LandedView {
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(picker) = &self.issue_picker {
+            picker.render(frame, area, ctx);
+        }
         if let Some(q) = self.query.as_ref().filter(|_| self.feed.is_some()) {
             let above = Rect {
                 height: area.height.saturating_sub(1),

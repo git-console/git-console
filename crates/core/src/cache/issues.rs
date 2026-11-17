@@ -325,8 +325,9 @@ fn record_fixes(tx: &Connection, pk: i64, fixes: &Fixes, started: i64) -> rusqli
             "INSERT INTO issue_fixes (issue_pk, position, pr_node_id, pr_repo_db_id,
                pr_full_name, pr_number, state, is_draft, created_at_ms, merged_at_ms,
                merge_oid, review_decision, review_known, ci_state, ci_known,
-               author_login, author_kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+               author_login, author_kind, title)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                     ?18)",
             params![
                 pk,
                 i as i64,
@@ -345,6 +346,7 @@ fn record_fixes(tx: &Connection, pk: i64, fixes: &Fixes, started: i64) -> rusqli
                 f.ci_known,
                 f.author_login,
                 kind_text(f.author_kind).filter(|_| f.author_login.is_some()),
+                f.title,
             ],
         )?;
     }
@@ -671,6 +673,100 @@ pub(super) fn record_detail(
             )
             .map_err(|e| Error::cache("store an issue comment", e))?;
         }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))
+}
+
+/// The links of one read of an issue's sub-issues or blockers, as
+/// stored (rule 79): GitHub's count and the issues read, in GitHub's
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+struct StoredLinks {
+    total: u64,
+    items: Vec<IssueLink>,
+}
+
+impl StoredLinks {
+    fn of(related: &crate::issues::Related) -> Self {
+        Self {
+            total: related.total.max(related.issues.len() as u64),
+            items: related
+                .issues
+                .iter()
+                .map(|i| IssueLink {
+                    repo_db_id: i.repo.db_id,
+                    full_name: i.repo.full_name.clone(),
+                    number: i.number,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Store one read of what issue `id` names (NEX-423, rule 79): each
+/// related issue's row as a list read stores it (`upsert_issue`, so a
+/// newer stored row stays), and the links as one snapshot that replaces
+/// the stored one, unless that is from a later read. An issue not in the
+/// cache stores nothing: the links hang on its row.
+pub(super) fn record_related(
+    conn: &mut Connection,
+    host: &Host,
+    started: i64,
+    id: &IssueId,
+    related: &crate::issues::IssueRelated,
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let pk: Option<i64> = tx
+        .query_row(
+            "SELECT pk FROM issues WHERE repo_db_id = ?1 AND number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "issue number")?
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("find the issue of its links", e))?;
+    let Some(pk) = pk else {
+        return Ok(());
+    };
+    let rows = related
+        .sub_issues
+        .issues
+        .iter()
+        .chain(related.blocked_by.iter().flat_map(|b| &b.issues))
+        .chain(&related.parent);
+    for issue in rows {
+        upsert_issue(&tx, host, issue, started)?;
+    }
+    let stored: Option<i64> = tx
+        .query_row(
+            "SELECT fetched_at_ms FROM issue_related WHERE issue_pk = ?1",
+            [pk],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the issue's links", e))?;
+    if stored.is_none_or(|at| !older(started, at)) {
+        tx.execute(
+            "INSERT INTO issue_related (issue_pk, fetched_at_ms, subs_json, blocked_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (issue_pk) DO UPDATE SET
+               fetched_at_ms = excluded.fetched_at_ms, subs_json = excluded.subs_json,
+               blocked_json = excluded.blocked_json",
+            params![
+                pk,
+                started,
+                json(&StoredLinks::of(&related.sub_issues)),
+                related
+                    .blocked_by
+                    .as_ref()
+                    .map(|b| json(&StoredLinks::of(b))),
+            ],
+        )
+        .map_err(|e| Error::cache("store the issue's links", e))?;
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))
 }
@@ -1128,7 +1224,7 @@ fn read_fixes(
         .prepare_cached(
             "SELECT issue_pk, pr_node_id, pr_repo_db_id, pr_full_name, pr_number, state,
                     is_draft, created_at_ms, merged_at_ms, merge_oid, review_decision,
-                    review_known, ci_state, ci_known, author_login, author_kind
+                    review_known, ci_state, ci_known, author_login, author_kind, title
              FROM issue_fixes WHERE issue_pk IN (SELECT value FROM json_each(?1))
              ORDER BY issue_pk, position",
         )
@@ -1137,7 +1233,7 @@ fn read_fixes(
         i64,
         (String, i64, String, i64, String, bool, i64, Option<i64>),
         (Option<String>, Option<String>, bool, Option<String>, bool),
-        (Option<String>, Option<String>),
+        (Option<String>, Option<String>, Option<String>),
     );
     let keys = serde_json::to_string(pks).expect("integers serialize");
     let rows: Vec<Row> = stmt
@@ -1155,7 +1251,7 @@ fn read_fixes(
                     r.get(8)?,
                 ),
                 (r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?),
-                (r.get(14)?, r.get(15)?),
+                (r.get(14)?, r.get(15)?, r.get(16)?),
             ))
         })
         .and_then(Iterator::collect)
@@ -1164,11 +1260,12 @@ fn read_fixes(
         pk,
         (node_id, repo, full_name, number, state, is_draft, created, merged),
         (merge_oid, review, review_known, ci, ci_known),
-        (author_login, author_kind),
+        (author_login, author_kind, title),
     ) in rows
     {
         let fix = FixPr {
             node_id,
+            title,
             repo: IssueLinkRepo {
                 db_id: u64_of(repo, "fix repo")?,
                 full_name,
@@ -1387,22 +1484,246 @@ pub(super) fn preview(
         issue.record.body.as_deref().unwrap_or(""),
     ));
     let reply = detail(conn, id)?.map(|d| crate::issues::first_reply(&issue.record, &d));
-    let moved_ref = match &issue.moved_to {
-        Some(to) => {
-            let repo = to_i64(to.repo_db_id, "repo ID")?;
-            conn.prepare_cached("SELECT full_name FROM repos WHERE repo_db_id = ?1")
-                .and_then(|mut s| s.query_row([repo], |r| r.get::<_, String>(0)).optional())
-                .map_err(|e| Error::cache("read the repo of a moved issue", e))?
-                .map(|name| format!("{name}#{}", to.number))
-        }
-        None => None,
-    };
+    let moved_ref = moved_ref(conn, &issue)?;
     Ok(Some(IssuePreview {
         issue,
         doc,
         reply,
         moved_ref,
     }))
+}
+
+/// Issues one issue names, as the last read of its links stored them
+/// (NEX-423): GitHub's count, and each issue read with its stored row
+/// (`None`: no longer in the cache).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelatedRows {
+    pub total: u64,
+    pub issues: Vec<(IssueLink, Option<StoredIssue>)>,
+}
+
+/// The last read of an issue's links (NEX-423).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRelated {
+    pub fetched_at_ms: i64,
+    pub sub_issues: RelatedRows,
+    /// `None`: not read (a host without issue dependencies).
+    pub blocked_by: Option<RelatedRows>,
+}
+
+/// What the issue view shows of one issue (NEX-423), from the cache
+/// only, parsed off the UI loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuePage {
+    /// The issue with its body.
+    pub issue: StoredIssue,
+    /// The body as lines for a terminal.
+    pub doc: std::sync::Arc<crate::markdown::Doc>,
+    /// The last detail read: its comments and timeline. `None`: never
+    /// read.
+    pub detail: Option<StoredIssueDetail>,
+    /// Each comment of `detail` as lines, in its order.
+    pub comment_docs: Vec<std::sync::Arc<crate::markdown::Doc>>,
+    /// Its sub-issues and blockers; `None`: never read.
+    pub related: Option<StoredRelated>,
+    /// The parent's stored row; `None`: no parent, or not in the cache.
+    pub parent: Option<StoredIssue>,
+    /// Where the fix that decides the ship landed (`ship_at`, else the
+    /// merged PR the FIX column shows): its CI on the default branch and
+    /// its release's time. `None`: no merged fix decides.
+    pub landing: Option<crate::landed::PrLanding>,
+    /// Where a moved issue lives now, as `owner/name#n`.
+    pub moved_ref: Option<String>,
+    /// The repo's intake label, as the Triage tab takes it (the config's,
+    /// else found among the labels stored for the triage repo): the
+    /// journey's triage leaves it out. `None`: not known.
+    pub intake: Option<String>,
+}
+
+impl IssuePage {
+    /// The closing PR whose merge decides the ship, else the one the FIX
+    /// column shows when it merged: its place in the fixes.
+    pub fn decided_by(issue: &StoredIssue) -> Option<usize> {
+        if issue.ship_at.is_some() {
+            return issue.ship_at;
+        }
+        match crate::issues::fix_of(issue.record.fixes.as_ref()) {
+            crate::issues::Fix::Pr {
+                at,
+                state: crate::issues::FixState::Merged,
+                ..
+            } => Some(at),
+            _ => None,
+        }
+    }
+}
+
+/// Stored rows of the issues `links` name, by link; one query.
+fn rows_of(
+    conn: &Connection,
+    host: &Host,
+    links: &[IssueLink],
+) -> Result<Vec<(IssueLink, Option<StoredIssue>)>> {
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys: Vec<(u64, u64)> = links.iter().map(|l| (l.repo_db_id, l.number)).collect();
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    let mut rows = read_issues(
+        conn,
+        host,
+        "WHERE (i.repo_db_id, i.number) IN
+           (SELECT j.value ->> 0, j.value ->> 1 FROM json_each(?1) j)",
+        [keys],
+        false,
+    )?;
+    Ok(links
+        .iter()
+        .map(|l| {
+            let at = rows
+                .iter()
+                .position(|r| r.id.repo_db_id == l.repo_db_id && r.id.number == l.number);
+            (l.clone(), at.map(|at| rows.swap_remove(at)))
+        })
+        .collect())
+}
+
+/// The issue view's read of issue `id`; `None`: not in the cache.
+pub(super) fn page(
+    conn: &Connection,
+    host: &Host,
+    id: &IssueId,
+    triage: &crate::triage::TriageConfig,
+) -> Result<Option<IssuePage>> {
+    let Some(issue) = self::issue(conn, host, id)? else {
+        return Ok(None);
+    };
+    let doc = std::sync::Arc::new(crate::markdown::Doc::parse(
+        issue.record.body.as_deref().unwrap_or(""),
+    ));
+    let detail = detail(conn, id)?;
+    let comment_docs = detail
+        .iter()
+        .flat_map(|d| &d.comments)
+        .map(|c| std::sync::Arc::new(crate::markdown::Doc::parse(&c.body)))
+        .collect();
+    let key = (
+        to_i64(id.repo_db_id, "repo ID")?,
+        to_i64(id.number, "issue number")?,
+    );
+    let related: Option<(i64, String, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT r.fetched_at_ms, r.subs_json, r.blocked_json FROM issue_related r
+             JOIN issues i ON i.pk = r.issue_pk
+             WHERE i.repo_db_id = ?1 AND i.number = ?2",
+        )
+        .and_then(|mut s| {
+            s.query_row(params![key.0, key.1], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read the issue's links", e))?;
+    let related = match related {
+        None => None,
+        Some((fetched_at_ms, subs, blocked)) => {
+            let rows = |links: StoredLinks| -> Result<RelatedRows> {
+                Ok(RelatedRows {
+                    total: links.total,
+                    issues: rows_of(conn, host, &links.items)?,
+                })
+            };
+            Some(StoredRelated {
+                fetched_at_ms,
+                sub_issues: rows(parse_json(&subs, "sub-issues")?)?,
+                blocked_by: blocked
+                    .map(|b| rows(parse_json(&b, "blockers")?))
+                    .transpose()?,
+            })
+        }
+    };
+    let parent = match &issue.record.parent {
+        Some(Some(link)) => rows_of(conn, host, std::slice::from_ref(link))?
+            .pop()
+            .and_then(|(_, row)| row),
+        _ => None,
+    };
+    let landing = match IssuePage::decided_by(&issue)
+        .and_then(|at| issue.record.fixes.as_ref()?.prs.get(at))
+        .filter(|pr| pr.state == PrState::Merged)
+    {
+        Some(pr) => Some(super::read::pr_landing(
+            conn,
+            &ngt_proto::PrId {
+                host: host.clone(),
+                repo_db_id: pr.repo.db_id,
+                number: pr.number,
+            },
+            pr.merge_oid.as_deref(),
+        )?),
+        None => None,
+    };
+    let moved_ref = moved_ref(conn, &issue)?;
+    let intake = intake_label(conn, id.repo_db_id, triage)?;
+    Ok(Some(IssuePage {
+        issue,
+        doc,
+        detail,
+        comment_docs,
+        related,
+        parent,
+        landing,
+        moved_ref,
+        intake,
+    }))
+}
+
+/// Repo `repo_db_id`'s intake label as `triage::Rules::of` takes it: the
+/// config's, else the first of `INTAKE_LABELS` among the labels stored for
+/// the triage repo. `None`: the config names none and the repo's labels
+/// were not read.
+fn intake_label(
+    conn: &Connection,
+    repo_db_id: u64,
+    triage: &crate::triage::TriageConfig,
+) -> Result<Option<String>> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let row: Option<(String, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT r.full_name, t.labels_json FROM repos r
+             LEFT JOIN triage_repos t ON t.repo_db_id = r.repo_db_id
+             WHERE r.repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([repo], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read the repo's intake label", e))?;
+    let Some((name, labels)) = row else {
+        return Ok(None);
+    };
+    if let Some(own) = triage.rules(&name).and_then(|r| r.intake_label.clone()) {
+        return Ok(Some(own));
+    }
+    let Some(labels) = labels else {
+        return Ok(None);
+    };
+    let labels: Vec<String> = parse_json(&labels, "triage repo labels")?;
+    Ok(crate::triage::find_label(&labels, crate::triage::INTAKE_LABELS).map(str::to_owned))
+}
+
+/// Where a moved issue lives now, as `owner/name#n`; `None`: it did not
+/// move, or the cache holds no name for its new repo.
+fn moved_ref(conn: &Connection, issue: &StoredIssue) -> Result<Option<String>> {
+    let Some(to) = &issue.moved_to else {
+        return Ok(None);
+    };
+    let repo = to_i64(to.repo_db_id, "repo ID")?;
+    Ok(conn
+        .prepare_cached("SELECT full_name FROM repos WHERE repo_db_id = ?1")
+        .and_then(|mut s| s.query_row([repo], |r| r.get::<_, String>(0)).optional())
+        .map_err(|e| Error::cache("read the repo of a moved issue", e))?
+        .map(|name| format!("{name}#{}", to.number)))
 }
 
 /// One issue a PR closes, with what the cache knows of it (NEX-422: the

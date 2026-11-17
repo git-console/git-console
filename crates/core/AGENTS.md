@@ -956,3 +956,22 @@ actionable.
   claims each decision first (`Cache::claim_triage`, kind `sending`)
   and gives it back after (`release_triage`); a claim left by a crash
   shows in its own lane and no batch takes it (review of #610).
+
+- The issue view (NEX-423): `Cache::issue_page` reads an issue for the
+  view (body and comments parsed as markdown there, its links, the
+  parent's row, the deciding fix's landing). Its host read is
+  `issue_records::read_issue` then `read_related` (one `RELATED` query,
+  only when the row names sub-issues, a parent or blockers); the links
+  read never fails the detail read. Journey stages are
+  `issue_journey::of`; its triage leaves out the intake label
+  (`IssuePage::intake`, found as `triage::Rules::of` finds it, so
+  `issue_page` takes the triage config); release is the stored `ship`, never a second
+  placement. `first_reply` is not known also when GitHub counts more
+  comments than the read holds. The session's poll is
+  `session/issue_view.rs`; a test that checks no read starts after a
+  leave looks for `IssueRead { reading: true }`, not provider calls:
+  `advance` alone does not run the read far enough to call the host.
+  `IssueLeft` (by target) stops the reads, `LeftIssue` saves the visit.
+  A test sends a round trip after the leave before it moves the paused
+  clock: else the poll can start between the two commands.
+

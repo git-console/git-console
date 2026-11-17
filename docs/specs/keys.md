@@ -110,7 +110,8 @@ and short label in its table (`Entry::group`, `Entry::short`).
 
 | Key | Meaning |
 | --- | --- |
-| Enter, `o` | open the issue in the browser (until the issue view comes, NEX-423) |
+| Enter | the issue view (NEX-423) |
+| `o` | open the issue in the browser |
 | `y` `Y` | copy menu, copy the ref |
 | `r` | sync the tab on screen (it reads from GitHub) |
 | Tab, Shift-Tab, `1`-`9` | the next, the last, or that tab |
@@ -143,6 +144,20 @@ GitHub until `w`. With marked rows (Space), a key decides for each.
 | Enter | on a staged row: its writes (`d` drops one, `D` all); on a row that may have gone out (a send stopped after a write): its writes, `D` drops it after you checked GitHub; else the browser |
 | `o`, `y`, `r`, `p`, `J` `K`, Tab, `1`-`9` | as in the other tabs |
 
+## The issue view (NEX-423, `docs/specs/issues.md` "The issue view")
+
+| Key | Meaning |
+| --- | --- |
+| `j` `k`, PgDn PgUp, `g` `G` | scroll |
+| Enter | the fix PR's view; with several closing PRs, a picker first (Enter, `d`, `C` there) |
+| `d` `C` `T` | the fix PR's diff, checks, x-ray (a picker with several) |
+| `n` `N` | next, previous comment new since your last visit (also a folded run of bot comments that holds new ones) |
+| `s` | unfold or fold the sub-issues |
+| `b` | all text (every comment, hidden ones and bot comments too), or folded |
+| `r` | read the issue from GitHub: its description, comments, events, sub-issues and blockers |
+| `o`, `y` `Y` | open in the browser, copy menu, copy the ref |
+| `c` `@` `l` `x` `a` `i` `=` `t` `!` `z` | the Triage tab's decisions, on this issue, when the Triage tab lists it: each stages its decision, and its confirm shows at once, for this issue only (other staged decisions stay for the tab's `w`). On another issue they say why they do nothing, and that `o` opens it on GitHub |
+
 ## Letters by view
 
 A letter can mean different things in different views. This table lists
@@ -152,9 +167,12 @@ each one.
 | --- | --- | --- |
 | `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
+| `b` | issue | all text, or folded |
 | `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `(renovate)`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
+| `i` | PR, landed | the issue the PR closes (the Fixes line, the `closes` tag); a picker with several (NEX-423) |
+| `i` | Triage tab, issue | needs info |
 | `C` | list, PR | checks |
 | `C` | `:next`, landed, activity, search, overlap, path | the checks of the PR on the row (NEX-289) |
 | `C` | landed, on a landing that did not pass or a commit with no PR number | its workflow runs (NEX-290, NEX-335): `C runs`; the push tip's runs for a commit inside a push |
@@ -179,6 +197,7 @@ each one.
 | `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window (1, 7, 14, 30 days), up to 30 days in landed and 90 days in activity, as long as the cache keeps events (NEX-340; past the history syncs read, the feed says `complete only from …`); keep the selection and `/` filter |
 | `m` | path | older: twice the window of merged PRs, up to 90 days; what the cache lacks is read from GitHub. The rows shown keep their own window in their heading until the answer comes; at 90 days `m` says it is the longest window (NEX-349) |
 | `n` `N` | PR, diff | next, previous open thread |
+| `n` `N` | issue | next, previous comment new since your last visit (NEX-423) |
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error; while `/` filters, among the lines it shows (NEX-413) |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
@@ -192,6 +211,7 @@ each one.
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync; in Activity and Landed, also permits one failed preview fetch to retry after a cache read |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
+| `r` | issue | reads the issue from GitHub: description, comments, events, sub-issues and blockers (NEX-423) |
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
 | `r` | `:ci` | also permits one failed preview fetch to retry after a cache read; sync: `:next`'s searches (your PRs) and the default branches of your world (founder, 2026-11-02, NEX-278) |

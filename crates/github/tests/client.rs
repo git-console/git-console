@@ -10493,6 +10493,125 @@ mod issues {
         assert_eq!(cache.issue_detail(id).await.unwrap().unwrap(), stored);
     }
 
+    /// NEX-423: what an issue names, from real answers (2026-11-17):
+    /// cli/cli#14529's six sub-issues and its parent, astral-sh/ty#3556's
+    /// five blockers. Each is a row with its own fix; the links store as
+    /// one snapshot, and an organization's denial of one node drops that
+    /// node only.
+    #[tokio::test]
+    async fn an_issues_links_read_as_rows() {
+        let dir = scratch("related");
+        let cache = cache(&dir.0);
+        let (server, gh) = setup().await;
+        let subs = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({"variables":{"id":"I_kwDODKw3uc8AAAABTSoO1A"}}).to_string(),
+                );
+                then.status(200)
+                    .json_body(fixture("issue_related_cli_14529.json"));
+            })
+            .await;
+        let r = gh.issue_related("I_kwDODKw3uc8AAAABTSoO1A").await.unwrap();
+        subs.assert_async().await;
+        let numbers: Vec<u64> = r.sub_issues.issues.iter().map(|i| i.number).collect();
+        assert_eq!(numbers, [14523, 14524, 14525, 14526, 14527, 14528]);
+        assert_eq!(r.sub_issues.total, 6);
+        assert_eq!(r.blocked_by.as_ref().map(|b| b.total), Some(0));
+        let parent = r.parent.as_ref().unwrap();
+        assert_eq!(parent.number, 14563);
+        assert!(parent.sub_issues.is_some_and(|s| s.total >= 1));
+        // Each row holds its closing PRs, read as the list reads them.
+        assert!(r.sub_issues.issues.iter().all(|i| i.fixes.is_some()));
+        // Stored: the links hang on the issue's row.
+        let own = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 212613049,
+            number: 14529,
+        };
+        // The issue's own row, as a tab read stores it: here its parent's
+        // row under its number, naming that parent.
+        let mut row = r.parent.clone().unwrap();
+        row.number = 14529;
+        row.node_id = "I_kwDODKw3uc8AAAABTSoO1A".into();
+        row.parent = Some(Some(ngt_core::issues::IssueLink {
+            repo_db_id: 212613049,
+            full_name: "cli/cli".into(),
+            number: 14563,
+        }));
+        cache
+            .record_issue_tab(ngt_core::issues::TabFetch {
+                tab_key: "t".into(),
+                started_ms: 1,
+                finished_ms: 2,
+                search: ngt_core::issues::IssueSearch {
+                    issues: vec![row],
+                    complete: false,
+                    total: 1,
+                    hidden: None,
+                    read_all: false,
+                },
+            })
+            .await
+            .unwrap();
+        cache
+            .record_issue_related(clock(), own.clone(), r)
+            .await
+            .unwrap();
+        let page = cache
+            .issue_page(own, Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        let related = page.related.unwrap();
+        assert!(
+            related
+                .sub_issues
+                .issues
+                .iter()
+                .all(|(_, row)| row.is_some())
+        );
+        assert_eq!(page.parent.map(|p| p.record.number), Some(14563));
+
+        let mut blocked = fixture("issue_related_ty_3556.json");
+        let r = to_related_of(&blocked);
+        let numbers: Vec<u64> = r
+            .blocked_by
+            .as_ref()
+            .unwrap()
+            .issues
+            .iter()
+            .map(|i| i.number)
+            .collect();
+        assert_eq!(numbers, [3576, 3559, 3558, 3557, 3555]);
+        assert!((r.sub_issues.total, r.parent.is_none()) == (0, true));
+        // An organization keeps one blocker from the token: it is
+        // counted, not listed, and the read goes on.
+        blocked["data"]["node"]["blockedBy"]["nodes"][1] = Value::Null;
+        blocked["errors"] = json!([{
+            "type": "FORBIDDEN",
+            "path": ["node", "blockedBy", "nodes", 1],
+            "extensions": { "saml_failure": true },
+            "message": "Resource protected by organization SAML enforcement."
+        }]);
+        server.reset_async().await;
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.status(200).json_body(blocked.clone());
+            })
+            .await;
+        let r = gh.issue_related("I_kwDOOje-Bs8AAAABDkaUEQ").await.unwrap();
+        let b = r.blocked_by.unwrap();
+        assert_eq!((b.total, b.issues.len()), (5, 4));
+    }
+
+    fn to_related_of(answer: &Value) -> ngt_core::issues::IssueRelated {
+        let node: ngt_github::issues::RelatedNode =
+            serde_json::from_value(answer["data"]["node"].clone()).unwrap();
+        ngt_github::issues::to_related(&Host::github_com(), node, &[]).unwrap()
+    }
+
     /// A number that is no issue (a PR, or none) is not found.
     #[tokio::test]
     async fn a_number_that_is_no_issue_is_not_found() {

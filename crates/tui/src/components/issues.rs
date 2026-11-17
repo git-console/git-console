@@ -43,6 +43,9 @@ use crate::theme::Theme;
 /// The view's name, and its key among top-level views.
 pub const NAME: &str = "issues";
 
+/// A tab's last whole read and last try, as its sync says them.
+type ReadMark = (Option<i64>, Option<i64>);
+
 /// Data older than two missed polls is STALE, as in the PR list.
 const STALE_AFTER_MS: i64 = 2 * schedule::FOCUSED.as_millis() as i64;
 
@@ -54,12 +57,11 @@ const BODY_ROWS: usize = 200;
 
 /// The view's keys (NEX-44). The index is the action in `run`.
 const KEYS: &[Entry] = &[
-    // Until the issue view (NEX-423), Enter opens the issue in the
-    // browser, as `o` does (docs/specs/issues.md).
+    // NEX-423: Enter opens the issue view.
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "open in the browser",
+        label: "open",
         priority: 1,
         group: Group::Navigate,
         short: "open",
@@ -372,8 +374,10 @@ pub struct IssuesView {
     burst: bool,
     /// The rows a sync's pages changed so far, counted against
     /// `TINTS_AT_MOST` as one read (second review of NEX-422): the tab's
-    /// key, the time of the whole read its pages follow, and the rows.
-    walk: Option<(String, Option<i64>, HashSet<IssueId>)>,
+    /// key, the whole read and the last try its pages follow, and the
+    /// rows. A failed walk stores a newer try: the next walk counts from
+    /// 0, not on top of the failed one (NEX-422 follow-up).
+    walk: Option<(String, ReadMark, HashSet<IssueId>)>,
     /// The order on screen before a read, while marks are pending.
     hold: Option<Vec<IssueId>>,
     /// The pane's scroll and its drawing (`render_top`, no key).
@@ -684,9 +688,15 @@ impl IssuesView {
         self.tints.retain(|id, _| listed.contains(id));
         // A sync's pages and its whole read are one read for the limit:
         // counted from its first page until a newer whole read comes.
-        let synced = |v: &IssueTabView| v.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+        let synced = |v: &IssueTabView| {
+            let s = v.sync.as_ref();
+            (
+                s.and_then(|s| s.last_synced_at_ms),
+                s.map(|s| s.last_attempt_at_ms),
+            )
+        };
         let key = self.tab().key.clone();
-        let before = self.view.as_deref().and_then(synced);
+        let before = self.view.as_deref().map_or((None, None), synced);
         let mut walk = match self.walk.take() {
             Some(w) if w.0 == key && w.1 == before => w,
             _ => (key, before, HashSet::new()),
@@ -1204,7 +1214,7 @@ impl IssuesView {
 }
 
 /// The issue's page on the host.
-fn page_of(i: &StoredIssue) -> Page {
+pub(super) fn page_of(i: &StoredIssue) -> Page {
     Page::Issue {
         repo: i.record.repo.full_name.clone(),
         number: i.record.number,
@@ -1249,7 +1259,7 @@ fn fix_number(i: &StoredIssue) -> Option<String> {
 }
 
 /// The S column's glyph and tone.
-fn standing_glyph(s: Standing, t: &Theme) -> (&'static str, Style) {
+pub(super) fn standing_glyph(s: Standing, t: &Theme) -> (&'static str, Style) {
     let i = &t.icons;
     match s {
         Standing::Open => (i.expected, t.body),
@@ -1261,7 +1271,7 @@ fn standing_glyph(s: Standing, t: &Theme) -> (&'static str, Style) {
 }
 
 /// A fix state's glyph and tone.
-fn fix_glyph(s: FixState, t: &Theme) -> (&'static str, Style) {
+pub(super) fn fix_glyph(s: FixState, t: &Theme) -> (&'static str, Style) {
     let i = &t.icons;
     match s {
         FixState::Merged => (i.ok, t.good),
@@ -1275,7 +1285,7 @@ fn fix_glyph(s: FixState, t: &Theme) -> (&'static str, Style) {
 
 /// The FIX column's glyph and tone: `?` when not known, blank when no PR
 /// links the issue.
-fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
+pub(super) fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
     match ngt_core::issues::fix_of(i.record.fixes.as_ref()) {
         Fix::None => (" ", Style::new()),
         Fix::NotRead | Fix::Unread { .. } | Fix::Pr { sure: false, .. } => {
@@ -1287,7 +1297,7 @@ fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
 
 /// The repo of the fix whose release `Ship` names, when it is not the
 /// issue's own: `owner/name` with `owners`, else `name`.
-fn ship_repo(i: &StoredIssue, owners: bool) -> Option<String> {
+pub(super) fn ship_repo(i: &StoredIssue, owners: bool) -> Option<String> {
     let pr = i.record.fixes.as_ref()?.prs.get(i.ship_at?)?;
     if pr.repo.db_id == i.record.repo.db_id {
         return None;
@@ -1429,7 +1439,7 @@ fn row(i: &StoredIssue, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> Line<'static
 }
 
 /// The words for a fix PR's CI at its read.
-fn ci_words(pr: &FixPr) -> &'static str {
+pub(super) fn ci_words(pr: &FixPr) -> &'static str {
     match (pr.ci_known, pr.ci_state) {
         (false, _) => "CI not known",
         (true, None) => "no checks",
@@ -1440,7 +1450,7 @@ fn ci_words(pr: &FixPr) -> &'static str {
 }
 
 /// The words for a fix PR's review decision at its read.
-fn review_words(pr: &FixPr) -> &'static str {
+pub(super) fn review_words(pr: &FixPr) -> &'static str {
     match (pr.review_known, pr.review_decision) {
         (false, _) => "review not known",
         (true, None) => "no review required",
@@ -1451,7 +1461,7 @@ fn review_words(pr: &FixPr) -> &'static str {
 }
 
 /// `alice`, or `(dependabot)` for a bot, or `(unknown)`.
-fn who(login: Option<&str>, kind: AuthorKind) -> String {
+pub(super) fn who(login: Option<&str>, kind: AuthorKind) -> String {
     clean(&super::text::author_in_text(login, kind))
 }
 
@@ -1712,7 +1722,7 @@ fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line<'static>> 
 /// duplicate was not fixed by the PR that links it: as the row shows no
 /// ship tag, the line says only where that PR is (second review of
 /// NEX-422).
-fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'static>>> {
+pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'static>>> {
     let repo = ship_repo(issue, true);
     let in_repo = repo.as_ref().map_or(String::new(), |r| format!(" in {r}"));
     let standing = Standing::of(&issue.record);
@@ -2063,7 +2073,15 @@ impl Component for IssuesView {
             };
         }
         match index {
-            OPEN | BROWSE => return self.browse(),
+            OPEN => {
+                return self.selected().map_or(Action::Consumed, |i| {
+                    Action::OpenIssue(
+                        Box::new(ngt_core::grammar::IssueTarget::Id(i.id.clone())),
+                        Some(Box::new(i.clone())),
+                    )
+                });
+            }
+            BROWSE => return self.browse(),
             MOVE => match key.code {
                 KeyCode::Char('k') | KeyCode::Up => self.cursor.up(),
                 _ => self.cursor.down(),
@@ -2476,6 +2494,39 @@ mod tests {
         next[0].record.updated_at_ms = 30;
         v.set_view(view(300, next));
         assert_eq!(v.tints.len(), 1, "a new read counts from 0");
+    }
+
+    /// NEX-422 follow-up (L-C): a walk that fails stores its try, not a
+    /// sync: the next walk's pages count from 0, not on top of the
+    /// failed walk's.
+    #[test]
+    fn a_failed_walk_does_not_count_against_the_next() {
+        let mut v = IssuesView::new(Tab::defaults());
+        let old: Vec<StoredIssue> = (1..=3).map(|n| stored(n, 10)).collect();
+        v.set_view(view(100, old.clone()));
+        let page = |from: u64, upto: u64| {
+            let mut rows = old.clone();
+            rows.extend((from..from + upto).map(|n| stored(n, 20)));
+            rows
+        };
+        v.set_view(view(100, page(10, 5)));
+        assert_eq!(v.tints.len(), 5);
+        // The walk fails: the same whole read, a newer try.
+        let failed = |rows| {
+            let mut f = (*view(100, rows)).clone();
+            f.sync.as_mut().unwrap().last_attempt_at_ms = 150;
+            Arc::new(f)
+        };
+        v.set_view(failed(page(10, 5)));
+        // The next walk's page of 5 other rows: 5, not 10.
+        let mut next = (*failed(page(10, 5))).clone();
+        next.issues.extend((30..35).map(|n| stored(n, 20)));
+        v.set_view(Arc::new(next));
+        assert_eq!(
+            v.tints.keys().filter(|id| id.number >= 30).count(),
+            5,
+            "the next walk tints"
+        );
     }
 
     /// Every width keeps the row inside the list, beside the pane too.

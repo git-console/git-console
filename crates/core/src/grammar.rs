@@ -1801,10 +1801,11 @@ pub fn parse_bar_in(line: &str, selected: Option<&str>) -> Result<BarOutcome> {
         return Err(Error::Usage("empty command".into()));
     }
     let root = Bar::command();
-    if let [pr, target] = words.as_slice()
-        && pr == "pr"
+    // `pr <PR>` and `issue <issue>` (NEX-423) show it.
+    if let [noun, target] = words.as_slice()
+        && (noun == "pr" || noun == "issue")
         && root
-            .find_subcommand("pr")
+            .find_subcommand(noun)
             .is_some_and(|p| p.find_subcommand(target).is_none())
         && looks_like_pr(target)
     {

@@ -1992,7 +1992,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
 
 /// A merged PR's landed commits (NEX-51): by its number, or by the merge
 /// commit the host gave.
-fn pr_landing(
+pub(super) fn pr_landing(
     conn: &Connection,
     id: &PrId,
     merge: Option<&str>,

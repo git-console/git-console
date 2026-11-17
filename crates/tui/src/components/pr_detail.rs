@@ -244,6 +244,15 @@ const KEYS: &[Entry] = &[
         group: Group::GoTo,
         short: "base moved",
     },
+    // NEX-423: the issue the Fixes line names (a picker with several).
+    Entry {
+        keys: &[Key::char('i')],
+        hint: "i",
+        label: "the issue it fixes",
+        priority: 5,
+        group: Group::GoTo,
+        short: "issue",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -269,16 +278,17 @@ const MERGE: usize = 19;
 const CLOSE: usize = 20;
 const TREE: usize = 21;
 const BASE_MOVED: usize = 23;
+const ISSUE: usize = 24;
 
 /// Cells of a fact's label with its spaces (` Updated `, the longest):
 /// every value starts in one column (NEX-294), as in the preview.
-const LABEL_W: usize = 9;
+pub(super) const LABEL_W: usize = 9;
 
 /// Cells of GitHub's reason for a queue removal at most (NEX-411).
 const REASON_W: usize = 32;
 
 /// A fact's label, faint, `LABEL_W` cells wide.
-fn label(name: &str, t: &crate::Theme) -> Span<'static> {
+pub(super) fn label(name: &str, t: &crate::Theme) -> Span<'static> {
     Span::styled(format!(" {name:<w$} ", w = LABEL_W - 2), t.faint)
 }
 
@@ -347,13 +357,13 @@ const CHECK_ROWS: usize = 12;
 
 /// The view's columns at a width: `facts` is 0 in one column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Columns {
-    facts: usize,
-    text: usize,
+pub(super) struct Columns {
+    pub(super) facts: usize,
+    pub(super) text: usize,
 }
 
 impl Columns {
-    fn of(cols: usize) -> Self {
+    pub(super) fn of(cols: usize) -> Self {
         if cols < usize::from(TWO_COLUMNS_FROM) {
             return Self {
                 facts: 0,
@@ -368,17 +378,17 @@ impl Columns {
     }
 
     /// The cells both columns take with the rule: what the title spans.
-    fn both(self) -> usize {
+    pub(super) fn both(self) -> usize {
         self.facts + 1 + self.text
     }
 
-    fn two(self) -> bool {
+    pub(super) fn two(self) -> bool {
         self.facts > 0
     }
 
     /// Where facts wrap: the facts column less a cell before the rule;
     /// in one column, the whole width.
-    fn fact_cols(self) -> usize {
+    pub(super) fn fact_cols(self) -> usize {
         if self.two() {
             self.facts - 1
         } else {
@@ -480,6 +490,8 @@ pub struct PrDetailView {
     drift: Option<ngt_core::drift::Drift>,
     /// `B`: the list of PRs since the merge base, when open.
     drift_list: Option<super::drift::List>,
+    /// `i` with several issues on the Fixes line (NEX-423).
+    issue_picker: Option<super::issue::IssuePicker>,
     /// The PR the list last had chosen, by number (keep-position rule).
     drift_memory: Memory<u64>,
     /// The user's last visit before this one (NEX-315): `None` until the
@@ -770,7 +782,7 @@ fn same_place(from: &Shown, to: &Shown, scroll: usize, height: usize) -> usize {
     }
 }
 
-fn wrap_all(lines: &[Line<'_>], cols: usize) -> Vec<Line<'static>> {
+pub(super) fn wrap_all(lines: &[Line<'_>], cols: usize) -> Vec<Line<'static>> {
     lines.iter().flat_map(|l| wrap_line(l, cols)).collect()
 }
 
@@ -822,6 +834,7 @@ impl PrDetailView {
             overlap: None,
             drift: None,
             drift_list: None,
+            issue_picker: None,
             drift_memory: Memory::default(),
             files_error: None,
             opened: None,
@@ -1966,35 +1979,12 @@ impl PrDetailView {
             PrState::Open => ctx.now_ms.max(last),
             _ => marks.last().map_or(start, |(at, _)| *at),
         };
-        let cells = cols.saturating_sub(10).clamp(8, 48);
-        let times: Vec<i64> = marks.iter().map(|(at, _)| *at).collect();
-        let at = ngt_core::life::places(&times, start, until, cells);
-        let mut track = vec![label];
-        let mut x = 0;
-        let n = marks.len();
-        for (i, ((_, (g, style)), &place)) in marks.iter().zip(&at).enumerate() {
-            if place > x {
-                let rule = if waits && i + 1 == n {
-                    t.icons.not_yet
-                } else {
-                    t.icons.rule
-                };
-                track.push(Span::styled(rule.repeat(place - x), t.faint));
-            }
-            track.push(Span::styled(*g, *style));
-            x = place + 1;
-        }
         // An open PR's track runs on to now.
-        if open && cells > x {
-            track.push(Span::styled(t.icons.rule.repeat(cells - x), t.faint));
-        }
+        let track = journey_track(label, &marks, (start, until), (waits, open), cols, t);
 
         // The words. A wait in its largest unit, as ages are; under a
         // minute in seconds.
-        let span = |ms: i64| match ms {
-            ms if ms < 60_000 => crate::format::duration(ms),
-            ms => crate::format::age(ms, 0),
-        };
+        let span = wait_span;
         let plus =
             |w: Option<journey::Wait>| w.map_or(String::new(), |w| format!(" +{}", span(w.ms)));
         // A bot's review or approval before the person's is a note, its
@@ -2273,7 +2263,7 @@ impl PrDetailView {
                 ],
             })
             .collect();
-        let mut out = vec![Line::from(track)];
+        let mut out = vec![track];
         out.extend(labelled_rows(Span::raw(" ".repeat(LABEL_W)), parts, cols));
         out
     }
@@ -3045,7 +3035,7 @@ fn under_label(
 /// break between parts, so a part stays whole, and the next row starts
 /// with the dot, as in the Journey mockup; a part longer than a row
 /// wraps by words. `lead` leads the first row (a label, or spaces).
-fn labelled_rows(
+pub(super) fn labelled_rows(
     lead: Span<'static>,
     parts: Vec<Vec<Span<'static>>>,
     cols: usize,
@@ -3081,12 +3071,58 @@ fn labelled_rows(
     out
 }
 
+/// A journey's track (NEX-385; the issue view's too, NEX-423): from
+/// `start` to `until` (`span`), a mark per stage at its place in time,
+/// behind `lead`. `waits`: the last mark is now and what leads to it has
+/// not happened yet (the rule before it is `not_yet`); `open`: the track
+/// runs on to its end.
+pub(super) fn journey_track(
+    lead: Span<'static>,
+    marks: &[(i64, (&'static str, ratatui::style::Style))],
+    (start, until): (i64, i64),
+    (waits, open): (bool, bool),
+    cols: usize,
+    t: &crate::Theme,
+) -> Line<'static> {
+    let cells = cols.saturating_sub(10).clamp(8, 48);
+    let times: Vec<i64> = marks.iter().map(|(at, _)| *at).collect();
+    let at = ngt_core::life::places(&times, start, until, cells);
+    let mut track = vec![lead];
+    let mut x = 0;
+    let n = marks.len();
+    for (i, ((_, (g, style)), &place)) in marks.iter().zip(&at).enumerate() {
+        if place > x {
+            let rule = if waits && i + 1 == n {
+                t.icons.not_yet
+            } else {
+                t.icons.rule
+            };
+            track.push(Span::styled(rule.repeat(place - x), t.faint));
+        }
+        track.push(Span::styled(*g, *style));
+        x = place + 1;
+    }
+    if open && cells > x {
+        track.push(Span::styled(t.icons.rule.repeat(cells - x), t.faint));
+    }
+    Line::from(track)
+}
+
+/// A journey's wait in its largest unit, as ages are; under a minute in
+/// seconds (NEX-385).
+pub(super) fn wait_span(ms: i64) -> String {
+    match ms {
+        ms if ms < 60_000 => crate::format::duration(ms),
+        ms => crate::format::age(ms, 0),
+    }
+}
+
 /// A line too wide for `cols` in rows that start under its text: its
 /// first span (a fact's label, a section's head) leads the first row,
 /// spaces as wide the others; a line of one span hangs under its own
 /// indent. The facts column wraps lines that one column did not
 /// (NEX-294).
-fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
+pub(super) fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
     if line.width() <= cols {
         return vec![line];
     }
@@ -3116,7 +3152,7 @@ fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<
 }
 
 /// `1 file`, `2 files`; `1 new reply`, `2 new replies`.
-fn count(n: usize, what: &str) -> String {
+pub(super) fn count(n: usize, what: &str) -> String {
     match (n, what.strip_suffix('y')) {
         (1, _) => format!("1 {what}"),
         (_, Some(stem)) => format!("{n} {stem}ies"),
@@ -3208,10 +3244,10 @@ const FILE_LINES: usize = 10;
 const CODE_LINES: usize = 3;
 
 /// Rows of the description shown before `b` (founder, NEX-161).
-const FOLD_ROWS: usize = 12;
+pub(super) const FOLD_ROWS: usize = 12;
 
 /// Why GitHub hid a comment, in words: `hidden (off topic)`.
-fn hidden_words(reason: Option<&str>) -> String {
+pub(super) fn hidden_words(reason: Option<&str>) -> String {
     match reason.map(|r| clean(r).to_lowercase().replace('_', " ")) {
         Some(r) if !r.trim().is_empty() => format!("hidden ({r})"),
         _ => "hidden".to_owned(),
@@ -3222,7 +3258,7 @@ fn hidden_words(reason: Option<&str>) -> String {
 /// the age of what came since the last visit, as `:next` says
 /// `changed since you looked`. A word, so it reads without colour and in
 /// ascii; the open thread's `◉` is not a new mark.
-fn new_mark(new: bool, t: &crate::theme::Theme) -> Option<Span<'static>> {
+pub(super) fn new_mark(new: bool, t: &crate::theme::Theme) -> Option<Span<'static>> {
     new.then(|| Span::styled(" · new", t.new))
 }
 
@@ -3620,6 +3656,7 @@ impl Component for PrDetailView {
             }
             REPLY | RESOLVE => loaded && threads > 0,
             BASE_MOVED => !self.drift_rows().is_empty(),
+            ISSUE => self.fixes.as_ref().is_some_and(|f| !f.is_empty()),
             _ => true,
         }
     }
@@ -3633,6 +3670,13 @@ impl Component for PrDetailView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if let Some(picker) = self.issue_picker.as_mut() {
+            let done = picker.key(key);
+            if done.is_some() {
+                self.issue_picker = None;
+            }
+            return done.unwrap_or(Action::Consumed);
+        }
         if self.outline.is_some() {
             return self.outline_key(key);
         }
@@ -3688,6 +3732,28 @@ impl Component for PrDetailView {
                 return self.prepare(WriteKind::Close);
             }
             CLOSE => return self.prepare(WriteKind::Reopen),
+            ISSUE => {
+                let items = self
+                    .fixes
+                    .iter()
+                    .flat_map(|f| f.iter())
+                    .map(|c| {
+                        super::issue::Closes::new(
+                            &c.repo,
+                            c.number,
+                            c.issue.clone(),
+                            &self.pr.pr_ref.full_name,
+                        )
+                    })
+                    .collect();
+                return match super::issue::IssuePicker::open(items) {
+                    Ok(action) => action,
+                    Err(picker) => {
+                        self.issue_picker = Some(picker);
+                        Action::Consumed
+                    }
+                };
+            }
             // Open threads come first in the view's order: `n` and `N`
             // go round them only (NEX-161).
             THREAD => {
@@ -4002,6 +4068,9 @@ impl Component for PrDetailView {
         if let (Some(list), Some(ngt_core::drift::Drift::Read(m))) = (&self.drift_list, &self.drift)
         {
             list.render(frame, area, ctx, m);
+        }
+        if let Some(picker) = &self.issue_picker {
+            picker.render(frame, area, ctx);
         }
         // The PR's ref links to it (NEX-84).
         ctx.link(

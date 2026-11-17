@@ -56,6 +56,8 @@ pub(crate) struct Queries {
     pub issue_search: &'static str,
     pub issue_detail: &'static str,
     pub issue_by_number: &'static str,
+    /// What an issue names (NEX-423): GHES has no blockers.
+    pub issue_related: &'static str,
     /// The next page of a commit's checks (NEX-406): GHES 3.19 to 3.21
     /// have no `runAttempt`.
     pub checks_page: &'static str,
@@ -77,6 +79,7 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     issue_search: issues::SEARCH,
     issue_detail: issues::DETAIL,
     issue_by_number: issues::BY_NUMBER,
+    issue_related: issues::RELATED,
     checks_page: checks::PAGE,
     triage_repos: triage::REPOS,
     triage_issues: triage::ISSUES,
@@ -93,6 +96,7 @@ pub(crate) static NO_STACKS: Queries = Queries {
     issue_search: issues::SEARCH_NO_DEPS,
     issue_detail: issues::DETAIL_NO_DEPS,
     issue_by_number: issues::BY_NUMBER_NO_DEPS,
+    issue_related: issues::RELATED_NO_DEPS,
     checks_page: checks::PAGE_SERVER,
     triage_repos: triage::REPOS_SERVER,
     triage_issues: triage::ISSUES_SERVER,
@@ -802,6 +806,10 @@ impl Provider for GitHub {
             number,
         )
         .await
+    }
+
+    async fn issue_related(&self, node_id: &str) -> Result<ngt_core::issues::IssueRelated> {
+        issues::related(&self.client, self.queries.issue_related, node_id).await
     }
 
     async fn issue_write_context(

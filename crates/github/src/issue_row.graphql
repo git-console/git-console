@@ -19,7 +19,7 @@ fragment IssueRow on Issue {
   closedByPullRequestsReferences(first: 3, includeClosedPrs: true, orderByState: true) {
     totalCount
     nodes {
-      id number state isDraft createdAt mergedAt reviewDecision
+      id number title state isDraft createdAt mergedAt reviewDecision
       mergeCommit { oid }
       author { login __typename }
       repository { databaseId nameWithOwner }

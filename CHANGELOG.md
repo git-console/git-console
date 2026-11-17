@@ -7,6 +7,23 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The issue view (NEX-423): Enter on a row of the issues view, `i` on
+  the PR view's Fixes line or on a Landed row that closes issues, or
+  `:issue owner/repo#n`. Facts first: how it stands and who closed it,
+  each closing PR with its title and state, whether the fix shipped,
+  the Journey from the report to the release (first member reply,
+  triage, PR, merge, CI on main, release, each with its wait; "not
+  known" with the reason, never a guess), the issues that block it, its
+  parent and its sub-issues (`s`), labels, people and the data's age;
+  then the description and the conversation, with comments new since
+  your last visit (`n`/`N`), each author's role, bot comments and hidden
+  ones folded, and the timeline's events between them. Two columns from
+  160. Enter, `d`, `C` and `T` open the fix PR, its diff, checks or
+  x-ray. The fix and the ship are the issues view's and the CLI's, so
+  they never disagree. It reads the issue from GitHub when it opens and
+  while it is on screen; a read that fails keeps what is stored, with
+  its age. On an issue the Triage tab lists, the triage keys decide here
+  too, and the confirm shows at once.
 - The issues view's Triage tab (NEX-424): open issues in the repos you
   can triage that wait on a member, built from who spoke last: REPORTER
   REPLIED, NEW (no member spoke or acted, the intake label, a reopen by

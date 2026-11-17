@@ -527,6 +527,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// tab on screen when it is due.
     pub(super) async fn issues_reconnected(&mut self, same_account: bool) -> bool {
         if !same_account {
+            // NEX-423: the old account's issue view reads no more.
+            self.issue_view = None;
             self.issue_tabs.forget();
             self.triage.forget();
         }

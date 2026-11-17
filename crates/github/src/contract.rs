@@ -212,6 +212,22 @@ fn cases() -> Vec<Case> {
             fixtures: &["issue_detail_cli_14090.json"],
             replay: issue("cli", "cli", 14090),
         },
+        // NEX-423: what an issue names, by node ID: sub-issues and a
+        // parent (cli/cli#14529), blockers (astral-sh/ty#3556).
+        Case {
+            fixtures: &["issue_related_cli_14529.json"],
+            replay: Replay::Graphql(
+                crate::issues::RELATED.into(),
+                json!({ "id": "I_kwDODKw3uc8AAAABTSoO1A" }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_related_ty_3556.json"],
+            replay: Replay::Graphql(
+                crate::issues::RELATED.into(),
+                json!({ "id": "I_kwDOOje-Bs8AAAABDkaUEQ" }),
+            ),
+        },
         // NEX-425: the prepare step of an issue write and its lookups.
         Case {
             fixtures: &["issue_write_context_uv_22579.json"],

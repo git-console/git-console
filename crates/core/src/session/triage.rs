@@ -195,9 +195,12 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// `w`: read every staged issue again and plan its writes (ADR
-    /// 0019's prepare step), in the user lane. Nothing is sent.
+    /// 0019's prepare step), in the user lane. Nothing is sent. `only`:
+    /// the issue view's issue alone; the other decisions stay staged,
+    /// not read.
     pub(super) async fn triage_prepare<'a>(
         &mut self,
+        only: Option<ngt_proto::IssueId>,
     ) -> std::result::Result<Pending<'a, P>, Box<Update>>
     where
         P: 'a,
@@ -210,8 +213,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         self.triage.prepared = None;
         let staged = match cache.triage_staged().await {
-            Ok(s) if s.is_empty() => return Err(refused("nothing is staged".into())),
-            Ok(s) => s,
+            Ok(mut s) => {
+                if let Some(id) = &only {
+                    s.retain(|d| d.issue == *id);
+                }
+                if s.is_empty() {
+                    return Err(refused("nothing is staged".into()));
+                }
+                s
+            }
             Err(e) => {
                 return Err(refused(super::logged(
                     "cannot read the staged decisions",

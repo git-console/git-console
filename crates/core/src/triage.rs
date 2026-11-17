@@ -94,6 +94,11 @@ fn plain(name: &str) -> String {
     name.trim().trim_start_matches('~').to_lowercase()
 }
 
+/// Whether labels `a` and `b` are one, compared as `find_label` does.
+pub fn same_label(a: &str, b: &str) -> bool {
+    plain(a) == plain(b)
+}
+
 /// The first of `known` that the repo has, by its name in the repo.
 pub fn find_label<'a>(labels: &'a [String], known: &[&str]) -> Option<&'a str> {
     known

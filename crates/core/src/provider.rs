@@ -432,6 +432,17 @@ pub trait Provider {
         async { Err(Error::NotImplemented("issues")) }
     }
 
+    /// What issue `node_id` names beyond its row (NEX-423): its first
+    /// sub-issues, the first issues that block it, and its parent, each
+    /// as a list read gives it. A related issue the token cannot see is
+    /// counted, not listed: it never fails the read.
+    fn issue_related(
+        &self,
+        _node_id: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueRelated>> + Send {
+        async { Err(Error::NotImplemented("issues")) }
+    }
+
     /// The prepare step of an issue write (NEX-425, ADR 0019): the issue
     /// by repo and number, and what the write names (labels, people,
     /// the issue it duplicates, the repo it moves to). Read only.
@@ -992,6 +1003,13 @@ impl<P: Provider> Provider for Guarded<P> {
         number: u64,
     ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
         self.inner.issue_by_number(full_name, number)
+    }
+
+    fn issue_related(
+        &self,
+        node_id: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueRelated>> + Send {
+        self.inner.issue_related(node_id)
     }
 
     fn issue_write_context(

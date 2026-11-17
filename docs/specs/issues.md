@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). Triage (NEX-424: the tab, decide fast and send once, `ngt issue triage` and the MCP tool `triage_queue`; see "Built (NEX-424)" below). Not yet: the issue view (NEX-423).
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). Triage (NEX-424: the tab, decide fast and send once, `ngt issue triage` and the MCP tool `triage_queue`; see "Built (NEX-424)" below). The issue view (NEX-423; see "Built (NEX-423)" below).
 
 ## Why
 
@@ -58,8 +58,8 @@ Built (NEX-422):
   at its end. The first 3 pages go before other background requests.
 - The pane splits where every other view's pane does
   (`preview::split`): the list keeps 80 columns at 120.
-- Until the issue view comes (NEX-423), Enter opens the issue in the
-  browser, as `o` does.
+- Enter opens the issue view (NEX-423); `o` opens the issue in the
+  browser.
 
 ### Tabs
 
@@ -209,7 +209,8 @@ Then the description (markdown as in the PR view, hidden text folded,
 hidden characters marked, NEX-161 and NEX-243), and the conversation:
 comments with ` · new` since the last visit (NEX-315 rules), the author's
 role (`member`, `reporter`, `bot`), minimized comments folded with their
-reason, bot comments folded into one line, and the timeline's events as
+reason, bot comments folded into one line (it says how many of them are
+new, and `n` stops on it), and the timeline's events as
 faint lines between them (labelled, assigned, PR linked, closed,
 reopened, transferred, marked duplicate).
 
@@ -232,6 +233,60 @@ Writes follow ADR 0019. In the issue view a decision's confirm shows at
 once; in the Triage tab decisions are staged (see Triage). Keys go into
 `docs/specs/keys.md` when they are built.
 
+### Built (NEX-423)
+
+- **Reads.** The view reads the cache only (`Cache::issue_page`, parsed
+  off the UI loop: the body and each comment as markdown). The host read
+  is the CLI's `issue show --sync` read (`issue_records::read_issue`),
+  then one read of what the issue names (`read_related`: its first 25
+  sub-issues, first 10 blockers and its parent, each as an issue row with
+  its closing PRs), only when its row names some. It runs on open when
+  the cache does not hold the issue or its detail is older than a focused
+  poll, on `r`, and each poll while the view is on screen. Every leave
+  stops the reads (`IssueLeft`, by the view's target), also a leave
+  before the view showed the issue; the visit is saved apart
+  (`LeftIssue`), only when the view drew a detail. A failed read
+  keeps every stored fact: the Sync line says why and how old the data
+  is, the header says the sync failed. A ref the cache does not hold
+  (`:issue cli/cli#1`, a Fixes line's `?`) is read by number.
+- **Fix and Ship** are the row's: `fix_of` and the stored `ship`
+  (`ship_placed`), so the view, the row, the CLI and MCP never disagree.
+  The closing PRs' titles come with the tab read (`issue_fixes.title`,
+  schema step 79; not read before it: no title). Why a fix's CI fails,
+  its open threads and "3 commits since v5.2.1" are not read for issues
+  yet: the Fix line says CI failing, the Ship line `merged, not released`.
+- **Journey** is `issue_journey::of`, drawn as the PR's (NEX-385):
+  first reply is `first_reply` (only when the read reaches the first
+  comment: GitHub's count above the comments held makes it not known);
+  triaged is the first label, assignee or type a person who is not the
+  reporter set (GitHub lets only people with triage access do that; a
+  bot's never counts; only when the events read reach the first). Adding
+  the intake label is not triage: it puts the issue in the queue
+  (cli/cli's `cliAutomation`, a user account, adds `needs-triage`
+  seconds after each report). The label is the Triage tab's (the
+  config's, else found among the repo's labels); for a repo whose labels
+  were not read, every intake name of rule 4 counts. The fix stages
+  follow the PR whose merge decides the ship; CI on the
+  default branch is that PR's landing (NEX-50); released is the row's
+  ship, with its publish time when the landing was placed in the same
+  release. An issue closed as not planned or as a duplicate has no fix
+  stages; a close no merged fix explains is a stage of its own. A wait
+  that counts from a stage other than the one listed just before it
+  names that stage: `triaged +5h after opened` when the first reply came
+  later, `v3.8.0 +2d after merge` (a release counts from the merge).
+- **Not yet:** `#n` in the `:` bar finds cached PRs only; Enter on a
+  sub-issue or a blocker (each is a row with S and FIX, not a link).
+- **Keys:** `c`, `@`, `l`, `x` and the triage keys act through the
+  Triage tab's decisions (NEX-424): only on an issue the Triage tab lists
+  (else the key says why, and that `o` opens it on GitHub), staged as
+  there, and the confirm opens at
+  once with this issue alone: the prepare step reads only this issue
+  (`TriagePrepare { only }`), so the dialog and its end name only it.
+  Other staged decisions stay staged for the tab's `w`, not read. Each
+  read of the issue sends the queue again, so a decision made after it
+  keeps the issue's newest update and is not held as changed. There is
+  no write path of the view's own.
+
 ## Links in other views
 
 - **PR view:** a Fixes line, first in the facts: each issue the PR
@@ -244,10 +299,13 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
   which can be older than an edit of the PR's body). An issue the cache
   does not hold shows its ref after `?`. The line comes again with each
   new read of the open PR. No stored link, no line: never "closes
-  none". Enter on it comes with the issue view (NEX-423).
+  none". Built (NEX-423): `i` opens the issue, a picker when the PR
+  closes several. Enter keeps its meaning there (the diff at the chosen
+  thread), so the Fixes line has its own key.
 - **Landed:** a `closes #n` tag on a landing whose PR closes issues.
   Built (NEX-422): `closes #1190`, `closes cli/go-gh#12` for another
-  repo, `closes #1190 +2` for more, from the same stored links.
+  repo, `closes #1190 +2` for more, from the same stored links. `i`
+  opens the issue (a picker with several, NEX-423): Enter opens the PR.
 - **Landed releases:** the issues each release fixed, from the same
   links.
 - **`:next`:** an issue lane, YOUR ISSUES: issues assigned to me whose

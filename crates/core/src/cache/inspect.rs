@@ -86,6 +86,8 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("issues", "fixes_at_ms"),
     ("issues", "last_opened_ms"),
     ("issue_details", "fetched_at_ms"),
+    // The issue view's links (schema step 79, NEX-423).
+    ("issue_related", "fetched_at_ms"),
     ("issue_members", "last_seen_ms"),
     ("issue_triage", "decided_at_ms"),
     // The Triage tab (schema step 78, NEX-424).

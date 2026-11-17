@@ -1,0 +1,535 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Issue",
+   "subIssues": {
+    "totalCount": 0,
+    "nodes": []
+   },
+   "blockedBy": {
+    "totalCount": 5,
+    "nodes": [
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOOje-Bs8AAAABDtq2yQ",
+      "number": 3576,
+      "title": "Imprecise type inference with complex generic + type[]",
+      "body": "### Summary\n\nOn this sample ty fails to infer the expected precise type (`Sequence[str]`):\n```python (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-05-28T22:12:34Z",
+      "updatedAt": "2026-08-12T15:47:52Z",
+      "closedAt": "2026-08-12T15:47:52Z",
+      "author": {
+       "login": "jelle-openai",
+       "__typename": "User"
+      },
+      "authorAssociation": "CONTRIBUTOR",
+      "repository": {
+       "databaseId": 976731654,
+       "id": "R_kgDOOje-Bg",
+       "nameWithOwner": "astral-sh/ty",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 3,
+       "nodes": [
+        {
+         "name": "generics",
+         "color": "36DCB5"
+        },
+        {
+         "name": "type-inference",
+         "color": "442A97"
+        },
+        {
+         "name": "constructor-call",
+         "color": "0e7f97"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "__typename": "User",
+         "login": "carljm"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 1
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "id": "PR_kwDOHy0Bzc791LvP",
+         "number": 27689,
+         "title": "[ty] Infer typevars through a nominal `type[…]` formal",
+         "state": "MERGED",
+         "isDraft": false,
+         "createdAt": "2026-08-12T02:30:29Z",
+         "mergedAt": "2026-08-12T15:47:51Z",
+         "reviewDecision": null,
+         "mergeCommit": {
+          "oid": "409be9c6c2560ecce6c75a14ba3b05e45eabe248"
+         },
+         "author": {
+          "login": "augustelalande",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 523043277,
+          "nameWithOwner": "astral-sh/ruff"
+         },
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        }
+       ]
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-08-12T15:47:52Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "charliermarsh",
+          "__typename": "User"
+         },
+         "closer": {
+          "__typename": "PullRequest",
+          "number": 27689,
+          "repository": {
+           "databaseId": 523043277,
+           "nameWithOwner": "astral-sh/ruff"
+          }
+         }
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 1,
+       "totalBlocking": 1
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOOje-Bs8AAAABDkfMzg",
+      "number": 3559,
+      "title": "Solve generic call type context through constraint sets",
+      "body": "The current call-specialization path in `crates/ty_python_semantic/src/types/call/bind.rs` still ext (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-05-27T17:57:02Z",
+      "updatedAt": "2026-11-06T07:27:36Z",
+      "closedAt": "2026-11-06T07:27:36Z",
+      "author": {
+       "login": "dcreager",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 976731654,
+       "id": "R_kgDOOje-Bg",
+       "nameWithOwner": "astral-sh/ty",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 3,
+       "nodes": [
+        {
+         "name": "generics",
+         "color": "36DCB5"
+        },
+        {
+         "name": "bidirectional inference",
+         "color": "fbca04"
+        },
+        {
+         "name": "constraint-solver",
+         "color": "4956fe"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "__typename": "User",
+         "login": "ibraheemdev"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 7,
+       "completed": 6
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "id": "PR_kwDOHy0Bzc7v6H6S",
+         "number": 26680,
+         "title": "[ty] Solve generic call type context through constraint sets",
+         "state": "MERGED",
+         "isDraft": false,
+         "createdAt": "2026-07-09T20:56:02Z",
+         "mergedAt": "2026-11-06T07:27:34Z",
+         "reviewDecision": null,
+         "mergeCommit": {
+          "oid": "45d1a3a4ebcaaa49d068b8e790db7bd27a816d01"
+         },
+         "author": {
+          "login": "ibraheemdev",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 523043277,
+          "nameWithOwner": "astral-sh/ruff"
+         },
+         "statusCheckRollup": {
+          "state": "FAILURE"
+         }
+        }
+       ]
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-11-06T07:27:38Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "ibraheemdev",
+          "__typename": "User"
+         },
+         "closer": {
+          "__typename": "PullRequest",
+          "number": 26680,
+          "repository": {
+           "databaseId": 523043277,
+           "nameWithOwner": "astral-sh/ruff"
+          }
+         }
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 1,
+       "totalBlocking": 1
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOOje-Bs8AAAABDkd--g",
+      "number": 3558,
+      "title": "Distinguish \"missing\" constraint set lower/upper bounds from `Never` and `object`",
+      "body": "Our representation of individual constraints in a constraint set currently encodes “no lower bound”  (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-05-27T17:53:48Z",
+      "updatedAt": "2026-06-03T18:41:15Z",
+      "closedAt": "2026-06-03T18:41:15Z",
+      "author": {
+       "login": "dcreager",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 976731654,
+       "id": "R_kgDOOje-Bg",
+       "nameWithOwner": "astral-sh/ty",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "name": "generics",
+         "color": "36DCB5"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "__typename": "User",
+         "login": "dcreager"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 0
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "id": "PR_kwDOHy0Bzc7gTLQI",
+         "number": 25435,
+         "title": "[ty] Optional lower/upper bounds in individual constraints",
+         "state": "MERGED",
+         "isDraft": false,
+         "createdAt": "2026-05-28T15:43:24Z",
+         "mergedAt": "2026-06-03T18:41:14Z",
+         "reviewDecision": null,
+         "mergeCommit": {
+          "oid": "4e3bec27b4e544d8aff816f4ff298ac93af68414"
+         },
+         "author": {
+          "login": "dcreager",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 523043277,
+          "nameWithOwner": "astral-sh/ruff"
+         },
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        },
+        {
+         "id": "PR_kwDOHy0Bzc67jdnJ",
+         "number": 22400,
+         "title": "[ty] Separate out upper and lower bound constraints",
+         "state": "CLOSED",
+         "isDraft": true,
+         "createdAt": "2026-01-05T15:28:31Z",
+         "mergedAt": null,
+         "reviewDecision": null,
+         "mergeCommit": null,
+         "author": {
+          "login": "dcreager",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 523043277,
+          "nameWithOwner": "astral-sh/ruff"
+         },
+         "statusCheckRollup": {
+          "state": "FAILURE"
+         }
+        }
+       ]
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-06-03T18:41:15Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "dcreager",
+          "__typename": "User"
+         },
+         "closer": {
+          "__typename": "PullRequest",
+          "number": 25435,
+          "repository": {
+           "databaseId": 523043277,
+           "nameWithOwner": "astral-sh/ruff"
+          }
+         }
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 1,
+       "totalBlocking": 1
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOOje-Bs8AAAABDkcuOw",
+      "number": 3557,
+      "title": "Use new solver for unions and intersections",
+      "body": "`SpecializationBuilder::infer_map_impl` currently uses the old \"type mappings\" solver for many `Type (cut)",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2026-05-27T17:50:23Z",
+      "updatedAt": "2026-11-09T18:12:54Z",
+      "closedAt": null,
+      "author": {
+       "login": "dcreager",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 976731654,
+       "id": "R_kgDOOje-Bg",
+       "nameWithOwner": "astral-sh/ty",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 3,
+       "nodes": [
+        {
+         "name": "generics",
+         "color": "36DCB5"
+        },
+        {
+         "name": "set-theoretic types",
+         "color": "34ABE8"
+        },
+        {
+         "name": "constraint-solver",
+         "color": "4956fe"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "__typename": "User",
+         "login": "carljm"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 10
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 11,
+       "completed": 9
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 1,
+       "totalBlocking": 1
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOOje-Bs8AAAABDkX6Vw",
+      "number": 3555,
+      "title": "Support `ParamSpec` in constraint set implementation",
+      "body": "We still use the old \"type mapping\" generics solver for `ParamSpec`s. We want to migrate `ParamSpec` (cut)",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2026-05-27T17:37:53Z",
+      "updatedAt": "2026-11-09T18:14:04Z",
+      "closedAt": null,
+      "author": {
+       "login": "dcreager",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 976731654,
+       "id": "R_kgDOOje-Bg",
+       "nameWithOwner": "astral-sh/ty",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 3,
+       "nodes": [
+        {
+         "name": "generics",
+         "color": "36DCB5"
+        },
+        {
+         "name": "constraint-solver",
+         "color": "4956fe"
+        },
+        {
+         "name": "paramspec",
+         "color": "d72b6d"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "__typename": "User",
+         "login": "dhruvmanila"
+        }
+       ]
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 6,
+       "completed": 3
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 2,
+       "totalBlocking": 2
+      }
+     }
+    ]
+   },
+   "parent": null
+  }
+ }
+}

@@ -25,18 +25,28 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 78 (NEX-424): no triage repos, facts or asks. Run it
-/// first in a test that sets `user_version` to 77. The other `UNDO_`
-/// texts drop these tables too.
+/// Undoes step 79 (NEX-423): no issue links or fix titles. Run it
+/// first in a test that sets `user_version` to 78. The other `UNDO_`
+/// texts undo it too.
+const UNDO_79: &str = "
+DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
+";
+
+/// Undoes steps 79 and 78 (NEX-423, NEX-424): no issue links or fix
+/// titles, no triage repos, facts or asks. Run it first in a test that
+/// sets `user_version` to 77. The other `UNDO_` texts drop these tables
+/// too.
 const UNDO_78: &str = "
+DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_repos;
 ";
 
-/// Undoes step 77 (NEX-406): no check attempt or description (and step
-/// 78's tables). Run it
+/// Undoes step 77 (NEX-406): no check attempt or description (and the
+/// tables and columns of steps 78 and 79). Run it
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
 ALTER TABLE pr_checks DROP COLUMN description;
@@ -49,6 +59,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
 ALTER TABLE pr_checks DROP COLUMN description;
@@ -83,6 +94,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
 ALTER TABLE pr_checks DROP COLUMN description;
@@ -128,6 +140,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
 ALTER TABLE pr_checks DROP COLUMN description;
@@ -18228,6 +18241,7 @@ mod issues {
             fixes: Some(Fixes {
                 total: 2,
                 prs: vec![FixPr {
+                    title: None,
                     node_id: format!("PR_{number}"),
                     repo: IssueLinkRepo {
                         db_id: repo,
@@ -18285,7 +18299,7 @@ mod issues {
         }
     }
 
-    fn id(repo: u64, number: u64) -> IssueId {
+    pub(super) fn id(repo: u64, number: u64) -> IssueId {
         IssueId {
             host: Host::github_com(),
             repo_db_id: repo,
@@ -18306,7 +18320,7 @@ mod issues {
         n
     }
 
-    fn open(name: &str) -> (Dir, Cache) {
+    pub(super) fn open(name: &str) -> (Dir, Cache) {
         let dir = Dir::new(name);
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         (dir, cache)
@@ -18758,6 +18772,150 @@ mod issues {
         assert!(cache.issue_detail(id(1, 2)).await.unwrap().is_none());
     }
 
+    /// NEX-423: a read of an issue's links stores each related issue as a
+    /// row and the links as one snapshot, which only a later-started read
+    /// replaces; the page reads them back with their rows, the parent's
+    /// row, the parsed comments and each fix's title.
+    #[tokio::test]
+    async fn an_issue_page_reads_its_links_and_their_rows() {
+        use crate::issues::{IssueRelated, Related};
+        let (_dir, cache) = open("issue-view-page");
+        let mut own = issue(1, 5, 5_000);
+        own.fixes.as_mut().unwrap().prs[0].title = Some("Fix the race".into());
+        cache
+            .record_issue_detail(
+                100,
+                IssueDetailRecord {
+                    issue: own,
+                    comments_total: 1,
+                    comments: vec![comment("C1", "**bold** reply", 3_000)],
+                    older: false,
+                    timeline: Timeline::default(),
+                    transferred_from: vec![],
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        // No links read yet: `None`, never "no sub-issues".
+        let page = cache
+            .issue_page(id(1, 5), Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.related, None);
+        assert_eq!(page.comment_docs.len(), 1);
+        assert_eq!(
+            page.issue.record.fixes.as_ref().unwrap().prs[0]
+                .title
+                .as_deref(),
+            Some("Fix the race")
+        );
+        let related = |subs: Vec<IssueRecord>, total: u64| IssueRelated {
+            sub_issues: Related {
+                total,
+                issues: subs,
+            },
+            blocked_by: Some(Related {
+                total: 1,
+                issues: vec![issue(3, 30, 4_000)],
+            }),
+            parent: Some(issue(1, 1, 4_000)),
+        };
+        cache
+            .record_issue_related(
+                200,
+                id(1, 5),
+                related(vec![issue(1, 20, 4_000), issue(2, 21, 4_000)], 3),
+            )
+            .await
+            .unwrap();
+        let page = cache
+            .issue_page(id(1, 5), Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        let r = page.related.clone().unwrap();
+        assert_eq!(r.fetched_at_ms, 200);
+        assert_eq!(r.sub_issues.total, 3);
+        let subs: Vec<(u64, Option<u64>)> = r
+            .sub_issues
+            .issues
+            .iter()
+            .map(|(l, row)| (l.number, row.as_ref().map(|s| s.record.number)))
+            .collect();
+        assert_eq!(subs, [(20, Some(20)), (21, Some(21))]);
+        let blocked = r.blocked_by.unwrap();
+        assert_eq!((blocked.total, blocked.issues[0].0.number), (1, 30));
+        assert_eq!(page.parent.map(|p| p.record.number), Some(1));
+        // An earlier-started read stored later changes nothing.
+        cache
+            .record_issue_related(150, id(1, 5), related(Vec::new(), 0))
+            .await
+            .unwrap();
+        let again = cache
+            .issue_page(id(1, 5), Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.related.unwrap().sub_issues.issues.len(), 2);
+        // A later one replaces the snapshot whole; the rows stay rows.
+        cache
+            .record_issue_related(300, id(1, 5), related(vec![issue(2, 21, 4_000)], 1))
+            .await
+            .unwrap();
+        let later = cache
+            .issue_page(id(1, 5), Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(later.related.unwrap().sub_issues.issues.len(), 1);
+        assert!(cache.issue(id(1, 20)).await.unwrap().is_some());
+        // An issue not in the cache stores no links.
+        cache
+            .record_issue_related(400, id(9, 9), related(Vec::new(), 0))
+            .await
+            .unwrap();
+        assert!(
+            cache
+                .issue_page(id(9, 9), Default::default())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Step 79 (NEX-423) upgrades a cache in place: a stored fix keeps
+    /// its row with no title (not read, never an empty one), and the
+    /// links table comes.
+    #[tokio::test]
+    async fn step_79_upgrades_in_place() {
+        let dir = Dir::new("issue-links-upgrade");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_issue_tab(tab("t", 100, true, vec![issue(1, 5, 5_000)]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_79).unwrap();
+        conn.execute_batch("PRAGMA user_version = 78;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        let fix = &stored.record.fixes.as_ref().unwrap().prs[0];
+        assert_eq!((fix.number, fix.title.as_deref()), (6, None));
+        let page = cache
+            .issue_page(id(1, 5), Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.related, None);
+    }
+
     /// Retention: an issue in no tab leaves after 30 days without a read,
     /// with its body, comments and their search terms; a member stays.
     #[tokio::test]
@@ -19059,6 +19217,7 @@ mod issue_model {
             fixes: Some(crate::issues::Fixes {
                 total: 1,
                 prs: vec![crate::issues::FixPr {
+                    title: None,
                     node_id: format!("PR_{updated}"),
                     repo: crate::issues::IssueLinkRepo {
                         db_id: 1,
@@ -19306,6 +19465,61 @@ mod triage {
             labels_total: 3,
             issue_types: Some(vec!["Bug".into(), "Feature".into()]),
         }
+    }
+
+    /// Review of #611: the issue view's page names the repo's intake
+    /// label as the Triage tab takes it: the config's, else the one found
+    /// among the stored labels; a repo whose labels were not read has
+    /// none (the journey then takes every known intake name).
+    #[tokio::test]
+    async fn an_issue_page_names_the_repos_intake_label() {
+        let (_dir, cache) = super::issues::open("issue-page-intake");
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW)
+            .await
+            .unwrap();
+        for repo in [7, 8] {
+            cache
+                .record_issue_detail(
+                    NOW,
+                    crate::issues::IssueDetailRecord {
+                        issue: super::issues::issue(repo, 5, NOW),
+                        comments_total: 0,
+                        comments: vec![],
+                        older: false,
+                        timeline: crate::issues::Timeline::default(),
+                        transferred_from: vec![],
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let intake = |repo: u64, config: TriageConfig| {
+            let cache = &cache;
+            async move {
+                cache
+                    .issue_page(super::issues::id(repo, 5), config)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .intake
+            }
+        };
+        assert_eq!(
+            intake(7, TriageConfig::default()).await.as_deref(),
+            Some("needs-triage")
+        );
+        let mut own = TriageConfig::default();
+        own.repo.insert(
+            "Org/Repo7".into(),
+            crate::triage::RepoRules {
+                intake_label: Some("queue".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(intake(7, own).await.as_deref(), Some("queue"));
+        assert_eq!(intake(8, TriageConfig::default()).await, None);
     }
 
     fn open(repo: u64, number: u64, title: &str) -> TriageIssue {

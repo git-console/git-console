@@ -726,13 +726,17 @@ impl Sent {
             // NEX-422: `r` in the issues view, and its leave.
             | Command::IssueTab { sync: true, .. }
             | Command::IssuesLeft
+            // NEX-423: `r` in the issue view, its visit and its leave.
+            | Command::OpenIssue { refresh: true, .. }
+            | Command::LeftIssue { .. }
+            | Command::IssueLeft { .. }
             // NEX-424: the user's triage decisions and the send.
             | Command::TriageStage { .. }
             | Command::TriageUnstage { .. }
             | Command::TriageSnooze { .. }
             | Command::TriageAsked(_)
             | Command::TriageReplies
-            | Command::TriagePrepare
+            | Command::TriagePrepare { .. }
             | Command::TriageSend { .. }
             // Sent only when it changes (NEX-337).
             | Command::FeedOnScreen(_) => Self::Kept,
@@ -1850,8 +1854,18 @@ impl App {
             grammar::Command::AgentContext(_) => {
                 return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
             }
+            // NEX-423: `:issue <ref>` opens the issue view; the rest runs
+            // in a shell.
+            grammar::Command::Issue(
+                grammar::IssueCommand::Show(grammar::IssueShowArgs { issue, .. })
+                | grammar::IssueCommand::Status(grammar::IssueArgs { issue }),
+            ) => {
+                let target = grammar::IssueTarget::parse(&issue).map_err(|e| e.to_string())?;
+                self.bar = None;
+                self.handle_action(Action::OpenIssue(Box::new(target), None));
+            }
             grammar::Command::Issue(_) => {
-                return Err("issue runs in a shell: ngt issue list|show|status".into());
+                return Err("issue runs in a shell: ngt issue list|comment|label|…".into());
             }
             grammar::Command::Next => {
                 self.bar = None;
@@ -2977,7 +2991,9 @@ impl App {
             Action::Send(Command::Prepare { .. }) if self.read_only => {
                 self.notify(ngt_core::Error::ReadOnly.to_string(), true);
             }
-            Action::Send(Command::TriagePrepare | Command::TriageSend { .. }) if self.read_only => {
+            Action::Send(Command::TriagePrepare { .. } | Command::TriageSend { .. })
+                if self.read_only =>
+            {
                 self.notify(ngt_core::Error::ReadOnly.to_string(), true);
             }
             Action::Edit(text) => {
@@ -3053,6 +3069,14 @@ impl App {
                 self.finding = Some((target.clone(), goal));
                 self.send(Command::Find(target));
             }
+            // NEX-423: the issue view, as `Open` builds the PR view.
+            Action::OpenIssue(target, row) => {
+                let view = crate::components::issue::IssueView::new(*target, row.map(|r| *r))
+                    .with_viewer(self.account.as_deref())
+                    .after_left(self.left_sent())
+                    .with_read_only(self.read_only);
+                self.handle_action(Action::Push(Box::new(view)));
+            }
             Action::Send(cmd) => {
                 // A view choice that the next view of its kind starts with
                 // (review of #368): the session saves it, and the app's
@@ -3092,7 +3116,7 @@ impl App {
         if !self.kept.borrow().is_empty() {
             return self.missed(what, cmd);
         }
-        let left = matches!(cmd, Command::LeftPr { .. });
+        let left = matches!(cmd, Command::LeftPr { .. } | Command::LeftIssue { .. });
         let Err(e) = self.commands.try_send(cmd) else {
             if left {
                 self.left_taken.set(self.left_taken.get() + 1);
@@ -3114,7 +3138,7 @@ impl App {
         let kept = self.kept.borrow();
         let waiting = kept
             .iter()
-            .filter(|c| matches!(c, Command::LeftPr { .. }))
+            .filter(|c| matches!(c, Command::LeftPr { .. } | Command::LeftIssue { .. }))
             .count();
         self.left_taken.get() + waiting as u64
     }
@@ -3174,7 +3198,7 @@ impl App {
             let Some(cmd) = self.kept.borrow_mut().pop_front() else {
                 break;
             };
-            let left = matches!(cmd, Command::LeftPr { .. });
+            let left = matches!(cmd, Command::LeftPr { .. } | Command::LeftIssue { .. });
             match self.commands.try_send(cmd) {
                 Ok(()) if left => self.left_taken.set(self.left_taken.get() + 1),
                 Ok(()) => {}

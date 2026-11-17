@@ -466,6 +466,15 @@ Controls:
   in `meta.untrusted_fields`. A saved reply's `{reporter}`, `{repo}`
   and `{duplicate}` are filled with cleaned names only. The tool reads;
   it never stages or sends.
+- The issue view (NEX-423) draws an issue's whole stored conversation
+  (up to the newest 1,000 comments), its description, event names
+  (labels, logins, refs) and the titles of its closing PRs, sub-issues,
+  blockers and parent. Bodies go through `markdown::Doc` as a PR's
+  description (hidden text folded, hidden characters marked); every
+  other field through `text::clean` before it is drawn. It reads one
+  more query for an issue's links (`issues::RELATED`); an organization's
+  denial of one linked issue drops that issue only. Its writes are the
+  Triage tab's (T4's confirm), on the one issue.
 - Agent mode (`output::agent` in `crates/cli/src/output.rs`) gives JSON
   on a terminal and no TUI. A confirmed write from an agent also needs a
   person's opt-in (T4).

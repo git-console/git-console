@@ -1,0 +1,599 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Issue",
+   "subIssues": {
+    "totalCount": 6,
+    "nodes": [
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSl4PA",
+      "number": 14523,
+      "title": "[Design] `gh issue artifact list`",
+      "body": "# `gh issue artifact list`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Hel (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:12:28Z",
+      "updatedAt": "2026-10-15T20:42:39Z",
+      "closedAt": "2026-10-15T20:42:39Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:40Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSmDzg",
+      "number": 14524,
+      "title": "[Design] `gh issue artifact view`",
+      "body": "# `gh issue artifact view`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Hel (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:12:52Z",
+      "updatedAt": "2026-10-15T20:42:41Z",
+      "closedAt": "2026-10-15T20:42:41Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:41Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSmMYw",
+      "number": 14525,
+      "title": "[Design] `gh issue artifact create`",
+      "body": "# `gh issue artifact create`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| H (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:13:12Z",
+      "updatedAt": "2026-10-15T20:42:43Z",
+      "closedAt": "2026-10-15T20:42:43Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:43Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSmQpg",
+      "number": 14526,
+      "title": "[Design] `gh issue artifact edit`",
+      "body": "# `gh issue artifact edit`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| Hel (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:13:24Z",
+      "updatedAt": "2026-10-15T20:42:45Z",
+      "closedAt": "2026-10-15T20:42:45Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:45Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSmT9g",
+      "number": 14527,
+      "title": "[Design] `gh issue artifact delete`",
+      "body": "# `gh issue artifact delete`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| H (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:13:32Z",
+      "updatedAt": "2026-10-15T20:42:46Z",
+      "closedAt": "2026-10-15T20:42:46Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 2
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:47Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDODKw3uc8AAAABTSmY5g",
+      "number": 14528,
+      "title": "[Design] `gh issue artifact download`",
+      "body": "# `gh issue artifact download`\n\n## Table of Contents\n\n### `help`\n| Category | Scenario |\n|---|---|\n| (cut)",
+      "state": "CLOSED",
+      "stateReason": "COMPLETED",
+      "createdAt": "2026-09-25T23:13:46Z",
+      "updatedAt": "2026-10-15T20:42:48Z",
+      "closedAt": "2026-10-15T20:42:48Z",
+      "author": {
+       "login": "BagToad",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 212613049,
+       "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+       "nameWithOwner": "cli/cli",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "0dd8ac"
+        },
+        {
+         "name": "gh-issue",
+         "color": "430568"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 3
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": {
+       "number": 14529,
+       "repository": {
+        "databaseId": 212613049,
+        "nameWithOwner": "cli/cli"
+       }
+      },
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": [
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-10-15T20:42:49Z",
+         "stateReason": "COMPLETED",
+         "actor": {
+          "login": "BagToad",
+          "__typename": "User"
+         },
+         "closer": null
+        }
+       ]
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      }
+     }
+    ]
+   },
+   "blockedBy": {
+    "totalCount": 0,
+    "nodes": []
+   },
+   "parent": {
+    "__typename": "Issue",
+    "id": "I_kwDODKw3uc8AAAABUbeDnQ",
+    "number": 14563,
+    "title": "`gh issue artifact` stack map",
+    "body": "This is a \"map\" issue for the PR stack listed below. It should be closed when the final PR in the st (cut)",
+    "state": "CLOSED",
+    "stateReason": "COMPLETED",
+    "createdAt": "2026-10-01T16:57:39Z",
+    "updatedAt": "2026-10-15T20:42:52Z",
+    "closedAt": "2026-10-15T20:42:52Z",
+    "author": {
+     "login": "BagToad",
+     "__typename": "User"
+    },
+    "authorAssociation": "MEMBER",
+    "repository": {
+     "databaseId": 212613049,
+     "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+     "nameWithOwner": "cli/cli",
+     "isPrivate": false
+    },
+    "issueType": null,
+    "labels": {
+     "totalCount": 4,
+     "nodes": [
+      {
+       "name": "enhancement",
+       "color": "0dd8ac"
+      },
+      {
+       "name": "core",
+       "color": "e25944"
+      },
+      {
+       "name": "gh-pr",
+       "color": "DD04FD"
+      },
+      {
+       "name": "gh-issue",
+       "color": "430568"
+      }
+     ]
+    },
+    "assignedActors": {
+     "totalCount": 0,
+     "nodes": []
+    },
+    "comments": {
+     "totalCount": 2
+    },
+    "reactions": {
+     "totalCount": 0
+    },
+    "subIssuesSummary": {
+     "total": 1,
+     "completed": 1
+    },
+    "parent": null,
+    "duplicateOf": null,
+    "closedByPullRequestsReferences": {
+     "totalCount": 0,
+     "nodes": []
+    },
+    "closeEvent": {
+     "nodes": [
+      {
+       "__typename": "ClosedEvent",
+       "createdAt": "2026-10-15T20:42:52Z",
+       "stateReason": "COMPLETED",
+       "actor": {
+        "login": "BagToad",
+        "__typename": "User"
+       },
+       "closer": null
+      }
+     ]
+    },
+    "issueDependenciesSummary": {
+     "blockedBy": 0,
+     "totalBlockedBy": 0,
+     "blocking": 0,
+     "totalBlocking": 0
+    }
+   }
+  }
+ }
+}

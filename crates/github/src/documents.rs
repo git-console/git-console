@@ -118,6 +118,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (Server, "issue_detail", NO_STACKS.issue_detail.into()),
         (Cloud, "issue_by_number", WITH_STACKS.issue_by_number.into()),
         (Server, "issue_by_number", NO_STACKS.issue_by_number.into()),
+        (Cloud, "issue_related", WITH_STACKS.issue_related.into()),
+        (Server, "issue_related", NO_STACKS.issue_related.into()),
         (
             All,
             "issue_comments_page",
@@ -288,6 +290,7 @@ mod tests {
         ("links.rs", "QUERY", "issue_links"),
         ("issues.rs", "detail_doc", "issue_detail"),
         ("issues.rs", "by_number_doc", "issue_by_number"),
+        ("issues.rs", "related_doc", "issue_related"),
         ("issues.rs", "COMMENTS_PAGE", "issue_comments_page"),
         ("links.rs", "ROLLUPS", "pr_rollups"),
         ("states.rs", "STATES", "states"),
