@@ -38,10 +38,16 @@ fn main() -> ExitCode {
     let stdout_tty = std::io::stdout().is_terminal();
     let agent = output::agent(|k| std::env::var(k).ok());
     let out = OutputMode::detect(&args, stdout_tty, agent);
-    // An agent's usage error carries the full help (NEX-82).
+    // An agent's usage error carries the full help (NEX-82); a person's
+    // names the command's own `--help` (NEX-245).
     let fail = |err: &Error| {
-        let help = (agent && err.code() == ngt_core::ErrorCode::Usage)
-            .then(|| grammar::help_for(&Cli::command(), &args[1..]));
+        let help = (err.code() == ngt_core::ErrorCode::Usage).then(|| {
+            if agent {
+                grammar::help_for(&Cli::command(), &args[1..])
+            } else {
+                grammar::usage_hint(&Cli::command(), &args[1..])
+            }
+        });
         fail(err, out, help.as_deref())
     };
 
@@ -64,7 +70,8 @@ fn main() -> ExitCode {
         Err(e) => return fail(&Error::Usage(grammar::usage_error(&e))),
     };
 
-    match run(&cli, stdin_tty, stdout_tty, out, agent) {
+    let mut cli = cli;
+    match run(&mut cli, stdin_tty, stdout_tty, out, agent) {
         Ok(status) => {
             // The log writer is a thread: without a flush, the lines of
             // the last moments (the TUI's run times, NEX-93) can be lost.
@@ -77,28 +84,72 @@ fn main() -> ExitCode {
 
 /// Returns the exit status on success: 0, or 128 + signal number when a
 /// signal stopped the TUI.
-fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: bool) -> Result<u8> {
+fn run(
+    cli: &mut Cli,
+    stdin_tty: bool,
+    stdout_tty: bool,
+    out: OutputMode,
+    agent: bool,
+) -> Result<u8> {
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
-
+    // GH_HOST (NEX-245): the host when no account is named, as gh reads it.
+    let gh_host = match &account {
+        Some(_) => None,
+        None => ngt_core::account::gh_host(std::env::var("GH_HOST").ok().as_deref())?,
+    };
     let dirs = Dirs::from_env()?;
     start_logging(&dirs)?;
     debug_panic_switch();
     debug_host_error()?;
+    // After the log starts: it says where the repo came from.
+    fill_repo(cli, || {
+        account_host(account.as_ref(), gh_host.as_ref(), &dirs)
+    })?;
+    let cli: &Cli = cli;
 
-    // The skill needs no account, cache or config (NEX-164).
-    if let Some(grammar::Command::Skill(grammar::SkillCommand::Install(args))) = &cli.command {
+    // The skill needs no account, cache or config (NEX-164, NEX-245).
+    if let Some(grammar::Command::Skill(skill)) = &cli.command {
         let cwd = std::env::current_dir()
             .map_err(|e| Error::io("cannot read the current directory", e))?;
-        let printed = ngt_cli::skill::install(cli, args, out, home().as_deref(), &cwd)?;
+        let printed = match skill {
+            grammar::SkillCommand::Install(args) => {
+                ngt_cli::skill::install(cli, args, out, home().as_deref(), &cwd)?
+            }
+            grammar::SkillCommand::Uninstall(args) => {
+                ngt_cli::skill::uninstall(cli, args, out, home().as_deref(), &cwd)?
+            }
+        };
         // A closed pipe is not an error.
         let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
         return Ok(printed.status);
     }
+    // NEX-245: the example config needs no account, cache or config. It
+    // prints TOML, also into a pipe or a file, never JSON.
+    if let Some(grammar::Command::Config(grammar::ConfigCommand::Example)) = &cli.command {
+        if cli.output_flags() {
+            return Err(Error::Usage(
+                "`config example` prints TOML: it takes no output flag; redirect it to a file"
+                    .into(),
+            ));
+        }
+        // A closed pipe is not an error.
+        let _ = std::io::stdout()
+            .lock()
+            .write_all(config::EXAMPLE.as_bytes());
+        return Ok(0);
+    }
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
     if let Some(grammar::Command::Doctor(args)) = &cli.command {
-        return run_doctor(&dirs, &loaded, account.as_ref(), args, out);
+        return run_doctor(
+            &dirs,
+            &loaded,
+            account.as_ref(),
+            gh_host.as_ref(),
+            args,
+            out,
+        );
     }
     let loaded = loaded?;
     let read_only = config::read_only(loaded.config.safety.read_only, |k| std::env::var(k).ok())?;
@@ -107,6 +158,25 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             "unknown config key `{key}` in {}",
             dirs.config_file().display()
         );
+    }
+    // NEX-245: a typo shows where a person looks: one line on a
+    // terminal's stderr for a command (never for an agent, a pipe or
+    // `ngt mcp`, whose stderr is not for people), the header in the TUI.
+    // Custom sections are told once that they replace the defaults.
+    let person = !agent
+        && !matches!(cli.command, Some(grammar::Command::Mcp(_)))
+        && (cli.command.is_none() || std::io::stderr().is_terminal());
+    let config_notice = match loaded.unknown_keys_warning() {
+        Some(text) => Some((text, true)),
+        None if person => sections_notice(&loaded, &dirs).map(|text| (text, false)),
+        None => None,
+    };
+    if let Some((text, warning)) = &config_notice
+        && cli.command.is_some()
+        && person
+    {
+        let label = if *warning { "warning" } else { "note" };
+        let _ = writeln!(std::io::stderr().lock(), "{label}: {text}");
     }
 
     // `ngt mcp` (NEX-174): stdout carries only MCP messages until the
@@ -129,14 +199,20 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             tracing::warn!("read-only mode: pr_write_send refuses every call");
         }
         let run = move |command: Cli| {
-            let (dirs, account) = (dirs.clone(), account.clone());
+            let (dirs, account, gh_host) = (dirs.clone(), account.clone(), gh_host.clone());
             let (sections, repos) = (sections.clone(), repos.clone());
             async move {
                 ngt_cli::run(&command, OutputMode::Json, |fetch| {
                     // Keep the source future off the MCP call's stack. Each
                     // CLI branch holds one; Windows has a smaller main stack.
                     Box::pin(session::source(
-                        dirs, account, sections, repos, read_only, fetch, false,
+                        dirs,
+                        (account, gh_host),
+                        sections,
+                        repos,
+                        read_only,
+                        fetch,
+                        false,
                     ))
                 })
                 .await
@@ -168,7 +244,10 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             ngt_cli::watch_flags(cli)?;
             let plan = args.plan()?;
             let target = grammar::PrTarget::parse(&args.pr)?;
-            let emit = |record: serde_json::Value| {
+            let emit = |mut record: serde_json::Value| {
+                if record["type"] == "meta" {
+                    ngt_cli::feeds::note_repo_from(&mut record, cli.repo_from.as_deref());
+                }
                 if let Some(line) = ngt_cli::watch_line(&record, out) {
                     let mut stdout = std::io::stdout().lock();
                     // A closed pipe is not an error; the watch goes on.
@@ -179,6 +258,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             let outcome = block_on(session::watch_pr(
                 dirs.clone(),
                 account.clone(),
+                gh_host.clone(),
                 read_only,
                 target,
                 plan,
@@ -206,7 +286,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             let printed = block_on(ngt_cli::run(cli, out, |fetch| {
                 session::source(
                     dirs.clone(),
-                    account.clone(),
+                    (account.clone(), gh_host.clone()),
                     sections,
                     repos,
                     read_only,
@@ -239,13 +319,18 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             let session = session::start(
                 dirs.clone(),
                 account.clone(),
+                gh_host.clone(),
                 &loaded,
                 read_only,
-                doctor_runner(dirs.clone(), account),
+                doctor_runner(dirs.clone(), account, gh_host),
             );
             let start = {
                 let (state, notice) = (dirs.state.clone(), notice.clone());
                 move |updates: tokio::sync::mpsc::Sender<_>, commands| {
+                    if let Some((text, warning)) = config_notice {
+                        let notice = ngt_core::session::Update::ConfigNotice { text, warning };
+                        let _ = updates.try_send(notice);
+                    }
                     if check {
                         tokio::spawn(session::check_for_update(state, updates.clone(), notice));
                     }
@@ -304,10 +389,97 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
     }
 }
 
+/// Custom `[[sections]]` replace the defaults (NEX-245): say so at the
+/// first load, then remember it in the state folder. A marker that
+/// cannot be written only means it is said again.
+fn sections_notice(loaded: &config::Loaded, dirs: &Dirs) -> Option<String> {
+    let text = loaded.sections_notice()?;
+    let marker = dirs.state.join("told-custom-sections");
+    if marker.exists() {
+        return None;
+    }
+    if let Err(e) = std::fs::write(&marker, b"") {
+        tracing::warn!("cannot remember the sections notice: {e}");
+    }
+    Some(text)
+}
+
+/// The host the command's account is on, as `session::source` picks it:
+/// `--account`'s, else `GH_HOST`, else the last session's, else
+/// github.com.
+fn account_host(
+    account: Option<&Selector>,
+    gh_host: Option<&ngt_proto::Host>,
+    dirs: &Dirs,
+) -> ngt_proto::Host {
+    account
+        .and_then(|s| ngt_proto::Host::parse(&s.host).ok())
+        .or_else(|| gh_host.cloned())
+        .or_else(|| ngt_core::accounts::last(&dirs.state).map(|o| o.account.host))
+        .unwrap_or_else(ngt_proto::Host::github_com)
+}
+
+/// A bare PR number (`ngt pr show 123`) takes its repo from `GH_REPO`,
+/// else from the git checkout of the current folder, as in gh (NEX-245).
+/// Only a command that names a PR, and only a bare number: any other
+/// argument is left as given. Reads files only. Of the checkout's
+/// remotes, only those on the account's `host` count, as in gh.
+fn fill_repo(cli: &mut Cli, host: impl FnOnce() -> ngt_proto::Host) -> Result<()> {
+    use local_repo::Checkout;
+    use ngt_core::local_repo;
+    let Some(arg) = cli.command.as_mut().and_then(grammar::Command::pr_arg_mut) else {
+        return Ok(());
+    };
+    if !local_repo::is_bare_number(arg) {
+        return Ok(());
+    }
+    let number = arg.trim().to_owned();
+    let checkout = match local_repo::gh_repo(std::env::var("GH_REPO").ok().as_deref())? {
+        Some(found) => Checkout::Found(found),
+        None => match std::env::current_dir() {
+            Ok(dir) => {
+                let ceilings = local_repo::ceilings(std::env::var_os("GIT_CEILING_DIRECTORIES"));
+                let host = host();
+                match local_repo::from_checkout(&dir, &host, &ceilings) {
+                    Checkout::OtherHosts(others) => {
+                        let others: Vec<String> =
+                            others.iter().take(3).map(ToString::to_string).collect();
+                        // gh: "none of the git remotes configured for this
+                        // repository point to a known GitHub host".
+                        return Err(Error::Usage(format!(
+                            "`{number}` needs a repo: no git remote of this checkout is on \
+                             {host}, the account's host (they are on {}); use --account or \
+                             GH_HOST for that host, set GH_REPO=OWNER/REPO, or use \
+                             OWNER/REPO#{number}",
+                            others.join(", ")
+                        )));
+                    }
+                    other => other,
+                }
+            }
+            Err(_) => Checkout::None,
+        },
+    };
+    let found = match checkout {
+        Checkout::Found(found) => found,
+        Checkout::None | Checkout::OtherHosts(_) => {
+            return Err(Error::Usage(format!(
+                "`{number}` needs a repo: run it in a clone of the repo, set \
+                 GH_REPO=OWNER/REPO, or use OWNER/REPO#{number}"
+            )));
+        }
+    };
+    tracing::info!(from = %found.from, "the repo of a bare PR number");
+    *arg = found.pr(&number);
+    cli.repo_from = Some(found.from);
+    Ok(())
+}
+
 fn run_doctor(
     dirs: &Dirs,
     loaded: &Result<config::Loaded>,
     account: Option<&Selector>,
+    gh_host: Option<&ngt_proto::Host>,
     args: &grammar::DoctorArgs,
     out: OutputMode,
 ) -> Result<u8> {
@@ -316,7 +488,7 @@ fn run_doctor(
         env: |k: &str| std::env::var(k).ok(),
     };
     let rt = runtime(false)?;
-    let report = doctor::report(&world, dirs, loaded, account, args, &|step| {
+    let report = doctor::report(&world, dirs, loaded, (account, gh_host), args, &|step| {
         rt.block_on(step)
     });
     let text = ngt_cli::doctor::render(&report, out, home().as_deref());
@@ -336,7 +508,11 @@ fn home() -> Option<std::path::PathBuf> {
 /// `:doctor` in the TUI (NEX-153): the shell's doctor, run by the
 /// session on the blocking pool. It reads the config again, as the shell
 /// does, so it shows the file as it is now.
-fn doctor_runner(dirs: Dirs, account: Option<Selector>) -> ngt_core::doctor::Runner {
+fn doctor_runner(
+    dirs: Dirs,
+    account: Option<Selector>,
+    gh_host: Option<ngt_proto::Host>,
+) -> ngt_core::doctor::Runner {
     ngt_core::doctor::Runner::new(home(), move |args| {
         let world = doctor::World {
             gh: ngt_github::auth::run_gh,
@@ -345,7 +521,8 @@ fn doctor_runner(dirs: Dirs, account: Option<Selector>) -> ngt_core::doctor::Run
         let loaded = config::load(&dirs.config_file());
         // On the blocking pool: the handle drives the network checks.
         let handle = tokio::runtime::Handle::current();
-        doctor::report(&world, &dirs, &loaded, account.as_ref(), args, &|step| {
+        let wanted = (account.as_ref(), gh_host.as_ref());
+        doctor::report(&world, &dirs, &loaded, wanted, args, &|step| {
             handle.block_on(step)
         })
     })

@@ -1523,6 +1523,7 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "rusqlite",
+ "rustix",
  "schemars",
  "serde",
  "serde_ignored",

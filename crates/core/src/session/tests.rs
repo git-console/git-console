@@ -7257,6 +7257,7 @@ mod diffs {
             ),
             config: crate::doctor::ConfigState::default(),
             selected_account: None,
+            gh_host: None,
             last_account: None,
             gh: crate::doctor::Gh::default(),
             hosts: Vec::new(),

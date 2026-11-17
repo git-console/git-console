@@ -17,6 +17,20 @@ use crate::output::OutputMode;
 /// Exit statuses and environment variables, for scripts and agents
 /// (`docs/specs/cli.md`).
 const AFTER_HELP: &str = "\
+Examples:
+  # Check the setup, then open the TUI
+  ngt doctor
+  ngt
+
+  # The PRs that wait on you, read from GitHub first
+  ngt next --sync
+
+  # In a clone: PR 123 of its repo, and why it waits
+  ngt pr status 123 --sync
+
+  # Each command has its own examples
+  ngt pr approve --help
+
 Exit status:
   0    success
   1    other error (config, io, cache, network, host, not_implemented,
@@ -40,10 +54,17 @@ Errors are one JSON object on stderr when stdout is not a terminal.
 
 Environment:
   NGT_ACCOUNT      account as login@host (like --account)
+  GH_HOST          the host when no account is named, as in gh
+  GH_REPO          OWNER/REPO of a bare PR number (`ngt pr show 123`);
+                   else the current folder's git remote, as in gh
   NGT_CONFIG_DIR   config directory (default ~/.config/ngt)
   NGT_CACHE_DIR    cache directory (default ~/.cache/ngt)
   NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
   NGT_LOG          log level, for example debug
+  NGT_NO_UPDATE_NOTIFIER  set: no daily check for a new ngt (also
+                   DO_NOT_TRACK, and never in CI)
+  NGT_KITTY_KEYBOARD  0: no kitty keyboard protocol (also [ui]
+                   kitty_keyboard)
   NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
   NGT_ALLOW_WRITES 1: let an agent send a write with --confirm (only a
                    person sets it; also [safety] agent_writes)
@@ -51,7 +72,9 @@ Environment:
   CLAUDECODE, CODEX_THREAD_ID, AI_AGENT, AGENT and other agent variables:
                    JSON output, no TUI, full help on a usage error
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
-                   (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";
+                   (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)
+  GH_EDITOR, GIT_EDITOR, VISUAL, EDITOR  the editor for a write's text,
+                   in gh's order, after gh's editor setting";
 
 /// What `ngt --help` says first: where to start, and the words the
 /// other pages use (NEX-224).
@@ -94,6 +117,12 @@ pub struct Cli {
 
     #[command(subcommand)]
     pub command: Option<Command>,
+
+    /// Where the binary took the repo of a bare PR number from
+    /// (NEX-245): `GH_REPO` or `git remote <name>`. Commands put it in
+    /// `meta.repo_from`. Never parsed.
+    #[arg(skip)]
+    pub repo_from: Option<String>,
 }
 
 /// The flags of the commands that print records. They parse on every
@@ -394,6 +423,16 @@ where
     let Some(command) = &cli.command else {
         return Err(Error::Internal("no command to run".into()));
     };
+    // NEX-245: the commands say in `meta` where a bare number's repo
+    // came from.
+    let source = |fetch| {
+        let read = source(fetch);
+        async move {
+            let mut src = read.await?;
+            src.repo_from.clone_from(&cli.repo_from);
+            Ok(src)
+        }
+    };
     let feed = matches!(
         command,
         Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
@@ -515,7 +554,13 @@ where
             Err(e) => return Err(e),
         };
         return Ok(Printed {
-            text: feeds::write(report, out, &src.account, src.now_ms, &vis),
+            text: feeds::write(
+                report,
+                out,
+                (&src.account, src.repo_from.as_deref()),
+                src.now_ms,
+                &vis,
+            ),
             status: report.exit_status(),
         });
     }
@@ -675,7 +720,7 @@ where
                 Ok(Printed::from(feeds::failures(
                     report,
                     out,
-                    &src.account,
+                    (&src.account, src.repo_from.as_deref()),
                     src.now_ms,
                     &src.cache.visibility().await?,
                 )))
@@ -694,7 +739,7 @@ where
                     text: feeds::rerun(
                         report,
                         out,
-                        &src.account,
+                        (&src.account, src.repo_from.as_deref()),
                         src.now_ms,
                         &src.cache.visibility().await?,
                     ),
@@ -930,6 +975,8 @@ where
         // It needs no account, cache or config: the binary runs it
         // first (`skill::install`).
         Command::Skill(_) => Err(Error::Internal("skill runs before this point".into())),
+        // It needs no account, cache or config: the binary prints it.
+        Command::Config(_) => Err(Error::Internal("config runs before this point".into())),
         // It serves until stdin closes: the binary runs it (`ngt_mcp`).
         Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
         // Doctor must run even when the config is broken, so the binary
@@ -995,6 +1042,8 @@ mod tests {
         (&["doctor"], &[]),
         (&["schema"], &[]),
         (&["skill", "install"], &[]),
+        (&["skill", "uninstall"], &[]),
+        (&["config", "example"], &[]),
         (&["mcp"], &[]),
     ];
 
@@ -1103,6 +1152,103 @@ mod tests {
         );
     }
 
+    /// The command lines of a help page's `Examples:` block (NEX-245):
+    /// each line that starts with `ngt`, without a `>` redirection.
+    fn examples(help: &str) -> Vec<String> {
+        let Some((_, block)) = help.split_once("\nExamples:\n") else {
+            return Vec::new();
+        };
+        block
+            .lines()
+            .take_while(|l| l.is_empty() || l.starts_with("  "))
+            .map(str::trim)
+            .filter(|l| *l == "ngt" || l.starts_with("ngt "))
+            .map(|l| l.split(" > ").next().unwrap_or(l).to_owned())
+            .collect()
+    }
+
+    /// Words as a shell splits them, for the examples: spaces, and
+    /// text in single quotes as one word.
+    fn shell_words(line: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let mut quoted = false;
+        for c in line.chars() {
+            match c {
+                '\'' => quoted = !quoted,
+                ' ' if !quoted => {
+                    if !word.is_empty() {
+                        words.push(std::mem::take(&mut word));
+                    }
+                }
+                c => word.push(c),
+            }
+        }
+        if !word.is_empty() {
+            words.push(word);
+        }
+        words
+    }
+
+    /// NEX-245: every command that runs shows 1 to 3 examples in its
+    /// `--help`, a review write and `ci rerun` the dry run and then the
+    /// send. Each one parses as the command it is under, and fits the
+    /// wrapped help whole.
+    #[test]
+    fn every_command_has_examples_that_parse() {
+        let mut root = Cli::command();
+        root.build();
+        let help = root.render_long_help().to_string();
+        assert!(!examples(&help).is_empty(), "{help}");
+        let mut checked = 0;
+        for (line, _) in COMMANDS {
+            let words = words(line);
+            let mut cmd = &mut root;
+            for w in &words {
+                cmd = cmd.find_subcommand_mut(w).unwrap();
+            }
+            let help = cmd.render_long_help().to_string();
+            let found = examples(&help);
+            let path = words.join(" ");
+            assert!(
+                (1..=3).contains(&found.len()),
+                "ngt {path}: {} examples\n{help}",
+                found.len()
+            );
+            for example in &found {
+                let args = shell_words(example);
+                let at = args
+                    .iter()
+                    .skip(1)
+                    .take(words.len())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert!(at == words || path == "ci", "ngt {path}: {example}");
+                if let Err(e) = Cli::try_parse_from(&args) {
+                    panic!("ngt {path}: `{example}` does not parse: {e}");
+                }
+                checked += 1;
+            }
+            if path.starts_with("pr ")
+                && words.len() == 2
+                && found.iter().any(|e| e.contains("--confirm"))
+            {
+                assert!(
+                    found.iter().any(|e| !e.contains("--confirm")),
+                    "{path}: a dry run first"
+                );
+            }
+            let wrapped = ngt_core::grammar::wrap_help(&help, 100);
+            for example in &found {
+                assert!(
+                    wrapped.contains(&format!("  {example}")),
+                    "{path}: {example} wraps"
+                );
+            }
+        }
+        assert!(checked > 60, "{checked} examples");
+    }
+
     /// NEX-224: a help page lists only the feed flags its command takes.
     /// Pages of commands that run nothing (`ngt`, `ngt pr`) list none.
     #[test]
@@ -1119,7 +1265,7 @@ mod tests {
             assert_eq!(shown(path), want, "ngt {}", path.join(" "));
         }
         // A new command gets a line in COMMANDS.
-        let groups = ["pr", "xray", "ci", "watch", "skill"];
+        let groups = ["pr", "xray", "ci", "watch", "skill", "config"];
         for path in all.iter().filter(|p| !p.is_empty()) {
             if path.len() == 1 && groups.contains(&path[0].as_str()) && path[0] != "ci" {
                 continue;

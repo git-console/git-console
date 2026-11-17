@@ -15,29 +15,32 @@ pub enum Command {
     #[command(subcommand)]
     Pr(PrCommand),
     /// Check the setup and print what a bug report needs.
-    #[command(long_about = DOCTOR_HELP)]
+    #[command(long_about = DOCTOR_HELP, after_long_help = EXAMPLES_DOCTOR)]
     Doctor(DoctorArgs),
     /// Fetch fresh data from the host now: every section and my world.
+    #[command(after_long_help = EXAMPLES_SYNC)]
     Sync(SyncArgs),
     /// What happened in my repos: pushes, force pushes and merges.
+    #[command(after_long_help = EXAMPLES_ACTIVITY)]
     Activity(ActivityArgs),
     /// What landed on my repos' default branches, with its PR, CI and release.
+    #[command(after_long_help = EXAMPLES_LANDED)]
     Landed(LandedArgs),
     /// The PRs that wait on me, each with its reasons.
-    #[command(long_about = NEXT_HELP)]
+    #[command(long_about = NEXT_HELP, after_long_help = EXAMPLES_NEXT)]
     Next,
     /// A pull request's checks, or the CI board without one; `ci rerun`
     /// re-runs their failed jobs.
-    #[command(long_about = CI_HELP)]
+    #[command(long_about = CI_HELP, after_long_help = EXAMPLES_CI)]
     Ci(CiArgs),
     /// Find cached PRs (title, body, comments, commits) and landed commits.
-    #[command(long_about = SEARCH_HELP)]
+    #[command(long_about = SEARCH_HELP, after_long_help = EXAMPLES_SEARCH)]
     Search(SearchArgs),
     /// A pull request as a tree: its commits, files and review threads.
     #[command(subcommand)]
     Xray(XrayCommand),
     /// The JSON Schema of the records each command prints.
-    #[command(long_about = SCHEMA_HELP)]
+    #[command(long_about = SCHEMA_HELP, after_long_help = EXAMPLES_SCHEMA)]
     Schema(SchemaArgs),
     /// Wait for a state and print each change (for agents' monitors).
     #[command(subcommand)]
@@ -45,12 +48,15 @@ pub enum Command {
     /// The agent skill that teaches coding agents to use ngt.
     #[command(subcommand)]
     Skill(SkillCommand),
+    /// The config file: an example with every key.
+    #[command(subcommand)]
+    Config(ConfigCommand),
     /// Serve the agent commands as MCP tools on stdin and stdout.
-    #[command(long_about = mcp_help())]
+    #[command(long_about = mcp_help(), after_long_help = EXAMPLES_MCP)]
     Mcp(McpArgs),
     /// One bounded document about a pull request, for an agent's first
     /// call: status, threads, CI failures, commits, areas and overlap.
-    #[command(long_about = AGENT_CONTEXT_HELP)]
+    #[command(long_about = AGENT_CONTEXT_HELP, after_long_help = EXAMPLES_AGENT_CONTEXT)]
     AgentContext(AgentContextArgs),
 }
 
@@ -71,7 +77,8 @@ pub enum ContextFormat {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct AgentContextArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// md: Markdown; json: records (also --json and --ndjson).
     #[arg(long, value_enum, default_value_t = ContextFormat::Md)]
@@ -115,17 +122,49 @@ pub struct McpArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum ConfigCommand {
+    /// Print a commented example config with every key and the default
+    /// sections. Writes nothing.
+    #[command(long_about = CONFIG_EXAMPLE_HELP, after_long_help = EXAMPLES_CONFIG_EXAMPLE)]
+    Example,
+}
+
+const CONFIG_EXAMPLE_HELP: &str = "Print a commented example config with every key and the default sections. Writes nothing.
+
+Prints TOML to stdout, also when stdout is not a terminal, so you can save it: `ngt config example > ~/.config/ngt/config.toml` (`ngt doctor` names the file). Every key is commented out with its default, so the printed file changes nothing until you edit it. [[sections]] replaces the default sections: the example lists the four defaults, to keep them when you add your own. No account, no cache, no network.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SkillCommand {
     /// Write the agent skill where coding agents read it.
-    #[command(long_about = SKILL_INSTALL_HELP)]
+    #[command(long_about = SKILL_INSTALL_HELP, after_long_help = EXAMPLES_SKILL_INSTALL)]
     Install(SkillInstallArgs),
+    /// Remove the agent skill that `skill install` wrote.
+    #[command(long_about = SKILL_UNINSTALL_HELP, after_long_help = EXAMPLES_SKILL_UNINSTALL)]
+    Uninstall(SkillUninstallArgs),
+}
+
+const SKILL_UNINSTALL_HELP: &str = "Remove the agent skill that `skill install` wrote.
+
+Removes the files of the skill from the same directories as `skill install` with the same --agent and --scope, and prints each file. Codex and GitHub Copilot read one copy (.agents/skills/ngt): --agent codex or copilot removes it for both. Only files that still hold what ngt wrote are removed; then the record of them, and each directory when it is empty. A file you added stays, and so does its directory. A file that changed since ngt wrote it stops the command: nothing is removed, and it exits 6. Add --force to remove such files too. It never removes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project. It edits no agent's config: remove the MCP server with your client (for Claude Code, `claude mcp remove ngt`).";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SkillUninstallArgs {
+    /// The agent to remove the skill for.
+    #[arg(long, value_enum, default_value_t = SkillAgent::All)]
+    pub agent: SkillAgent,
+    /// user: your home directory; project: this repository.
+    #[arg(long, value_enum, default_value_t = SkillScope::User)]
+    pub scope: SkillScope,
+    /// Also remove files that changed since ngt wrote them.
+    #[arg(long)]
+    pub force: bool,
 }
 
 const SKILL_INSTALL_HELP: &str = "Write the agent skill where coding agents read it.
 
 Writes the skill built into this ngt (SKILL.md and its references) into each agent's skill directory, and prints each file it wrote. User scope: ~/.claude/skills/ngt (Claude Code) and ~/.agents/skills/ngt (Codex, GitHub Copilot). Project scope: the same directories under the root of the git repository that holds the current directory (else the current directory). It edits no other file, and no agent's config.
 
-Run it again after an update of ngt: it replaces the files that ngt wrote before. A file that changed since ngt wrote it stays as it is: then nothing is written, and it exits 6. Add --force to replace such files. It never writes through a symbolic link.";
+Run it again after an update of ngt: it replaces the files that ngt wrote before. A file that changed since ngt wrote it stays as it is: then nothing is written, and it exits 6. Add --force to replace such files. It never writes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SkillInstallArgs {
@@ -164,16 +203,16 @@ pub enum SkillScope {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum XrayCommand {
     /// A pull request's commits, each with its review threads.
-    #[command(long_about = XRAY_HELP)]
+    #[command(long_about = XRAY_HELP, after_long_help = EXAMPLES_XRAY_PR)]
     Pr(XrayPrArgs),
     // NEX-345.
     /// Two versions of a pull request compared: the files the PR changed
     /// between them.
-    #[command(long_about = XRAY_COMPARE_HELP)]
+    #[command(long_about = XRAY_COMPARE_HELP, after_long_help = EXAMPLES_XRAY_COMPARE)]
     Compare(XrayCompareArgs),
     /// A path of a repo: open PRs on it, merged PRs, owners, and files
     /// that change with it.
-    #[command(long_about = XRAY_PATH_HELP)]
+    #[command(long_about = XRAY_PATH_HELP, after_long_help = EXAMPLES_XRAY_PATH)]
     Path(XrayPathArgs),
 }
 
@@ -199,7 +238,8 @@ pub struct XrayPathArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct XrayPrArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
 }
 
@@ -213,7 +253,8 @@ Records: meta (both heads and versions, how the two relate, the merge bases, the
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct XrayCompareArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// One version: vN (such as v2) or a head commit's oid.
     #[arg(value_name = "A")]
@@ -230,7 +271,7 @@ pub struct XrayCompareArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum WatchCommand {
     /// Wait until a pull request reaches a state; one line per change.
-    #[command(long_about = WATCH_HELP)]
+    #[command(long_about = WATCH_HELP, after_long_help = EXAMPLES_WATCH)]
     Pr(WatchPrArgs),
 }
 
@@ -242,7 +283,8 @@ States: checks (every check finished), failure (a check failed), ready (pr statu
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WatchPrArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The state to wait for.
     #[arg(long, value_enum)]
@@ -280,7 +322,7 @@ impl WatchPrArgs {
 
 const SCHEMA_HELP: &str = "The JSON Schema of the records each command prints.
 
-Prints one JSON document: per command, the JSON Schema (2020-12) of its records (`meta`, the rows, `end`); the error line on stderr; and the exit status of each error code. Every field is always present; `null` and `\"unknown\"` are values its type names. Field names only grow. No account and no network.";
+Prints one JSON document: per command, the JSON Schema (2020-12) of its records (`meta`, the rows, `end`); the error line on stderr; and the exit status of each error code. Every field the schema lists as required is always present; `null` and `\"unknown\"` are values its type names. One field is there only when it applies: `meta.repo_from`, where the repo of a bare PR number came from. Field names only grow. No account and no network.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SchemaArgs {
@@ -333,11 +375,11 @@ pub struct CiArgs {
 pub enum CiAction {
     /// Re-run the failed jobs of every failed workflow run on the PR's
     /// head (a write).
-    #[command(long_about = RERUN_HELP)]
+    #[command(long_about = RERUN_HELP, after_long_help = EXAMPLES_CI_RERUN)]
     Rerun(CiRerunArgs),
     /// Why the PR's CI failed: file annotations and the log lines around
     /// each error, inside a byte budget.
-    #[command(long_about = FAILURES_HELP)]
+    #[command(long_about = FAILURES_HELP, after_long_help = EXAMPLES_CI_FAILURES)]
     Failures(CiFailuresArgs),
 }
 
@@ -355,7 +397,8 @@ Is the failure the PR's? Each failed job also says how the same job (workflow an
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct CiFailuresArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The budget for all text printed, in bytes (at least 1024).
     #[arg(long, value_name = "BYTES", default_value_t = crate::failures::DEFAULT_MAX_BYTES)]
@@ -368,7 +411,8 @@ Without --confirm nothing is sent: it prints each run it would re-run, with its 
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct CiRerunArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// Send the re-runs the dry run named: pass the `plan_id` it printed.
     #[arg(long, value_name = "PLAN_ID")]
@@ -488,60 +532,61 @@ pub struct DoctorArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum PrCommand {
     /// A section's pull requests from the cache, each with its state.
-    #[command(long_about = PR_LIST_HELP)]
+    #[command(long_about = PR_LIST_HELP, after_long_help = EXAMPLES_PR_LIST)]
     List(PrListArgs),
     /// One pull request: its body, reviews and conversation.
-    #[command(long_about = PR_SHOW_HELP)]
+    #[command(long_about = PR_SHOW_HELP, after_long_help = EXAMPLES_PR_SHOW)]
     Show(PrShowTextArgs),
     /// Why a pull request waits, and what blocks it.
     ///
     /// The TUI opens the PR; its Merge line says it. The CLI prints a
     /// record from the cache; --sync reads the PR from GitHub first, then
     /// what landed on its base branch since its merge base.
+    #[command(after_long_help = EXAMPLES_PR_STATUS)]
     Status(PrShowArgs),
     /// A pull request's review threads, with the ID to resolve each.
-    #[command(long_about = THREADS_HELP)]
+    #[command(long_about = THREADS_HELP, after_long_help = EXAMPLES_PR_THREADS)]
     Threads(PrThreadsArgs),
     /// Open pull requests that change the same files.
-    #[command(long_about = OVERLAP_HELP)]
+    #[command(long_about = OVERLAP_HELP, after_long_help = EXAMPLES_PR_OVERLAP)]
     Overlap(PrOverlapArgs),
     /// Approve the pull request, for its head commit. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_APPROVE))]
     Approve(PrTextWriteArgs),
     /// Request changes on the pull request, with a text. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_REQUEST_CHANGES))]
     RequestChanges(PrTextWriteArgs),
     /// Comment on the pull request (not on a line). A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_COMMENT))]
     Comment(PrTextWriteArgs),
     /// Reply to a review thread (its ID from `pr threads`). A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_REPLY))]
     Reply(PrThreadTextArgs),
     /// Resolve a review thread (its ID from `pr threads`). A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_RESOLVE))]
     Resolve(PrThreadWriteArgs),
     /// Unresolve a review thread (its ID from `pr threads`). A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_UNRESOLVE))]
     Unresolve(PrThreadWriteArgs),
     /// Mark a draft pull request ready for review. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_READY))]
     Ready(PrWriteArgs),
     /// Convert the pull request to a draft. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_DRAFT))]
     Draft(PrWriteArgs),
     /// Ask someone for a review: a past reviewer, or anyone the repo can
     /// assign. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_REQUEST_REVIEW))]
     RequestReview(PrReviewerArgs),
     /// Merge the pull request the repo's way, when its merge line says
     /// ready. A write.
-    #[command(long_about = MERGE_HELP, after_long_help = WRITE_HELP)]
+    #[command(long_about = MERGE_HELP, after_long_help = write_help(EXAMPLES_MERGE))]
     Merge(PrWriteArgs),
     /// Close the pull request without merging it. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_CLOSE))]
     Close(PrWriteArgs),
     /// Reopen a closed pull request. A write.
-    #[command(after_long_help = WRITE_HELP)]
+    #[command(after_long_help = write_help(EXAMPLES_REOPEN))]
     Reopen(PrWriteArgs),
 }
 
@@ -554,6 +599,267 @@ const OVERLAP_HELP: &str = "Open pull requests that change the same files.
 Reads only the cache: the open PRs in your sections and `ngt next`'s searches, grouped by the files they share. Only PRs on the same repo and base branch can overlap. A group is a set of PRs and the files every one of them changes; a PR can be in several groups. Each PR shows GitHub's mergeable for its own head against the base: it says nothing about the other PRs. A sync reads each open PR's first 100 changed files when its head moves (1 point for 50 PRs); a PR with more files, or whose files were not read yet, is listed as not known: it may overlap, ngt cannot tell. Opening such a PR in the TUI reads all its files. Run `ngt sync` first for fresh data.";
 
 const WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the PR from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it sends the write once, if it is still the one that plan named: same head commit, same text, same thread or reviewer (else exit 11, plan_stale, and nothing is sent). In the TUI's : bar the command opens the confirmation dialog instead.";
+
+const EXAMPLES_DOCTOR: &str = "Examples:
+  # Check the setup offline
+  ngt doctor
+
+  # Also ask GitHub whose each token is
+  ngt doctor --online
+
+  # Check each cache whole, and compare a sample with GitHub
+  ngt doctor --full --verify";
+
+const EXAMPLES_SYNC: &str = "Examples:
+  # Read every section and my world from GitHub
+  ngt sync
+
+  # Read one repo's events and landings again
+  ngt sync --full --repo cli/cli";
+
+const EXAMPLES_ACTIVITY: &str = "Examples:
+  # What happened in my repos in the last 12 hours
+  ngt activity --since 12h
+
+  # Force pushes to one repo, read from GitHub first
+  ngt activity --repo cli/cli --type force-push --sync
+
+  # The next page: the `next` of the last `end` record
+  ngt activity --ndjson --after CURSOR";
+
+const EXAMPLES_LANDED: &str = "Examples:
+  # What landed in the last week
+  ngt landed --since 7d
+
+  # One repo, read from GitHub first
+  ngt landed --repo cli/cli --sync";
+
+const EXAMPLES_NEXT: &str = "Examples:
+  # The PRs that wait on me
+  ngt next
+
+  # Read the searches from GitHub first; the first 10 only
+  ngt next --sync --limit 10";
+
+const EXAMPLES_CI: &str = "Examples:
+  # What is red in my work
+  ngt ci
+
+  # The checks of a PR that need a look, read from GitHub first
+  ngt ci cli/cli#123 --needs-look --sync
+
+  # Why they failed
+  ngt ci failures cli/cli#123";
+
+const EXAMPLES_SEARCH: &str = "Examples:
+  # PRs and landed commits that hold both words
+  ngt search token refresh
+
+  # Lena's merged PRs of the last week
+  ngt search author:lena is:merged since:7d
+
+  # A term that starts with -
+  ngt search -- --json";
+
+const EXAMPLES_SCHEMA: &str = "Examples:
+  # The schema of every command
+  ngt schema
+
+  # Only that of `pr status`
+  ngt schema pr status";
+
+const EXAMPLES_AGENT_CONTEXT: &str = "Examples:
+  # One document about a PR, read from GitHub first
+  ngt agent-context cli/cli#123 --sync
+
+  # As records, in at most 16 KB
+  ngt agent-context cli/cli#123 --format json --max-bytes 16384";
+
+const EXAMPLES_MCP: &str = "Examples:
+  # Serve the tools, with the write tool
+  ngt mcp --allow-writes";
+
+const EXAMPLES_SKILL_INSTALL: &str = "Examples:
+  # For every agent, in your home directory
+  ngt skill install
+
+  # For Claude Code, in this repository only
+  ngt skill install --agent claude --scope project";
+
+const EXAMPLES_SKILL_UNINSTALL: &str = "Examples:
+  # Remove the skill from your home directory
+  ngt skill uninstall
+
+  # And from this repository
+  ngt skill uninstall --scope project";
+
+const EXAMPLES_CONFIG_EXAMPLE: &str = "Examples:
+  # Save it as your config (it changes nothing until you edit it)
+  ngt config example > ~/.config/ngt/config.toml";
+
+const EXAMPLES_XRAY_PR: &str = "Examples:
+  # A PR's commits and their threads, read from GitHub first
+  ngt xray pr cli/cli#123 --sync
+
+  # 50 commits a page; the next page from the `end` record
+  ngt xray pr cli/cli#123 --limit 50 --after CURSOR";
+
+const EXAMPLES_XRAY_COMPARE: &str = "Examples:
+  # What changed between the first and the third push
+  ngt xray compare cli/cli#123 v1 v3 --sync";
+
+const EXAMPLES_XRAY_PATH: &str = "Examples:
+  # Who works on a folder, and what changes with it
+  ngt xray path cli/cli pkg/cmd/pr --sync
+
+  # Merged PRs of the last 90 days
+  ngt xray path cli/cli go.mod --since 90d";
+
+const EXAMPLES_WATCH: &str = "Examples:
+  # Wait until a PR's checks end
+  ngt watch pr cli/cli#123 --until checks
+
+  # Wait at most an hour for a review
+  ngt watch pr cli/cli#123 --until review --timeout 3600";
+
+const EXAMPLES_PR_LIST: &str = "Examples:
+  # My open PRs
+  ngt pr list --mine
+
+  # A saved section, read from GitHub first
+  ngt pr list --section 'My PRs' --sync
+
+  # Agents' PRs that ask for my review
+  ngt pr list --needs-review --head-prefix copilot/";
+
+const EXAMPLES_PR_SHOW: &str = "Examples:
+  # A PR's body, reviews and comments, read from GitHub first
+  ngt pr show cli/cli#123 --sync
+
+  # In a clone: PR 123 of its repo
+  ngt pr show 123";
+
+const EXAMPLES_PR_STATUS: &str = "Examples:
+  # Why a PR waits, read from GitHub first
+  ngt pr status cli/cli#123 --sync
+
+  # In a clone: PR 123 of its repo
+  ngt pr status 123";
+
+const EXAMPLES_PR_THREADS: &str = "Examples:
+  # The threads not resolved yet, read from GitHub first
+  ngt pr threads cli/cli#123 --unresolved --sync
+
+  # Only threads with a comment since the last read
+  ngt pr threads cli/cli#123 --after CURSOR";
+
+const EXAMPLES_PR_OVERLAP: &str = "Examples:
+  # Open PRs of one repo that change the same files
+  ngt pr overlap --repo cli/cli";
+
+const EXAMPLES_CI_RERUN: &str = "Examples:
+  # See what it would re-run, and its plan_id (exit 6)
+  ngt ci rerun cli/cli#123
+
+  # Send exactly that plan
+  ngt ci rerun cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_CI_FAILURES: &str = "Examples:
+  # Why the checks of a PR failed
+  ngt ci failures cli/cli#123
+
+  # In at most 8 KB
+  ngt ci failures cli/cli#123 --max-bytes 8192";
+
+/// A review write's notes and its examples (NEX-245): the dry run, then
+/// the send with the plan it printed.
+fn write_help(examples: &str) -> String {
+    format!("{WRITE_HELP}\n\n{examples}")
+}
+
+const EXAMPLES_APPROVE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr approve cli/cli#123
+
+  # Send exactly that plan
+  ngt pr approve cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_REQUEST_CHANGES: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr request-changes cli/cli#123 --body-file review.md
+
+  # Send exactly that plan
+  ngt pr request-changes cli/cli#123 --body-file review.md --confirm PLAN_ID";
+
+const EXAMPLES_COMMENT: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr comment cli/cli#123 --body 'Looks good to me.'
+
+  # Send exactly that plan
+  ngt pr comment cli/cli#123 --body 'Looks good to me.' --confirm PLAN_ID";
+
+const EXAMPLES_REPLY: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.'
+
+  # Send exactly that plan
+  ngt pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.' --confirm PLAN_ID";
+
+const EXAMPLES_RESOLVE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr resolve cli/cli#123 PRRT_kwDOabc
+
+  # Send exactly that plan
+  ngt pr resolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
+
+const EXAMPLES_UNRESOLVE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr unresolve cli/cli#123 PRRT_kwDOabc
+
+  # Send exactly that plan
+  ngt pr unresolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
+
+const EXAMPLES_READY: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr ready cli/cli#123
+
+  # Send exactly that plan
+  ngt pr ready cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_DRAFT: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr draft cli/cli#123
+
+  # Send exactly that plan
+  ngt pr draft cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_REQUEST_REVIEW: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr request-review cli/cli#123 lena
+
+  # Send exactly that plan
+  ngt pr request-review cli/cli#123 lena --confirm PLAN_ID";
+
+const EXAMPLES_MERGE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr merge cli/cli#123
+
+  # Send exactly that plan
+  ngt pr merge cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_CLOSE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr close cli/cli#123
+
+  # Send exactly that plan
+  ngt pr close cli/cli#123 --confirm PLAN_ID";
+
+const EXAMPLES_REOPEN: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt pr reopen cli/cli#123
+
+  # Send exactly that plan
+  ngt pr reopen cli/cli#123 --confirm PLAN_ID";
 
 /// A write's text: `--body` or `--body-file`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -568,7 +874,8 @@ pub struct BodyArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrTextWriteArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     #[command(flatten)]
     pub text: BodyArgs,
@@ -579,7 +886,8 @@ pub struct PrTextWriteArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrThreadTextArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The review thread's ID (`PRRT_…`, from `pr threads`).
     pub thread: String,
@@ -592,7 +900,8 @@ pub struct PrThreadTextArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrThreadWriteArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The review thread's ID (`PRRT_…`, from `pr threads`).
     pub thread: String,
@@ -603,7 +912,8 @@ pub struct PrThreadWriteArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrWriteArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// Send what the dry run showed: pass the `plan_id` it printed.
     #[arg(long, value_name = "PLAN_ID")]
@@ -612,7 +922,8 @@ pub struct PrWriteArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrReviewerArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The login of the person to ask: a past reviewer, or anyone the
     /// repo can assign.
@@ -631,6 +942,52 @@ pub struct WriteCall {
     pub login: Option<String>,
     pub text: BodyArgs,
     pub confirm: Option<String>,
+}
+
+impl Command {
+    /// The `<PR>` argument of a command that names one pull request, to
+    /// fill in the repo of a bare number in the shell (NEX-245).
+    pub fn pr_arg_mut(&mut self) -> Option<&mut String> {
+        Some(match self {
+            Self::Pr(p) => match p {
+                PrCommand::List(_) | PrCommand::Overlap(_) => return None,
+                PrCommand::Show(a) => &mut a.pr,
+                PrCommand::Status(a) => &mut a.pr,
+                PrCommand::Threads(a) => &mut a.pr,
+                PrCommand::Approve(a) | PrCommand::RequestChanges(a) | PrCommand::Comment(a) => {
+                    &mut a.pr
+                }
+                PrCommand::Reply(a) => &mut a.pr,
+                PrCommand::Resolve(a) | PrCommand::Unresolve(a) => &mut a.pr,
+                PrCommand::Ready(a)
+                | PrCommand::Draft(a)
+                | PrCommand::Merge(a)
+                | PrCommand::Close(a)
+                | PrCommand::Reopen(a) => &mut a.pr,
+                PrCommand::RequestReview(a) => &mut a.pr,
+            },
+            Self::Xray(XrayCommand::Pr(a)) => &mut a.pr,
+            Self::Xray(XrayCommand::Compare(a)) => &mut a.pr,
+            Self::AgentContext(a) => &mut a.pr,
+            Self::Ci(a) => match &mut a.action {
+                Some(CiAction::Rerun(r)) => &mut r.pr,
+                Some(CiAction::Failures(f)) => &mut f.pr,
+                None => a.pr.as_mut()?,
+            },
+            Self::Watch(WatchCommand::Pr(a)) => &mut a.pr,
+            Self::Xray(XrayCommand::Path(_))
+            | Self::Doctor(_)
+            | Self::Sync(_)
+            | Self::Activity(_)
+            | Self::Landed(_)
+            | Self::Next
+            | Self::Search(_)
+            | Self::Schema(_)
+            | Self::Skill(_)
+            | Self::Config(_)
+            | Self::Mcp(_) => return None,
+        })
+    }
 }
 
 impl PrCommand {
@@ -686,7 +1043,8 @@ From the cache; --sync reads the PR from GitHub first. Each thread has its ID (P
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrThreadsArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// Only threads that are not resolved.
     #[arg(long)]
@@ -722,7 +1080,8 @@ pub struct PrListArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrShowTextArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
     /// The budget for the text of the bodies, in bytes (at least 8192).
     #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
@@ -742,7 +1101,8 @@ pub struct PrOverlapArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrShowArgs {
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    /// A pull request: `owner/repo#123`, a URL, a stable ID, or a number
+    /// of the repo in GH_REPO or the current folder's git remote.
     pub pr: String,
 }
 
@@ -888,7 +1248,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp", "agent-context"];
+pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp", "agent-context", "config"];
 
 /// The bar's one-line help where the shell's does not fit the TUI, and
 /// whether the command writes (NEX-153): `(parent, name, help, write)`.
@@ -1264,6 +1624,24 @@ pub fn wrap_help(text: &str, room: usize) -> String {
         }
     }
     out
+}
+
+/// The hint of a person's usage error (NEX-245): the `--help` of the
+/// deepest command the words name (`ngt pr approve --help`), as gh
+/// names the subcommand's help; `ngt --help` when they name none.
+pub fn usage_hint<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words: &[S]) -> String {
+    let mut cmd = root;
+    let mut path = vec![root.get_bin_name().unwrap_or(root.get_name()).to_owned()];
+    for word in words {
+        let Some(word) = word.as_ref().to_str() else {
+            break;
+        };
+        if let Some(sub) = cmd.find_subcommand(word) {
+            path.push(sub.get_name().to_owned());
+            cmd = sub;
+        }
+    }
+    format!("Run `{} --help` for usage.", path.join(" "))
 }
 
 /// A clear message for input such as `pr` that stops before a required

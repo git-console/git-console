@@ -25650,6 +25650,23 @@ mod feed_filters {
     }
 }
 
+/// NEX-245, review of #605: the config notes stay until a key. The
+/// sections note is said only once; 5 s at start can pass unseen.
+#[test]
+fn a_config_note_stays_until_a_key() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let text = "config: your [[sections]] replace the 4 default sections";
+    h.app.update(&Update::ConfigNotice {
+        text: text.into(),
+        warning: false,
+    });
+    h.app.set_now(NOW + 60_000);
+    assert!(h.screen(120, 24).contains(text), "{}", h.screen(120, 24));
+    assert_eq!(h.app.message_until_ms(), None);
+    h.press(KeyCode::F(12));
+    assert!(!h.screen(120, 24).contains(text));
+}
+
 /// NEX-191: a newer release shows in the header, but never over a
 /// failure the user has not seen yet.
 #[test]

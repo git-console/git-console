@@ -126,8 +126,13 @@ pub enum Action {
     /// The file changed since ngt wrote it, and `--force` replaces it.
     Replace,
     /// The file changed since ngt wrote it: it stays, and nothing is
-    /// written (no `--force`).
+    /// written (no `--force`). For `uninstall`: nothing is removed.
     Refuse,
+    /// `uninstall` (NEX-245): ngt wrote the file and it did not change
+    /// since (or `--force`): it is removed.
+    Remove,
+    /// `uninstall`: the file is not there.
+    Absent,
 }
 
 /// One file of the skill in one agent's directory.
@@ -140,7 +145,9 @@ pub struct FileReport {
 }
 
 /// What `install` did. `outcome` is `installed` (every file now holds
-/// this ngt's skill) or `refused` (nothing was written).
+/// this ngt's skill) or `refused` (nothing was written). For
+/// `uninstall`: `uninstalled` (ngt's files are gone) or `refused`
+/// (nothing was removed).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
     pub skill: &'static str,
@@ -245,6 +252,26 @@ fn written_before(dir: &Path) -> Result<BTreeMap<String, String>> {
         .unwrap_or_default())
 }
 
+/// Never through a link at the skill folder (review of #605). In a
+/// project, a link committed at `.claude` or `.claude/skills` would send
+/// ngt's writes and removals anywhere: every folder from the project
+/// root down to `dir` is checked. In the home folder, a link above the
+/// skill folder is the user's own (a dotfiles `~/.claude`): only the
+/// skill folder is checked.
+fn refuse_links(scope: SkillScope, base: &Path, dir: &Path) -> Result<()> {
+    if scope == SkillScope::Project
+        && let Ok(rel) = dir.strip_prefix(base)
+    {
+        let mut at = base.to_path_buf();
+        for part in rel.components() {
+            at.push(part);
+            refuse_link(&at)?;
+        }
+        return Ok(());
+    }
+    refuse_link(dir)
+}
+
 /// Never write through a link: it could point anywhere.
 fn refuse_link(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
@@ -301,7 +328,7 @@ pub fn install(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -
     let mut writes: Vec<(PathBuf, &str)> = Vec::new();
     let manifest = manifest();
     for (agents, dir) in targets(agent, base) {
-        refuse_link(&dir)?;
+        refuse_links(scope, base, &dir)?;
         refuse_link(&dir.join("references"))?;
         let before = written_before(&dir)?;
         for (rel, text) in FILES {
@@ -354,9 +381,165 @@ pub fn install(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -
     })
 }
 
+/// Remove the skill for `agent` under `base` (NEX-245), with the same
+/// care as `install`: only the files ngt bundles, and only while each
+/// still holds what ngt wrote (its hash in the manifest, or this ngt's
+/// text). A file that changed since stops it: nothing is removed and the
+/// report says `refused`, unless `force`. Then the manifest goes, and
+/// each directory ngt made, when it is empty: a file of yours in it stays,
+/// and so does the directory. Never through a symbolic link.
+pub fn uninstall(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -> Result<Report> {
+    let mut files = Vec::new();
+    let mut removals: Vec<PathBuf> = Vec::new();
+    let mut dirs = Vec::new();
+    for (agents, dir) in targets(agent, base) {
+        // Codex and Copilot read one copy (review of #605): removing it
+        // for one removes it for both, and the report names both.
+        let agents = if agents.contains(&"codex") || agents.contains(&"copilot") {
+            vec!["codex", "copilot"]
+        } else {
+            agents
+        };
+        refuse_links(scope, base, &dir)?;
+        refuse_link(&dir.join("references"))?;
+        let before = written_before(&dir)?;
+        for (rel, text) in FILES {
+            let path = rel.split('/').fold(dir.clone(), |p, part| p.join(part));
+            let action = match read(&path)? {
+                None => Action::Absent,
+                Some(bytes) if bytes == text.as_bytes() => Action::Remove,
+                Some(bytes) if before.get(*rel) == Some(&fnv1a(&bytes)) => Action::Remove,
+                Some(_) if force => Action::Remove,
+                Some(_) => Action::Refuse,
+            };
+            if action == Action::Remove {
+                removals.push(path.clone());
+            }
+            files.push(FileReport {
+                agents: agents.clone(),
+                path: path.display().to_string(),
+                action,
+            });
+        }
+        let manifest = dir.join(MANIFEST);
+        if read(&manifest)?.is_some() {
+            removals.push(manifest);
+        }
+        dirs.push(dir);
+    }
+    let scope = match scope {
+        SkillScope::User => "user",
+        SkillScope::Project => "project",
+    };
+    if files.iter().any(|f| f.action == Action::Refuse) {
+        return Ok(Report {
+            skill: NAME,
+            scope,
+            outcome: "refused",
+            files,
+        });
+    }
+    for path in removals {
+        std::fs::remove_file(&path)
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(e),
+            })
+            .map_err(|e| Error::io(format!("cannot remove {}", path.display()), e))?;
+    }
+    // Only an empty directory goes: a file ngt does not know stays.
+    for dir in dirs {
+        for d in [dir.join("references"), dir] {
+            match std::fs::remove_dir(&d) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if d.read_dir().is_ok_and(|mut r| r.next().is_some()) => {
+                    tracing::info!("kept {}: it holds other files ({e})", d.display());
+                }
+                Err(e) => {
+                    return Err(Error::io(format!("cannot remove {}", d.display()), e));
+                }
+            }
+        }
+    }
+    Ok(Report {
+        skill: NAME,
+        scope,
+        outcome: "uninstalled",
+        files,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-245: uninstall removes only what ngt wrote. A changed file
+    /// stops it (nothing removed) unless force; a file of yours in the
+    /// directory stays, and so does the directory; a link is refused.
+    #[test]
+    fn uninstall_removes_only_what_ngt_wrote() {
+        let d = Dir::new("uninstall");
+        install(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
+        let claude = d.0.join(".claude/skills/ngt");
+        let shared = d.0.join(".agents/skills/ngt");
+        // A file of yours, beside ngt's.
+        std::fs::write(shared.join("notes.md"), "mine").unwrap();
+        // A file ngt wrote and you changed: refused, nothing removed.
+        std::fs::write(claude.join("SKILL.md"), "changed").unwrap();
+        let r = uninstall(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
+        assert_eq!(r.outcome, "refused");
+        assert_eq!(r.exit_status(), 6);
+        assert_eq!(r.files[0].action, Action::Refuse);
+        assert!(
+            shared.join("SKILL.md").is_file(),
+            "a refusal removes nothing"
+        );
+        assert!(claude.join(MANIFEST).is_file());
+
+        // Codex only: its copy goes, but not your file or its directory.
+        // Copilot reads the same copy: the report names both.
+        let r = uninstall(SkillAgent::Codex, SkillScope::User, &d.0, false).unwrap();
+        assert_eq!(r.outcome, "uninstalled");
+        assert_eq!(actions(&r), vec![Action::Remove; FILES.len()]);
+        assert_eq!(r.files[0].agents, ["codex", "copilot"]);
+        let mut left: Vec<String> = std::fs::read_dir(&shared)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.md"]);
+
+        // Force removes the changed file; the directories go when empty.
+        let r = uninstall(SkillAgent::Claude, SkillScope::User, &d.0, true).unwrap();
+        assert_eq!(r.outcome, "uninstalled");
+        assert!(!claude.exists(), "an empty skill directory goes");
+        assert!(
+            d.0.join(".claude/skills").is_dir(),
+            "only ngt's own folder goes"
+        );
+
+        // Again: nothing there.
+        let r = uninstall(SkillAgent::Claude, SkillScope::User, &d.0, false).unwrap();
+        assert_eq!(r.outcome, "uninstalled");
+        assert_eq!(actions(&r), vec![Action::Absent; FILES.len()]);
+
+        // A file whose text is not this ngt's, with no manifest: kept.
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::write(claude.join("SKILL.md"), "an older skill").unwrap();
+        let r = uninstall(SkillAgent::Claude, SkillScope::User, &d.0, false).unwrap();
+        assert_eq!(r.outcome, "refused");
+
+        #[cfg(unix)]
+        {
+            let elsewhere = d.0.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            std::fs::remove_dir_all(&claude).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &claude).unwrap();
+            assert!(uninstall(SkillAgent::Claude, SkillScope::User, &d.0, true).is_err());
+            assert!(elsewhere.is_dir());
+        }
+    }
 
     /// NEX-224: the setup lines with ngt's path and PATH need sh, bash or
     /// zsh, and the note says so. Windows (PowerShell, cmd) gets the plain
@@ -561,6 +744,26 @@ mod tests {
         let err = install(SkillAgent::Copilot, SkillScope::User, &d.0, true).unwrap_err();
         assert!(err.to_string().contains("symbolic link"), "{err}");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "x");
+
+        // Review of #605: in a project, a committed link above the skill
+        // folder (`.claude` itself) is refused too; nothing goes there.
+        let d = Dir::new("projectlink");
+        let outside = d.0.join("outside");
+        std::fs::create_dir_all(outside.join("skills/ngt")).unwrap();
+        std::fs::write(outside.join("skills/ngt/SKILL.md"), FILES[0].1).unwrap();
+        let project = d.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::os::unix::fs::symlink(&outside, project.join(".claude")).unwrap();
+        let err = install(SkillAgent::Claude, SkillScope::Project, &project, true).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+        let err = uninstall(SkillAgent::Claude, SkillScope::Project, &project, true).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+        assert!(outside.join("skills/ngt/SKILL.md").is_file());
+        assert!(!outside.join("skills/ngt").join(MANIFEST).exists());
+        // In the home folder, a link above the skill folder is the
+        // user's own (dotfiles): it is followed.
+        install(SkillAgent::Claude, SkillScope::User, &project, true).unwrap();
+        assert!(outside.join("skills/ngt").join(MANIFEST).is_file());
     }
 
     #[test]

@@ -45,6 +45,17 @@ pub struct Source {
     /// last looked them up, with that time (NEX-312): stored in the
     /// cache, so a run without `--sync` knows it too.
     pub config_not_found: Vec<(String, i64)>,
+    /// Where the repo of a bare PR number came from (NEX-245), for
+    /// `meta.repo_from`; `ngt_cli::run` sets it from the command line.
+    pub repo_from: Option<String>,
+}
+
+/// `meta.repo_from` (NEX-245): where the binary took the repo of a bare
+/// PR number from. Left out when the command named the repo.
+pub fn note_repo_from(meta: &mut Value, from: Option<&str>) {
+    if let (Some(from), Some(meta)) = (from, meta.as_object_mut()) {
+        meta.insert("repo_from".into(), from.into());
+    }
 }
 
 /// The CLI-only options of the two commands.
@@ -410,7 +421,7 @@ pub async fn threads(
     let stored = pr.detail.as_ref().map_or(&[][..], |d| d.threads.as_slice());
     let shown = ngt_core::threads::select(stored, args.unresolved, after, args.max_bytes);
     let vis = src.cache.visibility().await?;
-    let records = agent::threads_records(
+    let mut records = agent::threads_records(
         &src.account,
         &pr,
         &shown,
@@ -418,6 +429,7 @@ pub async fn threads(
         src.now_ms,
         &vis,
     );
+    note_repo_from(&mut records[0], src.repo_from.as_deref());
     Ok(match out {
         OutputMode::Ndjson => records
             .iter()
@@ -518,7 +530,8 @@ pub async fn xray(
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let stored = src.cache.xray(pr.summary.id.clone()).await?;
     let vis = src.cache.visibility().await?;
-    let records = agent::xray_records(&src.account, &pr, &stored, page, src.now_ms, &vis)?;
+    let mut records = agent::xray_records(&src.account, &pr, &stored, page, src.now_ms, &vis)?;
+    note_repo_from(&mut records[0], src.repo_from.as_deref());
     let (meta, end) = (&records[0], &records[records.len() - 1]);
     let rows = records[1..records.len() - 1].to_vec();
     if out != OutputMode::Human {
@@ -555,7 +568,7 @@ pub async fn xray_compare(
             ))
         })?;
     let vis = src.cache.visibility().await?;
-    let records = agent::xray_compare_records(
+    let mut records = agent::xray_compare_records(
         &src.account,
         &pick,
         &compare,
@@ -564,6 +577,7 @@ pub async fn xray_compare(
         src.now_ms,
         &vis,
     )?;
+    note_repo_from(&mut records[0], src.repo_from.as_deref());
     let (meta, end) = (&records[0], &records[records.len() - 1]);
     let rows = records[1..records.len() - 1].to_vec();
     if out != OutputMode::Human {
@@ -1164,7 +1178,8 @@ pub async fn pr_status(
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let vis = src.cache.visibility().await?;
-    let meta = agent::pr_status_meta(&src.account, &pr, src.now_ms, &vis);
+    let mut meta = agent::pr_status_meta(&src.account, &pr, src.now_ms, &vis);
+    note_repo_from(&mut meta, src.repo_from.as_deref());
     let row = agent::pr_status(&pr, src.now_ms, &vis);
     let end = agent::pr_status_end();
     Ok(match out {
@@ -1214,7 +1229,8 @@ pub async fn pr_show(
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let vis = src.cache.visibility().await?;
-    let records = agent::pr_show_records(&src.account, &pr, budget, src.now_ms, &vis);
+    let mut records = agent::pr_show_records(&src.account, &pr, budget, src.now_ms, &vis);
+    note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -1498,7 +1514,10 @@ pub async fn agent_context(
     };
     Ok(match context::build(&inputs, &opts)? {
         Document::Md(md) => md,
-        Document::Records(records) => records_out(&records, out == ContextOut::Ndjson),
+        Document::Records(mut records) => {
+            note_repo_from(&mut records[0], src.repo_from.as_deref());
+            records_out(&records, out == ContextOut::Ndjson)
+        }
     })
 }
 
@@ -1753,7 +1772,7 @@ pub async fn ci_checks(
         return Err(Error::Internal("the detail was not read".into()));
     };
     let vis = src.cache.visibility().await?;
-    let records = agent::ci_checks_records(
+    let mut records = agent::ci_checks_records(
         &src.account,
         &pr.summary,
         detail,
@@ -1761,6 +1780,7 @@ pub async fn ci_checks(
         src.now_ms,
         &vis,
     );
+    note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
@@ -1847,11 +1867,12 @@ pub async fn ci_checks(
 pub fn failures(
     report: &agent::FailuresReport,
     out: OutputMode,
-    account: &str,
+    (account, repo_from): (&str, Option<&str>),
     now_ms: i64,
     vis: &Visibility,
 ) -> String {
-    let records = agent::failures_records(account, report, now_ms, vis);
+    let mut records = agent::failures_records(account, report, now_ms, vis);
+    note_repo_from(&mut records[0], repo_from);
     match out {
         OutputMode::Ndjson => records
             .iter()
@@ -1928,11 +1949,12 @@ pub fn failures(
 pub fn write(
     report: &ngt_core::writes::Report,
     out: OutputMode,
-    account: &str,
+    (account, repo_from): (&str, Option<&str>),
     now_ms: i64,
     vis: &Visibility,
 ) -> String {
-    let records = agent::write_records(account, report, now_ms, vis);
+    let mut records = agent::write_records(account, report, now_ms, vis);
+    note_repo_from(&mut records[0], repo_from);
     match out {
         OutputMode::Ndjson => records
             .iter()
@@ -1965,11 +1987,12 @@ pub fn write(
 pub fn rerun(
     report: &agent::RerunReport,
     out: OutputMode,
-    account: &str,
+    (account, repo_from): (&str, Option<&str>),
     now_ms: i64,
     vis: &Visibility,
 ) -> String {
-    let records = agent::rerun_records(account, report, now_ms, vis);
+    let mut records = agent::rerun_records(account, report, now_ms, vis);
+    note_repo_from(&mut records[0], repo_from);
     match out {
         OutputMode::Ndjson => records
             .iter()
@@ -3141,7 +3164,7 @@ mod tests {
         let dry = rerun(
             &report(false, [None, None]),
             OutputMode::Human,
-            "me@github.com",
+            ("me@github.com", None),
             5,
             &Visibility::default(),
         );
@@ -3160,7 +3183,7 @@ mod tests {
             rerun(
                 &sent,
                 OutputMode::Human,
-                "me@github.com",
+                ("me@github.com", None),
                 5,
                 &Visibility::default()
             )
@@ -3168,7 +3191,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&rerun(
             &sent,
             OutputMode::Json,
-            "me@github.com",
+            ("me@github.com", None),
             5,
             &Visibility::default(),
         ))

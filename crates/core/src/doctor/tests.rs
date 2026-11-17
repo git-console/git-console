@@ -60,6 +60,7 @@ fn base() -> Report {
         ),
         config: ConfigState::default(),
         selected_account: None,
+        gh_host: None,
         last_account: Some("me@github.com".into()),
         gh: Gh {
             installed: true,
@@ -174,14 +175,23 @@ fn no_token_fails_only_on_the_host_a_session_would_use() {
 #[test]
 fn a_selected_account_decides_the_host() {
     assert_eq!(
-        primary_host(Some("me@ghe.example.com"), Some("me@github.com")),
+        primary_host(Some("me@ghe.example.com"), None, Some("me@github.com")),
         "ghe.example.com"
     );
     assert_eq!(
-        primary_host(None, Some("me@ghe.example.com")),
+        primary_host(None, None, Some("me@ghe.example.com")),
         "ghe.example.com"
     );
-    assert_eq!(primary_host(None, None), "github.com");
+    assert_eq!(primary_host(None, None, None), "github.com");
+    // GH_HOST (NEX-245): before the last account, after a selected one.
+    assert_eq!(
+        primary_host(None, Some("ghe.example.com"), Some("me@github.com")),
+        "ghe.example.com"
+    );
+    assert_eq!(
+        primary_host(Some("me@github.com"), Some("ghe.example.com"), None),
+        "github.com"
+    );
 }
 
 #[test]

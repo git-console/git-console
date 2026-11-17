@@ -32,6 +32,7 @@ pub mod journey;
 pub mod landed;
 pub mod life;
 pub mod links;
+pub mod local_repo;
 pub mod markdown;
 pub mod merge;
 pub mod next;

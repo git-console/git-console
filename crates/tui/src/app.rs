@@ -1801,6 +1801,9 @@ impl App {
             grammar::Command::Skill(_) => {
                 return Err("skill runs in a shell: ngt skill install".into());
             }
+            grammar::Command::Config(_) => {
+                return Err("config runs in a shell: ngt config example".into());
+            }
             grammar::Command::Mcp(_) => {
                 return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
             }
@@ -3441,6 +3444,17 @@ impl App {
                 if self.message().is_none_or(|m| m.tone != Tone::Failure) {
                     self.say(Message::info(text.clone()));
                 }
+            }
+            // NEX-245: a typo in the config shows where the user looks.
+            // Both stay until a key: the sections note is said once
+            // only, and 5 s at start can pass unseen (review of #605).
+            Update::ConfigNotice { text, warning } => {
+                let message = if *warning {
+                    Message::failure(text.clone())
+                } else {
+                    Message::info(text.clone())
+                };
+                self.message = Some((message, None, self.now_ms));
             }
             Update::Browsing { url } => self.say(Message::info(format!("opening {url}"))),
             Update::BrowseFailed { message } => self.say(Message::failure(message.clone())),
@@ -5225,6 +5239,7 @@ mod tests {
             ),
             config: ngt_core::doctor::ConfigState::default(),
             selected_account: None,
+            gh_host: None,
             last_account: None,
             gh: ngt_core::doctor::Gh::default(),
             hosts: Vec::new(),

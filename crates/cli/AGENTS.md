@@ -38,3 +38,13 @@ actionable.
 - `xray compare` (NEX-345) parses its two versions and its cursor in
   `run`, before `source`: a bad argument is `usage` (2) and reads
   nothing, also with `--sync`.
+- A new command gets 1 to 3 examples in `after_long_help` (NEX-245):
+  `every_command_has_examples_that_parse` parses each one. A review
+  write shows the dry run, then `--confirm PLAN_ID`. Never `after_help`:
+  the TUI bar's short help would show `ngt …` lines.
+- A new command that names one PR goes into `Command::pr_arg_mut`
+  (bare numbers take their repo from `GH_REPO` or the folder, NEX-245),
+  and its meta gets `repo_from` (`feeds::note_repo_from`).
+- A person's stderr may get a `warning:` line before the command runs
+  (an unknown config key, NEX-245); an agent's or a pipe's never does:
+  agents parse stderr as one JSON error.

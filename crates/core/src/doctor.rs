@@ -25,6 +25,9 @@ pub struct Report {
     pub config: ConfigState,
     /// `--account` or `NGT_ACCOUNT`, as `login@host`.
     pub selected_account: Option<String>,
+    /// `GH_HOST` when no account is selected (NEX-245): the host a
+    /// session uses before the last account's.
+    pub gh_host: Option<String>,
     /// The account the last TUI session used, as `login@host`.
     pub last_account: Option<String>,
     pub gh: Gh,
@@ -311,12 +314,13 @@ impl CacheState {
     }
 }
 
-/// The host a session would use: the selected account's, else the last
-/// account's, else github.com.
-pub fn primary_host(selected: Option<&str>, last: Option<&str>) -> String {
+/// The host a session would use: the selected account's, else `GH_HOST`,
+/// else the last account's, else github.com.
+pub fn primary_host(selected: Option<&str>, gh_host: Option<&str>, last: Option<&str>) -> String {
     let host_of = |a: &str| a.rsplit_once('@').map(|(_, h)| h.to_owned());
     selected
         .and_then(host_of)
+        .or_else(|| gh_host.map(str::to_owned))
         .or_else(|| last.and_then(host_of))
         .unwrap_or_else(|| "github.com".into())
 }
@@ -327,6 +331,7 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     let mut checks = Vec::new();
     let primary = primary_host(
         report.selected_account.as_deref(),
+        report.gh_host.as_deref(),
         report.last_account.as_deref(),
     );
 

@@ -12,6 +12,7 @@ use crate::session::Section;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Config {
     pub ui: UiConfig,
@@ -35,6 +36,7 @@ pub struct Config {
 
 /// `[issues]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct IssuesConfig {
     /// `[[issues.tabs]]`: when present, exactly these tabs in this order;
@@ -44,6 +46,7 @@ pub struct IssuesConfig {
 
 /// One `[[scopes]]` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 pub struct ScopeConfig {
     /// One word, for `:scope <name>` and the top line.
     pub name: String,
@@ -53,6 +56,7 @@ pub struct ScopeConfig {
 
 /// `[alerts]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct AlertsConfig {
     /// What alerts, by name; unset: all (founder, 2026-10-01). `[]` turns
@@ -81,6 +85,7 @@ impl AlertsConfig {
 
 /// `[safety]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct SafetyConfig {
     /// Refuse every write: review actions and CI re-runs.
@@ -92,6 +97,7 @@ pub struct SafetyConfig {
 
 /// `[changes]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct ChangesConfig {
     /// Repos of my world beyond the ones in my sections, as `owner/name`.
@@ -100,6 +106,7 @@ pub struct ChangesConfig {
 
 /// One `[[sections]]` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 pub struct SectionConfig {
     pub title: String,
     /// A GitHub search query; `is:pr` is added when missing.
@@ -107,6 +114,7 @@ pub struct SectionConfig {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct UiConfig {
     /// Glyph set (ADR 0005). Unicode works in every modern terminal font.
@@ -194,6 +202,7 @@ pub fn agent_writes(config: bool, env: impl Fn(&str) -> Option<String>) -> Resul
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum IconSet {
     #[default]
@@ -205,6 +214,7 @@ pub enum IconSet {
 /// `[ui] palette` (NEX-85). `colorblind` draws pass and added in blue,
 /// not green: red and blue stay apart for red-green colour blindness.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum Palette {
     #[default]
@@ -215,6 +225,7 @@ pub enum Palette {
 /// `[ui] cursor` (NEX-85). `selection` puts the cursor on the selected
 /// row, so screen readers and magnifiers follow it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum Cursor {
     #[default]
@@ -225,6 +236,7 @@ pub enum Cursor {
 /// `[ui] background` (NEX-61). `auto` asks the terminal; `dark` and
 /// `light` say it and ask nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum Background {
     #[default]
@@ -251,6 +263,7 @@ impl Background {
 /// tint; `reduced` shows the tint, still, for a moment; `none` shows no
 /// tint. The change marks stay in every mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum Motion {
     #[default]
@@ -264,6 +277,7 @@ pub enum Motion {
 /// light variant that `[ui] background` picks between. Cendre has three
 /// dark depths under upstream's names, and one light variant (NEX-306).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeName {
     #[default]
@@ -441,6 +455,53 @@ impl Default for Loaded {
             sections: Section::defaults(),
             scopes: Vec::new(),
             issue_tabs: crate::issues::Tab::defaults(),
+        }
+    }
+}
+
+/// The commented example config `ngt config example` prints (NEX-245):
+/// every key commented out with its default, so the file as printed
+/// changes nothing. Tests keep it equal to the defaults.
+pub const EXAMPLE: &str = include_str!("config.example.toml");
+
+impl Loaded {
+    /// Said once, at the first load of a config whose `[[sections]]`
+    /// differ from the defaults (NEX-245): they replace the defaults, so
+    /// one added section hides the four defaults.
+    pub fn sections_notice(&self) -> Option<String> {
+        self.config.sections.as_ref()?;
+        let defaults = Section::defaults();
+        (self.sections != defaults).then(|| {
+            format!(
+                "config: your [[sections]] replace the {} default sections; `ngt config \
+                 example` lists them",
+                defaults.len()
+            )
+        })
+    }
+
+    /// One line that names the unknown keys (NEX-245), for where the user
+    /// looks: stderr in a shell, the header in the TUI. A typo such as
+    /// `ui.icon` otherwise does nothing and says so only in the log and
+    /// `ngt doctor`. The keys are the file's text, cleaned.
+    pub fn unknown_keys_warning(&self) -> Option<String> {
+        let keys: Vec<String> = self
+            .unknown_keys
+            .iter()
+            .map(|k| crate::text::clean(k))
+            .collect();
+        match keys.as_slice() {
+            [] => None,
+            [one] => Some(format!(
+                "config: unknown key `{one}` is ignored; see `ngt doctor`"
+            )),
+            many => Some(format!(
+                "config: unknown keys are ignored: {}; see `ngt doctor`",
+                many.iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
         }
     }
 }
@@ -910,6 +971,154 @@ mod tests {
         assert_eq!(parse("").unwrap().config, Config::default());
         let missing = load(Path::new("/nonexistent/ngt/config.toml")).unwrap();
         assert_eq!(missing.config, Config::default());
+    }
+
+    /// NEX-245: `ngt config example` changes nothing as printed, and
+    /// says each default truly: with every commented key line put in,
+    /// it still loads, with no unknown key, the default sections and
+    /// issue tabs, and the default `[ui]` values.
+    #[test]
+    fn the_example_config_is_the_defaults() {
+        let loaded = parse(EXAMPLE).unwrap();
+        assert!(loaded.unknown_keys.is_empty(), "{:?}", loaded.unknown_keys);
+        assert_eq!(loaded.config, Config::default());
+        assert_eq!(loaded.sections, Section::defaults());
+        assert_eq!(loaded.sections_notice(), None);
+        let open = opened_example();
+        let loaded = parse(&open).unwrap_or_else(|e| panic!("{e}\n{open}"));
+        assert!(loaded.unknown_keys.is_empty(), "{:?}", loaded.unknown_keys);
+        assert_eq!(loaded.sections, Section::defaults());
+        assert_eq!(loaded.issue_tabs, crate::issues::Tab::defaults());
+        assert_eq!(
+            loaded.config.ui,
+            UiConfig {
+                kitty_keyboard: Some(true),
+                mouse: Some(true),
+                ..UiConfig::default()
+            }
+        );
+        assert!(!loaded.config.safety.read_only && !loaded.config.safety.agent_writes);
+        assert_eq!(
+            loaded.config.alerts.kinds().0,
+            crate::alert::Kind::ALL.to_vec()
+        );
+        assert_eq!(loaded.scopes.len(), 1);
+        assert_eq!(loaded.config.aliases.len(), 1);
+        assert_eq!(loaded.config.changes.repos.len(), 2);
+        // Each line fits an 80-column terminal.
+        for line in EXAMPLE.lines() {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+
+    /// The example with the `#` taken off every commented key line.
+    fn opened_example() -> String {
+        let key = |rest: &str| {
+            rest.starts_with("[[")
+                || rest.split_once(" = ").is_some_and(|(k, _)| {
+                    !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                })
+        };
+        EXAMPLE
+            .lines()
+            .map(|l| match l.strip_prefix("# ") {
+                Some(rest) if key(rest) => rest,
+                _ => l,
+            })
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    /// Review of #605: the example lists every key of the config. A new
+    /// key fails here until `config.example.toml` has it. Every field is
+    /// named below, so a new field of `Config` fails to compile first.
+    #[test]
+    fn the_example_lists_every_key() {
+        let section = SectionConfig {
+            title: "t".into(),
+            query: "q".into(),
+        };
+        // `Some` and one entry each, so the keys inside show.
+        let full = Config {
+            ui: UiConfig::default(),
+            sections: Some(vec![section.clone()]),
+            aliases: BTreeMap::from([("a".into(), "b".into())]),
+            changes: ChangesConfig::default(),
+            safety: SafetyConfig::default(),
+            alerts: AlertsConfig::default(),
+            scopes: vec![ScopeConfig {
+                name: "n".into(),
+                filter: "f".into(),
+            }],
+            issues: IssuesConfig {
+                tabs: Some(vec![section]),
+            },
+        };
+        // Each key as a path; a list is read at its first entry.
+        // `[aliases]` holds your own names: only the table counts.
+        fn paths(v: &serde_json::Value, at: &str, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(map) if at != "aliases" => {
+                    for (k, v) in map {
+                        let key = if at.is_empty() {
+                            k.clone()
+                        } else {
+                            format!("{at}.{k}")
+                        };
+                        paths(v, &key, out);
+                    }
+                }
+                serde_json::Value::Array(items) if items.first().is_some_and(|i| i.is_object()) => {
+                    paths(&items[0], at, out);
+                }
+                _ => out.push(at.to_owned()),
+            }
+        }
+        let mut keys = Vec::new();
+        paths(&serde_json::to_value(&full).unwrap(), "", &mut keys);
+        assert!(keys.len() >= 20, "{keys:?}");
+        let open: toml::Value = toml::from_str(&opened_example()).unwrap();
+        for key in keys {
+            let found = key.split('.').try_fold(&open, |v, part| {
+                let v = match v {
+                    toml::Value::Array(items) => items.first()?,
+                    v => v,
+                };
+                v.get(part)
+            });
+            assert!(found.is_some(), "`{key}` is not in config.example.toml");
+        }
+    }
+
+    /// NEX-245: custom sections are told once that they replace the
+    /// defaults; the defaults written out are not custom.
+    #[test]
+    fn custom_sections_are_told_they_replace_the_defaults() {
+        let loaded = parse("[[sections]]\ntitle = \"Team\"\nquery = \"is:pr team:x\"\n").unwrap();
+        assert_eq!(
+            loaded.sections_notice().as_deref(),
+            Some(
+                "config: your [[sections]] replace the 4 default sections; `ngt config example` \
+                 lists them"
+            )
+        );
+        assert_eq!(parse("").unwrap().sections_notice(), None);
+    }
+
+    /// NEX-245: one line names the unknown keys, cleaned of control
+    /// characters; none when every key is known.
+    #[test]
+    fn unknown_keys_make_one_warning_line() {
+        let warning = |text: &str| parse(text).unwrap().unknown_keys_warning();
+        assert_eq!(warning("[ui]\nicons = \"ascii\"\n"), None);
+        assert_eq!(
+            warning("[ui]\nicon = \"ascii\"\n").as_deref(),
+            Some("config: unknown key `ui.icon` is ignored; see `ngt doctor`")
+        );
+        assert_eq!(
+            warning("sectons = 1\n[ui]\n\"a\\u001b[2Jb\" = 1\n").as_deref(),
+            Some("config: unknown keys are ignored: `sectons`, `ui.a [2Jb`; see `ngt doctor`")
+        );
     }
 
     #[test]

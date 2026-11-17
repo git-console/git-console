@@ -886,3 +886,13 @@ actionable.
   with `gh issue view --json closedByPullRequestsReferences`: gh leaves
   closed PRs out (`includeClosedPrs` false), ngt asks for them; gh
   prints an app's login as `app/<name>`, GraphQL as `<name>`.
+- A new config key goes into `config.example.toml` too:
+  `config::tests::the_example_lists_every_key` serializes a filled
+  `Config` (the config types derive `Serialize` in tests only) and
+  fails on a key path the example lacks. A new field of `Config` itself
+  fails to compile there first.
+- `local_repo` (NEX-245) follows gh, then git: only remotes on the
+  account's host count (gh's `FilterByHosts`), before `gh-resolved` and
+  the name order; the `.git` search stops at another user's `.git` and
+  at `GIT_CEILING_DIRECTORIES`. Tests pass the owner check as a closure
+  (`from_checkout_owned`): a test cannot make a file of another user.

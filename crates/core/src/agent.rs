@@ -972,6 +972,7 @@ pub fn pr_status_meta(
         schema: SCHEMA,
         command: "pr status",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         synced_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         untrusted_fields: UNTRUSTED_PR_STATUS,
@@ -2343,6 +2344,7 @@ pub fn rerun_records(
         schema: SCHEMA,
         command: "ci rerun",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: report.pr_ref.to_string(),
         pr_id: report.pr_id.to_string(),
@@ -2432,6 +2434,7 @@ pub fn write_records(
             schema: SCHEMA,
             command: crate::writes::command(report.kind),
             account: account.to_owned(),
+            repo_from: None,
             read_at_ms: now_ms,
             pr: report.pr_ref.to_string(),
             pr_id: report.pr_id.to_string(),
@@ -2482,6 +2485,7 @@ pub fn watch_meta(
         schema: SCHEMA,
         command: "watch pr",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         until: plan.until.as_str(),
@@ -2553,6 +2557,7 @@ pub fn threads_records(
         schema: SCHEMA,
         command: "pr threads",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         pr_id: pr.summary.id.to_string(),
@@ -2993,10 +2998,11 @@ pub fn xray_records(
         head.map(String::as_str),
         detail.and_then(|d| d.seen_base()),
     );
-    let mut out = vec![X::Meta(r::XrayMeta {
+    let mut out = vec![X::Meta(Box::new(r::XrayMeta {
         schema: SCHEMA,
         command: "xray pr",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         pr_id: pr.summary.id.to_string(),
@@ -3021,7 +3027,7 @@ pub fn xray_records(
         unplaced_reviews: stored.versions.as_ref().map(|v| v.unplaced_reviews.len()),
         untrusted_fields: UNTRUSTED_XRAY,
         trust,
-    })];
+    }))];
     // Each version by the commit it prints before: its first, else the
     // first of the next version with commits; `None`: after the last.
     let versions = stored
@@ -3404,6 +3410,7 @@ pub fn xray_compare_records(
         schema: SCHEMA,
         command: "xray compare",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
         pr_id: pr.summary.id.to_string(),
@@ -3661,6 +3668,7 @@ pub fn failures_records(
         schema: SCHEMA,
         command: "ci failures",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: report.pr_ref.to_string(),
         pr_id: report.pr_id.to_string(),
@@ -3853,6 +3861,7 @@ pub fn pr_show_records(
         schema: SCHEMA,
         command: "pr show",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: s.pr_ref.to_string(),
         pr_id: s.id.to_string(),
@@ -4468,6 +4477,7 @@ pub fn ci_checks_records(
         schema: SCHEMA,
         command: "ci checks",
         account: account.to_owned(),
+        repo_from: None,
         read_at_ms: now_ms,
         pr: clean(&pr.pr_ref.to_string()),
         pr_id: pr.id.to_string(),

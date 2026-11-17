@@ -486,15 +486,19 @@ async fn edit(
     kitty: bool,
     mouse: bool,
 ) -> io::Result<std::result::Result<String, String>> {
-    let command = match ngt_core::review::editor_command(|k| std::env::var(k).ok()) {
-        Ok(c) => c,
-        Err(e) => return Ok(Err(e)),
-    };
+    // gh's order (NEX-245): asking gh for its `editor` setting runs gh,
+    // so the choice is made on the blocking pool too.
     events.stop_terminal();
     terminal::restore_if_active();
-    let text = tokio::task::spawn_blocking(move || ngt_core::review::edit_text(&command, &initial))
-        .await
-        .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));
+    let text = tokio::task::spawn_blocking(move || {
+        let command = ngt_core::review::editor_command(
+            |k| std::env::var(k).ok(),
+            || ngt_core::review::gh_editor("gh".as_ref()),
+        )?;
+        ngt_core::review::edit_text(&command, &initial)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));
     events.discard_interrupt();
     *tui = terminal::init(kitty, mouse)?;
     // Some terminals keep the old screen: clear it, so the first frame

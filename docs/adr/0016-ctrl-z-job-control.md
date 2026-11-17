@@ -18,6 +18,10 @@ The TUI depends on `rustix` (unix only) with the `process` feature and calls
 Amended 2026-09-28 (NEX-78): the TUI also uses the `event` feature, for
 `poll` while it reads the answer to the keyboard probe. It adds no crate.
 
+Amended 2026-11-17 (NEX-245): `ngt-core` uses the same `process` feature
+for `geteuid`: as git does, a bare PR number never reads a checkout whose
+`.git` another user owns. It adds no crate and no feature to the build.
+
 On Ctrl-Z the main loop restores the terminal, stops the process group, and,
 once continued, builds a new terminal, which repaints every cell. Windows
 has no job control; Ctrl-Z does nothing there.

@@ -51,6 +51,7 @@ mod tests {
             ),
             config: ConfigState::default(),
             selected_account: None,
+            gh_host: None,
             last_account: Some("me@github.com".into()),
             last_run: Some(ngt_core::timing::LastRun {
                 at_ms: 1_790_000_000_000,

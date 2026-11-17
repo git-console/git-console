@@ -623,6 +623,12 @@ pub struct PrStatusMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// When the detail was read.
     pub synced_at_ms: Option<i64>,
@@ -1379,6 +1385,12 @@ pub struct RerunMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
@@ -1430,6 +1442,12 @@ pub struct WriteMeta {
     /// The command, for example `"pr approve"`.
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
@@ -1499,6 +1517,12 @@ pub struct FailuresMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub pr: String,
@@ -1832,6 +1856,12 @@ pub struct CiChecksMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub pr: String,
@@ -1923,6 +1953,12 @@ pub struct ThreadsMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
@@ -2045,7 +2081,7 @@ pub struct ThreadsEnd {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum XrayRecord {
-    Meta(XrayMeta),
+    Meta(Box<XrayMeta>),
     Version(Box<XrayVersion>),
     Commit(Box<XrayCommit>),
     Gone(XrayThreads),
@@ -2058,6 +2094,12 @@ pub struct XrayMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
@@ -2254,6 +2296,12 @@ pub struct XrayCompareMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// The PR's stable ID (`pr:gh:<repo_id>:<number>`).
@@ -2379,6 +2427,12 @@ pub struct WatchMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     pub pr: String,
     /// `checks`, `failure`, `ready`, `merged` or `review`.
@@ -2451,6 +2505,12 @@ pub struct PrShowMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub pr: String,
@@ -2719,6 +2779,12 @@ pub struct ContextMeta {
     pub schema: u32,
     pub command: &'static str,
     pub account: String,
+    /// Where ngt took the repo of a bare PR number from (NEX-245):
+    /// `GH_REPO`, or `git remote <name>` of the current folder's
+    /// checkout. Left out, never `null`, when the command named the repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub repo_from: Option<String>,
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub pr: String,

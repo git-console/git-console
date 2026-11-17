@@ -84,6 +84,7 @@ pub fn report(accounts: usize, now: i64) -> Report {
             read_only: Some(true),
         },
         selected_account: None,
+        gh_host: None,
         last_account: Some("torben@github.com".into()),
         gh: Gh {
             installed: true,

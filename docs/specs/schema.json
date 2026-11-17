@@ -808,6 +808,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -3836,6 +3840,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -4370,6 +4378,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -4721,6 +4733,10 @@
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",
@@ -8004,6 +8020,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "reviews_total": {
               "$ref": "#/$defs/OrUnknown",
               "description": "The reviews GitHub counts: each writer's latest approval or change\nrequest. `unknown`: not read (a detail stored before NEX-151)."
@@ -9209,6 +9229,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -9911,6 +9935,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -10114,6 +10142,10 @@
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",
@@ -11058,6 +11090,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
+            },
             "schema": {
               "format": "uint32",
               "minimum": 0,
@@ -11523,6 +11559,10 @@
             "rebase_only": {
               "description": "After a new base: no file of the PR's own changed. `false` also\nwhen ngt cannot tell (a list GitHub cut).",
               "type": "boolean"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",
@@ -12919,6 +12959,10 @@
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "repo_from": {
+              "description": "Where ngt took the repo of a bare PR number from (NEX-245):\n`GH_REPO`, or `git remote <name>` of the current folder's\ncheckout. Left out, never `null`, when the command named the repo.",
+              "type": "string"
             },
             "schema": {
               "format": "uint32",

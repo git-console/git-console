@@ -1668,6 +1668,69 @@ fn an_agent_in_a_terminal_gets_json_and_no_tui() {
     assert!(text.trim_start().starts_with("ngt "), "human: {text}");
 }
 
+/// NEX-245: an unknown config key shows where a person looks: one line
+/// on a terminal's stderr for a command, and the header in the TUI. An
+/// agent gets no such line: its stderr holds only the JSON error.
+#[test]
+fn an_unknown_config_key_is_told_on_the_terminal() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("config-typo");
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[ui]\nicon = \"ascii\"\n",
+    )
+    .unwrap();
+    let said = "config: unknown key `ui.icon` is ignored; see `ngt doctor`";
+    let run = |env: &[(&str, &str)]| {
+        let mut pty = Pty::spawn_args(&sb, &["schema", "next"], env);
+        let end = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = pty.child.try_wait().unwrap() {
+                break status.code();
+            }
+            assert!(Instant::now() < end, "ngt schema did not exit");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(200)) {
+            pty.bytes.extend_from_slice(&chunk);
+        }
+        assert_eq!(status, Some(0));
+        String::from_utf8_lossy(&pty.bytes).into_owned()
+    };
+    let text = run(&[]);
+    assert!(text.starts_with(&format!("warning: {said}")), "{text}");
+    let text = run(&[("CLAUDECODE", "1")]);
+    assert!(!text.contains("unknown key"), "{text}");
+
+    let mut pty = Pty::spawn(&sb);
+    assert!(
+        pty.until(Duration::from_secs(10), |s| row(s, 0).contains(said)
+            || row(s, 1).contains(said)),
+        "{}",
+        pty.screen.screen().contents()
+    );
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+
+    // Custom sections replace the defaults: said at the first start only.
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[[sections]]\ntitle = \"Team\"\nquery = \"is:pr is:open team-review-requested:o/t\"\n",
+    )
+    .unwrap();
+    let note = "config: your [[sections]] replace the 4 default sections";
+    let mut pty = Pty::spawn(&sb);
+    assert!(
+        pty.until(Duration::from_secs(10), |s| row(s, 0).contains(note)
+            || row(s, 1).contains(note)),
+        "{}",
+        pty.screen.screen().contents()
+    );
+    pty.quit();
+    let text = run(&[]);
+    assert!(!text.contains(note), "said once: {text}");
+}
+
 /// Every frame the app draws starts and ends with the DEC 2026 markers.
 fn assert_frames_are_synced(bytes: &[u8]) {
     let mut rest = bytes;

@@ -820,18 +820,57 @@ pub fn describe(w: &Write) -> Vec<String> {
     lines
 }
 
-/// The editor for bodies, as git picks it: `$VISUAL`, then `$EDITOR`, then
-/// `vi`. The value is split like a shell would (`code --wait`); it is not
-/// run through a shell. `env` reads one variable.
-pub fn editor_command(env: impl Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
-    let raw = ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(&env)
-        .find(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "vi".into());
+/// The editor for bodies, in gh's order (NEX-245; gh's
+/// `cmdutil.DetermineEditor` and `surveyext`): `GH_EDITOR`, gh's `editor`
+/// setting, `GIT_EDITOR`, `VISUAL`, `EDITOR`, then `vi` (`notepad` on
+/// Windows). gh's own default is nano; ngt keeps vi, which every Unix
+/// has, as git does. The value is split like a shell would (`code
+/// --wait`); it is not run through a shell. `env` reads one variable;
+/// `gh_setting` asks gh (`gh_editor`) and runs only when `GH_EDITOR` is
+/// not set.
+pub fn editor_command(
+    env: impl Fn(&str) -> Option<String>,
+    gh_setting: impl FnOnce() -> Option<String>,
+) -> Result<Vec<String>, String> {
+    let set = |v: &String| !v.trim().is_empty();
+    let raw = env("GH_EDITOR")
+        .filter(set)
+        .or_else(|| gh_setting().filter(set))
+        .or_else(|| {
+            ["GIT_EDITOR", "VISUAL", "EDITOR"]
+                .into_iter()
+                .filter_map(&env)
+                .find(set)
+        })
+        .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into());
     match shlex::split(&raw) {
         Some(words) if !words.is_empty() => Ok(words),
         _ => Err(format!("cannot read the editor command `{raw}`")),
+    }
+}
+
+/// gh's `editor` setting (`gh config get editor`), read-only: gh runs
+/// with telemetry off, for at most 5 s, and only its first 4 KiB of
+/// output count. `None` when gh is missing, fails or has none set.
+/// Blocks: call it off the UI loop.
+pub fn gh_editor(gh: &std::ffi::OsStr) -> Option<String> {
+    use crate::child::{self, Ended};
+    let mut cmd = std::process::Command::new(gh);
+    cmd.args(["config", "get", "editor"])
+        .env("GH_TELEMETRY", "0")
+        .env("DO_NOT_TRACK", "1");
+    match child::run(
+        &mut cmd,
+        None,
+        Some(4096),
+        std::time::Duration::from_secs(5),
+    ) {
+        Ok(Ended::Exited { status, stdout }) if status.success() => {
+            let text = String::from_utf8(stdout).ok()?;
+            let line = text.lines().next()?.trim();
+            (!line.is_empty()).then(|| line.to_owned())
+        }
+        _ => None,
     }
 }
 
@@ -1254,7 +1293,7 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_is_chosen_like_git() {
+    fn the_editor_is_chosen_like_gh() {
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |k: &str| {
                 pairs
@@ -1263,16 +1302,70 @@ mod tests {
                     .map(|(_, v)| (*v).to_owned())
             }
         };
-        assert_eq!(editor_command(env(&[])).unwrap(), ["vi"]);
+        let none = || None;
+        let default = if cfg!(windows) { "notepad" } else { "vi" };
+        assert_eq!(editor_command(env(&[]), none).unwrap(), [default]);
         assert_eq!(
-            editor_command(env(&[("EDITOR", "nano"), ("VISUAL", "code --wait")])).unwrap(),
+            editor_command(env(&[("EDITOR", "nano"), ("VISUAL", "code --wait")]), none).unwrap(),
             ["code", "--wait"]
         );
         assert_eq!(
-            editor_command(env(&[("VISUAL", " "), ("EDITOR", "'my editor' -f")])).unwrap(),
+            editor_command(env(&[("VISUAL", " "), ("EDITOR", "'my editor' -f")]), none).unwrap(),
             ["my editor", "-f"]
         );
-        assert!(editor_command(env(&[("EDITOR", "vim \"unclosed")])).is_err());
+        assert!(editor_command(env(&[("EDITOR", "vim \"unclosed")]), none).is_err());
+        // NEX-245: gh's order. GH_EDITOR first, and gh is not asked.
+        let all: &'static [(&str, &str)] = &[
+            ("GH_EDITOR", "hx"),
+            ("GIT_EDITOR", "git-ed"),
+            ("VISUAL", "visual"),
+            ("EDITOR", "editor"),
+        ];
+        let asked = std::cell::Cell::new(false);
+        let gh = || {
+            asked.set(true);
+            Some("gh-ed --wait".to_owned())
+        };
+        assert_eq!(editor_command(env(all), gh).unwrap(), ["hx"]);
+        assert!(!asked.get(), "gh is asked only without GH_EDITOR");
+        // Then gh's setting, before GIT_EDITOR, VISUAL and EDITOR.
+        assert_eq!(
+            editor_command(env(&all[1..]), || Some("gh-ed --wait".into())).unwrap(),
+            ["gh-ed", "--wait"]
+        );
+        assert_eq!(
+            editor_command(env(&all[1..]), || Some(" ".into())).unwrap(),
+            ["git-ed"]
+        );
+        assert_eq!(editor_command(env(&all[2..]), none).unwrap(), ["visual"]);
+    }
+
+    /// NEX-245: gh's `editor` setting comes from `gh config get editor`,
+    /// which writes nothing. A missing or failing gh is no setting.
+    #[cfg(unix)]
+    #[test]
+    fn gh_editor_reads_gh_config() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ngt-gh-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let set = script(
+            "gh-set",
+            "[ \"$*\" = 'config get editor' ] || exit 2\necho 'code --wait'",
+        );
+        let unset = script("gh-unset", "echo");
+        let failing = script("gh-fail", "echo vim; exit 1");
+        assert_eq!(gh_editor(set.as_os_str()).as_deref(), Some("code --wait"));
+        assert_eq!(gh_editor(unset.as_os_str()), None);
+        assert_eq!(gh_editor(failing.as_os_str()), None);
+        assert_eq!(gh_editor(dir.join("no-gh").as_os_str()), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The editor gets the draft and its result comes back; the file is

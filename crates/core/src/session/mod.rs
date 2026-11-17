@@ -584,6 +584,13 @@ pub enum Update {
     NewVersion {
         text: String,
     },
+    /// What the header says about the config at start (NEX-245): keys
+    /// this ngt does not know (`warning`), or, once, that custom
+    /// sections replace the defaults. Built by `config::Loaded`.
+    ConfigNotice {
+        text: String,
+        warning: bool,
+    },
     /// The browser is starting on this page (NEX-70).
     Browsing {
         url: String,
@@ -730,6 +737,7 @@ impl Update {
             Self::Context { .. } => "Context",
             Self::ContextFailed { .. } => "ContextFailed",
             Self::NewVersion { .. } => "NewVersion",
+            Self::ConfigNotice { .. } => "ConfigNotice",
             Self::Browsing { .. } => "Browsing",
             Self::BrowseFailed { .. } => "BrowseFailed",
             Self::Copied { .. } => "Copied",

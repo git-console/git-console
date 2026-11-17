@@ -147,17 +147,24 @@ you ask for, so an agent waits on one command. See
 - **Accounts.** ngt takes the token from the GitHub CLI (or
   `GH_TOKEN`). It never stores the token, and sends it only to the
   account's GitHub host. With several accounts, pick one with
-  `--account login@host`.
+  `--account login@host`. As in gh, `GH_HOST` picks the host, and in a
+  clone `ngt pr show 123` takes the repo from its git remote (or
+  `GH_REPO`).
+- **Config.** ngt needs none. `ngt config example` prints every key
+  with its default; `[[sections]]` in the file replace the default PR
+  lists, so copy the ones you want to keep.
 - **Terminals.** ngt works from 80×24, without a Nerd Font, and without
   colour (`NO_COLOR`). It runs on macOS and Linux; on Windows the
   tests run each week.
 - **Data.** The config is in `~/.config/ngt`, the cache in
   `~/.cache/ngt`, and logs in `~/.local/state/ngt`. `ngt --help` names
   the variables that move them.
-- **Uninstall.** `cargo uninstall ngt`, then delete those three folders.
-  If you ran `ngt skill install`, also delete `~/.claude/skills/ngt` and
-  `~/.agents/skills/ngt`; if you added the MCP server, run
-  `claude mcp remove ngt`.
+- **Uninstall.** Run `ngt skill uninstall` if you installed the skill,
+  and `claude mcp remove ngt` if you added the MCP server. Remove the
+  binary as you installed it (`brew uninstall ngt`, `cargo uninstall
+  ngt`), then delete the three folders above (Windows: `%APPDATA%\ngt`
+  and `%LOCALAPPDATA%\ngt`). Details:
+  [docs/specs/cli.md](docs/specs/cli.md#uninstall-nex-245).
 - **Problems.** `ngt doctor` checks the setup and says what is wrong;
   `ngt doctor --online` also asks GitHub for each token's scopes. An
   org's PRs missing: authorize the token for the org's SSO, or run

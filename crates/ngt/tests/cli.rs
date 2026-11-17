@@ -241,6 +241,36 @@ fn unknown_config_keys_warn_in_the_log_only() {
     assert!(sb.log_text().contains("unknown config key `ui.sparkle`"));
 }
 
+/// NEX-245: `ngt config example` prints the commented example as TOML,
+/// also into a pipe, and also when the config is broken; it reads and
+/// writes no file. Saved as the config, it loads with no warning.
+#[test]
+fn config_example_prints_a_config_that_changes_nothing() {
+    let sb = Sandbox::new("config-example");
+    let file = sb.root.join("config/config.toml");
+    std::fs::write(&file, "[ui]\nicons = \"emoji\"\n").unwrap();
+    let out = sb.run(&["config", "example"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("# An example ngt config."), "{text}");
+    assert!(
+        text.contains("# [[sections]]\n# title = \"Needs my review\""),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[ui]\nicons = \"emoji\"\n"
+    );
+    // As the config: no warning, the defaults.
+    std::fs::write(&file, &text).unwrap();
+    let out = sb.run(&["ci", "o/r#1"], &[]);
+    assert_eq!(json_error(&out)["error"]["code"], "auth", "{out:?}");
+    assert!(!sb.log_text().contains("unknown config key"));
+    let out = sb.run(&["config", "example", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
 #[test]
 fn invalid_config_is_a_config_error() {
     let sb = Sandbox::new("cfgbad");
@@ -267,6 +297,14 @@ fn a_crash_is_logged_and_points_to_the_log() {
         stderr.contains(&format!(
             "ngt crashed. Details are in the log in {}",
             logs.display()
+        )),
+        "{stderr}"
+    );
+    // NEX-245: where to report it.
+    assert!(
+        stderr.contains(&format!(
+            "Please report it at {}/issues/new?template=bug.yml with the output of `ngt doctor`",
+            env!("CARGO_PKG_REPOSITORY")
         )),
         "{stderr}"
     );
@@ -509,6 +547,117 @@ fn a_gh_that_is_not_logged_in_names_the_login() {
          terminal: a locked keyring may ask for its password.",
         "{err}"
     );
+}
+
+/// A gh that logs its arguments to `gh-args` beside it and says it is
+/// not logged in.
+#[cfg(unix)]
+fn logging_gh(sb: &Sandbox) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = sb.root.join("logging-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    let log = bin.join("gh-args");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'not logged in' >&2\nexit 1\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// NEX-245: with no account named, `GH_HOST` picks the host, as in gh:
+/// the token lookup asks gh for that host, the hint names it and its
+/// token variable, and doctor checks it. An account wins over it.
+#[cfg(unix)]
+#[test]
+fn gh_host_picks_the_host() {
+    let sb = Sandbox::new("gh-host");
+    let bin = logging_gh(&sb);
+    let path = bin.display().to_string();
+    let host = [("PATH", path.as_str()), ("GH_HOST", "GHE.example.com")];
+    let out = sb.run(&["next", "--sync"], &host);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = json_error(&out);
+    assert_eq!(
+        err["error"]["message"], "gh is not logged in to ghe.example.com",
+        "{err}"
+    );
+    assert!(
+        err["error"]["remediation"].as_str().unwrap().starts_with(
+            "Run `gh auth login --hostname ghe.example.com`, or set GH_ENTERPRISE_TOKEN."
+        ),
+        "{err}"
+    );
+    let args = std::fs::read_to_string(bin.join("gh-args")).unwrap();
+    assert_eq!(args, "auth token --hostname ghe.example.com\n");
+    // A read with no cache asks for the same token (exit 3, not 4).
+    let out = sb.run(&["next"], &host);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(
+        json_error(&out)["error"]["message"],
+        "gh is not logged in to ghe.example.com"
+    );
+    // Doctor checks the host a session would use.
+    let out = sb.run(&["doctor", "--json"], &host);
+    let report = doctor_json(&sb, &out);
+    assert_eq!(report["gh_host"], "ghe.example.com", "{report}");
+    let hosts: Vec<&str> = report["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["host"].as_str())
+        .collect();
+    assert_eq!(hosts, ["ghe.example.com"], "{report}");
+    // An account names its own host.
+    std::fs::remove_file(bin.join("gh-args")).unwrap();
+    let out = sb.run(&["next", "--sync", "--account", "me@github.com"], &host);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let args = std::fs::read_to_string(bin.join("gh-args")).unwrap();
+    assert_eq!(args, "auth token --hostname github.com --user me\n");
+    // A value that is no host is a usage error that names the variable.
+    let out = sb.run(&["next"], &[("GH_HOST", "https://ghe.example.com/")]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        json_error(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("GH_HOST `https://ghe.example.com/` is not a host")
+    );
+}
+
+/// NEX-245: with an account named, ngt reads its token from gh only. A
+/// token variable that is set then says so, names the host it is for,
+/// and the hint says how to use it. Never the token's value.
+#[test]
+fn a_token_variable_with_an_account_says_why_it_is_not_read() {
+    let sb = Sandbox::new("token-account");
+    let token = "ngt-test-not-a-token";
+    let out = sb.run(
+        &["next", "--sync"],
+        &[("GH_TOKEN", token), ("NGT_ACCOUNT", "octocat@github.com")],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = json_error(&out);
+    assert_eq!(
+        err["error"]["message"],
+        "no GitHub token found and the gh CLI is not installed; GH_TOKEN is set for github.com, \
+         but the account octocat@github.com (--account or NGT_ACCOUNT) takes its token from gh \
+         only",
+        "{err}"
+    );
+    assert_eq!(
+        err["error"]["remediation"],
+        "Install gh (https://cli.github.com), then run `gh auth login` as octocat, or leave out \
+         --account and NGT_ACCOUNT to use GH_TOKEN.",
+        "{err}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(token));
+    assert!(!sb.log_text().contains(token));
 }
 
 /// Doctor's JSON with the parts that change between runs replaced.
@@ -1573,6 +1722,114 @@ mod agent {
         let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
         assert_eq!(types, ["meta", "pr_status", "end"]);
         assert_eq!(rows[1]["verdict"], "blocked");
+    }
+
+    /// NEX-245: a bare PR number takes its repo from GH_REPO, else from
+    /// the git remote of the current folder's checkout, as gh does, and
+    /// `meta.repo_from` says which. A named repo stays as given.
+    #[test]
+    fn a_bare_number_takes_the_repo_of_the_current_folder() {
+        let sb = Sandbox::new("agent-bare-number");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_cli_14474.json"
+        ));
+        let status = |dir: &std::path::Path, env: &[(&str, &str)]| {
+            let out = sb.run_in(dir, &["pr", "status", "14474", "--json"], env);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["items"][0]["number"], 14474, "{v}");
+            assert_eq!(v["items"][0]["repo"], "cli/cli", "{v}");
+            v["meta"]["repo_from"].clone()
+        };
+        assert_eq!(status(&sb.root, &[("GH_REPO", "cli/cli")]), "GH_REPO");
+        // A checkout of a fork: gh's order puts upstream first.
+        let clone = sb.root.join("clone");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        std::fs::create_dir_all(clone.join("src/deep")).unwrap();
+        std::fs::write(
+            clone.join(".git/config"),
+            "[core]\n\tbare = false\n\
+             [remote \"origin\"]\n\turl = git@github.com:me/cli.git\n\
+             [remote \"upstream\"]\n\turl = https://github.com/cli/cli.git\n",
+        )
+        .unwrap();
+        let deep = clone.join("src/deep");
+        assert_eq!(status(&deep, &[]), "git remote upstream");
+        // The log says it: the line comes after the log starts.
+        assert!(
+            sb.log_text().contains("the repo of a bare PR number"),
+            "{}",
+            sb.log_text()
+        );
+        // Review of #605: as in gh, only remotes on the account's host
+        // count. An upstream on another host is passed over for origin.
+        let mixed = sb.root.join("mixed");
+        std::fs::create_dir_all(mixed.join(".git")).unwrap();
+        std::fs::write(
+            mixed.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://github.com/cli/cli.git\n\
+             [remote \"upstream\"]\n\turl = git@gitlab.com:o/r.git\n",
+        )
+        .unwrap();
+        assert_eq!(status(&mixed, &[]), "git remote origin");
+        // With no remote on the account's host, it names theirs.
+        let other = sb.root.join("other-host");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        std::fs::write(
+            other.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://ghe.corp/cli/cli.git\n",
+        )
+        .unwrap();
+        let out = sb.run_in(&other, &["pr", "status", "14474"], &[]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            "`14474` needs a repo: no git remote of this checkout is on github.com, the \
+             account's host (they are on ghe.corp); use --account or GH_HOST for that host, \
+             set GH_REPO=OWNER/REPO, or use OWNER/REPO#14474"
+        );
+        // GH_REPO wins over the checkout.
+        let out = sb.run_in(
+            &deep,
+            &["pr", "status", "14474", "--json"],
+            &[("GH_REPO", "me/cli")],
+        );
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        // A named repo is left as given: no `repo_from`.
+        let out = sb.run_in(&deep, &["pr", "status", "cli/cli#14474", "--json"], &[]);
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(v["meta"].get("repo_from").is_none(), "{v}");
+        // NDJSON says it in the meta record too.
+        let rows = records(&sb.run_in(&deep, &["pr", "status", "14474", "--ndjson"], &[]));
+        assert_eq!(rows[0]["repo_from"], "git remote upstream");
+        // Outside a checkout, with no GH_REPO, it says what to do.
+        let out = sb.run(&["pr", "status", "14474"], &[]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            "`14474` needs a repo: run it in a clone of the repo, set GH_REPO=OWNER/REPO, or \
+             use OWNER/REPO#14474"
+        );
+        let out = sb.run(&["pr", "status", "14474"], &[("GH_REPO", "cli")]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            json_error(&out)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("GH_REPO `cli` is not a repo"),
+        );
+        // A remote on another host is that host's PR: never one of the
+        // account's host.
+        let out = sb.run(
+            &["pr", "status", "14474"],
+            &[("GH_REPO", "ghe.corp/cli/cli")],
+        );
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            json_error(&out)["error"]["message"],
+            "cli/cli is on ghe.corp; this account is on github.com"
+        );
     }
 
     /// NEX-173: open PRs that change the same files, from real file
@@ -3342,16 +3599,22 @@ fn an_agent_gets_the_full_help_and_no_tui() {
         "{help}"
     );
     assert!(help.contains("--confirm"), "{help}");
+    // NEX-245: a person's hint names the command's own help.
     let person = sb.run(&misused, &[]);
     assert_eq!(
         json_error(&person)["error"]["remediation"],
-        "Run `ngt --help` for usage."
+        "Run `ngt ci rerun --help` for usage."
     );
     // A variable that people's terminals also set is no agent.
     let cursor = sb.run(&misused, &[("CURSOR_TRACE_ID", "x")]);
     assert_eq!(
         json_error(&cursor)["error"]["remediation"],
-        "Run `ngt --help` for usage."
+        "Run `ngt ci rerun --help` for usage."
+    );
+    let group = sb.run(&["pr"], &[]);
+    assert_eq!(
+        json_error(&group)["error"]["remediation"],
+        "Run `ngt pr --help` for usage."
     );
 
     let bare = sb.run(&[], &[("CODEX_SANDBOX", "seatbelt")]);
@@ -3672,6 +3935,37 @@ fn skill_install_writes_where_agents_read_and_keeps_changed_files() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
     }
+
+    // NEX-245: uninstall removes what install wrote, with the same care.
+    // A file you changed stops it; a file you added stays.
+    std::fs::write(sb.root.join(".agents/skills/ngt/mine.md"), "mine").unwrap();
+    std::fs::write(&home_skill, "changed again").unwrap();
+    let out = sb.run(&["skill", "uninstall"], &[]);
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let report = golden(&out);
+    assert_eq!(report["outcome"], "refused", "{report}");
+    assert_eq!(report["files"][0]["action"], "refuse", "{report}");
+    assert!(sb.root.join(".agents/skills/ngt/SKILL.md").is_file());
+    let out = sb.run(&["skill", "uninstall", "--force"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let report = golden(&out);
+    assert_eq!(report["outcome"], "uninstalled", "{report}");
+    assert!(!sb.root.join(".claude/skills/ngt").exists());
+    let left: Vec<_> = std::fs::read_dir(sb.root.join(".agents/skills/ngt"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["mine.md"]);
+    // The project's copy is apart; uninstall it from a subdirectory.
+    let out = sb.run_in(
+        &project.join("src"),
+        &["skill", "uninstall", "--scope", "project"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!project.join(".claude/skills/ngt").exists());
+    assert!(!project.join(".agents/skills/ngt").exists());
+    assert!(project.join(".git").is_dir());
 }
 
 mod mcp {

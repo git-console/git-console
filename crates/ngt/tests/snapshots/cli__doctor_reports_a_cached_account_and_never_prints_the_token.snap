@@ -67,6 +67,7 @@ expression: "doctor_json(&sb, &out)"
     "installed": true,
     "version": "2.100.0"
   },
+  "gh_host": null,
   "hosts": [
     {
       "check": null,

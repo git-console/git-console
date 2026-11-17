@@ -15,10 +15,23 @@ fn label(owner: &Owner) -> String {
     format!("{}@{}", owner.login, owner.account.host)
 }
 
+/// Whether `owner` is an account the run may use (NEX-245): the named
+/// account, else one on `GH_HOST`'s host, else any.
+fn wanted(owner: &Owner, selector: Option<&Selector>, gh_host: Option<&Host>) -> bool {
+    match (selector, gh_host) {
+        (Some(s), _) => {
+            s.login.eq_ignore_ascii_case(&owner.login) && s.host == owner.account.host.domain()
+        }
+        (None, Some(host)) => *host == owner.account.host,
+        (None, None) => true,
+    }
+}
+
 /// Start the session worker for the TUI.
 pub fn start(
     dirs: Dirs,
     selector: Option<Selector>,
+    gh_host: Option<Host>,
     loaded: &ngt_core::config::Loaded,
     read_only: bool,
     doctor: ngt_core::doctor::Runner,
@@ -30,20 +43,22 @@ pub fn start(
     move |updates, commands| {
         tokio::spawn(async move {
             let (preload, last_host) = {
-                let (dirs, selector) = (dirs.clone(), selector.clone());
+                let (dirs, selector, gh_host) = (dirs.clone(), selector.clone(), gh_host.clone());
                 tokio::task::spawn_blocking(move || {
                     let last = accounts::last(&dirs.state);
                     let host = last.as_ref().map(|o| o.account.host.clone());
                     (
-                        last.and_then(|o| preload(&dirs, &o, selector.as_ref())),
+                        last.filter(|o| wanted(o, selector.as_ref(), gh_host.as_ref()))
+                            .and_then(|o| preload(&dirs, &o)),
                         host,
                     )
                 })
                 .await
                 .unwrap_or_default()
             };
-            // Without --account, stay on the last session's host; gh's active
-            // account there decides the login.
+            // Without --account, use GH_HOST, else stay on the last
+            // session's host; gh's active account there decides the login.
+            let last_host = gh_host.or(last_host);
             let state_dir = dirs.state.clone();
             let config_file = dirs.config_file();
             let connect = move |rebuild| {
@@ -84,9 +99,11 @@ pub fn start(
 /// the token's account, and a read of my world, or of one PR's detail,
 /// first. A sync that stops (rate limit, refused token) is the command's
 /// error; a repo that fails is counted in `meta`.
+///
+/// `wanted`: the named account, and `GH_HOST` when none is named.
 pub async fn source(
     dirs: Dirs,
-    selector: Option<Selector>,
+    (selector, gh_host): (Option<Selector>, Option<Host>),
     sections: Vec<Section>,
     repos: Vec<String>,
     read_only: bool,
@@ -125,7 +142,7 @@ pub async fn source(
     let mut write = None;
     let mut failures = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
-        let host = last.map(|o| o.account.host);
+        let host = gh_host.or(last.map(|o| o.account.host));
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
@@ -311,12 +328,10 @@ pub async fn source(
         }
         (c.cache, c.label)
     } else {
-        let last_host = last.as_ref().map(|o| o.account.host.clone());
-        let Some(owner) = last.filter(|o| {
-            selector.as_ref().is_none_or(|s| {
-                s.login.eq_ignore_ascii_case(&o.login) && s.host == o.account.host.domain()
-            })
-        }) else {
+        let last_host = gh_host
+            .clone()
+            .or_else(|| last.as_ref().map(|o| o.account.host.clone()));
+        let Some(owner) = last.filter(|o| wanted(o, selector.as_ref(), gh_host.as_ref())) else {
             token_before_no_cache(selector.as_ref(), last_host).await?;
             return Err(Error::not_cached(
                 "there is no local cache for this account yet",
@@ -358,6 +373,7 @@ pub async fn source(
         config_file,
         config_repos: repos,
         config_not_found,
+        repo_from: None,
     })
 }
 
@@ -392,6 +408,7 @@ async fn token_before_no_cache(selector: Option<&Selector>, last_host: Option<Ho
 pub async fn watch_pr(
     dirs: Dirs,
     selector: Option<Selector>,
+    gh_host: Option<Host>,
     read_only: bool,
     target: ngt_core::grammar::PrTarget,
     plan: ngt_core::watch::Plan,
@@ -413,7 +430,7 @@ pub async fn watch_pr(
         connect(
             dirs,
             selector,
-            last.map(|o| o.account.host),
+            gh_host.or(last.map(|o| o.account.host)),
             read_only,
             Rebuild::Allowed,
         ),
@@ -499,13 +516,9 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
 }
 
 /// The last session's account and cache, so the first frame shows data
-/// before any network call. Only if it matches `--account`, when given.
-fn preload(dirs: &Dirs, last: &Owner, selector: Option<&Selector>) -> Option<(Cache, String)> {
-    if let Some(s) = selector
-        && (!s.login.eq_ignore_ascii_case(&last.login) || s.host != last.account.host.domain())
-    {
-        return None;
-    }
+/// before any network call. The caller checks that it is the account the
+/// run asks for (`wanted`).
+fn preload(dirs: &Dirs, last: &Owner) -> Option<(Cache, String)> {
     match Cache::open(&dirs.cache, last) {
         Ok(cache) => {
             ngt_core::timing::phase("cache_open");
@@ -546,13 +559,13 @@ fn debug_pacing() -> ngt_github::Pacing {
 async fn connect(
     dirs: Dirs,
     selector: Option<Selector>,
-    last_host: Option<Host>,
+    default_host: Option<Host>,
     read_only: bool,
     rebuild: ngt_core::cache::Rebuild,
 ) -> Result<Connected<Guarded<GitHub>>> {
     let host = match &selector {
         Some(s) => Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
-        None => last_host.unwrap_or_else(Host::github_com),
+        None => default_host.unwrap_or_else(Host::github_com),
     };
     // Token lookup runs gh; building the HTTP client loads the system's TLS
     // settings. Both block, so they run on the blocking pool, never on an

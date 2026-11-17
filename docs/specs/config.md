@@ -8,9 +8,20 @@ Where: `$XDG_CONFIG_HOME/ngt/config.toml` (usually
 `~/.config/ngt/config.toml`), or `$NGT_CONFIG_DIR/config.toml`. `ngt doctor`
 prints the path.
 
-- No file means defaults. ngt never writes the file.
-- An unknown key is a warning in the log (and in `ngt doctor`), never an
-  error, so an older ngt accepts a newer file.
+- No file means defaults. ngt never writes the file (only `:theme`
+  saves its choice under `[ui]`).
+- `ngt config example` prints a commented example with every key and
+  its default, and the default sections (NEX-245). It writes nothing:
+  `ngt config example > ~/.config/ngt/config.toml` saves it. As printed,
+  every key is commented out, so the file changes nothing until you
+  edit it. The example is `crates/core/src/config.example.toml`; a test
+  keeps its defaults true.
+- An unknown key is a warning, never an error, so an older ngt accepts a
+  newer file. The log and `ngt doctor` name it. A command on a terminal
+  also prints one line on stderr (`warning: config: unknown key
+  \`ui.icon\` is ignored; see \`ngt doctor\``), and the TUI's header
+  says it at start, until a key (NEX-245). An agent, a pipe and `ngt mcp` get no such
+  line: their stderr holds only the JSON error.
 - A bad value is a config error: every command but `ngt doctor` stops, with
   the file and line. A file TOML cannot read gives its first error. A
   file it reads gives every error of the checks after it (sections,
@@ -181,7 +192,11 @@ file is then private (0600 on Unix). A message says where it was saved
 
 The lists the TUI shows, in this order. `1`–`9` and `Tab` switch between
 them. When the file has `[[sections]]`, these replace the defaults (founder,
-2026-09-25): to keep a default, copy it.
+2026-09-25): to keep a default, copy it (`ngt config example` lists
+them). The first time ngt loads sections that differ from the
+defaults, it says so once (NEX-245): in the TUI's header until a key,
+or on a terminal's stderr for a command. A file in the state folder
+(`told-custom-sections`) records that it was said.
 
 | Key | Meaning |
 |---|---|

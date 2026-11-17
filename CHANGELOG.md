@@ -7,6 +7,35 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Every command's `--help` ends with 1 to 3 examples, as gh's does
+  (NEX-245): a review write and `ci rerun` show the dry run, then the
+  send with `--confirm`. `ngt --help` also lists `GH_HOST`, `GH_REPO`,
+  the editor variables, `NGT_NO_UPDATE_NOTIFIER` and
+  `NGT_KITTY_KEYBOARD`.
+- `ngt config example` prints a commented config with every key, its
+  default and the default sections (NEX-245). It writes nothing; as
+  printed it changes nothing. The first load of custom `[[sections]]`
+  says once that they replace the defaults.
+- `ngt skill uninstall` removes the skill that `skill install` wrote
+  (NEX-245), with the same care: only ngt's files that did not change
+  (else exit 6, nothing removed, unless `--force`), never through a
+  link (in a project, also not through a committed `.claude` link,
+  for install too); a file you added stays. Codex and Copilot read one
+  copy: removing it for one names both. The CLI spec has uninstall
+  steps per system.
+- An unknown config key (`ui.icon`) now shows where you look (NEX-245):
+  one line on a terminal's stderr for a command, and the TUI's header
+  at start. Agents and pipes get no such line.
+- A bare PR number works in the shell, as in gh (NEX-245): `ngt pr show
+  123` takes the repo from `GH_REPO`, else from the git remote of the
+  current folder's checkout (gh's choice of remote, `gh repo
+  set-default` included; only remotes on the account's host count).
+  ngt reads the files and runs no git; as git, it skips a `.git` that
+  another user owns. The records' `meta.repo_from` says where the repo
+  came from.
+- `GH_HOST` picks the host when no account is named, as in gh
+  (NEX-245): the token lookup, the hints and `ngt doctor` use it, before
+  the last session's host. A value that is not a host is a usage error.
 - The x-ray says when a PR's base changed (NEX-401): one line between
   the versions, at its time, with the branch names GitHub gave and its
   age (`── base changed from main to hook-impl · 2h ago ──`). A base
@@ -1193,6 +1222,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A usage error's hint names the command's own help (`Run \`ngt pr
+  approve --help\``), not always `ngt --help` (NEX-245). A crash says
+  where to report it: the bug form, with `ngt doctor`'s output.
+- The editor for a write's text is chosen as gh chooses it (NEX-245):
+  `GH_EDITOR`, gh's `editor` setting, `GIT_EDITOR`, `VISUAL`, `EDITOR`,
+  then `vi` (`notepad` on Windows, where `vi` is not there).
 - The PR view's Base line holds base drift in the same line (NEX-411,
   founder 2026-11-15): `✓ no conflicts with main · moved 12 PRs · 2
   touch your files · B`, and nothing more when the base did not move.
@@ -1921,6 +1956,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A token variable that ngt does not read now says so (NEX-245): with
+  `--account` or `NGT_ACCOUNT` the token comes from gh only, so `GH_TOKEN`
+  is not read, and the message no longer says "set GH_TOKEN" while it is
+  set. It names the host the variable is for, also when `GH_TOKEN` is set
+  for a GitHub Enterprise Server host.
 - A review comment drafted before you last looked at a PR, and sent
   after it, is now marked ` · new` in the PR view and counted in "new
   since you looked" (NEX-318). GitHub shows a review's comments only

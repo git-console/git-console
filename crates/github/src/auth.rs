@@ -51,12 +51,7 @@ pub fn resolve(
     gh: impl FnOnce(&[&str]) -> std::io::Result<Output>,
 ) -> Result<Token> {
     // gh treats github.com and GHE.com tenancies alike: GH_TOKEN, GITHUB_TOKEN.
-    let cloud = host.is_github_com() || crate::client::is_ghe_com(host);
-    let vars: [&'static str; 2] = if cloud {
-        ["GH_TOKEN", "GITHUB_TOKEN"]
-    } else {
-        ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
-    };
+    let (vars, _) = token_vars(host);
     // An explicit account must come from gh: an env token has no account name.
     if login.is_none() {
         for var in vars {
@@ -76,7 +71,16 @@ pub fn resolve(
     if let Some(login) = login {
         args.extend(["--user", login]);
     }
-    let fix = remediation(host, &env);
+    let fix = match login {
+        Some(login) => account_fix(host, login, vars[0]),
+        None => remediation(host, &env),
+    };
+    // A token variable that is set but not read here says so (NEX-245).
+    let note = unread_token(host, login, &env);
+    let said = |message: String| match &note {
+        Some(note) => format!("{message}; {note}"),
+        None => message,
+    };
     // gh says "not logged in" also when its keyring did not answer
     // (cli/cli#13318): name the keyring after the login (NEX-148).
     let logged_out = logged_out(&fix, &env);
@@ -86,7 +90,7 @@ pub fn resolve(
             let token = text.trim();
             if token.is_empty() || token.contains(char::is_whitespace) {
                 return Err(Error::Auth {
-                    message: format!("gh returned no usable token for {host}"),
+                    message: said(format!("gh returned no usable token for {host}")),
                     remediation: logged_out,
                 });
             }
@@ -96,24 +100,24 @@ pub fn resolve(
             })
         }
         Ok(_) => Err(Error::Auth {
-            message: match login {
+            message: said(match login {
                 Some(l) => format!("gh has no token for account {l} on {host}"),
                 None => format!("gh is not logged in to {host}"),
-            },
+            }),
             remediation: logged_out,
         }),
         // gh waits for a locked keyring's password (NEX-148): the
         // keyring first.
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(Error::Auth {
-            message: format!("gh did not give a token for {host} in time"),
+            message: said(format!("gh did not give a token for {host} in time")),
             remediation: keyring(&fix, &env),
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
-            message: "no GitHub token found and the gh CLI is not installed".into(),
+            message: said("no GitHub token found and the gh CLI is not installed".into()),
             remediation: ngt_core::error::install_gh(fix),
         }),
         Err(e) => Err(Error::Auth {
-            message: format!("cannot run gh: {}", e.kind()),
+            message: said(format!("cannot run gh: {}", e.kind())),
             remediation: logged_out,
         }),
     }
@@ -147,13 +151,69 @@ fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
     )
 }
 
+/// The variables gh reads a token from for `host`, in its order, and
+/// the hosts they are for (go-gh `auth.tokenForHost`): github.com,
+/// GHE.com tenancies and localhost, else every other host.
+fn token_vars(host: &Host) -> TokenVars {
+    if host.is_github_com() || crate::client::is_ghe_com(host) {
+        CLOUD
+    } else {
+        ENTERPRISE
+    }
+}
+
+type TokenVars = ([&'static str; 2], &'static str);
+const CLOUD: TokenVars = (["GH_TOKEN", "GITHUB_TOKEN"], "github.com and GHE.com");
+const ENTERPRISE: TokenVars = (
+    ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"],
+    "GitHub Enterprise Server",
+);
+
+/// A token variable that is set but not read for `host` and `login`,
+/// and why, naming the host it is for (NEX-245). With an account
+/// (`--account`, `NGT_ACCOUNT`) the token comes from gh only: an env
+/// token has no account name. A variable of the other kind of host is
+/// for those hosts. Names only: never a value.
+fn unread_token(
+    host: &Host,
+    login: Option<&str>,
+    env: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let set = |var: &&&str| env(var).is_some_and(|v| !v.trim().is_empty());
+    let (own, _) = token_vars(host);
+    if let Some(login) = login
+        && let Some(var) = own.iter().find(&set)
+    {
+        return Some(format!(
+            "{var} is set for {host}, but the account {login}@{host} (--account or \
+             NGT_ACCOUNT) takes its token from gh only"
+        ));
+    }
+    let (theirs, hosts) = if own == CLOUD.0 { ENTERPRISE } else { CLOUD };
+    theirs
+        .iter()
+        .find(&set)
+        .map(|var| format!("{var} is set, but it is a token for {hosts}, not for {host}"))
+}
+
+/// The hint for an account (`--account`, `NGT_ACCOUNT`) that has no
+/// token in gh: log gh in as it, or leave the account out to use the
+/// token variable (NEX-245).
+fn account_fix(host: &Host, login: &str, var: &str) -> String {
+    let flag = if host.is_github_com() {
+        String::new()
+    } else {
+        format!(" --hostname {host}")
+    };
+    format!(
+        "Run `gh auth login{flag}` as {login}, or leave out --account and NGT_ACCOUNT to use \
+         {var}."
+    )
+}
+
 /// Context-aware hint, as gh does: Actions, other CI, or a person.
 fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
-    let var = if host.is_github_com() || crate::client::is_ghe_com(host) {
-        "GH_TOKEN"
-    } else {
-        "GH_ENTERPRISE_TOKEN"
-    };
+    let var = token_vars(host).0[0];
     if env("GITHUB_ACTIONS").as_deref() == Some("true") {
         format!("Set {var}: ${{{{ github.token }}}} in the workflow step's env.")
     } else if env("CI").is_some_and(|v| !v.is_empty()) {
@@ -404,6 +464,82 @@ mod tests {
         assert_eq!(
             gha.remediation().unwrap(),
             "Set GH_TOKEN: ${{ github.token }} in the workflow step's env."
+        );
+    }
+
+    /// NEX-245: a token variable that is set but not read says so, and
+    /// names the host it is for. Never its value.
+    #[cfg(unix)]
+    #[test]
+    fn an_unread_token_variable_names_its_host() {
+        let host = Host::github_com();
+        let token = "ngt-test-not-a-token";
+        let err = resolve(&host, Some("octocat"), env(&[("GH_TOKEN", token)]), no_gh).unwrap_err();
+        assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
+        assert_eq!(
+            err.to_string(),
+            "no GitHub token found and the gh CLI is not installed; GH_TOKEN is set for \
+             github.com, but the account octocat@github.com (--account or NGT_ACCOUNT) takes \
+             its token from gh only"
+        );
+        assert_eq!(
+            err.remediation().unwrap(),
+            "Install gh (https://cli.github.com), then run `gh auth login` as octocat, or \
+             leave out --account and NGT_ACCOUNT to use GH_TOKEN."
+        );
+        let logged_out = |_: &[&str]| Ok(output(1, ""));
+        let ghes = Host::parse("ghe.corp").unwrap();
+        let err = resolve(
+            &ghes,
+            Some("me"),
+            env(&[("GITHUB_ENTERPRISE_TOKEN", token)]),
+            logged_out,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().starts_with(
+                "gh has no token for account me on ghe.corp; GITHUB_ENTERPRISE_TOKEN is set \
+                 for ghe.corp"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.remediation()
+                .unwrap()
+                .starts_with("Run `gh auth login --hostname ghe.corp` as me, or leave out"),
+            "{:?}",
+            err.remediation()
+        );
+        // A token of the other kind of host.
+        let err = resolve(&ghes, None, env(&[("GH_TOKEN", token)]), no_gh).unwrap_err();
+        assert!(
+            err.to_string().ends_with(
+                "; GH_TOKEN is set, but it is a token for github.com and GHE.com, not for \
+                 ghe.corp"
+            ),
+            "{err}"
+        );
+        let err = resolve(
+            &host,
+            None,
+            env(&[("GH_ENTERPRISE_TOKEN", token)]),
+            logged_out,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().ends_with(
+                "; GH_ENTERPRISE_TOKEN is set, but it is a token for GitHub Enterprise \
+                 Server, not for github.com"
+            ),
+            "{err}"
+        );
+        assert!(!err.to_string().contains(token));
+        assert!(!err.remediation().unwrap_or_default().contains(token));
+        // Nothing set: the messages stay as they were.
+        let err = resolve(&host, Some("octocat"), env(&[]), logged_out).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "gh has no token for account octocat on github.com"
         );
     }
 

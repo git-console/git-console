@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use clap::CommandFactory;
-use ngt_core::grammar::SkillInstallArgs;
+use ngt_core::grammar::{SkillInstallArgs, SkillUninstallArgs};
 use ngt_core::skill::{self, Action, Report};
 use ngt_core::{Error, Result};
 
@@ -43,6 +43,64 @@ pub fn install(
         text: render(&report, out, has_mcp()),
         status: report.exit_status(),
     })
+}
+
+/// Run `skill uninstall` (NEX-245) for the user's `home` or the
+/// project at `cwd`.
+pub fn uninstall(
+    cli: &Cli,
+    args: &SkillUninstallArgs,
+    out: OutputMode,
+    home: Option<&Path>,
+    cwd: &Path,
+) -> Result<Printed> {
+    if cli.feed_flags() {
+        return Err(Error::Usage(
+            "`skill uninstall` takes --json, and none of --ndjson, --after, --fields, --limit \
+             or --sync"
+                .into(),
+        ));
+    }
+    let base = skill::base(args.scope, home, cwd)?;
+    let report = skill::uninstall(args.agent, args.scope, &base, args.force)?;
+    Ok(Printed {
+        text: render_uninstall(&report, out),
+        status: report.exit_status(),
+    })
+}
+
+/// An uninstall's report: `{skill, scope, outcome, files}` as JSON, or a
+/// line per file for people.
+pub fn render_uninstall(report: &Report, out: OutputMode) -> String {
+    if out != OutputMode::Human {
+        return serde_json::to_value(report).unwrap_or_default().to_string();
+    }
+    if report.outcome != "uninstalled" {
+        let mut lines =
+            vec!["Nothing was removed. These files changed since ngt wrote them:".to_owned()];
+        for f in report.files.iter().filter(|f| f.action == Action::Refuse) {
+            lines.push(format!("  {}", f.path));
+        }
+        lines.push("To remove them too, run the command again with --force.".into());
+        return lines.join("\n");
+    }
+    let mut lines = vec![format!("The ngt skill ({} scope):", report.scope)];
+    for f in &report.files {
+        let verb = if f.action == Action::Remove {
+            "removed"
+        } else {
+            "not there"
+        };
+        let agents: Vec<&str> = f.agents.iter().map(|a| agent_name(a)).collect();
+        lines.push(format!("  {verb:<9}  {}  ({})", f.path, agents.join(", ")));
+    }
+    lines.push(String::new());
+    lines.push(
+        "The MCP server stays in each client that you added it to: remove it there (Claude \
+         Code: claude mcp remove ngt)."
+            .into(),
+    );
+    lines.join("\n")
 }
 
 fn agent_name(agent: &str) -> &str {
@@ -91,9 +149,10 @@ pub fn render(report: &Report, out: OutputMode, mcp: bool) -> String {
                 let verb = match f.action {
                     Action::Create => "created",
                     Action::Update => "updated",
-                    Action::Unchanged => "unchanged",
+                    Action::Unchanged | Action::Absent => "unchanged",
                     Action::Replace => "replaced",
                     Action::Refuse => "kept",
+                    Action::Remove => "removed",
                 };
                 let agents: Vec<&str> = f.agents.iter().map(|a| agent_name(a)).collect();
                 lines.push(format!("  {verb:<9}  {}  ({})", f.path, agents.join(", ")));

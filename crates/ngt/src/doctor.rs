@@ -53,7 +53,7 @@ pub fn gather<G, E>(
     world: &World<G, E>,
     dirs: &Dirs,
     config: &Result<Loaded>,
-    selected: Option<&Selector>,
+    (selected, gh_host): (Option<&Selector>, Option<&Host>),
     full: bool,
 ) -> (Report, Vec<Found>)
 where
@@ -62,6 +62,7 @@ where
 {
     let config_file = dirs.config_file();
     let selected_account = selected.map(|s| format!("{}@{}", s.login, s.host));
+    let gh_host = gh_host.map(|h| h.domain().to_owned());
     let last_account =
         accounts::last(&dirs.state).map(|o| format!("{}@{}", o.login, o.account.host));
 
@@ -122,7 +123,11 @@ where
 
     // The hosts a session could use: the selected or last one, and every
     // host with a cached account.
-    let primary = doctor::primary_host(selected_account.as_deref(), last_account.as_deref());
+    let primary = doctor::primary_host(
+        selected_account.as_deref(),
+        gh_host.as_deref(),
+        last_account.as_deref(),
+    );
     let mut names: BTreeSet<String> = accounts
         .iter()
         .filter_map(|a| a.account.rsplit_once('@').map(|(_, h)| h.to_owned()))
@@ -190,6 +195,7 @@ where
             },
         },
         selected_account,
+        gh_host,
         last_account,
         gh,
         hosts,
@@ -225,7 +231,7 @@ pub fn report<G, E>(
     world: &World<G, E>,
     dirs: &Dirs,
     loaded: &Result<Loaded>,
-    selected: Option<&Selector>,
+    selected: (Option<&Selector>, Option<&Host>),
     args: &DoctorArgs,
     block_on: &dyn Fn(Step<'_>),
 ) -> Report

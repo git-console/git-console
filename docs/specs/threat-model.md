@@ -43,7 +43,10 @@ Controls:
   `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` (other hosts), then
   `gh auth token --hostname <host> [--user <login>]`
   (`crates/github/src/auth.rs:46`). An explicit account takes its token
-  only from gh (`auth.rs:59`). gh's output goes only into the value,
+  only from gh (`auth.rs:59`). Without one, `GH_HOST` picks the host, as
+  in gh (NEX-245, `account::gh_host`): the variables are still chosen by
+  that host, so a github.com token never goes to another host. Messages
+  name a variable that is set but not read, never its value. gh's output goes only into the value,
   capped at 64 KiB; its stderr is dropped (`auth.rs:156-175`).
 - The token is a `SecretString`. One place exposes it: the
   `Authorization` header, marked sensitive
@@ -680,12 +683,35 @@ that worker busy; the UI stays live.
 Host text reaches a shell or a program's arguments, or a child hangs ngt.
 
 Controls:
-- ngt never starts a shell. It runs gh; `$VISUAL`, `$EDITOR` or `vi`,
-  split into words by shlex (`review.rs:602`); `GH_BROWSER`, `BROWSER` or
+- ngt never starts a shell. It runs gh; the editor in gh's order
+  (NEX-245): `GH_EDITOR`, gh's `editor` setting (`gh config get editor`,
+  read-only, 5 s, 4 KiB, on the blocking pool), `GIT_EDITOR`, `VISUAL`,
+  `EDITOR`, else `vi` (`notepad` on Windows), split into words by shlex
+  (`review::editor_command`); `GH_BROWSER`, `BROWSER` or
   the system's opener (`web.rs:249`); a clipboard tool (`clip.rs:135`);
   `tmux load-buffer`. One exception, Windows: `cmd /C start "" <url>`
   (`web.rs:275`), with a URL that passed `is_built` and so holds no cmd
   special character.
+- A bare PR number's repo (NEX-245) comes from `GH_REPO` or the current
+  folder's `.git/config`, read as text (at most 1 MiB, `local_repo.rs`):
+  no git command runs, so a checkout's config cannot start a program.
+  Only regular files are opened (a FIFO would block). As git does, the
+  search ignores a `.git` another user owns (Unix: the owner against
+  `geteuid`; a `.git` planted in `/tmp` or a shared parent folder), and
+  stops at `GIT_CEILING_DIRECTORIES`. Only remotes on the account's
+  host count; a `GH_REPO` of another host is refused, never looked up
+  on the account's host. The remote's name goes to agents in
+  `meta.repo_from`: only names of ASCII letters, digits and `._-/`, at
+  most 64 bytes, count; any other remote is left out.
+- `ngt skill uninstall` (NEX-245) removes only the skill files whose
+  bytes still match what ngt wrote (manifest hash or bundled text),
+  then empty directories; never a file it does not bundle. Install and
+  uninstall refuse a link at the skill folder, `references/` or a file.
+  In a project (a cloned repo is not the user's text), they also refuse
+  a link at each folder from the project root down, so a committed
+  `.claude` link cannot send writes or removals elsewhere. In the home
+  folder, links above the skill folder are the user's own and are
+  followed. `ngt config example` writes nothing.
 - No host text becomes an argument. The browser gets a checked URL, the
   clipboard tool its text on stdin, the editor a file with the user's own
   draft, gh the host and the login.
@@ -698,7 +724,8 @@ Controls:
   browser.
 
 Limits: gh and openers are found on `PATH`; whoever controls `PATH`,
-`EDITOR` or `GH_BROWSER` controls what runs (the user's environment).
+`GH_EDITOR`, `GIT_EDITOR`, `EDITOR`, gh's config or `GH_BROWSER`
+controls what runs (the user's environment).
 Children inherit ngt's environment, including `GH_TOKEN` only when the user
 set it; ngt never adds the token it resolved from `gh` to a child environment.
 The editor has no time limit.

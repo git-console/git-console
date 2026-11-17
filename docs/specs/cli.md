@@ -50,6 +50,64 @@ additive-only after 1.0.
   and the JSON error keep the full message. Debug builds fail a command
   with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test this.
 
+## Account and host (NEX-245)
+
+- `--account login@host`, else `NGT_ACCOUNT`, names the account. Its
+  token comes from gh only (`gh auth token --hostname <host> --user
+  <login>`): a token variable has no account name. When gh has no token
+  for it and a token variable of its host is set, the message says that
+  the variable is set for that host and not read, and the hint says to
+  leave out `--account` and `NGT_ACCOUNT` to use it.
+- Without an account, the host is `GH_HOST`, as gh reads it (a
+  subdomain of github.com is github.com; a value that is not a host is a
+  usage error, 2), else the last TUI session's host, else github.com. The
+  token is `GH_TOKEN`, then `GITHUB_TOKEN` for github.com and GHE.com
+  hosts, or `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` for
+  other hosts, else gh's active account on the host. A read from the
+  cache uses the last session's account only when it is on `GH_HOST`'s
+  host. A token variable for the other kind of host is named in the
+  message, with the hosts it is for. `ngt doctor` checks the same host
+  (`gh_host` in its JSON).
+
+## The repo of a bare PR number (NEX-245)
+
+A command that names one PR (`pr show`, `pr status`, `pr threads`, the
+review writes, `xray pr`, `xray compare`, `agent-context`, `ci <PR>`,
+`ci rerun`, `ci failures`, `watch pr`) takes a bare number, as gh does:
+`ngt pr show 123`. The repo comes from:
+
+1. `GH_REPO`: `OWNER/REPO`, `HOST/OWNER/REPO` or a repo URL (a scheme,
+   or scp-like `git@HOST:OWNER/REPO`). A value that is not a repo is a
+   usage error (2) that names the variable.
+2. Else the git checkout that holds the current folder: the nearest
+   `.git` above it (a folder, or a `gitdir:` file of a worktree or
+   submodule; a worktree reads its main checkout's config). As in git,
+   the search stops at a `.git` that another user owns, and does not go
+   up into a folder of `GIT_CEILING_DIRECTORIES`. Only the remotes on
+   the account's host count, as in gh (the host of `--account`, else
+   `GH_HOST`, else the last session's, else github.com): an `upstream`
+   on gitlab.com is passed over for an `origin` on github.com. Of
+   those whose URL (or, with none, `pushurl`) names a repo, the one
+   `gh repo set-default` marked (`remote.<name>.gh-resolved`: `base`,
+   or the `OWNER/REPO` to use on that remote's host), else the first of
+   `upstream`, `github`, `origin`, then the others by name. A remote
+   whose name has other characters than ASCII letters, digits and
+   `._-/`, or more than 64, is left out.
+
+ngt reads the files only: it runs no git command and writes nothing.
+`url.<base>.insteadOf` rewrites, `include` files and SSH host aliases
+are not followed: a remote on an SSH alias is not on the account's
+host. When remotes name repos but none is on the account's host, the
+command is a usage error (2) that names their hosts; `--account` or
+`GH_HOST` picks another host. A `GH_REPO` of another host than the
+account's is refused, as a URL of that host is. With no repo found,
+the command is a usage error (2) that says how to name one.
+Any other argument (`owner/repo#123`, a URL, a stable ID) is used as
+given. The records' `meta.repo_from` says where the repo came from
+(`GH_REPO`, or `git remote <name>`); it is left out when the command
+named the repo. `ngt mcp` tools and the TUI's `:` bar do not read
+`GH_REPO` or the folder (the bar uses the selected row's repo).
+
 ## Exit statuses
 
 | Status | Code | Meaning |
@@ -67,7 +125,7 @@ additive-only after 1.0.
 | 10 | `watch_timeout` | `watch`: the state had not come at `--timeout` (NEX-81); not an error, the `end` record says it |
 | 11 | `plan_stale` | `--confirm <plan_id>` names another plan than the write would send now: the PR's head moved, or what the write sends changed since the dry run (NEX-45). Nothing was sent; run the dry run again |
 | 12 | `host_refused` | GitHub refused the write as it is (NEX-196): a GraphQL error of type `UNPROCESSABLE` on a mutation (a moved head, a merge method or merge queue the repo does not have, a merged PR), or HTTP 422 on a write. Nothing was applied, and the same write gets the same answer. The message holds GitHub's words; read the PR again before another try. A read never gets this code. `host` (1) stays the code for an outage or another host error |
-| 101 | | Crash; the message names the log |
+| 101 | | Crash; the message names the log, and where to report it: the bug form, with the output of `ngt doctor` (NEX-245) |
 | 128 + n | | Stopped by signal n (TUI) |
 | 130 | `interrupted` | Reserved: nothing produces it yet |
 
@@ -91,8 +149,16 @@ Help and usage errors (NEX-153):
 - A missing argument names the argument and gives a one-line usage:
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
-- The `:` bar does not offer `schema`, `watch`, `skill`, `mcp` and
-  `agent-context`: they run in a shell. Typed, they say so. It does not
+- A person's usage error names the help of the command it is about:
+  `Run \`ngt pr approve --help\` for usage.` (`ngt --help` when the words
+  name no command; NEX-245). An agent's holds that help whole.
+- `ngt <command> --help` ends with 1 to 3 examples (NEX-245), as gh's
+  help does: a comment line, then the command line. A review write and
+  `ci rerun` show the dry run, then the send with `--confirm PLAN_ID`.
+  `ngt --help` has examples to start with. `-h` and the TUI's bar leave
+  them out. A test parses every example as the command it is under.
+- The `:` bar does not offer `schema`, `watch`, `skill`, `mcp`,
+  `agent-context` and `config`: they run in a shell. Typed, they say so. It does not
   offer `--confirm`, `--body-file`, `--max-bytes` and `pr list
   --head-prefix` either (NEX-236): typed, `--head-prefix` says it is for
   the shell, and `--max-bytes` changes nothing there. `doctor` runs in the TUI too (see below).
@@ -441,7 +507,7 @@ something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 | `ci rerun <PR> [--confirm <PLAN_ID>]` | Opens the PR's checks and says to press `R` on a failed job: the TUI re-runs one run at a time, after asking | A write (ADR 0024): reads the PR, then each failed workflow run of its head; without `--confirm` prints them with a `plan_id` and exits 6; `--confirm <plan_id>` sends each once and reports each, but only when the head and the failed runs (each with its attempt and its failed jobs) are still those of the dry run, else it exits 11 and sends nothing (NEX-45, NEX-127). The runs and each run's jobs are read from every page (at most 1,000 each; more, or a page that fails, is the command's error and sends nothing). The dry run says that GitHub also re-runs the jobs that depend on the failed ones. Re-runs go at least 1 s apart (all writes do); after a rate limit or a refused token the rest are `not_sent` and the exit status is that failure's, 5 or 3, as in `sync` (NEX-230); another failed or unknown run makes it 1; in read-only mode, or from an agent without `NGT_ALLOW_WRITES`, `--confirm` exits 8 before it reads anything; records in `skills/ngt/references/records.md` |
 | `ci failures <PR> [--max-bytes N]` | Opens the PR's checks, as `ci <PR>`: `l` opens a failed job's log | Records (NEX-81): why the PR's CI failed. Reads the PR's detail from GitHub once (1 point), then for each failed check (the newest run of each, as GitHub's merge box counts) its annotations (REST, one call each) and, for a GitHub Actions job, its log (REST; a big log is read from its end, at most 4 MB). At most 10 failed jobs are read; the rest are listed with `log: not_read`. `annotation` records: only failures and warnings on a file and line (the runner's own notes on `.github`, and notices, are dropped). `job` records: the lines around each error line, in log order, then the failing step's last lines, all inside `--max-bytes` (default 32768, at least 1024) shared out evenly, errors first; the runner's closing "exit code" line reaches up 20 lines, where the cause is; the runner's cleanup after it is never printed. `truncated` says what did not fit. A log that cannot be read (gone after the retention, or the job still runs) is told on its job; a rate limit or a refused token stops the command. Is the failure the PR's? (NEX-386) Each `job` also says how the same job is on the tip of the PR's base branch now, and which of the PR's pushes lie between its last green run of the job and its first red one. The same job: the same Actions workflow and job name (a matrix job's name holds its values), another app's check of the same name, or a status of the same context; the event is not compared (the PR runs `pull_request`, the base `push`). `not_run` only when the tip's contexts were read whole, nothing that could still start the job runs there (Actions makes a job's check run only when the job starts: a `needs:` job is missing while its workflow runs, so a missing Actions job waits for its workflow, another app's check or a status for anything), and the tip's CI history cannot have expired; else `unknown`. On the PR's older pushes a job that ran for `push` and for `pull_request` on the head is read from the heads' contexts (`check_history` keeps no event), the failed run's event first. Reads, each a GraphQL request of 1 point; a commit with more than 100 checks takes up to 4 more pages: the base branch's tip with its 4 first parents and contexts, 1 (at most 5); for a job that still runs there, the contexts of the 4 commits below, 1 (at most 17; a commit the answer left out stops the walk: `base_finished: null` with `base_error`); the PR's commits, when the cache has none for its head, 1 for each 100; the contexts of at most 10 older heads that `check_history` has no run of the job for, 2 (at most 42). A failure of these reads never stops the command: the job says `unknown` or `complete: false` with the error, and the cache keeps what it had. A rate limit or a refused token stops the reads after it, and its error goes to every field. `--after`, `--fields`, `--limit` and `--sync` are usage errors (it always reads GitHub); records in `skills/ngt/references/records.md` |
 | `watch pr <PR> --until checks\|failure\|ready\|merged\|review [--interval SECS] [--timeout SECS]` | Says to run it in a shell | A stream of records (NEX-81), one per line whatever `--json` says, flushed as they come. Reads the PR's detail from GitHub every `--interval` (default 30 s, at least 10; 1 point each) and prints `meta`, then a `state` record each time the PR's state, head, check counts (the newest check of each kind, as the merge box counts), failed check names (at most 10), `pr status` verdict, newest review time or newest review comment change (the first read always prints one; nothing else prints, no heartbeat), then `end` (`outcome`, `polls`, `elapsed_ms`). It stops when the state comes (exit 0): `checks` every check finished (a PR with no checks yet has not), `failure` a check failed, `ready` the verdict is ready, `merged`, `review` a new review or review comment since the first read. A PR that closes or merges first ends it (exit 9, `watch_ended`); `--timeout` (default 1500 s) ends it (exit 10, `watch_timeout`). The timeout covers connecting too (NEX-148): when ngt cannot connect in time (gh waits for a locked keyring), it prints only `end` (`timeout`, 0 polls). A network or host failure is ridden out up to 3 times in a row; a rate limit or a refused token stops it with that error and no `end` record. With `--until failure`, checks that all pass do not end the watch: a new push may still fail. `--after`, `--fields`, `--limit` and `--sync` are usage errors. Human output: one line per record |
-| `pr approve\|request-changes\|comment <PR> [--body TEXT \| --body-file PATH] [--confirm <PLAN_ID>]`, `pr reply <PR> <THREAD> (--body TEXT \| --body-file PATH) [--confirm <PLAN_ID>]`, `pr resolve\|unresolve <PR> <THREAD> [--confirm <PLAN_ID>]`, `pr ready\|draft\|merge\|close\|reopen <PR> [--confirm <PLAN_ID>]`, `pr request-review <PR> <LOGIN> [--confirm <PLAN_ID>]` | Finds and opens the PR, then the same dialog as its key (ADR 0019): `--body` fills in the text (else the editor opens), `<LOGIN>` the reviewer; only `y` sends. Keys in the PR view: `m` merge, `x` close or reopen, `R` request a review (a list of past reviewers, marked, then up to 100 people the repo can assign; it says how many more there are); `m` in the list opens the PR and its merge dialog (NEX-167). `<THREAD>` must be one of the PR's threads. `--body-file` and `--confirm` are usage errors here; read-only mode refuses at once | Review writes (NEX-45, ADR 0019). Each reads the PR from GitHub (1 point), then what the write depends on (its head, state, draft state, the viewer's pending review, past reviewers, how the repo merges, up to 100 people it can assign; 1 point). `pr merge` (NEX-167) plans only when the PR's merge line (`pr status`) says ready: into the merge queue when the base has one, else a merge now with the viewer's default method (`viewerDefaultMergeMethod`, or the first method the repo allows). A PR blocked only by required checks that still run gets auto-merge, when the repo allows it, the viewer may turn it on, and ngt sees every requirement it can know (the base's rules and the checks read whole, the review known, the threads when a rule asks for them; NEX-180). A draft is blocked. Anything else (blocked, not computed yet, in the queue, auto-merge on, closed) is `usage` (2) with the merge line's words, and nothing is sent. A layer of a native stack, or a PR whose stack ngt did not read, is refused the same way: GitHub merges a stack only through its asynchronous REST merge API, which ngt does not use yet (NEX-192). The merge sends the head it read as `expectedHeadOid`: GitHub refuses it when the head moves first. Its `write` record says how (`merge`: `queue`, `auto_merge`, `merge`; `method`). `pr close` refuses a closed or merged PR; `pr reopen` an open or merged one. `pr request-review` takes a past reviewer or anyone the repo can assign; GitHub answers a request for anyone else with no error and asks nobody, so ngt refuses it. Without `--confirm`: records of what it would send with a `plan_id`, exit 6. `--confirm <plan_id>` sends it once, when head, text, thread, reviewer, pending review and (for a merge) its way and method are still those of the dry run (else exit 11, `plan_stale`, nothing sent); then reads the PR again so the cache shows the result. `request-changes`, `comment` and `reply` need a text; `--body-file -` reads stdin (at most GitHub's 65,536 characters, UTF-8). A text with a character a person cannot see is `usage` (2) and nothing is sent (NEX-230): control characters and every Unicode default-ignorable character (Tags, variation selectors, bidi controls, zero-width characters, Hangul fillers) and the invisible shorthand, music and hieroglyph format controls, which reach GitHub as they are and which a model reads there; the message names the code point and its place. Line breaks (also `\r\n`), tabs, one U+FE0E or U+FE0F right after a character that shows (❤️, keycaps), a joiner between two visible non-ASCII characters (emoji sequences, Persian and Indic words) and the three subdivision flags pass. Spaces other than U+0020 (no-break, narrow no-break, em, ideographic, line and paragraph separators; `text::odd_space`) become U+0020 (NEX-242, founder 2026-10-25): the `write` record's `body` is the text with plain spaces, `spaces_replaced` counts them, and `lines` says it ("2 odd spaces became plain spaces"). The plan is of that text, so `--confirm` sends exactly what the dry run showed. The TUI and `ngt mcp` refuse and replace the same way. `<THREAD>` is a `PRRT_…` ID from `pr threads`; a thread the PR does not hold is `not_found`. `pr resolve` refuses a thread that is resolved already, or whose `viewer_can_resolve` is `false`; `pr unresolve` refuses one that is not resolved, or whose `viewer_can_unresolve` is `false` (NEX-199); each exits 2 (`usage`) and sends nothing. An unknown permission refuses nothing: GitHub decides. A write the PR does not allow is `usage` (2). A write GitHub refuses as it is is `host_refused` (12), with GitHub's words: nothing was applied (NEX-196). A lost answer is `outcome: "unknown"` (exit 1): read the PR before you try again. `--after`, `--fields`, `--limit` and `--sync` are usage errors; in read-only mode, or from an agent without `NGT_ALLOW_WRITES`, `--confirm` exits 8 before it reads anything; records in `skills/ngt/references/records.md` |
+| `pr approve\|request-changes\|comment <PR> [--body TEXT \| --body-file PATH] [--confirm <PLAN_ID>]`, `pr reply <PR> <THREAD> (--body TEXT \| --body-file PATH) [--confirm <PLAN_ID>]`, `pr resolve\|unresolve <PR> <THREAD> [--confirm <PLAN_ID>]`, `pr ready\|draft\|merge\|close\|reopen <PR> [--confirm <PLAN_ID>]`, `pr request-review <PR> <LOGIN> [--confirm <PLAN_ID>]` | Finds and opens the PR, then the same dialog as its key (ADR 0019): `--body` fills in the text (else the editor opens: as gh picks it, `GH_EDITOR`, gh's `editor` setting from `gh config get editor`, `GIT_EDITOR`, `VISUAL`, `EDITOR`, then `vi`, or `notepad` on Windows; NEX-245), `<LOGIN>` the reviewer; only `y` sends. Keys in the PR view: `m` merge, `x` close or reopen, `R` request a review (a list of past reviewers, marked, then up to 100 people the repo can assign; it says how many more there are); `m` in the list opens the PR and its merge dialog (NEX-167). `<THREAD>` must be one of the PR's threads. `--body-file` and `--confirm` are usage errors here; read-only mode refuses at once | Review writes (NEX-45, ADR 0019). Each reads the PR from GitHub (1 point), then what the write depends on (its head, state, draft state, the viewer's pending review, past reviewers, how the repo merges, up to 100 people it can assign; 1 point). `pr merge` (NEX-167) plans only when the PR's merge line (`pr status`) says ready: into the merge queue when the base has one, else a merge now with the viewer's default method (`viewerDefaultMergeMethod`, or the first method the repo allows). A PR blocked only by required checks that still run gets auto-merge, when the repo allows it, the viewer may turn it on, and ngt sees every requirement it can know (the base's rules and the checks read whole, the review known, the threads when a rule asks for them; NEX-180). A draft is blocked. Anything else (blocked, not computed yet, in the queue, auto-merge on, closed) is `usage` (2) with the merge line's words, and nothing is sent. A layer of a native stack, or a PR whose stack ngt did not read, is refused the same way: GitHub merges a stack only through its asynchronous REST merge API, which ngt does not use yet (NEX-192). The merge sends the head it read as `expectedHeadOid`: GitHub refuses it when the head moves first. Its `write` record says how (`merge`: `queue`, `auto_merge`, `merge`; `method`). `pr close` refuses a closed or merged PR; `pr reopen` an open or merged one. `pr request-review` takes a past reviewer or anyone the repo can assign; GitHub answers a request for anyone else with no error and asks nobody, so ngt refuses it. Without `--confirm`: records of what it would send with a `plan_id`, exit 6. `--confirm <plan_id>` sends it once, when head, text, thread, reviewer, pending review and (for a merge) its way and method are still those of the dry run (else exit 11, `plan_stale`, nothing sent); then reads the PR again so the cache shows the result. `request-changes`, `comment` and `reply` need a text; `--body-file -` reads stdin (at most GitHub's 65,536 characters, UTF-8). A text with a character a person cannot see is `usage` (2) and nothing is sent (NEX-230): control characters and every Unicode default-ignorable character (Tags, variation selectors, bidi controls, zero-width characters, Hangul fillers) and the invisible shorthand, music and hieroglyph format controls, which reach GitHub as they are and which a model reads there; the message names the code point and its place. Line breaks (also `\r\n`), tabs, one U+FE0E or U+FE0F right after a character that shows (❤️, keycaps), a joiner between two visible non-ASCII characters (emoji sequences, Persian and Indic words) and the three subdivision flags pass. Spaces other than U+0020 (no-break, narrow no-break, em, ideographic, line and paragraph separators; `text::odd_space`) become U+0020 (NEX-242, founder 2026-10-25): the `write` record's `body` is the text with plain spaces, `spaces_replaced` counts them, and `lines` says it ("2 odd spaces became plain spaces"). The plan is of that text, so `--confirm` sends exactly what the dry run showed. The TUI and `ngt mcp` refuse and replace the same way. `<THREAD>` is a `PRRT_…` ID from `pr threads`; a thread the PR does not hold is `not_found`. `pr resolve` refuses a thread that is resolved already, or whose `viewer_can_resolve` is `false`; `pr unresolve` refuses one that is not resolved, or whose `viewer_can_unresolve` is `false` (NEX-199); each exits 2 (`usage`) and sends nothing. An unknown permission refuses nothing: GitHub decides. A write the PR does not allow is `usage` (2). A write GitHub refuses as it is is `host_refused` (12), with GitHub's words: nothing was applied (NEX-196). A lost answer is `outcome: "unknown"` (exit 1): read the PR before you try again. `--after`, `--fields`, `--limit` and `--sync` are usage errors; in read-only mode, or from an agent without `NGT_ALLOW_WRITES`, `--confirm` exits 8 before it reads anything; records in `skills/ngt/references/records.md` |
 | `pr overlap [--repo OWNER/NAME]` (also `:overlap`, a built-in alias, and `O` in the list) | Opens the overlap view (NEX-173): one block per group, its repo, base branch and how many files its PRs change in common; under it each PR with its conflict mark (`↯` GitHub says it conflicts with the base, `?` GitHub still checks or ngt did not read it, blank: no conflict with the base), number, title, author and age; then the shared files (as many as fit, and how many more). Last, "Not known": each PR whose files are not known, and why (`not read yet`, `100 of 412 files read`, `base not known`). The header counts groups, PRs that overlap and PRs not known, and says why the last file read of a section failed. Only the cache: it reads itself again after each sync, on Back to it, and on `r`; its age is that of the oldest PR row it groups. Enter opens the chosen PR (which reads all its files when they are not known), `o` its files on GitHub | Records (NEX-173): open PRs in my sections (and `next`'s searches) that change the same files, from the cache. Only PRs of one repo and base branch overlap. A `group` is a set of PRs and the paths every one of them changes (`repo`, `base`, `prs` newest first, each with `mergeable` for its own head against the base, `paths`); a PR can be in several groups. A PR whose file list is not read for its head and base, is cut (more files than ngt read: `listed` of `total`), or whose base is not known gets a `not_known` record (`why`: `not_read`, `cut`, `no_base`): it may overlap, ngt cannot tell. `meta` counts `prs`, `repos`, `overlapping` and `not_known`, gives the oldest list's time (`files_read_at_ms`) and `problems` (why a section's last file read failed). `--repo` keeps one repo: a name that is not `owner/name` is `usage` (2), a repo not in the cache `not_found` (4). `--sync`, `--after`, `--fields` and `--limit` are usage errors: run `ngt sync` first. Human output: one line per group, then the PRs not known and a footer |
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
 | `pr threads <PR> [--unresolved] [--after CURSOR] [--max-bytes N] [--sync]` | Opens the PR, whose view lists its threads | Records (NEX-81): the PR's review threads from the cache; `--sync` reads the PR's detail from GitHub first, once (1 point, and 1 for each 100 threads after the first 100: up to 1,000 threads, and no page after threads that hold 2,500 comments; #411). Each `thread`: its ID (`PRRT_…`, what resolving it needs), path and lines, `resolved`, `outdated`, `viewer_can_resolve`, `viewer_can_unresolve` (NEX-199: GitHub gives one permission for each direction; a resolved thread says `viewer_can_resolve: false`), the last 8 lines of its diff (`hunk`), `hidden_chars` (NEX-242: the hidden characters of those lines, the ones a text the user sends would be refused for, such as variation-selector runs, Tags, bidi and zero-width characters, plus spaces other than U+0020; not an emoji sequence, a joiner in a word, a subdivision flag or a byte-order mark at the start of a file's first line; it also counts a part the 2 KB cut drops when `hunk_truncated`; not 0 means the code holds text a reader of the page does not see), and its comments with author, `author_kind`, `association` (the author's tie to the repo, verbatim), when it was written (`created_at_ms`) and when GitHub sent it with its review (`published_at_ms`, NEX-318: `null` when not known; human output ages a comment from it, else from when it was written), body and `code_hidden_chars` (NEX-243: the hidden characters cleaning took out of the body's code blocks, ```suggestion blocks too, which GitHub's "Commit suggestion" commits as they are). Pending comments (the viewer's unsent review) are left out. Bodies are host text: cleaned line by line, cut at 4 KB (`body_truncated`), and `hidden_markup: true` when they hold an HTML comment or `<details>`. Threads come in the order GitHub sent their newest comment (`publishedAt`, else `createdAt`, the later of the two; then the comment ID), and each thread's comments in that order too, inside `--max-bytes` (default 32768, at least 8192); `end.more` and `end.next` page on with `--after`, and a later call with the last `next` gives only threads with a comment sent after it. A comment drafted in a review before the cursor and sent after it is new (NEX-318: GitHub's comment IDs grow in draft order). The cursor is `t2.<sent ms>.<id>`; a `t1.<id>` cursor given before NEX-318 still works, by comment ID, and the next one is a `t2`. A thread bigger than the budget still prints, with its newest comments (`comments_left_out`). Without a stored detail: `not_found` (4) with the hint to pass `--sync`. `--fields` and `--limit` are usage errors; records in `skills/ngt/references/records.md` |
@@ -1259,8 +1325,9 @@ one that holds `.git`, else under the current directory.
   wrote it (or ngt never wrote it). Then nothing is written at all, and
   the command exits 6 (`refused_write`). `--force` replaces such files.
 - It never writes through a symbolic link at the skill directory, at
-  `references/` or at a file: that is an `io` error and nothing is
-  written there. Files are written 0644 (minus the umask) through a
+  `references/` or at a file, nor, with `--scope project`, at a folder
+  between the project root and the skill directory: that is an `io`
+  error and nothing is written there. Files are written 0644 (minus the umask) through a
   temporary file and a rename. It edits no other file and no agent's
   config.
 - Output (JSON when piped or with `--json`): `{skill, scope, outcome,
@@ -1276,6 +1343,63 @@ one that holds `.git`, else under the current directory.
 - People see one line per file, then the MCP setup lines.
 - `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are usage
   errors.
+
+## `ngt skill uninstall [--agent all|claude|codex|copilot] [--scope user|project] [--force]`
+
+Removes what `skill install` wrote, with the same care (NEX-245). It
+takes the same directories for the same `--agent` and `--scope`. Codex
+and GitHub Copilot read one copy (`.agents/skills/ngt`): `--agent
+codex` or `--agent copilot` removes it for both, and each file's
+`agents` names both.
+
+- It removes only the skill's files, and only while each still holds
+  what ngt wrote (its hash in `.ngt-install.json`, or this ngt's text);
+  then the manifest, then `references/` and the skill directory when
+  they are empty. A file you added stays, and so does its directory.
+- A file that changed since ngt wrote it stops the command: nothing is
+  removed, and it exits 6 (`refused_write`). `--force` removes such
+  files too.
+- It never removes through a symbolic link at the skill directory, at
+  `references/` or at a file, nor, with `--scope project`, at a folder
+  between the project root and the skill directory, such as a committed
+  `.claude` link (`io` error, nothing removed there). `skill install`
+  checks the same links. In the home folder, a link above the skill
+  directory (a dotfiles `~/.claude`) is yours and is followed. It
+  edits no agent's config: remove the MCP server in each client (Claude
+  Code: `claude mcp remove ngt`).
+- Output (JSON when piped or with `--json`): `{skill, scope, outcome,
+  files}`. `outcome` is `uninstalled` or `refused`. Each file's `action`
+  is `remove`, `absent` (not there) or `refuse` (changed, kept).
+- `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are usage
+  errors.
+
+## `ngt config example`
+
+Prints the commented example config (`docs/specs/config.md`) as TOML
+to stdout, also into a pipe or a file (NEX-245). It needs no account,
+cache or config (a broken config does not stop it), and reads and
+writes no file. Output flags are usage errors (2).
+
+## Uninstall (NEX-245)
+
+Remove the agent skill first (`ngt skill uninstall`, and with `--scope
+project` in each repo where you installed it), and the MCP server from
+each client you added it to (`claude mcp remove ngt`, `codex mcp remove
+ngt`; VS Code and Cursor: their MCP settings). Then remove the binary
+the way you installed it (`brew uninstall ngt`, `cargo uninstall ngt`,
+or delete the file the installer put on your PATH). Last, delete the
+folders ngt keeps; `ngt doctor` prints them, and the `NGT_*_DIR`
+variables move them:
+
+| | Linux and macOS | Windows |
+|---|---|---|
+| Config | `$XDG_CONFIG_HOME/ngt`, else `~/.config/ngt` | `%APPDATA%\ngt` |
+| Cache | `$XDG_CACHE_HOME/ngt`, else `~/.cache/ngt` | `%LOCALAPPDATA%\ngt\cache` |
+| State and logs | `$XDG_STATE_HOME/ngt`, else `~/.local/state/ngt` | `%LOCALAPPDATA%\ngt\state` |
+| Skill (user scope) | `~/.claude/skills/ngt`, `~/.agents/skills/ngt` | the same, under `%USERPROFILE%` |
+
+ngt keeps no other file: the token stays with gh or in your
+environment.
 
 ## `ngt doctor [--online] [--full] [--verify]`
 
@@ -1322,6 +1446,7 @@ JSON fields:
 | `paths` | `config_file`, `cache_dir`, `state_dir`, `log_dir` |
 | `config` | `exists`, `error` (a problem), `unknown_keys`, `read_only` (writes are off; `null` when the config or `NGT_READ_ONLY` cannot be read) |
 | `selected_account` | `--account` or `NGT_ACCOUNT`, as `login@host` |
+| `gh_host` | `GH_HOST` when no account is selected, or `null`: the host a session uses before the last account's (NEX-245) |
 | `last_account` | The account of the last TUI session |
 | `gh` | `installed`, `version` |
 | `hosts[]` | `host`, `token_source` (`GH_TOKEN`, …, or `gh`), `token_error`, `gh_active_login`, `check` |

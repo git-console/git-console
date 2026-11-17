@@ -1322,6 +1322,7 @@ fn render(
                 schema: agent::SCHEMA,
                 command: "agent-context",
                 account: i.account.to_owned(),
+                repo_from: None,
                 read_at_ms: i.now_ms,
                 pr: s.pr_ref.to_string(),
                 pr_id: s.id.to_string(),

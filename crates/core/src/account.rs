@@ -46,6 +46,27 @@ impl Selector {
     }
 }
 
+/// `GH_HOST` (NEX-245): the host to use when no account is named, as gh
+/// reads it (go-gh `auth.DefaultHost`). It wins over the last session's
+/// host. Unset or empty: none. A subdomain of github.com is github.com, as
+/// gh normalizes it. A value that is no host is a usage error that names
+/// the variable.
+pub fn gh_host(value: Option<&str>) -> Result<Option<ngt_proto::Host>> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let host = ngt_proto::Host::parse(value).map_err(|_| {
+        Error::Usage(format!(
+            "GH_HOST `{value}` is not a host: use a domain such as github.com or \
+             ghe.example.com, or unset it"
+        ))
+    })?;
+    if host.domain().ends_with(".github.com") {
+        return Ok(Some(ngt_proto::Host::github_com()));
+    }
+    Ok(Some(host))
+}
+
 impl fmt::Display for Selector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}@{}", self.login, self.host)
@@ -79,6 +100,22 @@ mod tests {
         ] {
             assert!(Selector::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn gh_host_reads_a_host_as_gh_does() {
+        let host = |v| gh_host(v).unwrap().map(|h| h.domain().to_owned());
+        assert_eq!(host(None), None);
+        assert_eq!(host(Some(" ")), None);
+        assert_eq!(
+            host(Some("GHE.Corp.example")).as_deref(),
+            Some("ghe.corp.example")
+        );
+        assert_eq!(host(Some("api.github.com")).as_deref(), Some("github.com"));
+        assert_eq!(host(Some("acme.ghe.com")).as_deref(), Some("acme.ghe.com"));
+        let err = gh_host(Some("https://ghe.corp/")).unwrap_err();
+        assert_eq!(err.code(), crate::ErrorCode::Usage);
+        assert!(err.to_string().contains("GH_HOST"), "{err}");
     }
 
     #[test]

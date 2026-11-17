@@ -1,0 +1,77 @@
+# An example ngt config. Every key is optional: with no file, ngt uses
+# the defaults. Save it as the file `ngt doctor` names, for example:
+#
+#   ngt config example > ~/.config/ngt/config.toml
+#
+# A key behind # shows its default; where a key has none, `unset:` says
+# what no value does. The values of repos, aliases and scopes are
+# samples. Remove the # to set a key. ngt never writes this file, except
+# `:theme` in the TUI, which saves its choice under [ui]. The reference
+# is docs/specs/config.md.
+
+[ui]
+# icons = "unicode"        # "unicode", "nerd" or "ascii"
+# kitty_keyboard = true    # unset: on, but off in VS Code on WSL
+# mouse = true             # unset: on; the mouse wheel scrolls
+# palette = "default"      # or "colorblind": blue for green
+# cursor = "hidden"        # or "selection", for screen readers
+# background = "auto"      # "auto", "dark" or "light"
+# motion = "full"          # "full", "reduced" or "none"
+# theme = "terminal"       # or "primer", "kanagawa", "everforest",
+#                          # "catppuccin", "cendre", "cendre-medium",
+#                          # "cendre-soft"
+# transparent = false      # a built-in theme leaves the background
+
+# The PR lists of the TUI, in this order. [[sections]] REPLACES the
+# defaults: with one section in the file, the TUI shows only that one.
+# The four below are the defaults. To add a section and keep them,
+# remove the # of all four, then add yours after them.
+# [[sections]]
+# title = "Needs my review"
+# query = "is:pr is:open review-requested:@me archived:false"
+#
+# [[sections]]
+# title = "My PRs"
+# query = "is:pr is:open author:@me archived:false"
+#
+# [[sections]]
+# title = "Failing checks"
+# query = "is:pr is:open author:@me status:failure archived:false"
+#
+# [[sections]]
+# title = "Involved"
+# query = "is:pr is:open involves:@me -author:@me archived:false"
+
+# The issue tabs. As with sections, a list in the file replaces these
+# defaults.
+# [[issues.tabs]]
+# title = "Assigned"
+# query = "is:issue is:open assignee:@me archived:false"
+#
+# [[issues.tabs]]
+# title = "Reported"
+# query = "is:issue author:@me archived:false (is:open OR closed:>@today-30d)"
+#
+# [[issues.tabs]]
+# title = "Mentioned"
+# query = "is:issue is:open mentions:@me archived:false"
+
+[changes]
+# More repos for `activity` and `landed`, beyond the repos of your PRs.
+# repos = ["cli/cli", "my-org/service"]
+
+[safety]
+# read_only = false        # true: refuse every write (also NGT_READ_ONLY=1)
+# agent_writes = false     # true: let an agent send a write with --confirm
+
+[alerts]
+# on = ["review_requested", "ci_failed_on_mine", "main_red"]   # [] for none
+
+# Short names for lines of the TUI's : bar.
+[aliases]
+# mine = "pr list --section 'My PRs'"
+
+# Named scopes: `S` or `:scope work` shows only these repos everywhere.
+# [[scopes]]
+# name = "work"
+# filter = "my-org -my-org/dotfiles"
