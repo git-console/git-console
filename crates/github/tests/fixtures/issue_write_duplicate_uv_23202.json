@@ -1,0 +1,15 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_kwDOKbIFZc8AAAABd-Ff3g",
+    "number": 23202,
+    "state": "CLOSED",
+    "repository": {
+     "databaseId": 699532645,
+     "nameWithOwner": "astral-sh/uv"
+    }
+   }
+  }
+ }
+}

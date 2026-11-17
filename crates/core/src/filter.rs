@@ -890,7 +890,7 @@ impl Fields for crate::cache::StoredIssue {
     }
 
     fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
-        use crate::issues::{Fix, FixState, Ship, Standing};
+        use crate::issues::{Fix, Ship, Standing};
         let r = &self.record;
         match field {
             "author-kind" => kind_is(value, r.author_kind),
@@ -917,17 +917,7 @@ impl Fields for crate::cache::StoredIssue {
                     (value == "unknown").then_some(true)
                 }
                 Fix::None => Some(value == "none"),
-                Fix::Pr { state, .. } => Some(
-                    value
-                        == match state {
-                            FixState::Merged => "merged",
-                            FixState::Failing => "failing",
-                            FixState::Approved => "approved",
-                            FixState::Open => "open",
-                            FixState::Draft => "draft",
-                            FixState::Closed => "closed",
-                        },
-                ),
+                Fix::Pr { state, .. } => Some(value == state.key()),
             },
             "ship" => match &self.ship {
                 // Not planned or a duplicate: the PR that links it did not

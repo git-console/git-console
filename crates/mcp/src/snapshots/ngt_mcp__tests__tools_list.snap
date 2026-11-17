@@ -1614,14 +1614,328 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
-        "title": "Plan a write"
+        "title": "Issue tab"
       },
-      "description": "What a review write or a CI re-run would send, with its plan_id. A dry run: it reads GitHub and sends nothing.",
+      "description": "An issue tab's issues from the cache, newest first, each with its state and fix.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "limit": {
+            "default": 30,
+            "description": "At most this many issues.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Only this repo (owner/name).",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          },
+          "tab": {
+            "description": "The tab's title; default: the first.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "issues",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "issue"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Issue tab"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Issue text"
+      },
+      "description": "An issue's description and newest comments, inside 32 KB.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "description": "owner/repo#123, an issue URL or a stable issue: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "issue_show",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "issue",
+                    "body",
+                    "comment"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Issue text"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Is an issue fixed"
+      },
+      "description": "Is an issue fixed, and where: how it closed, its closing PRs with CI and review, and whether the fix shipped.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "description": "owner/repo#123, an issue URL or a stable issue: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "type": "object"
+      },
+      "name": "issue_status",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "status"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Is an issue fixed"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Plan a write"
+      },
+      "description": "What a review write, a CI re-run or an issue write would send, with its plan_id. A dry run: it reads GitHub and sends nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "description": "Labels or logins to add.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "body": {
-            "description": "approve, request_changes, comment, reply: the text.",
+            "description": "The text.",
+            "type": "string"
+          },
+          "duplicate_of": {
+            "description": "The issue it duplicates.",
+            "type": "string"
+          },
+          "issue": {
+            "description": "An issue: owner/repo#123, a URL or an issue: ID.",
             "type": "string"
           },
           "kind": {
@@ -1639,26 +1953,46 @@ expression: now
               "merge",
               "close",
               "reopen",
-              "ci_rerun"
+              "ci_rerun",
+              "issue_comment",
+              "issue_label",
+              "issue_assign",
+              "issue_close",
+              "issue_reopen"
             ],
             "type": "string"
           },
           "login": {
-            "description": "request_review: the login to ask: a past reviewer or anyone the repo can assign.",
+            "description": "The login to ask: a past reviewer or anyone the repo can assign.",
             "type": "string"
           },
           "pr": {
-            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "A PR: owner/repo#123, a URL or a pr: ID.",
             "type": "string"
           },
+          "reason": {
+            "description": "Why it closes.",
+            "enum": [
+              "completed",
+              "not_planned",
+              "duplicate"
+            ],
+            "type": "string"
+          },
+          "remove": {
+            "description": "Labels or logins to remove.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "thread": {
-            "description": "reply, resolve, unresolve: the thread ID (PRRT_…) from pr_threads.",
+            "description": "The thread ID (PRRT_…) from pr_threads.",
             "type": "string"
           }
         },
         "required": [
-          "kind",
-          "pr"
+          "kind"
         ],
         "type": "object"
       },

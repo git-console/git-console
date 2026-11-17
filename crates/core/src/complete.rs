@@ -917,8 +917,16 @@ mod tests {
     fn shell_only_commands_and_flags_are_not_offered() {
         for name in crate::grammar::SHELL_ONLY {
             assert!(!texts("", &[]).iter().any(|t| t == name), "{name}");
-            assert!(texts(name, &[]).is_empty(), "{name}");
+            // `issue` is the start of `issues`, a view the bar offers.
+            let offered = texts(name, &[]);
+            assert!(
+                offered
+                    .iter()
+                    .all(|t| t != name && !t.starts_with(&format!("{name} "))),
+                "{name}: {offered:?}"
+            );
         }
+        assert_eq!(texts("issue", &[]), ["issues"]);
         assert_eq!(texts("pr approve o/r#1 --", &[]), ["--body", "--help"]);
         assert_eq!(texts("ci rerun o/r#1 --", &[]), ["--help"]);
     }

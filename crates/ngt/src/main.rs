@@ -193,6 +193,7 @@ fn run(
             ));
         }
         let (repos, sections) = (loaded.config.changes.repos.clone(), loaded.sections.clone());
+        let tabs = loaded.issue_tabs.clone();
         let allow_writes = mcp.allow_writes;
         tracing::info!(read_only, allow_writes, "MCP server started");
         if allow_writes && read_only {
@@ -200,7 +201,7 @@ fn run(
         }
         let run = move |command: Cli| {
             let (dirs, account, gh_host) = (dirs.clone(), account.clone(), gh_host.clone());
-            let (sections, repos) = (sections.clone(), repos.clone());
+            let (sections, repos, tabs) = (sections.clone(), repos.clone(), tabs.clone());
             async move {
                 ngt_cli::run(&command, OutputMode::Json, |fetch| {
                     // Keep the source future off the MCP call's stack. Each
@@ -210,6 +211,7 @@ fn run(
                         (account, gh_host),
                         sections,
                         repos,
+                        tabs,
                         read_only,
                         fetch,
                         false,
@@ -282,6 +284,7 @@ fn run(
             }
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
+            let tabs = loaded.issue_tabs.clone();
             let progress = output::sync_progress(out, std::io::stderr().is_terminal());
             let printed = block_on(ngt_cli::run(cli, out, |fetch| {
                 session::source(
@@ -289,6 +292,7 @@ fn run(
                     (account.clone(), gh_host.clone()),
                     sections,
                     repos,
+                    tabs,
                     read_only,
                     fetch,
                     progress,

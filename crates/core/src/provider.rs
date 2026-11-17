@@ -405,6 +405,27 @@ pub trait Provider {
         async { Err(Error::NotImplemented("issues")) }
     }
 
+    /// The prepare step of an issue write (NEX-425, ADR 0019): the issue
+    /// by repo and number, and what the write names (labels, people,
+    /// the issue it duplicates, the repo it moves to). Read only.
+    fn issue_write_context(
+        &self,
+        _ask: &crate::issue_writes::Ask,
+    ) -> impl Future<Output = Result<crate::issue_writes::Context>> + Send {
+        async { Err(Error::NotImplemented("issue writes")) }
+    }
+
+    /// Send one step of a confirmed issue write, on the issue with node
+    /// ID `issue`. Sent once, never retried: after a network error the
+    /// host may or may not have applied it.
+    fn issue_write(
+        &self,
+        _issue: &str,
+        _step: &crate::issue_writes::Step,
+    ) -> impl Future<Output = Result<()>> + Send {
+        async { Err(Error::NotImplemented("issue writes")) }
+    }
+
     /// The workflows that wait for a maintainer's approval on the heads
     /// of these PRs (node IDs), at most 10 (NEX-89). GitHub's rollup
     /// leaves them out: a head whose tests never ran reads "passing". A PR
@@ -926,6 +947,27 @@ impl<P: Provider> Provider for Guarded<P> {
         number: u64,
     ) -> impl Future<Output = Result<crate::issues::IssueDetailRecord>> + Send {
         self.inner.issue_by_number(full_name, number)
+    }
+
+    fn issue_write_context(
+        &self,
+        ask: &crate::issue_writes::Ask,
+    ) -> impl Future<Output = Result<crate::issue_writes::Context>> + Send {
+        self.inner.issue_write_context(ask)
+    }
+
+    fn issue_write(
+        &self,
+        issue: &str,
+        step: &crate::issue_writes::Step,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let sent = (!self.read_only).then(|| self.inner.issue_write(issue, step));
+        async move {
+            match sent {
+                Some(f) => f.await,
+                None => Err(Error::ReadOnly),
+            }
+        }
     }
 
     fn waiting_workflows(

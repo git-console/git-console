@@ -27,6 +27,8 @@ pub mod files;
 pub mod filter;
 pub mod grammar;
 pub mod history;
+pub mod issue_records;
+pub mod issue_writes;
 pub mod issues;
 pub mod journey;
 pub mod landed;

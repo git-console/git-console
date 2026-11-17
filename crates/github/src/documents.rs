@@ -28,10 +28,25 @@ impl Hosts {
     }
 }
 
-/// The mutation texts in `write.rs`, as written there. They hold no
-/// escapes, so the source text is the text sent.
+/// The mutation texts in `write.rs` and `issue_write.rs`, as written
+/// there. They hold no escapes, so the source text is the text sent.
 fn mutations() -> Vec<(String, String)> {
-    let source = include_str!("write.rs");
+    let mut out: Vec<(String, String)> = Vec::new();
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    for source in [include_str!("write.rs"), include_str!("issue_write.rs")] {
+        for (field, text) in mutations_in(source) {
+            // `addComment` is sent for PRs and issues alike: one document.
+            match out.iter().find(|(f, _)| *f == field) {
+                Some((_, seen)) => assert_eq!(words(seen), words(&text), "two `{field}` texts"),
+                None => out.push((field, text)),
+            }
+        }
+    }
+    out
+}
+
+/// The mutation literals of one source file.
+fn mutations_in(source: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (start, _) in source.match_indices("\"mutation (") {
         let text = &source[start + 1..];
@@ -146,6 +161,23 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "landed_rollup_page", crate::rollups::page_query()),
         (All, "base_tip", crate::rollups::tip_query()),
         (All, "write_context", crate::write::CONTEXT.into()),
+        (
+            All,
+            "issue_write_context",
+            crate::issue_write::CONTEXT.into(),
+        ),
+        (All, "issue_write_label", crate::issue_write::LABEL.into()),
+        (
+            All,
+            "issue_write_assignable",
+            crate::issue_write::ASSIGNABLE.into(),
+        ),
+        (
+            All,
+            "issue_write_duplicate",
+            crate::issue_write::DUPLICATE.into(),
+        ),
+        (All, "issue_write_target", crate::issue_write::TARGET.into()),
         (All, "path_facts", crate::paths::FACTS.into()),
         (All, "path_merged_files", crate::paths::MERGED_FILES.into()),
     ];
@@ -199,6 +231,13 @@ mod tests {
             "mergePullRequest",
             "closePullRequest",
             "reopenPullRequest",
+            "addLabelsToLabelable",
+            "removeLabelsFromLabelable",
+            "addAssigneesToAssignable",
+            "removeAssigneesFromAssignable",
+            "closeIssue",
+            "reopenIssue",
+            "transferIssue",
         ] {
             assert!(fields.iter().any(|f| f == field), "{field}: {fields:?}");
         }
@@ -218,6 +257,11 @@ mod tests {
         ("lib.rs", "self.queries.detail_batch", "detail_batch"),
         ("lib.rs", "self.queries.by_number", "detail_by_number"),
         ("lib.rs", "write::CONTEXT", "write_context"),
+        ("issue_write.rs", "CONTEXT", "issue_write_context"),
+        ("issue_write.rs", "LABEL", "issue_write_label"),
+        ("issue_write.rs", "ASSIGNABLE", "issue_write_assignable"),
+        ("issue_write.rs", "DUPLICATE", "issue_write_duplicate"),
+        ("issue_write.rs", "TARGET", "issue_write_target"),
         // `write::mutation`: every mutation literal of `write.rs`.
         ("lib.rs", "query", "write_mergePullRequest"),
         // `by_ids` is called only with `self.queries.by_ids`.

@@ -1,0 +1,15 @@
+{
+ "data": {
+  "repository": {
+   "assignableUsers": {
+    "totalCount": 1,
+    "nodes": [
+     {
+      "id": "MDQ6VXNlcjEzMDkxNzc=",
+      "login": "charliermarsh"
+     }
+    ]
+   }
+  }
+ }
+}

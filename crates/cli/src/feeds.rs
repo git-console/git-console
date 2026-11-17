@@ -45,6 +45,11 @@ pub struct Source {
     /// last looked them up, with that time (NEX-312): stored in the
     /// cache, so a run without `--sync` knows it too.
     pub config_not_found: Vec<(String, i64)>,
+    /// The issue tabs: the config's, else the defaults (NEX-425).
+    pub issue_tabs: Vec<ngt_core::issues::Tab>,
+    /// What an issue write planned and did (NEX-425); `None` for other
+    /// commands.
+    pub issue_write: Option<ngt_core::issue_writes::Report>,
     /// Where the repo of a bare PR number came from (NEX-245), for
     /// `meta.repo_from`; `ngt_cli::run` sets it from the command line.
     pub repo_from: Option<String>,
@@ -1202,7 +1207,7 @@ pub async fn pr_status(
 }
 
 /// Records as `--ndjson` (one per line) or `--json` (one object).
-fn records_out(records: &[Value], ndjson: bool) -> String {
+pub(crate) fn records_out(records: &[Value], ndjson: bool) -> String {
     if ndjson {
         return records
             .iter()

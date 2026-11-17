@@ -14,6 +14,10 @@ pub enum Command {
     /// Pull requests.
     #[command(subcommand)]
     Pr(PrCommand),
+    /// GitHub issues: a tab's issues, one issue, its fix chain, and
+    /// triage writes.
+    #[command(subcommand)]
+    Issue(IssueCommand),
     /// Check the setup and print what a bug report needs.
     #[command(long_about = DOCTOR_HELP, after_long_help = EXAMPLES_DOCTOR)]
     Doctor(DoctorArgs),
@@ -107,7 +111,7 @@ fn mcp_help() -> String {
     format!(
         "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, pr_show, xray_pr, xray_compare, xray_path, ci, ci_checks (the checks of `ngt ci <PR>`), ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, pr_show, xray_pr, xray_compare, xray_path, ci, ci_checks (the checks of `ngt ci <PR>`), ci_failures, activity, landed, search, sync, issues (`ngt issue list`), issue_show and issue_status, and pr_write_plan, which shows what a review write, a CI re-run or an issue write would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
 
 To add it to Claude Code, run:
   {}
@@ -991,6 +995,7 @@ impl Command {
             | Self::Schema(_)
             | Self::Skill(_)
             | Self::Config(_)
+            | Self::Issue(_)
             | Self::Mcp(_) => return None,
         })
     }
@@ -1241,6 +1246,266 @@ impl IssueTarget {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum IssueCommand {
+    /// An issue tab's issues from the cache, each with its fix.
+    #[command(long_about = ISSUE_LIST_HELP, after_long_help = EXAMPLES_ISSUE_LIST)]
+    List(IssueListArgs),
+    /// One issue: its description and conversation.
+    #[command(long_about = ISSUE_SHOW_HELP, after_long_help = EXAMPLES_ISSUE_SHOW)]
+    Show(IssueShowArgs),
+    /// Is it fixed, and where: the issue's state, how it closed, the PRs
+    /// that fix it and whether the fix shipped.
+    #[command(long_about = ISSUE_STATUS_HELP, after_long_help = EXAMPLES_ISSUE_STATUS)]
+    Status(IssueArgs),
+    /// Comment on the issue. A write.
+    #[command(after_long_help = issue_write_help(EXAMPLES_ISSUE_COMMENT))]
+    Comment(IssueTextWriteArgs),
+    /// Add or remove labels. A write.
+    #[command(after_long_help = issue_write_help(EXAMPLES_ISSUE_LABEL))]
+    Label(IssueEditArgs),
+    /// Assign or unassign people. A write.
+    #[command(after_long_help = issue_write_help(EXAMPLES_ISSUE_ASSIGN))]
+    Assign(IssueEditArgs),
+    /// Close the issue with a reason. A write.
+    #[command(after_long_help = issue_write_help(EXAMPLES_ISSUE_CLOSE))]
+    Close(IssueCloseArgs),
+    /// Reopen a closed issue. A write.
+    #[command(after_long_help = issue_write_help(EXAMPLES_ISSUE_REOPEN))]
+    Reopen(IssueWriteArgs),
+    /// Move the issue to another repo of the same owner. A write.
+    #[command(long_about = ISSUE_TRANSFER_HELP, after_long_help = issue_write_help(EXAMPLES_ISSUE_TRANSFER))]
+    Transfer(IssueTransferArgs),
+}
+
+const EXAMPLES_ISSUE_LIST: &str = "Examples:
+  # The first tab's issues, read from GitHub first
+  ngt issue list --sync
+
+  # The issues I reported in one repo
+  ngt issue list --tab Reported --repo cli/cli";
+
+const EXAMPLES_ISSUE_SHOW: &str = "Examples:
+  # An issue's description and newest comments, read from GitHub first
+  ngt issue show cli/cli#14053 --sync";
+
+const EXAMPLES_ISSUE_STATUS: &str = "Examples:
+  # Is it fixed, and in which release; read from GitHub first
+  ngt issue status cli/cli#14053 --sync";
+
+const EXAMPLES_ISSUE_COMMENT: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue comment cli/cli#14053 --body 'Fixed in v2.104.0.'
+
+  # Send exactly that plan
+  ngt issue comment cli/cli#14053 --body 'Fixed in v2.104.0.' --confirm PLAN_ID";
+
+const EXAMPLES_ISSUE_LABEL: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue label cli/cli#14053 --add bug --remove needs-triage
+
+  # Send exactly that plan
+  ngt issue label cli/cli#14053 --add bug --remove needs-triage --confirm PLAN_ID";
+
+const EXAMPLES_ISSUE_ASSIGN: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue assign cli/cli#14053 --add lena
+
+  # Send exactly that plan
+  ngt issue assign cli/cli#14053 --add lena --confirm PLAN_ID";
+
+const EXAMPLES_ISSUE_CLOSE: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue close cli/cli#14053 --reason not_planned
+
+  # Send exactly that plan
+  ngt issue close cli/cli#14053 --reason not_planned --confirm PLAN_ID";
+
+const EXAMPLES_ISSUE_REOPEN: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue reopen cli/cli#14053
+
+  # Send exactly that plan
+  ngt issue reopen cli/cli#14053 --confirm PLAN_ID";
+
+const EXAMPLES_ISSUE_TRANSFER: &str = "Examples:
+  # See what it would send, and its plan_id (exit 6, nothing sent)
+  ngt issue transfer cli/cli#14053 cli/go-gh
+
+  # Send exactly that plan
+  ngt issue transfer cli/cli#14053 cli/go-gh --confirm PLAN_ID";
+
+/// An issue write's notes and its examples: the dry run, then the send
+/// with the plan it printed.
+fn issue_write_help(examples: &str) -> String {
+    format!("{ISSUE_WRITE_HELP}\n\n{examples}")
+}
+
+const ISSUE_LIST_HELP: &str = "An issue tab's issues from the cache, each with its fix.
+
+Reads the cache: the rows the last sync of the tab stored, newest update first. --tab names a tab by its title (the defaults: Assigned, Reported, Mentioned; or the config's [[issues.tabs]]); without one, the first tab. --repo keeps the issues of one repo. --sync reads the tab from GitHub first (1 point for each 25 issues). Each row has the issue's state and reason, its labels and assignees, its fix (the PR GitHub links as closing it, with that PR's own state) and whether the fix shipped, as the issues view shows them. A fix or a ship ngt does not know is \"unknown\" with the reason. --limit N prints the first N rows.";
+
+const ISSUE_SHOW_HELP: &str = "One issue: its description and conversation.
+
+From the cache; --sync reads the issue from GitHub first (1 point, and 1 for each 100 older comments). Prints the issue (state and reason, author, labels, assignees, type, times), its description, and its newest comments, oldest first. Bodies are host text: cleaned, each cut at 4 KB (the description at 8 KB), and marked `hidden_markup` when they hold text a reader of the page does not see (HTML comments, <details>, `[//]: # (…)` comments). That hidden text is left out and counted (`hidden_left_out`); --include-hidden keeps it. --max-bytes (32 KB by default) is the budget for the text of the bodies: the description first, then the newest comments; the end record counts what was left out.";
+
+const ISSUE_STATUS_HELP: &str = "Is it fixed, and where: the issue's state, how it closed, the PRs that fix it and whether the fix shipped.
+
+From the cache; --sync reads the issue from GitHub first (1 point). One record: the state and GitHub's reason; how it closed (by a PR, by a commit, or with no visible closer, and who closed it); `fix`, the state of the PR the issues view shows as its fix (merged, failing, approved, open, draft or closed; `no_linked_pr` when GitHub links none); `ship`, whether that fix shipped, as the issues view says it: `released` with the release that holds the merge commit (of the PR's own repo), `unreleased`, `no_releases`, `reverted` (a later commit reverts the merge), `merged_open` (merged, and the issue is open), `not_claimed` (closed as not planned or as a duplicate: the PR that links it did not fix it), `not_merged`, or \"unknown\" with the reason; and each PR GitHub links as closing it, with its state, CI, review and merge commit. GitHub gives no closer both when a person closed the issue and when the token cannot see the PR or commit that did, so ngt never says \"closed by hand\".";
+
+const ISSUE_TRANSFER_HELP: &str = "Move the issue to another repo of the same owner.
+
+The issue leaves its repo: it gets a new number in the other repo, and the old number redirects to it. Labels the other repo does not have (by name) are dropped. GitHub moves an issue only between repos of one owner, never from a private repo to a public one, and only with write access to the other repo: ngt refuses these before it sends anything.";
+
+const ISSUE_WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the issue from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it reads the issue again and sends the write once, if it is still the one that plan named: the issue unchanged on GitHub since the dry run (no new comment, label, assignee or state), and the same write (else exit 11, plan_stale, and nothing is sent). A write of two steps (add and remove) sends one at a time; after a failed step the rest is not sent, and the output says which steps were sent.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueListArgs {
+    /// The issue tab with this title (case is ignored). Default: the
+    /// first tab.
+    #[arg(long, value_name = "TITLE")]
+    pub tab: Option<String>,
+    /// Only issues of this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueShowArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    /// The budget for the text of the bodies, in bytes (at least 8192).
+    #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
+    pub max_bytes: usize,
+    /// Keep hidden text in bodies (HTML comments, <details>, `[//]: #`
+    /// comments).
+    #[arg(long)]
+    pub include_hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueTextWriteArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    #[command(flatten)]
+    pub text: BodyArgs,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueEditArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    /// A label (`issue label`) or login (`issue assign`) to add; repeat
+    /// for more.
+    #[arg(long, value_name = "NAME")]
+    pub add: Vec<String>,
+    /// A label or login to remove; repeat for more.
+    #[arg(long, value_name = "NAME")]
+    pub remove: Vec<String>,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueCloseArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    /// Why it closes. Default: completed, or duplicate with
+    /// --duplicate-of.
+    #[arg(long, value_enum)]
+    pub reason: Option<crate::issue_writes::CloseReason>,
+    /// The issue this one duplicates: owner/repo#123, #123 (the same
+    /// repo) or an issue URL.
+    #[arg(long, value_name = "ISSUE")]
+    pub duplicate_of: Option<String>,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueWriteArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueTransferArgs {
+    /// An issue: `owner/repo#123`, an issue URL, or a stable ID.
+    pub issue: String,
+    /// The repo to move it to (owner/name), of the same owner.
+    #[arg(value_name = "OWNER/NAME", value_parser = repo_name)]
+    pub to: String,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+/// An issue write the grammar names, whatever its command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueWriteCall {
+    pub issue: String,
+    pub request: crate::issue_writes::Request,
+    pub text: BodyArgs,
+    pub confirm: Option<String>,
+}
+
+impl IssueCommand {
+    /// The write this command asks for; `None` for a read.
+    pub fn write(&self) -> Option<IssueWriteCall> {
+        use crate::issue_writes::{Kind, Request};
+        let call = |issue: &String, kind, confirm: &Option<String>| IssueWriteCall {
+            issue: issue.clone(),
+            request: Request {
+                kind: Some(kind),
+                ..Request::default()
+            },
+            text: BodyArgs::default(),
+            confirm: confirm.clone(),
+        };
+        let edit = |a: &IssueEditArgs, kind| {
+            let mut c = call(&a.issue, kind, &a.confirm);
+            c.request.add = a.add.clone();
+            c.request.remove = a.remove.clone();
+            c
+        };
+        Some(match self {
+            Self::List(_) | Self::Show(_) | Self::Status(_) => return None,
+            Self::Comment(a) => IssueWriteCall {
+                text: a.text.clone(),
+                ..call(&a.issue, Kind::Comment, &a.confirm)
+            },
+            Self::Label(a) => edit(a, Kind::Label),
+            Self::Assign(a) => edit(a, Kind::Assign),
+            Self::Close(a) => {
+                let mut c = call(&a.issue, Kind::Close, &a.confirm);
+                c.request.reason = a.reason;
+                c.request.duplicate_of = a.duplicate_of.clone();
+                c
+            }
+            Self::Reopen(a) => call(&a.issue, Kind::Reopen, &a.confirm),
+            Self::Transfer(a) => {
+                let mut c = call(&a.issue, Kind::Transfer, &a.confirm);
+                c.request.to = Some(a.to.clone());
+                c
+            }
+        })
+    }
+}
+
 /// Replace a leading alias with its line: `mine --x` becomes
 /// `pr list --section 'My PRs' --x`. One level; config forbids more.
 pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, String>) -> String {
@@ -1254,7 +1519,15 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp", "agent-context", "config"];
+pub const SHELL_ONLY: &[&str] = &[
+    "schema",
+    "watch",
+    "skill",
+    "mcp",
+    "agent-context",
+    "config",
+    "issue",
+];
 
 /// Commands that are views of the TUI only (NEX-422): the shell hides
 /// them and says where they run; the bar offers them.

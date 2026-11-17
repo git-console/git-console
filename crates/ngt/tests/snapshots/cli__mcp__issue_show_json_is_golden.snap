@@ -1,0 +1,117 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: masked_times(&out)
+---
+{
+  "end": {
+    "bytes": 332,
+    "comments_left_out": 0,
+    "comments_not_read": 0,
+    "comments_not_read_unknown": null,
+    "count": 3,
+    "hidden_left_out": 0,
+    "more": false,
+    "next": null,
+    "truncated": false,
+    "type": "end"
+  },
+  "items": [
+    {
+      "assignees": [
+        "charliermarsh"
+      ],
+      "author": "zahlman",
+      "author_association": "NONE",
+      "author_kind": "user",
+      "closed_at_ms": "[time]",
+      "created_at_ms": "[time]",
+      "id": "issue:gh:699532645:22579",
+      "issue_type": null,
+      "issue_type_unknown": null,
+      "labels": [
+        "bug"
+      ],
+      "moved_to": null,
+      "number": 22579,
+      "repo": "astral-sh/uv",
+      "state": "closed",
+      "state_reason": "completed",
+      "state_reason_unknown": null,
+      "title": "license-file globs find non-license files and complain about encoding",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "issue",
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/astral-sh/uv/issues/22579"
+    },
+    {
+      "bytes_total": 166,
+      "code_hidden_chars": 0,
+      "hidden_left_out": 0,
+      "hidden_markup": false,
+      "text": "### Summary\n\nI discovered this issue while experimenting with switching pip over to use `uv-build`, as part of research for a blog post. Pip is a pure Python pr (cut)",
+      "truncated": false,
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "body"
+    },
+    {
+      "author": "zahlman",
+      "author_association": "NONE",
+      "author_kind": "user",
+      "body": "Ah, this might not be valid. Adding `--force-pep517` made the build work, so I infer:\n\n* The problem was fixed in some newer version, even though I can't find a (cut)",
+      "body_truncated": false,
+      "code_hidden_chars": 0,
+      "created_at_ms": "[time]",
+      "hidden_left_out": 0,
+      "hidden_markup": false,
+      "id": "IC_kwDOKbIFZc8AAAABcH3ufA",
+      "minimized": false,
+      "minimized_reason": null,
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "comment"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "issue show",
+    "comments_stored": 1,
+    "comments_total": 1,
+    "comments_total_unknown": null,
+    "detail_synced_at_ms": "[time]",
+    "include_hidden": false,
+    "issue": "astral-sh/uv#22579",
+    "issue_id": "issue:gh:699532645:22579",
+    "max_bytes": 32768,
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "issue",
+      "repo",
+      "title",
+      "url",
+      "author",
+      "author_association",
+      "issue_type",
+      "labels",
+      "assignees",
+      "id",
+      "text",
+      "body",
+      "minimized_reason"
+    ]
+  }
+}

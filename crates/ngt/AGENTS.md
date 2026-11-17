@@ -168,3 +168,13 @@ actionable.
 - `serde_json::Value`'s `IndexMut` adds a missing key as `null`: a
   golden test that masks `item["key"]` on rows without that key adds a
   field to the snapshot. Use `get_mut` (NEX-403).
+- `FakeGitHub` in `crates/ngt/tests/cli.rs` serves issues too (NEX-425):
+  astral-sh/uv#22579 from `issue_detail_uv_22579.json` (made private),
+  its write context built from it, label, assignee, duplicate and repo
+  lookups, the issue mutations (`issue_mutations()`), and a failure at
+  a chosen step (`fail_issue_step`). Its request kinds start with
+  `issue`; `issue_kind` classifies them before the PR kinds, since the
+  issue reads also send `number` and `id`.
+  A status of 0 in its answer drops the connection, 1 waits 3 s; with
+  `NGT_DEBUG_READ_TIMEOUT_MS` (debug builds) the client's read and
+  request timeouts shrink, so a lost write answer takes under a second.

@@ -1,0 +1,390 @@
+//! `ngt issue list|show|status` and the issue writes (NEX-425): records
+//! from `ngt_core::issue_records`, as JSON, NDJSON or lines for people.
+
+use ngt_core::Result;
+use ngt_core::issue_records as ir;
+use serde_json::Value;
+
+use crate::feeds::{Source, records_out};
+use crate::output::OutputMode;
+
+fn text(v: &Value, k: &str) -> String {
+    ngt_core::text::clean(v[k].as_str().unwrap_or_default())
+}
+
+/// A field that can be a number or `"unknown"`, as words.
+fn num(v: &Value) -> String {
+    match v {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => ngt_core::text::clean(s),
+        _ => "?".into(),
+    }
+}
+
+/// `fix` with its PR or its reason, as people read it.
+fn fix_words(r: &Value) -> String {
+    match (
+        r["fix"].as_str(),
+        r["fix_pr"].as_str(),
+        r["fix_unknown"].as_str(),
+    ) {
+        (Some("no_linked_pr"), ..) => "no PR links it".into(),
+        (Some("unknown"), _, Some(why)) => format!("fix not known ({})", why.replace('_', " ")),
+        (Some(state), Some(pr), _) => format!("fix {} {state}", ngt_core::text::clean(pr)),
+        _ => "fix not known".into(),
+    }
+}
+
+/// The repo of `ship_pr` when it is not the issue's own: a fix in
+/// another repo ships in that repo's release.
+fn ship_repo(r: &Value) -> Option<String> {
+    let pr = r["ship_pr"].as_str()?;
+    let repo = pr.rsplit_once('#')?.0;
+    (!repo.eq_ignore_ascii_case(r["repo"].as_str()?)).then(|| ngt_core::text::clean(repo))
+}
+
+/// The release with its repo when that is another, and " (pre-release)".
+fn release_words(r: &Value) -> String {
+    let repo = ship_repo(r).map_or(String::new(), |p| format!("{p} "));
+    let pre = if r["prerelease"] == true {
+        " (pre-release)"
+    } else {
+        ""
+    };
+    format!("{repo}{}{pre}", text(r, "release"))
+}
+
+/// The ship as the issues view's tag says it: only `in vX`, `not
+/// released` and `reverted` (the row's tags); else nothing.
+fn ship_tag(r: &Value) -> Option<String> {
+    match r["ship"].as_str()? {
+        "released" => Some(format!("in {}", release_words(r))),
+        "unreleased" => Some("not released".into()),
+        "reverted" if r["state_reason"] != "not_planned" && r["state_reason"] != "duplicate" => {
+            Some("reverted".into())
+        }
+        _ => None,
+    }
+}
+
+/// The ship as the issues view's preview says it; `None` without a
+/// linked PR.
+fn ship_words(r: &Value) -> Option<String> {
+    let in_repo = ship_repo(r).map_or(String::new(), |p| format!(" in {p}"));
+    Some(match r["ship"].as_str()? {
+        "no_fix" => return None,
+        "not_merged" => "not merged".into(),
+        "released" => format!("in {}", release_words(r)),
+        "unreleased" => format!("merged{in_repo}, not released"),
+        "no_releases" => match ship_repo(r) {
+            Some(p) => format!("merged; {p} makes no releases"),
+            None => "merged; the repo makes no releases".into(),
+        },
+        "reverted" => format!("merged{in_repo}, but its merge was reverted"),
+        "merged_open" => format!("merged{in_repo}, but the issue is open"),
+        "not_claimed" => {
+            let standing = match r["state_reason"].as_str() {
+                Some("duplicate") => "closed as a duplicate",
+                _ => "closed as not planned",
+            };
+            let what = if r["release"].is_string() {
+                format!("the linked PR is in {}", release_words(r))
+            } else {
+                format!("the linked PR merged{in_repo}, not released")
+            };
+            format!("{what}; the issue was {standing}")
+        }
+        _ => {
+            let why = ngt_core::issues::ShipUnknown::ALL
+                .into_iter()
+                .find(|w| r["ship_unknown"] == w.key())
+                .map_or("no reason given", ngt_core::issues::ShipUnknown::words);
+            format!("not known ({why})")
+        }
+    })
+}
+
+/// `ngt issue list`: the tab's stored rows.
+pub async fn list(
+    args: &ngt_core::grammar::IssueListArgs,
+    limit: Option<usize>,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let tab = ir::list_tab(args, &src.issue_tabs)?;
+    let view = src.cache.issue_tab(tab.key.clone(), ir::LIST_MAX).await?;
+    let host = src.cache.account().host.clone();
+    let records = ir::issue_list_records(
+        &src.account,
+        &tab,
+        args.repo.as_deref(),
+        &view,
+        limit,
+        src.now_ms,
+        &host,
+    );
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let meta = &records[0];
+    let synced = meta["synced_at_ms"]
+        .as_i64()
+        .map_or("never synced".to_owned(), |at| {
+            format!("synced {}", ngt_core::time::ago(src.now_ms, at))
+        });
+    let mut lines = vec![format!(
+        "{} · {} · {}",
+        text(meta, "tab"),
+        src.account,
+        synced
+    )];
+    for r in &records[1..records.len() - 1] {
+        let reason = r["state_reason"]
+            .as_str()
+            .map_or(String::new(), |w| format!(" ({})", w.replace('_', " ")));
+        let tag = ship_tag(r).map_or(String::new(), |t| format!(" [{t}]"));
+        lines.push(format!(
+            "{}#{}  {}{}  {}  {}{tag}",
+            text(r, "repo"),
+            r["number"],
+            text(r, "state"),
+            reason,
+            fix_words(r),
+            text(r, "title")
+        ));
+    }
+    if records.len() == 2 {
+        lines.push("no issues stored for this tab; add --sync to read it".into());
+    }
+    Ok(lines.join("\n"))
+}
+
+/// `ngt issue status`: the fix chain from the stored issue.
+pub async fn status(
+    target: &ngt_core::grammar::IssueTarget,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let stored = ir::stored(&src.cache, target).await?;
+    let host = src.cache.account().host.clone();
+    let records = ir::issue_status_records(&src.account, &stored, src.now_ms, &host);
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let s = &records[1];
+    let mut lines = vec![format!(
+        "{}#{}  {}",
+        text(s, "repo"),
+        s["number"],
+        text(s, "title")
+    )];
+    let reason = s["state_reason"]
+        .as_str()
+        .map_or(String::new(), |w| format!(" as {}", w.replace('_', " ")));
+    let mut state = format!("state: {}{reason}", text(s, "state"));
+    match s["closed_by"].as_str() {
+        Some("pr") => state.push_str(&format!(", closed by {}", text(s, "closed_by_pr"))),
+        Some("commit") => state.push_str(&format!(
+            ", closed by commit {}",
+            text(s, "closed_by_commit")
+        )),
+        Some("no_closer") => state.push_str(&format!(
+            ", closed by {}, no PR or commit visible",
+            s["closed_by_actor"].as_str().map_or(
+                "an account GitHub does not name".into(),
+                ngt_core::text::clean
+            )
+        )),
+        Some("project") => state.push_str(", closed by a project's automation"),
+        Some(_) => state.push_str(", closer not known"),
+        None => {}
+    }
+    lines.push(state);
+    lines.push(format!(
+        "{} · {} PRs link it",
+        fix_words(s),
+        num(&s["fixes_total"])
+    ));
+    if let Some(ship) = ship_words(s) {
+        lines.push(format!("ship: {ship}"));
+    }
+    for f in s["fixes"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  {} {} · CI {} · review {}",
+            text(f, "pr"),
+            text(f, "state"),
+            num(&f["ci"]),
+            num(&f["review"]).replace('_', " ")
+        ));
+    }
+    lines.push(format!(
+        "read {}",
+        ngt_core::time::ago(src.now_ms, records[0]["synced_at_ms"].as_i64().unwrap_or(0))
+    ));
+    Ok(lines.join("\n"))
+}
+
+/// `ngt issue show`: the description and the newest comments.
+pub async fn show(
+    target: &ngt_core::grammar::IssueTarget,
+    budget: (usize, bool),
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let stored = ir::stored(&src.cache, target).await?;
+    let detail = src.cache.issue_detail(stored.id.clone()).await?;
+    let host = src.cache.account().host.clone();
+    let records = ir::issue_show_records(
+        &src.account,
+        &stored,
+        detail.as_ref(),
+        budget,
+        src.now_ms,
+        &host,
+    );
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let mut lines = Vec::new();
+    for r in &records {
+        match r["type"].as_str() {
+            Some("issue") => {
+                lines.push(format!(
+                    "{}#{}  {}",
+                    text(r, "repo"),
+                    r["number"],
+                    text(r, "title")
+                ));
+                lines.push(format!(
+                    "{} · by {} · labels: {}",
+                    text(r, "state"),
+                    text(r, "author"),
+                    r["labels"]
+                        .as_array()
+                        .map(|l| {
+                            l.iter()
+                                .filter_map(Value::as_str)
+                                .map(ngt_core::text::clean)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
+                ));
+            }
+            Some("body") => {
+                lines.push(String::new());
+                lines.push(text(r, "text"));
+            }
+            Some("comment") => {
+                lines.push(String::new());
+                lines.push(format!(
+                    "{} ({}) · {}",
+                    text(r, "author"),
+                    text(r, "author_association").to_ascii_lowercase(),
+                    r["created_at_ms"]
+                        .as_i64()
+                        .map_or("?".into(), |at| ngt_core::time::ago(src.now_ms, at))
+                ));
+                lines.push(text(r, "body"));
+            }
+            _ => {}
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// An issue write's records, or its lines for people.
+pub fn write(report: &ngt_core::issue_writes::Report, out: OutputMode, src: &Source) -> String {
+    let records = ir::issue_write_records(&src.account, report, src.now_ms);
+    if out != OutputMode::Human {
+        return records_out(&records, out == OutputMode::Ndjson);
+    }
+    let clean = ngt_core::text::clean;
+    let p = &report.planned;
+    let mut lines: Vec<String> = p.lines.iter().map(|l| clean(l)).collect();
+    lines.extend(p.skipped.iter().map(|l| format!("not sent: {}", clean(l))));
+    if let Some(body) = &p.body {
+        lines.push(format!("text: {} characters", body.chars().count()));
+    }
+    if !report.confirmed() {
+        lines.push(format!(
+            "nothing was sent; to send it: --confirm {}",
+            report.plan_id
+        ));
+        return lines.join("\n");
+    }
+    for (step, outcome) in p.steps.iter().zip(&report.outcomes) {
+        let Some(o) = outcome else { continue };
+        lines.push(match o.message() {
+            Some(m) => format!("{}: {} ({})", step.mutation(), o.word(), clean(m)),
+            None => format!("{}: {}", step.mutation(), o.word()),
+        });
+    }
+    if let Some(at) = &report.moved_to {
+        lines.push(format!("the issue is now {}", clean(at)));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEX-425: people read a ship in the issues view's words: the
+    /// preview's in `issue status`, the row's tag in `issue list` (none
+    /// for an open issue's merged fix or a linked PR of an issue closed
+    /// as not planned). A fix in another repo names that repo.
+    #[test]
+    fn a_ship_reads_as_the_issues_view_says_it() {
+        let row = |ship: &str, reason: &str, release: Option<&str>, pr: &str| {
+            serde_json::json!({ "repo": "org/app", "state_reason": reason, "ship": ship,
+                "release": release, "prerelease": release.map(|_| false), "ship_pr": pr,
+                "ship_unknown": null })
+        };
+        let cases = [
+            (
+                row("reverted", "completed", None, "org/app#11"),
+                Some("merged, but its merge was reverted"),
+                Some("reverted"),
+            ),
+            (
+                row("merged_open", "reopened", None, "org/app#12"),
+                Some("merged, but the issue is open"),
+                None,
+            ),
+            (
+                row("not_claimed", "not_planned", Some("v1.0.0"), "org/app#13"),
+                Some("the linked PR is in v1.0.0; the issue was closed as not planned"),
+                None,
+            ),
+            (
+                row("not_claimed", "duplicate", None, "org/lib#13"),
+                Some(
+                    "the linked PR merged in org/lib, not released; the issue was closed as a duplicate",
+                ),
+                None,
+            ),
+            (
+                row("released", "completed", Some("v2.0.0"), "org/lib#14"),
+                Some("in org/lib v2.0.0"),
+                Some("in org/lib v2.0.0"),
+            ),
+            (
+                row("unreleased", "completed", None, "org/app#15"),
+                Some("merged, not released"),
+                Some("not released"),
+            ),
+            (row("no_fix", "completed", None, ""), None, None),
+        ];
+        for (r, words, tag) in cases {
+            assert_eq!(ship_words(&r).as_deref(), words, "{r}");
+            assert_eq!(ship_tag(&r).as_deref(), tag, "{r}");
+        }
+        let mut unknown = row("unknown", "completed", None, "org/app#16");
+        unknown["ship_unknown"] = "revert_not_known".into();
+        assert_eq!(
+            ship_words(&unknown).as_deref(),
+            Some("not known (whether a later commit reverts its merge is not known)")
+        );
+    }
+}

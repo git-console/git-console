@@ -3827,19 +3827,19 @@ pub const UNTRUSTED_PR_SHOW: &[&str] = &[
 pub const PR_BODY_MAX: usize = 8 * 1024;
 
 /// A body as printed.
-struct ShownBody {
-    text: String,
-    truncated: bool,
+pub(crate) struct ShownBody {
+    pub(crate) text: String,
+    pub(crate) truncated: bool,
     /// Hidden blocks left out.
-    hidden: usize,
+    pub(crate) hidden: usize,
     /// Hidden characters in the code blocks of the text before the cut
     /// (NEX-243).
-    code_hidden: usize,
+    pub(crate) code_hidden: usize,
 }
 
 /// A body as printed: its hidden text left out unless `include_hidden`
 /// (NEX-236), cleaned line by line, cut at `max`.
-fn shown_body(raw: &str, max: usize, include_hidden: bool) -> ShownBody {
+pub(crate) fn shown_body(raw: &str, max: usize, include_hidden: bool) -> ShownBody {
     use crate::threads::{clean_lines, cut, strip_hidden};
     let (visible, hidden) = if include_hidden {
         (raw.to_owned(), 0)

@@ -3206,6 +3206,444 @@ pub struct XrayPathCoChange {
     pub trust: Trust,
 }
 
+// `ngt issue list|show|status` and the issue writes (NEX-425)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IssueListRecord {
+    Meta(IssueListMeta),
+    Issue(Box<IssueRow>),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueListMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// The tab's title: from the config's `[[issues.tabs]]`, or a
+    /// default (`Assigned`, `Reported`, `Mentioned`).
+    pub tab: String,
+    /// The tab's search, as stored (its key).
+    pub tab_query: String,
+    /// `--repo`, or `null`.
+    pub repo: Option<String>,
+    /// The tab's last good sync; `null`: never synced.
+    pub synced_at_ms: Option<i64>,
+    /// Whether that sync saw every match; `null`: never synced.
+    pub complete: Option<bool>,
+    /// The error code of the last failed sync.
+    pub error: Option<String>,
+    /// Matches the host reported in the last good sync.
+    pub total: Option<u64>,
+    /// The rows the cache holds for the tab (before `--repo`).
+    pub rows: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One issue of a list.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueRow {
+    /// The stable ID (`issue:gh:<repo_id>:<number>`).
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `open` or `closed`.
+    pub state: &'static str,
+    /// GitHub's reason, lower case: `completed`, `not_planned`,
+    /// `duplicate` (closed) or `reopened` (open). `null`: GitHub gave
+    /// none. `unknown`: a reason ngt does not know, or one that does not
+    /// fit the state; `state_reason_unknown` says why.
+    pub state_reason: Option<String>,
+    /// Why `state_reason` is `unknown`: `not_known_value`.
+    pub state_reason_unknown: Option<&'static str>,
+    pub author: Option<String>,
+    /// As in `pr show` (NEX-237): `user`, `bot` or `unknown`.
+    pub author_kind: &'static str,
+    /// The first 100 label names.
+    pub labels: Vec<String>,
+    pub labels_total: u64,
+    /// The first 20 assignees' logins (people and bots).
+    pub assignees: Vec<String>,
+    pub assignees_total: u64,
+    /// GitHub's count; `unknown`: not read.
+    pub comments: OrUnknown<u64>,
+    /// Why `comments` is `unknown`: `not_read`.
+    pub comments_unknown: Option<&'static str>,
+    /// The fix, as the issues view's FIX column (`issues::fix_of`): the
+    /// state of the PR GitHub links as closing the issue, first by this
+    /// order: `merged`, `failing` (open, CI failed), `approved` (open,
+    /// ready, approved), `open`, `draft`, `closed`. `no_linked_pr`, or
+    /// `unknown` with `fix_unknown`.
+    pub fix: &'static str,
+    /// Why `fix` is `unknown`: `not_read` (the closing PRs were not
+    /// read) or `more_than_read` (GitHub links more PRs than ngt read,
+    /// and none of those read merged).
+    pub fix_unknown: Option<&'static str>,
+    /// The PR `fix` names (`owner/repo#n`); `null` without one.
+    pub fix_pr: Option<String>,
+    /// GitHub's count of closing PRs; `unknown`: not read.
+    pub fixes_total: OrUnknown<u64>,
+    /// Why `fixes_total` is `unknown`: `not_read`.
+    pub fixes_total_unknown: Option<&'static str>,
+    #[serde(flatten)]
+    pub ship: IssueShip,
+    /// The issue now lives elsewhere (a transfer): its stable ID.
+    pub moved_to: Option<String>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub closed_at_ms: Option<i64>,
+    /// When the row was read.
+    pub read_at_ms: i64,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IssueStatusRecord {
+    Meta(IssueStatusMeta),
+    Status(Box<IssueStatus>),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueStatusMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub issue: String,
+    /// The issue's stable ID.
+    pub issue_id: String,
+    /// When the issue's row was read.
+    pub synced_at_ms: i64,
+    /// When its closing PRs were read; `null`: never.
+    pub fixes_synced_at_ms: Option<i64>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// The issue's fix chain: state, how it closed, its fixes and their
+/// releases.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueStatus {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `open` or `closed`.
+    pub state: &'static str,
+    /// As in `issue list`.
+    pub state_reason: Option<String>,
+    pub state_reason_unknown: Option<&'static str>,
+    pub closed_at_ms: Option<i64>,
+    /// How it closed, from its last close event: `pr` (a PR's merge),
+    /// `commit` (a commit's message), `no_closer` (GitHub names no PR or
+    /// commit: a person closed it, or the token cannot see what did;
+    /// never "closed by hand"), `project` (a project's automation) or
+    /// `unknown` with `closed_by_unknown`. `null` while it is open.
+    pub closed_by: Option<&'static str>,
+    /// Why `closed_by` is `unknown`: `not_read` (the close was not read)
+    /// or `not_given` (GitHub gave no close event, or kept its closer
+    /// from the token).
+    pub closed_by_unknown: Option<&'static str>,
+    /// The PR that closed it (`owner/repo#n`), with `closed_by: pr`.
+    pub closed_by_pr: Option<String>,
+    /// The commit that closed it, with `closed_by: commit`.
+    pub closed_by_commit: Option<String>,
+    /// Who closed it; `null`: GitHub gave no account.
+    pub closed_by_actor: Option<String>,
+    /// As in `issue list`.
+    pub fix: &'static str,
+    pub fix_unknown: Option<&'static str>,
+    pub fix_pr: Option<String>,
+    /// GitHub's count of PRs that link the issue as closing it;
+    /// `unknown`: not read.
+    pub fixes_total: OrUnknown<u64>,
+    /// Why `fixes_total` is `unknown`: `not_read`.
+    pub fixes_total_unknown: Option<&'static str>,
+    /// As in `issue list`.
+    #[serde(flatten)]
+    pub ship: IssueShip,
+    /// The PRs read, at most 3, in GitHub's order. Fewer than
+    /// `fixes_total`: GitHub links more than ngt read.
+    pub fixes: Vec<IssueFix>,
+    /// The issue this one duplicates (`owner/repo#n`); `null`: none;
+    /// `unknown`: not read.
+    pub duplicate_of: OrUnknown<Option<String>>,
+    /// Why `duplicate_of` is `unknown`: `not_read`.
+    pub duplicate_of_unknown: Option<&'static str>,
+    pub moved_to: Option<String>,
+    pub updated_at_ms: i64,
+    pub trust: Trust,
+}
+
+/// A PR GitHub links as closing the issue, with its own state at the
+/// read.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueFix {
+    /// `owner/repo#n`.
+    pub pr: String,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// `open`, `closed` or `merged`.
+    pub state: &'static str,
+    pub draft: bool,
+    pub merged_at_ms: Option<i64>,
+    pub merge_commit: Option<String>,
+    /// GitHub's rollup of the PR's head: `success`, `failure`, `pending`,
+    /// `error`, `expected`, or `none` (no checks); `unknown` with
+    /// `ci_unknown`.
+    pub ci: OrUnknown<&'static str>,
+    /// Why `ci` is `unknown`: `new_value` (a state ngt does not know).
+    pub ci_unknown: Option<&'static str>,
+    /// GitHub's review decision: `approved`, `changes_requested` or
+    /// `review_required`; `unknown` with `review_unknown`.
+    pub review: OrUnknown<&'static str>,
+    /// Why `review` is `unknown`: `no_decision` (GitHub gave none: no
+    /// rule asks for a review, or GitHub does not report the one that
+    /// does) or `new_value`.
+    pub review_unknown: Option<&'static str>,
+    pub trust: Trust,
+}
+
+/// Whether an issue's fix shipped, as the issues view's ship tag and
+/// preview say it (`issues::ship_of`, NEX-422): the same stored data
+/// and the same rules.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueShip {
+    /// `released` (a stored release holds the fix's merge commit:
+    /// `release`), `unreleased` (the repo has stored releases, and none
+    /// holds it yet), `no_releases` (the repo makes none), `reverted` (a
+    /// stored landed commit reverts the merge of every merged PR read),
+    /// `merged_open` (the fix merged, and the issue is open),
+    /// `not_claimed` (closed as not planned or as a duplicate: the PR
+    /// that links it did not fix it; `release` says where that PR is),
+    /// `not_merged` (every closing PR was read, and none merged),
+    /// `no_fix` (no PR links it), or `unknown` with `ship_unknown`.
+    pub ship: &'static str,
+    /// Why `ship` is `unknown`: `not_read` (the closing PRs were not
+    /// read), `more_than_read` (GitHub links more PRs than ngt read),
+    /// `no_merge_commit` (GitHub gave none), `not_placed` (Landed's
+    /// store cannot place the merge commit: the repo is not in my world,
+    /// or not read so far back), `revert_not_known` (whether a later
+    /// commit reverts the merge is not known) or `revert_reverted` (a
+    /// later commit reverts the merge, and another reverts that revert).
+    pub ship_unknown: Option<&'static str>,
+    /// The merged PR whose merge decides `ship` (`owner/repo#n`). Its
+    /// repo can be another than the issue's: `release` is that repo's.
+    pub ship_pr: Option<String>,
+    /// The release's tag, with `released` (or `not_claimed` when the
+    /// linked PR is in one); else `null`.
+    pub release: Option<String>,
+    /// The release is a prerelease; `null` without a release.
+    pub prerelease: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IssueShowRecord {
+    Meta(IssueShowMeta),
+    Issue(Box<IssueShowIssue>),
+    Body(IssueBody),
+    Comment(IssueShowComment),
+    End(IssueShowEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueShowMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub issue: String,
+    pub issue_id: String,
+    /// When the issue's row was read.
+    pub synced_at_ms: i64,
+    /// When its conversation was read; `null`: never (only a tab's read
+    /// stored it: no comments).
+    pub detail_synced_at_ms: Option<i64>,
+    /// GitHub's count of comments; `unknown`: not read.
+    pub comments_total: OrUnknown<u64>,
+    /// Why `comments_total` is `unknown`: `not_read`.
+    pub comments_total_unknown: Option<&'static str>,
+    /// The comments the cache holds: the newest, up to 1,000.
+    pub comments_stored: usize,
+    pub max_bytes: usize,
+    pub include_hidden: bool,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueShowIssue {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub state: &'static str,
+    pub state_reason: Option<String>,
+    pub state_reason_unknown: Option<&'static str>,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// GitHub's `authorAssociation`, verbatim.
+    pub author_association: String,
+    /// The issue's type; `null`: none; `unknown`: not read (a GitHub
+    /// Enterprise Server without types).
+    pub issue_type: OrUnknown<Option<String>>,
+    /// Why `issue_type` is `unknown`: `not_read`.
+    pub issue_type_unknown: Option<&'static str>,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub closed_at_ms: Option<i64>,
+    pub moved_to: Option<String>,
+    pub trust: Trust,
+}
+
+/// The issue's description, as `pr show`'s body.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueBody {
+    /// Cleaned line by line; at most 8 KB.
+    pub text: String,
+    pub truncated: bool,
+    pub bytes_total: usize,
+    pub hidden_markup: bool,
+    pub hidden_left_out: usize,
+    pub code_hidden_chars: usize,
+    pub trust: Trust,
+}
+
+/// A comment of the issue's conversation, oldest first.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueShowComment {
+    /// GitHub's node ID.
+    pub id: String,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// GitHub's `authorAssociation`, verbatim (`OWNER`, `MEMBER`,
+    /// `COLLABORATOR`, `CONTRIBUTOR`, `NONE` …).
+    pub author_association: String,
+    pub created_at_ms: i64,
+    pub minimized: bool,
+    pub minimized_reason: Option<String>,
+    /// Cleaned; at most 4 KB.
+    pub body: String,
+    pub body_truncated: bool,
+    pub hidden_markup: bool,
+    pub hidden_left_out: usize,
+    pub code_hidden_chars: usize,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueShowEnd {
+    pub count: usize,
+    /// Text bytes printed (bodies), within `max_bytes`.
+    pub bytes: usize,
+    /// Stored comments the budget left out: the oldest go first.
+    pub comments_left_out: usize,
+    /// Comments GitHub counts that the cache does not hold (older than
+    /// the newest it read); `unknown`: not read.
+    pub comments_not_read: OrUnknown<u64>,
+    /// Why `comments_not_read` is `unknown`: `not_read`.
+    pub comments_not_read_unknown: Option<&'static str>,
+    pub hidden_left_out: usize,
+    pub truncated: bool,
+    pub more: bool,
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IssueWriteRecord {
+    Meta(IssueWriteMeta),
+    Write(IssueWriteRow),
+    End(WriteEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueWriteMeta {
+    pub schema: u32,
+    /// The command, for example `"issue close"`.
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub issue: String,
+    pub issue_id: String,
+    /// The issue's `updatedAt` on GitHub when the write was planned: a
+    /// change after it makes the plan stale.
+    pub updated_at: String,
+    /// `open` or `closed`, when planned.
+    pub state: &'static str,
+    /// The write was sent.
+    pub confirm: bool,
+    /// Pass it to `--confirm` to send what this dry run names.
+    pub plan_id: String,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueWriteRow {
+    /// `comment`, `label`, `assign`, `close`, `reopen` or `transfer`.
+    pub action: &'static str,
+    /// The text of a comment: as given, with spaces other than U+0020
+    /// made plain spaces.
+    pub body: Option<String>,
+    pub spaces_replaced: usize,
+    /// Labels or logins the write adds, as GitHub names them.
+    pub add: Vec<String>,
+    /// Labels or logins the write removes.
+    pub remove: Vec<String>,
+    /// For `close`: `completed`, `not_planned` or `duplicate`.
+    pub reason: Option<&'static str>,
+    /// For `close` as a duplicate: the issue it duplicates
+    /// (`owner/repo#n`).
+    pub duplicate_of: Option<String>,
+    /// For `transfer`: the repo the issue moves to (`owner/name`).
+    pub to: Option<String>,
+    /// The write moves the issue to another repo: it gets a new number.
+    pub moves: bool,
+    /// After a sent transfer: where the issue lives now, as read after
+    /// the write (`owner/repo#n`); `null`: not read, or not moved.
+    pub moved_to: Option<String>,
+    /// What the write does, as the TUI's confirmation says it.
+    pub lines: Vec<String>,
+    /// Parts of the command that change nothing and are not sent (a
+    /// label the issue has already).
+    pub skipped: Vec<String>,
+    /// Each GitHub mutation, in the order sent.
+    pub steps: Vec<IssueWriteStep>,
+    /// `would_send`, `sent`, `unknown` (an answer was lost: read the
+    /// issue before you try again) or `partly_sent` (a step failed after
+    /// another was sent).
+    pub outcome: &'static str,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueWriteStep {
+    /// GitHub's mutation: `addComment`, `addLabelsToLabelable`,
+    /// `removeLabelsFromLabelable`, `addAssigneesToAssignable`,
+    /// `removeAssigneesFromAssignable`, `closeIssue`, `reopenIssue` or
+    /// `transferIssue`.
+    pub mutation: &'static str,
+    /// `would_send`, `sent`, `unknown`, `failed` or `not_sent`.
+    pub outcome: &'static str,
+    pub message: Option<String>,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -3235,6 +3673,10 @@ pub const COMMANDS: &[&str] = &[
     "sync",
     "watch pr",
     "pr write",
+    "issue list",
+    "issue show",
+    "issue status",
+    "issue write",
 ];
 
 /// The review writes: `ngt schema` names their shared records `pr write`.
@@ -3251,6 +3693,17 @@ pub const WRITE_COMMANDS: &[&str] = &[
     "pr merge",
     "pr close",
     "pr reopen",
+];
+
+/// The issue writes: `ngt schema` names their shared records `issue
+/// write`.
+pub const ISSUE_WRITE_COMMANDS: &[&str] = &[
+    "issue comment",
+    "issue label",
+    "issue assign",
+    "issue close",
+    "issue reopen",
+    "issue transfer",
 ];
 
 /// The error line on stderr.
@@ -3305,6 +3758,13 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
         "pr write" => generator().into_root_schema_for::<WriteRecord>(),
         c if WRITE_COMMANDS.contains(&c) => generator().into_root_schema_for::<WriteRecord>(),
+        "issue list" => generator().into_root_schema_for::<IssueListRecord>(),
+        "issue show" => generator().into_root_schema_for::<IssueShowRecord>(),
+        "issue status" => generator().into_root_schema_for::<IssueStatusRecord>(),
+        "issue write" => generator().into_root_schema_for::<IssueWriteRecord>(),
+        c if ISSUE_WRITE_COMMANDS.contains(&c) => {
+            generator().into_root_schema_for::<IssueWriteRecord>()
+        }
         _ => return None,
     })
 }
@@ -3317,6 +3777,7 @@ pub fn document(command: Option<&str>) -> crate::Result<serde_json::Value> {
         None => COMMANDS.to_vec(),
         Some(c) if COMMANDS.contains(&c) => vec![c],
         Some(c) if WRITE_COMMANDS.contains(&c) => vec!["pr write"],
+        Some(c) if ISSUE_WRITE_COMMANDS.contains(&c) => vec!["issue write"],
         Some(c) => {
             return Err(crate::Error::Usage(format!(
                 "`{}` prints no records; schemas: {}",

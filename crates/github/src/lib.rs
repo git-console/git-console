@@ -19,6 +19,7 @@ pub mod drift;
 pub mod file_lists;
 pub mod files;
 mod gate;
+pub mod issue_write;
 pub mod issues;
 pub mod landed;
 pub mod links;
@@ -774,6 +775,22 @@ impl Provider for GitHub {
             number,
         )
         .await
+    }
+
+    async fn issue_write_context(
+        &self,
+        ask: &ngt_core::issue_writes::Ask,
+    ) -> Result<ngt_core::issue_writes::Context> {
+        issue_write::context(&self.client, ask).await
+    }
+
+    async fn issue_write(&self, issue: &str, step: &ngt_core::issue_writes::Step) -> Result<()> {
+        let (query, variables, field) = issue_write::mutation(issue, step);
+        let answer = self
+            .client
+            .mutate::<serde_json::Value>(query, variables)
+            .await?;
+        write::check_answer(self.client.host(), &answer.data, field)
     }
 
     async fn search_prs_paged(&self, query: &str, paging: Paging<'_>) -> Result<SearchResult> {

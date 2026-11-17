@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt issue list`, `ngt issue show` and `ngt issue status` print
+  issues as records (NEX-425): a tab's issues with their fix and ship,
+  an issue's description and newest comments, and its fix chain: how
+  it closed, each PR GitHub links as closing it with CI and review,
+  and whether the fix shipped. The fix and the ship come from the same
+  code as the issues view, so the two never disagree: `reverted`, a
+  merged fix on an open issue (`merged_open`), no ship claim for an
+  issue closed as not planned or as a duplicate (`not_claimed`), and a
+  fix in another repo with that repo's release. A fact ngt does not
+  know is `"unknown"` with a reason field. The writes `ngt issue comment`,
+  `label`, `assign`, `close` (with `--reason` and `--duplicate-of`),
+  `reopen` and `transfer` print a plan and send only with
+  `--confirm <plan_id>`, once, and only when the issue did not change
+  on GitHub since the dry run. `ngt mcp` has the tools `issues`,
+  `issue_show` and `issue_status`, and the issue writes but transfer
+  as kinds of `pr_write_plan` and `pr_write_send`.
 - The issues view (NEX-422), on `I` and `:issues`: the config's issue
   tabs (Assigned, Reported, Mentioned by default), each with its count,
   `?` before its first read. Each row is the fix chain: how the issue

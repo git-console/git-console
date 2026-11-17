@@ -759,6 +759,18 @@ impl FixState {
         }
     }
 
+    /// Its key in the filter's `fix:` and the JSON's `fix` (NEX-425).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Merged => "merged",
+            Self::Failing => "failing",
+            Self::Approved => "approved",
+            Self::Open => "open",
+            Self::Draft => "draft",
+            Self::Closed => "closed",
+        }
+    }
+
     /// The word for it, as the preview and the filter say it.
     pub fn word(self) -> &'static str {
         match self {
@@ -909,6 +921,27 @@ pub enum ShipUnknown {
 }
 
 impl ShipUnknown {
+    pub const ALL: [Self; 6] = [
+        Self::NotRead,
+        Self::MoreThanRead,
+        Self::NoMergeCommit,
+        Self::NotPlaced,
+        Self::RevertNotKnown,
+        Self::RevertReverted,
+    ];
+
+    /// Its key in the JSON's `ship_unknown` (NEX-425).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::NotRead => "not_read",
+            Self::MoreThanRead => "more_than_read",
+            Self::NoMergeCommit => "no_merge_commit",
+            Self::NotPlaced => "not_placed",
+            Self::RevertNotKnown => "revert_not_known",
+            Self::RevertReverted => "revert_reverted",
+        }
+    }
+
     pub fn words(self) -> &'static str {
         match self {
             Self::NotRead => "the closing PRs were not read",

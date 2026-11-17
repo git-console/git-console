@@ -1,0 +1,880 @@
+//! The records of `ngt issue list|show|status` and of the issue writes
+//! (NEX-425, `docs/specs/issues.md` "CLI and MCP"). Built from stored
+//! data only: a fact ngt does not know is `unknown` with a reason field,
+//! never `null` or a default.
+
+use ngt_proto::{AuthorKind, Host, IssueState};
+use serde_json::Value;
+
+use crate::cache::{Cache, StoredIssue, StoredIssueDetail};
+use crate::grammar::IssueTarget;
+use crate::issues::{ClosedBy, Fix, FixPr, IssueRecord, Ship, Standing, Tab};
+use crate::provider::Provider;
+use crate::records::{self as r, Confidentiality, OrUnknown, Trust, value};
+use crate::text::clean;
+use crate::{Error, Result};
+
+/// Host text in `issue list` records.
+pub const UNTRUSTED_ISSUE_LIST: &[&str] = &[
+    "repo",
+    "title",
+    "url",
+    "author",
+    "labels",
+    "assignees",
+    "fix_pr",
+    "ship_pr",
+    "release",
+];
+
+/// Host text in `issue status` records.
+pub const UNTRUSTED_ISSUE_STATUS: &[&str] = &[
+    "issue",
+    "repo",
+    "title",
+    "url",
+    "closed_by_pr",
+    "closed_by_commit",
+    "closed_by_actor",
+    "fix_pr",
+    "duplicate_of",
+    "pr",
+    "author",
+    "merge_commit",
+    "ship_pr",
+    "release",
+];
+
+/// Host text in `issue show` records.
+pub const UNTRUSTED_ISSUE_SHOW: &[&str] = &[
+    "issue",
+    "repo",
+    "title",
+    "url",
+    "author",
+    "author_association",
+    "issue_type",
+    "labels",
+    "assignees",
+    "id",
+    "text",
+    "body",
+    "minimized_reason",
+];
+
+/// Host text in the issue writes' records. The body is the user's own
+/// text, but an agent may have copied it from host text.
+pub const UNTRUSTED_ISSUE_WRITE: &[&str] = &[
+    "issue",
+    "updated_at",
+    "body",
+    "add",
+    "remove",
+    "duplicate_of",
+    "to",
+    "moved_to",
+    "lines",
+    "skipped",
+    "message",
+];
+
+/// The most rows `issue list` reads from a tab.
+pub const LIST_MAX: usize = 2000;
+
+/// The tab `issue list` names: `--tab` by its title (any case), else the
+/// first tab. A title not configured is a usage error that names the
+/// titles.
+pub fn list_tab(args: &crate::grammar::IssueListArgs, tabs: &[Tab]) -> Result<Tab> {
+    let titles = || {
+        tabs.iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match &args.tab {
+        Some(title) => tabs
+            .iter()
+            .find(|t| t.title.eq_ignore_ascii_case(title.trim()))
+            .cloned()
+            .ok_or_else(|| {
+                Error::Usage(format!(
+                    "no issue tab `{}`; tabs: {}",
+                    clean(title),
+                    titles()
+                ))
+            }),
+        None => tabs
+            .first()
+            .cloned()
+            .ok_or_else(|| Error::Usage("the config has no issue tab".into())),
+    }
+}
+
+/// The issue's page on the host.
+fn url(host: &Host, full_name: &str, number: u64) -> String {
+    format!(
+        "https://{}/{}/issues/{number}",
+        host.domain(),
+        clean(full_name)
+    )
+}
+
+fn trust_of(record: &IssueRecord) -> Trust {
+    Trust::host_text(if record.repo.is_private {
+        Confidentiality::Private
+    } else {
+        Confidentiality::Public
+    })
+}
+
+fn state_word(s: IssueState) -> &'static str {
+    match s {
+        IssueState::Open => "open",
+        IssueState::Closed => "closed",
+    }
+}
+
+/// GitHub's reason in lower case, or `unknown` with why.
+fn state_reason(record: &IssueRecord) -> (Option<String>, Option<&'static str>) {
+    match (record.state_reason, record.state_reason_known) {
+        (_, false) => (Some("unknown".into()), Some("not_known_value")),
+        (Some(reason), true) => (Some(reason.as_str().to_ascii_lowercase()), None),
+        (None, true) => (None, None),
+    }
+}
+
+/// `not_read` when `value` is `unknown`.
+fn not_read<T>(value: &OrUnknown<T>) -> Option<&'static str> {
+    matches!(value, OrUnknown::Unknown(_)).then_some("not_read")
+}
+
+fn kind_word(kind: AuthorKind) -> &'static str {
+    kind.as_str()
+}
+
+fn pr_ref(pr: &FixPr) -> String {
+    format!("{}#{}", clean(&pr.repo.full_name), pr.number)
+}
+
+/// The fix of an issue, as the issues view's FIX column
+/// (`issues::fix_of`): the state of the PR it shows, `no_linked_pr`, or
+/// `unknown` with the reason, and that PR. A PR ngt did not read can
+/// come first unless one read merged: then the fix is not known.
+pub fn fix_of(record: &IssueRecord) -> (&'static str, Option<&'static str>, Option<String>) {
+    let fixes = record.fixes.as_ref();
+    match (crate::issues::fix_of(fixes), fixes) {
+        (Fix::NotRead, _) => ("unknown", Some("not_read"), None),
+        (Fix::None, _) => ("no_linked_pr", None, None),
+        (Fix::Unread { .. } | Fix::Pr { sure: false, .. }, _) => {
+            ("unknown", Some("more_than_read"), None)
+        }
+        (Fix::Pr { at, state, .. }, Some(f)) => (state.key(), None, f.prs.get(at).map(pr_ref)),
+        (Fix::Pr { .. }, None) => ("unknown", Some("not_read"), None),
+    }
+}
+
+/// Whether the issue's fix shipped, from the `ship` the cache placed
+/// with the issues view's rules (`issues::ship_placed`, NEX-422). An
+/// issue closed as not planned or as a duplicate gets no ship claim, as
+/// the view shows no tag for it (`Ship::tagged`).
+pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
+    let i = &stored.record;
+    let pr = stored.ship_at.and_then(|at| i.fixes.as_ref()?.prs.get(at));
+    let claimed = stored.ship.tagged(Standing::of(i));
+    let (ship, unknown, release, prerelease) = match &stored.ship {
+        Ship::NoFix => ("no_fix", None, None, None),
+        Ship::NotMerged => ("not_merged", None, None, None),
+        Ship::In {
+            release,
+            prerelease,
+        } => (
+            if claimed { "released" } else { "not_claimed" },
+            None,
+            Some(clean(release)),
+            Some(*prerelease),
+        ),
+        Ship::NotReleased if claimed => ("unreleased", None, None, None),
+        Ship::NotReleased => ("not_claimed", None, None, None),
+        Ship::NoReleases => ("no_releases", None, None, None),
+        Ship::Reverted => ("reverted", None, None, None),
+        Ship::MergedOpen => ("merged_open", None, None, None),
+        Ship::Unknown(why) => ("unknown", Some(why.key()), None, None),
+    };
+    r::IssueShip {
+        ship,
+        ship_unknown: unknown,
+        ship_pr: pr.map(pr_ref),
+        release,
+        prerelease,
+    }
+}
+
+fn row(stored: &StoredIssue, host: &Host) -> r::IssueRow {
+    let i = &stored.record;
+    let (reason, reason_unknown) = state_reason(i);
+    let (fix, fix_unknown, fix_pr) = fix_of(i);
+    let comments = i
+        .comments_total
+        .map_or(OrUnknown::UNKNOWN, OrUnknown::Known);
+    let fixes_total = fixes_total(i);
+    r::IssueRow {
+        id: stored.id.to_string(),
+        repo: clean(&i.repo.full_name),
+        number: i.number,
+        title: clean(&i.title),
+        url: url(host, &i.repo.full_name, i.number),
+        state: state_word(i.state),
+        state_reason: reason,
+        state_reason_unknown: reason_unknown,
+        author: i.author_login.as_deref().map(clean),
+        author_kind: kind_word(i.author_kind),
+        labels: i.labels.iter().map(|l| clean(&l.name)).collect(),
+        labels_total: i.labels_total,
+        assignees: i.assignees.iter().map(|a| clean(&a.login)).collect(),
+        assignees_total: i.assignees_total,
+        comments_unknown: not_read(&comments),
+        comments,
+        fix,
+        fix_unknown,
+        fix_pr,
+        fixes_total_unknown: not_read(&fixes_total),
+        fixes_total,
+        ship: ship_of(stored),
+        moved_to: stored.moved_to.as_ref().map(ToString::to_string),
+        created_at_ms: i.created_at_ms,
+        updated_at_ms: i.updated_at_ms,
+        closed_at_ms: i.closed_at_ms,
+        read_at_ms: stored.fetched_at_ms,
+        trust: trust_of(i),
+    }
+}
+
+/// The records of `ngt issue list`: `meta`, the tab's rows (newest
+/// update first; only `repo`'s with `--repo`; the first `limit`), `end`.
+pub fn issue_list_records(
+    account: &str,
+    tab: &Tab,
+    repo: Option<&str>,
+    view: &crate::cache::IssueTabView,
+    limit: Option<usize>,
+    now_ms: i64,
+    host: &Host,
+) -> Vec<Value> {
+    use crate::records::IssueListRecord as L;
+    let kept: Vec<&StoredIssue> = view
+        .issues
+        .iter()
+        .filter(|i| repo.is_none_or(|r| i.record.repo.full_name.eq_ignore_ascii_case(r)))
+        .collect();
+    let shown = limit.map_or(kept.len(), |n| n.min(kept.len()));
+    let rows: Vec<r::IssueRow> = kept[..shown].iter().map(|i| row(i, host)).collect();
+    let sync = view.sync.as_ref();
+    let mut out = vec![value(L::Meta(r::IssueListMeta {
+        schema: crate::agent::SCHEMA,
+        command: "issue list",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        tab: clean(&tab.title),
+        tab_query: clean(&tab.key),
+        repo: repo.map(clean),
+        synced_at_ms: sync.and_then(|s| s.last_synced_at_ms),
+        complete: sync.and_then(|s| s.complete),
+        error: sync
+            .and_then(|s| s.last_error.as_ref())
+            .map(|e| e.code.clone()),
+        total: sync.and_then(|s| s.total),
+        rows: view.issues.len(),
+        untrusted_fields: UNTRUSTED_ISSUE_LIST,
+        trust: Trust::strictest(rows.iter().map(|r| r.trust)),
+    }))];
+    let count = rows.len();
+    out.extend(rows.into_iter().map(|r| value(L::Issue(Box::new(r)))));
+    out.push(value(L::End(r::OneEnd {
+        count,
+        more: kept.len() > shown,
+        next: None,
+    })));
+    out
+}
+
+/// The issue a command names, as stored: by its stable ID, or by
+/// `owner/repo#n`. Not in the cache: `not_found` with the hint to sync.
+pub async fn stored(cache: &Cache, target: &IssueTarget) -> Result<StoredIssue> {
+    let not_stored = || {
+        Error::not_cached("this issue is not in the local cache: add --sync to read it from GitHub")
+    };
+    let id = match target {
+        IssueTarget::Id(id) => {
+            crate::issue_writes::locate(cache, target).await?;
+            id.clone()
+        }
+        IssueTarget::Ref { .. } => {
+            let (name, number) = crate::issue_writes::locate(cache, target).await?;
+            cache
+                .find_issue(name, number)
+                .await?
+                .ok_or_else(not_stored)?
+        }
+    };
+    cache.issue(id).await?.ok_or_else(not_stored)
+}
+
+/// `--sync` for `issue show` and `issue status`: read the issue's detail
+/// from the host and store it in one transaction. A stored issue is read
+/// by its node ID, so a transferred one is found where it lives now and
+/// its old row is marked moved; else by repo and number. A stored rate
+/// limit holds it; a rate limit it meets holds the account.
+pub async fn read_issue<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    target: &IssueTarget,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    if let Some(e) = crate::events::rate_limit_held(cache, clock).await? {
+        return Err(e);
+    }
+    let (name, number) = crate::issue_writes::locate(cache, target).await?;
+    let known = match target {
+        IssueTarget::Id(id) => Some(id.clone()),
+        IssueTarget::Ref { .. } => cache.find_issue(name.clone(), number).await?,
+    };
+    let node = match &known {
+        Some(id) => cache.issue(id.clone()).await?.map(|s| s.record.node_id),
+        None => None,
+    };
+    let started = clock();
+    let read = match &node {
+        Some(node) => provider.issue_detail(node).await,
+        None => provider.issue_by_number(&name, number).await,
+    };
+    let detail = match read {
+        Ok(d) => d,
+        Err(e) => {
+            crate::events::hold_rate_limit(cache, &e, clock).await;
+            return Err(e);
+        }
+    };
+    cache.record_issue_detail(started, detail, known).await?;
+    tracing::info!("one issue read for a command");
+    Ok(())
+}
+
+/// GitHub's count of closing PRs, or `unknown` when not read.
+fn fixes_total(i: &IssueRecord) -> OrUnknown<u64> {
+    i.fixes
+        .as_ref()
+        .map_or(OrUnknown::UNKNOWN, |f| OrUnknown::Known(f.total))
+}
+
+/// The PR's CI, or `unknown` and why.
+fn ci_word(pr: &FixPr) -> (OrUnknown<&'static str>, Option<&'static str>) {
+    match (pr.ci_known, pr.ci_state) {
+        (false, _) => (OrUnknown::UNKNOWN, Some("new_value")),
+        (true, None) => (OrUnknown::Known("none"), None),
+        (true, Some(c)) => (OrUnknown::Known(c.as_str()), None),
+    }
+}
+
+/// GitHub's review decision, or `unknown` and why. No decision is not
+/// "none": GitHub gives none also where a rule asks for a review
+/// (NEX-168).
+fn review_word(pr: &FixPr) -> (OrUnknown<&'static str>, Option<&'static str>) {
+    match (pr.review_known, pr.review_decision) {
+        (false, _) => (OrUnknown::UNKNOWN, Some("new_value")),
+        (true, None) => (OrUnknown::UNKNOWN, Some("no_decision")),
+        (true, Some(d)) => (OrUnknown::Known(d.as_str()), None),
+    }
+}
+
+/// The records of `ngt issue status`: `meta`, one `status`, `end`.
+pub fn issue_status_records(
+    account: &str,
+    stored: &StoredIssue,
+    now_ms: i64,
+    host: &Host,
+) -> Vec<Value> {
+    use crate::records::IssueStatusRecord as S;
+    let i = &stored.record;
+    let trust = trust_of(i);
+    let (reason, reason_unknown) = state_reason(i);
+    let (fix, fix_unknown, fix_pr) = fix_of(i);
+    let link = |l: &crate::issues::IssueLink| format!("{}#{}", clean(&l.full_name), l.number);
+    let (closed_by, closed_by_unknown, by_pr, by_commit, actor) = match (i.state, &i.closer) {
+        (IssueState::Open, _) => (None, None, None, None, None),
+        (IssueState::Closed, None) => (Some("unknown"), Some("not_read"), None, None, None),
+        (IssueState::Closed, Some(c)) => {
+            let actor = c.actor.as_ref().map(|a| clean(&a.login));
+            match &c.by {
+                ClosedBy::Pr { pr } => (Some("pr"), None, Some(link(pr)), None, actor),
+                ClosedBy::Commit { oid } => (Some("commit"), None, None, Some(clean(oid)), actor),
+                ClosedBy::NoCloser => (Some("no_closer"), None, None, None, actor),
+                ClosedBy::Project => (Some("project"), None, None, None, actor),
+                ClosedBy::Unknown => (Some("unknown"), Some("not_given"), None, None, actor),
+            }
+        }
+    };
+    let prs = i.fixes.as_ref().map_or(&[][..], |f| &f.prs[..]);
+    let fixes = prs
+        .iter()
+        .map(|p| r::IssueFix {
+            pr: pr_ref(p),
+            author: p.author_login.as_deref().map(clean),
+            author_kind: kind_word(p.author_kind),
+            state: p.state.as_str(),
+            draft: p.is_draft,
+            merged_at_ms: p.merged_at_ms,
+            merge_commit: p.merge_oid.as_deref().map(clean),
+            ci: ci_word(p).0,
+            ci_unknown: ci_word(p).1,
+            review: review_word(p).0,
+            review_unknown: review_word(p).1,
+            trust,
+        })
+        .collect();
+    let status = r::IssueStatus {
+        id: stored.id.to_string(),
+        repo: clean(&i.repo.full_name),
+        number: i.number,
+        title: clean(&i.title),
+        url: url(host, &i.repo.full_name, i.number),
+        state: state_word(i.state),
+        state_reason: reason,
+        state_reason_unknown: reason_unknown,
+        closed_at_ms: i.closed_at_ms,
+        closed_by,
+        closed_by_unknown,
+        closed_by_pr: by_pr,
+        closed_by_commit: by_commit,
+        closed_by_actor: actor,
+        fix,
+        fix_unknown,
+        fix_pr,
+        fixes_total: fixes_total(i),
+        fixes_total_unknown: not_read(&fixes_total(i)),
+        ship: ship_of(stored),
+        fixes,
+        duplicate_of: match &i.duplicate_of {
+            None => OrUnknown::UNKNOWN,
+            Some(d) => OrUnknown::Known(d.as_ref().map(link)),
+        },
+        duplicate_of_unknown: i.duplicate_of.is_none().then_some("not_read"),
+        moved_to: stored.moved_to.as_ref().map(ToString::to_string),
+        updated_at_ms: i.updated_at_ms,
+        trust,
+    };
+    vec![
+        value(S::Meta(r::IssueStatusMeta {
+            schema: crate::agent::SCHEMA,
+            command: "issue status",
+            account: account.to_owned(),
+            read_at_ms: now_ms,
+            issue: format!("{}#{}", clean(&i.repo.full_name), i.number),
+            issue_id: stored.id.to_string(),
+            synced_at_ms: stored.fetched_at_ms,
+            fixes_synced_at_ms: stored.fixes_at_ms,
+            untrusted_fields: UNTRUSTED_ISSUE_STATUS,
+            trust,
+        })),
+        value(S::Status(Box::new(status))),
+        value(S::End(r::OneEnd {
+            count: 1,
+            more: false,
+            next: None,
+        })),
+    ]
+}
+
+/// The records of `ngt issue show`: `meta`, the `issue`, its `body`, the
+/// newest `comment`s that fit in `max_bytes` (printed oldest first) and
+/// `end`. Hidden text is left out and counted unless `include_hidden`.
+pub fn issue_show_records(
+    account: &str,
+    stored: &StoredIssue,
+    detail: Option<&StoredIssueDetail>,
+    (max_bytes, include_hidden): (usize, bool),
+    now_ms: i64,
+    host: &Host,
+) -> Vec<Value> {
+    use crate::agent::{PR_BODY_MAX, shown_body};
+    use crate::records::IssueShowRecord as S;
+    use crate::threads::{BODY_MAX, hides_markup};
+    let i = &stored.record;
+    let trust = trust_of(i);
+    let (reason, reason_unknown) = state_reason(i);
+    let comments_total = detail
+        .map(|d| d.comments_total)
+        .or(i.comments_total)
+        .map_or(OrUnknown::UNKNOWN, OrUnknown::Known);
+    let comments = detail.map_or(&[][..], |d| &d.comments[..]);
+    let mut out = vec![S::Meta(r::IssueShowMeta {
+        schema: crate::agent::SCHEMA,
+        command: "issue show",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        issue: format!("{}#{}", clean(&i.repo.full_name), i.number),
+        issue_id: stored.id.to_string(),
+        synced_at_ms: stored.fetched_at_ms,
+        detail_synced_at_ms: detail.map(|d| d.fetched_at_ms),
+        comments_total_unknown: not_read(&comments_total),
+        comments_total: comments_total.clone(),
+        comments_stored: comments.len(),
+        max_bytes,
+        include_hidden,
+        untrusted_fields: UNTRUSTED_ISSUE_SHOW,
+        trust,
+    })];
+    out.push(S::Issue(Box::new(r::IssueShowIssue {
+        id: stored.id.to_string(),
+        repo: clean(&i.repo.full_name),
+        number: i.number,
+        title: clean(&i.title),
+        url: url(host, &i.repo.full_name, i.number),
+        state: state_word(i.state),
+        state_reason: reason,
+        state_reason_unknown: reason_unknown,
+        author: i.author_login.as_deref().map(clean),
+        author_kind: kind_word(i.author_kind),
+        author_association: clean(&i.author_association),
+        issue_type: match &i.issue_type {
+            None => OrUnknown::UNKNOWN,
+            Some(t) => OrUnknown::Known(t.as_deref().map(clean)),
+        },
+        issue_type_unknown: i.issue_type.is_none().then_some("not_read"),
+        labels: i.labels.iter().map(|l| clean(&l.name)).collect(),
+        assignees: i.assignees.iter().map(|a| clean(&a.login)).collect(),
+        created_at_ms: i.created_at_ms,
+        updated_at_ms: i.updated_at_ms,
+        closed_at_ms: i.closed_at_ms,
+        moved_to: stored.moved_to.as_ref().map(ToString::to_string),
+        trust,
+    })));
+    let raw = i.body.as_deref().unwrap_or_default();
+    let b = shown_body(raw, PR_BODY_MAX.min(max_bytes), include_hidden);
+    let mut bytes = b.text.len();
+    let mut cut_any = b.truncated;
+    let mut hidden_left_out = b.hidden;
+    out.push(S::Body(r::IssueBody {
+        text: b.text,
+        truncated: b.truncated,
+        bytes_total: raw.len(),
+        hidden_markup: hides_markup(raw),
+        hidden_left_out: b.hidden,
+        code_hidden_chars: b.code_hidden,
+        trust,
+    }));
+    let mut shown = Vec::new();
+    for c in comments.iter().rev() {
+        let b = shown_body(&c.body, BODY_MAX, include_hidden);
+        if bytes + b.text.len() > max_bytes {
+            break;
+        }
+        bytes += b.text.len();
+        cut_any |= b.truncated;
+        hidden_left_out += b.hidden;
+        shown.push(S::Comment(r::IssueShowComment {
+            id: clean(&c.node_id),
+            author: c.author_login.as_deref().map(clean),
+            author_kind: kind_word(c.author_kind),
+            author_association: clean(&c.author_association),
+            created_at_ms: c.created_at_ms,
+            minimized: c.is_minimized,
+            minimized_reason: c.minimized_reason.as_deref().map(clean),
+            body: b.text,
+            body_truncated: b.truncated,
+            hidden_markup: hides_markup(&c.body),
+            hidden_left_out: b.hidden,
+            code_hidden_chars: b.code_hidden,
+            trust,
+        }));
+    }
+    let comments_left_out = comments.len() - shown.len();
+    out.extend(shown.into_iter().rev());
+    let not_read_count = match &comments_total {
+        OrUnknown::Known(n) => OrUnknown::Known(n.saturating_sub(comments.len() as u64)),
+        OrUnknown::Unknown(_) => OrUnknown::UNKNOWN,
+    };
+    let more_on_host = matches!(not_read_count, OrUnknown::Known(n) if n > 0);
+    out.push(S::End(r::IssueShowEnd {
+        count: out.len() - 1,
+        bytes,
+        comments_left_out,
+        comments_not_read_unknown: matches!(not_read_count, OrUnknown::Unknown(_))
+            .then_some("not_read"),
+        comments_not_read: not_read_count,
+        hidden_left_out,
+        truncated: cut_any || comments_left_out > 0 || more_on_host,
+        more: false,
+        next: None,
+    }));
+    out.into_iter().map(value).collect()
+}
+
+/// The records of an issue write: `meta`, the `write` with each step,
+/// `end`.
+pub fn issue_write_records(
+    account: &str,
+    report: &crate::issue_writes::Report,
+    now_ms: i64,
+) -> Vec<Value> {
+    use crate::issue_writes::{Outcome, Step};
+    use crate::records::IssueWriteRecord as W;
+    let level = |private: bool| {
+        if private {
+            Confidentiality::Private
+        } else {
+            Confidentiality::Public
+        }
+    };
+    let trust = Trust::strictest(
+        std::iter::once(Trust::host_text(level(report.repo_private)))
+            .chain(report.to_private.map(|p| Trust::host_text(level(p)))),
+    );
+    let p = &report.planned;
+    let names = |pick: fn(&Step) -> Option<&Vec<crate::issue_writes::Named>>| {
+        p.steps
+            .iter()
+            .filter_map(pick)
+            .flatten()
+            .map(|n| clean(&n.name))
+            .collect::<Vec<_>>()
+    };
+    let add = names(|s| match s {
+        Step::AddLabels(l) | Step::AddAssignees(l) => Some(l),
+        _ => None,
+    });
+    let remove = names(|s| match s {
+        Step::RemoveLabels(l) | Step::RemoveAssignees(l) => Some(l),
+        _ => None,
+    });
+    let (reason, duplicate_of) = p
+        .steps
+        .iter()
+        .find_map(|s| match s {
+            Step::Close { reason, duplicate } => Some((
+                Some(reason.as_str()),
+                duplicate
+                    .as_ref()
+                    .map(|d| format!("{}#{}", clean(&d.full_name), d.number)),
+            )),
+            _ => None,
+        })
+        .unwrap_or((None, None));
+    let to = p.steps.iter().find_map(|s| match s {
+        Step::Transfer { to } => Some(clean(&to.full_name)),
+        _ => None,
+    });
+    let steps: Vec<r::IssueWriteStep> = p
+        .steps
+        .iter()
+        .zip(&report.outcomes)
+        .map(|(s, o)| r::IssueWriteStep {
+            mutation: s.mutation(),
+            outcome: o.as_ref().map_or("would_send", Outcome::word),
+            message: o.as_ref().and_then(|o| o.message()).map(clean),
+        })
+        .collect();
+    let sent = report
+        .outcomes
+        .iter()
+        .filter(|o| matches!(o, Some(Outcome::Sent)))
+        .count();
+    let outcome = if !report.confirmed() {
+        "would_send"
+    } else if sent == steps.len() {
+        "sent"
+    } else if report
+        .outcomes
+        .iter()
+        .any(|o| matches!(o, Some(Outcome::Unknown(_))))
+    {
+        "unknown"
+    } else {
+        "partly_sent"
+    };
+    vec![
+        value(W::Meta(r::IssueWriteMeta {
+            schema: crate::agent::SCHEMA,
+            command: p.kind.command(),
+            account: account.to_owned(),
+            read_at_ms: now_ms,
+            issue: report.issue.clone(),
+            issue_id: report.issue_id.to_string(),
+            updated_at: clean(&report.updated_at),
+            state: state_word(report.state),
+            confirm: report.confirmed(),
+            plan_id: report.plan_id.clone(),
+            untrusted_fields: UNTRUSTED_ISSUE_WRITE,
+            trust,
+        })),
+        value(W::Write(r::IssueWriteRow {
+            action: p.kind.action(),
+            body: p.body.clone(),
+            spaces_replaced: p.spaces_replaced,
+            add,
+            remove,
+            reason,
+            duplicate_of,
+            moves: to.is_some(),
+            to,
+            moved_to: report.moved_to.clone(),
+            lines: p.lines.clone(),
+            skipped: p.skipped.clone(),
+            steps,
+            outcome,
+            trust,
+        })),
+        // A lost answer may have applied: "sent", so an agent does not
+        // plan and send it again (as the review writes, NEX-210).
+        value(W::End(r::WriteEnd {
+            sent: report
+                .outcomes
+                .iter()
+                .any(|o| matches!(o, Some(Outcome::Sent | Outcome::Unknown(_)))),
+        })),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::RepoRecord;
+    use crate::issues::{Closer, Fixes, IssueLinkRepo};
+    use ngt_proto::PrState;
+
+    fn issue(state: IssueState, fixes: Option<Fixes>, closer: Option<ClosedBy>) -> IssueRecord {
+        IssueRecord {
+            repo: RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "o/r".into(),
+                is_private: false,
+            },
+            number: 7,
+            node_id: "I_7".into(),
+            title: "t".into(),
+            body: None,
+            state,
+            state_reason: None,
+            state_reason_known: true,
+            issue_type: None,
+            author_login: None,
+            author_kind: AuthorKind::Unknown,
+            author_association: "NONE".into(),
+            labels: Vec::new(),
+            labels_total: 0,
+            assignees: Vec::new(),
+            assignees_total: 0,
+            comments_total: None,
+            thumbs_up: None,
+            sub_issues: None,
+            dependencies: None,
+            parent: None,
+            duplicate_of: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            host_updated_at: "2026-11-16T00:00:00Z".into(),
+            closed_at_ms: None,
+            fixes,
+            closer: closer.map(|by| Closer {
+                by,
+                at_ms: Some(1),
+                actor: None,
+                reason: None,
+            }),
+        }
+    }
+
+    fn pr(n: u64, state: PrState, merged_at_ms: Option<i64>) -> FixPr {
+        FixPr {
+            node_id: format!("PR_{n}"),
+            repo: IssueLinkRepo {
+                db_id: 1,
+                full_name: "o/r".into(),
+            },
+            number: n,
+            state,
+            is_draft: false,
+            created_at_ms: 0,
+            merged_at_ms,
+            merge_oid: None,
+            review_decision: None,
+            review_known: true,
+            ci_state: None,
+            ci_known: true,
+            author_login: None,
+            author_kind: AuthorKind::User,
+        }
+    }
+
+    /// The fix is a fact or "unknown" with its reason: closing PRs not
+    /// read; more PRs than read and none of those merged. A merged PR
+    /// decides even then; the first merged wins. As the issues view's
+    /// FIX column (`issues::fix_of`): a close by a commit with no linked
+    /// PR has no linked PR (the view shows none), and an open PR whose
+    /// CI failed comes before an approved one, which comes before an
+    /// open one.
+    #[test]
+    fn the_fix_is_a_fact_or_unknown_with_a_reason() {
+        use IssueState::{Closed, Open};
+        let fixes = |prs: Vec<FixPr>, total| Some(Fixes { total, prs });
+        let commit = || {
+            Some(ClosedBy::Commit {
+                oid: "a".repeat(40),
+            })
+        };
+        assert_eq!(
+            fix_of(&issue(Open, None, None)),
+            ("unknown", Some("not_read"), None)
+        );
+        assert_eq!(
+            fix_of(&issue(Closed, fixes(vec![], 0), commit())),
+            ("no_linked_pr", None, None)
+        );
+        let failing = FixPr {
+            ci_state: Some(ngt_proto::CiState::Failure),
+            ..pr(5, PrState::Open, None)
+        };
+        let approved = FixPr {
+            review_decision: Some(ngt_proto::ReviewDecision::Approved),
+            ..pr(6, PrState::Open, None)
+        };
+        let open = vec![pr(4, PrState::Open, None), approved.clone(), failing];
+        assert_eq!(
+            fix_of(&issue(Open, fixes(open, 3), None)),
+            ("failing", None, Some("o/r#5".into()))
+        );
+        assert_eq!(
+            fix_of(&issue(
+                Open,
+                fixes(vec![pr(4, PrState::Open, None), approved], 2),
+                None
+            )),
+            ("approved", None, Some("o/r#6".into()))
+        );
+        assert_eq!(
+            fix_of(&issue(Closed, fixes(vec![], 0), Some(ClosedBy::NoCloser))),
+            ("no_linked_pr", None, None)
+        );
+        assert_eq!(
+            fix_of(&issue(
+                Open,
+                fixes(vec![pr(1, PrState::Open, None)], 4),
+                None
+            )),
+            ("unknown", Some("more_than_read"), None)
+        );
+        assert_eq!(
+            fix_of(&issue(Open, fixes(vec![], 2), None)),
+            ("unknown", Some("more_than_read"), None)
+        );
+        let two = vec![
+            pr(1, PrState::Open, None),
+            pr(2, PrState::Merged, Some(20)),
+            pr(3, PrState::Merged, Some(10)),
+        ];
+        assert_eq!(
+            fix_of(&issue(Closed, fixes(two, 5), commit())),
+            ("merged", None, Some("o/r#3".into()))
+        );
+    }
+}

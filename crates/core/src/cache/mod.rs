@@ -7,6 +7,7 @@
 //! Spec: `docs/specs/cache-schema.md`.
 
 pub mod inspect;
+mod issue_cli;
 mod issues;
 mod read;
 mod schema;

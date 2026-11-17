@@ -13,7 +13,7 @@ use crate::{Error, Result};
 
 /// FNV-1a over the parts, each ended by a NUL: stable across builds and
 /// platforms (unlike `DefaultHasher`).
-fn fnv(parts: &[&str]) -> u64 {
+pub(crate) fn fnv(parts: &[&str]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for part in parts {
         for b in part.bytes().chain(std::iter::once(0)) {

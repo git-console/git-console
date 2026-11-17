@@ -320,7 +320,10 @@ actionable.
   0025); `agent.rs` fills them. A new field is a struct field, then
   `UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records` records it in
   `docs/specs/schema.json`. The gate refuses a removed, renamed or
-  narrowed field even then. Never enable schemars' `preserve_order`: it
+  narrowed field even then. A field that never reached `main` (one
+  added earlier in the same PR) can still go: write `main`'s
+  `schema.json` back first (`git show origin/main:docs/specs/schema.json`),
+  then record it (NEX-425). Never enable schemars' `preserve_order`: it
   reorders every record's keys.
 - CI logs (NEX-81): about 60 failed public Rust jobs held no rustc
   `error[E…]`; CI fails mostly on tests and lints. The runner ends a
@@ -894,6 +897,10 @@ actionable.
   `main_chain` number and its landing event's times. The read of the
   fixes (`fixes_at_ms`) is not when ngt learned of the commit:
   `first_release` with it answers Unknown after every tab sync.
+  The CLI and MCP (NEX-425) read the same `StoredIssue.ship` and
+  `issues::fix_of`: never place a fix's release outside
+  `Releases::first`. A second path once said `v1.0.0` for a reverted
+  fix and for an open issue's merged fix.
   A sync the user waits for reads through `search_issues_paged` and
   `issues::Showing` (the section's `Early`): each page goes through
   `record_issue_tab_page`, and the walk tells the session (cache path,

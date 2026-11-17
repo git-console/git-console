@@ -204,6 +204,49 @@ fn cases() -> Vec<Case> {
             fixtures: &["issue_detail_cli_14090.json"],
             replay: issue("cli", "cli", 14090),
         },
+        // NEX-425: the prepare step of an issue write and its lookups.
+        Case {
+            fixtures: &["issue_write_context_uv_22579.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::CONTEXT.into(),
+                json!({ "owner": "astral-sh", "name": "uv", "number": 22579 }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_write_label_uv_bug.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::LABEL.into(),
+                json!({ "owner": "astral-sh", "name": "uv", "label": "bug" }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_write_label_uv_missing.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::LABEL.into(),
+                json!({ "owner": "astral-sh", "name": "uv", "label": "no-such-label-ngt" }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_write_assignable_uv.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::ASSIGNABLE.into(),
+                json!({ "owner": "astral-sh", "name": "uv", "login": "charliermarsh" }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_write_duplicate_uv_23202.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::DUPLICATE.into(),
+                json!({ "owner": "astral-sh", "name": "uv", "number": 23202 }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_write_target_ruff.json"],
+            replay: Replay::Graphql(
+                crate::issue_write::TARGET.into(),
+                json!({ "owner": "astral-sh", "name": "ruff" }),
+            ),
+        },
         Case {
             fixtures: &["pr_detail_cli_13788.json"],
             replay: by_id("PR_kwDODKw3uc7tijZP"),

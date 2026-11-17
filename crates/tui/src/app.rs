@@ -1834,6 +1834,9 @@ impl App {
             grammar::Command::AgentContext(_) => {
                 return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
             }
+            grammar::Command::Issue(_) => {
+                return Err("issue runs in a shell: ngt issue list|show|status".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).

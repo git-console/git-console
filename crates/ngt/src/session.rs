@@ -103,11 +103,14 @@ pub fn start(
 /// error; a repo that fails is counted in `meta`.
 ///
 /// `wanted`: the named account, and `GH_HOST` when none is named.
+// The config's lists, each its own argument, as the commands need them.
+#[allow(clippy::too_many_arguments)]
 pub async fn source(
     dirs: Dirs,
     (selector, gh_host): (Option<Selector>, Option<Host>),
     sections: Vec<Section>,
     repos: Vec<String>,
+    issue_tabs: Vec<ngt_core::issues::Tab>,
     read_only: bool,
     fetch: ngt_cli::Fetch,
     progress: bool,
@@ -118,6 +121,7 @@ pub async fn source(
     let confirmed = match &fetch {
         ngt_cli::Fetch::Rerun { confirm, .. } => confirm.is_some(),
         ngt_cli::Fetch::Write { call, .. } => call.confirm.is_some(),
+        ngt_cli::Fetch::IssueWrite { call, .. } => call.confirm.is_some(),
         _ => false,
     };
     if read_only && confirmed {
@@ -126,6 +130,12 @@ pub async fn source(
     // The text first: a bad file needs no token and no read.
     let body = match &fetch {
         ngt_cli::Fetch::Write { call, .. } => {
+            let text = call.text.clone();
+            tokio::task::spawn_blocking(move || ngt_core::writes::read_body(&text))
+                .await
+                .map_err(|e| Error::stopped("reading the text", &e))??
+        }
+        ngt_cli::Fetch::IssueWrite { call, .. } => {
             let text = call.text.clone();
             tokio::task::spawn_blocking(move || ngt_core::writes::read_body(&text))
                 .await
@@ -143,6 +153,7 @@ pub async fn source(
     let mut rerun = None;
     let mut write = None;
     let mut failures = None;
+    let mut issue_write = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = gh_host.or(last.map(|o| o.account.host));
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
@@ -191,6 +202,58 @@ pub async fn source(
                     )
                     .await?,
                 );
+            }
+            ngt_cli::Fetch::IssueWrite { target, call } => {
+                let req = ngt_core::issue_writes::Request {
+                    body: body.clone(),
+                    ..call.request.clone()
+                };
+                issue_write = Some(
+                    ngt_core::issue_writes::run(
+                        &c.provider,
+                        &c.cache,
+                        target,
+                        &req,
+                        call.confirm.as_deref(),
+                        ngt_core::time::now_ms,
+                    )
+                    .await?,
+                );
+            }
+            ngt_cli::Fetch::IssueList(args) => {
+                let tab = ngt_core::issue_records::list_tab(args, &issue_tabs)?;
+                // A stored rate limit binds the account (NEX-350).
+                if let Some(e) =
+                    ngt_core::events::rate_limit_held(&c.cache, ngt_core::time::now_ms).await?
+                {
+                    return Err(e);
+                }
+                // A tab another process reads now, or held by its own
+                // backoff, prints what is stored; `meta` says how old.
+                let synced = ngt_core::issues::sync_tab(
+                    &c.provider,
+                    &c.cache,
+                    &tab,
+                    ngt_core::time::now_ms,
+                    0,
+                    ngt_core::issues::Asked::user(),
+                    None,
+                )
+                .await
+                .map_err(|f| f.error)?;
+                tracing::info!(
+                    stored = matches!(synced, ngt_core::issues::Synced::Stored(_)),
+                    "one issue tab synced for a command"
+                );
+            }
+            ngt_cli::Fetch::Issue(target) => {
+                ngt_core::issue_records::read_issue(
+                    &c.provider,
+                    &c.cache,
+                    target,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
             }
             ngt_cli::Fetch::Failures { target, max_bytes } => {
                 failures = Some(
@@ -375,6 +438,8 @@ pub async fn source(
         config_file,
         config_repos: repos,
         config_not_found,
+        issue_tabs,
+        issue_write,
         repo_from: None,
     })
 }
@@ -546,13 +611,26 @@ fn debug_github_url() -> Option<String> {
 }
 
 /// No waits between requests and no retries, so tests stay fast and
-/// count every request.
+/// count every request. `NGT_DEBUG_READ_TIMEOUT_MS` shortens the read
+/// and request timeouts, to test a write whose answer never comes
+/// (NEX-425).
 fn debug_pacing() -> ngt_github::Pacing {
-    ngt_github::Pacing {
+    let pacing = ngt_github::Pacing {
         min_gap: std::time::Duration::ZERO,
         mutation_gap: std::time::Duration::ZERO,
         retries: 0,
         ..ngt_github::Pacing::default()
+    };
+    match std::env::var("NGT_DEBUG_READ_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        Some(ms) => ngt_github::Pacing {
+            read_timeout: std::time::Duration::from_millis(ms),
+            request_timeout: std::time::Duration::from_millis(ms),
+            ..pacing
+        },
+        None => pacing,
     }
 }
 

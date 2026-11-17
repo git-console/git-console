@@ -15,7 +15,8 @@ move (NEX-230). Some older line references remain.
    and branch names): in the cache, on the screen, in agent output; never
    in the logs.
 3. **The user's host account**: ngt can review, comment, merge, close,
-   reopen and re-run CI as the user.
+   reopen and re-run CI as the user, and comment on, label, assign,
+   close, reopen and transfer issues (NEX-425).
 4. **The terminal**: screen, clipboard, links, notifications, and the
    shell that the user pastes into.
 5. **The agent that reads ngt's output**, and what it can do.
@@ -446,6 +447,15 @@ Controls:
   `pr_show_leaves_hidden_text_out`, `hidden_text_is_left_out_and_counted`,
   `a_fence_carries_the_word_at_both_ends`,
   `a_word_the_text_holds_is_drawn_again`.
+- `issue list`, `issue show` and `issue status` and the MCP tools
+  `issues`, `issue_show` and `issue_status` (NEX-425) bring issue
+  titles, bodies, comments, label names and logins to an agent: a new
+  place host text reaches agents, and an issue is the usual carrier of
+  the "lethal trifecta" (anyone can open one on a public repo). Each
+  record names these fields in `meta.untrusted_fields` and has its
+  `trust`; bodies are cleaned, cut (8 KB, comments 4 KB) and their
+  hidden text left out and counted as in `pr show`. The reads never
+  run a write. Tests `issue_reads_are_golden_and_a_failed_sync_keeps_the_cache`.
 - Agent mode (`output::agent` in `crates/cli/src/output.rs`) gives JSON
   on a terminal and no TUI. A confirmed write from an agent also needs a
   person's opt-in (T4).
@@ -520,6 +530,35 @@ Controls:
   The CLI refuses a confirmed write before any read (`source` in `session.rs`).
   It wins over `--allow-writes`. Test
   `read_only_refuses_every_write_before_it_is_sent`.
+- Issue writes (NEX-425: `issue comment`, `label`, `assign`, `close`,
+  `reopen`, `transfer`; `crates/core/src/issue_writes.rs`) take the same
+  three steps. The plan ID is `i1.<issue>.<write>`: a hash of the issue
+  as read (its `updatedAt`, state, labels and assignees) and one of what
+  the write sends (node IDs, never names). `--confirm` reads the issue
+  again and sends nothing when either hash differs (exit 11): a comment,
+  a label or a close by someone else since the dry run holds the write
+  back. A write of two steps (add and remove) sends one at a time, each
+  once; after a failed or lost step the rest is not sent, and the
+  output says which steps went out. A transfer, the most far-reaching
+  issue write (the issue leaves its repo and gets a new number), says
+  so in its plan (`MOVE …`, `moves: true`, and `readers of <repo> can
+  read it` from a private repo), takes the stricter confidentiality of
+  both repos, and is refused before the question for a closed issue,
+  another owner's repo, a private-to-public move, and a known
+  permission below moderate on either repo (GitHub's docs since
+  2026-11-12). It is CLI only: no MCP kind and no tool command line may
+  name it (founder, review of #603), since it moves content across an
+  audience boundary and issue text can steer an agent. Every write is
+  refused for an archived repo or one with issues off, and for a stable
+  ID whose repo ID no longer matches the name (a rename or a reused
+  name). A lost answer sets `end.sent`, so an agent reads before it
+  plans again. `provider::Guarded` refuses `issue_write` in
+  read-only mode, and the agent-mode gate and `--allow-writes` hold as
+  for review writes. Tests `every_issue_write_is_planned_held_and_sent_once`,
+  `a_failed_second_step_says_what_was_sent`,
+  `a_lost_answer_is_unknown_and_the_plan_goes_stale`,
+  `a_swapped_text_or_label_set_is_held_back`,
+  `issue_writes_need_allow_writes_and_a_person`.
 - Agent mode (founder, 2026-10-24, NEX-230): a CLI write with `--confirm`
   from an agent is refused with `read_only` (8), before anything is read,
   unless a person set `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =

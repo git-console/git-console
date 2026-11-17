@@ -5,11 +5,12 @@
 
 pub mod doctor;
 pub mod feeds;
+pub mod issues;
 pub mod output;
 pub mod skill;
 
 use clap::Parser;
-use ngt_core::grammar::{Command, PrCommand};
+use ngt_core::grammar::{Command, IssueCommand, PrCommand};
 use ngt_core::{Error, Result};
 
 use crate::output::OutputMode;
@@ -176,6 +177,10 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
             &["ndjson", "sync"]
         }
         ["pr", "threads"] => &["after", "ndjson", "sync"],
+        ["issue", "list"] => &["limit", "ndjson", "sync"],
+        ["issue", "show" | "status"] => &["ndjson", "sync"],
+        // The issue writes.
+        ["issue", _] => &["ndjson"],
         ["xray", "pr" | "compare"] => &["after", "limit", "ndjson", "sync"],
         // `pr overlap` and the review writes.
         ["pr", _] | ["ci", _] | ["watch", _] | ["sync"] => &["ndjson"],
@@ -188,7 +193,9 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
 fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
     Some(match (id, words) {
         ("limit", ["activity"]) => "At most N rows per page, 1 to 2000 (default 500)",
-        ("limit", ["next"] | ["pr", "list"]) => "Only the first N rows, 1 to 2000",
+        ("limit", ["next"] | ["pr", "list"] | ["issue", "list"]) => {
+            "Only the first N rows, 1 to 2000"
+        }
         ("limit", ["search"]) => "At most N PRs, up to 200",
         ("limit", ["xray", "pr"]) => "At most N commits per page, 1 to 250",
         ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
@@ -247,6 +254,7 @@ impl Cli {
     pub fn confirms_write(&self) -> bool {
         match &self.command {
             Some(Command::Pr(p)) => p.write().is_some_and(|w| w.confirm.is_some()),
+            Some(Command::Issue(i)) => i.write().is_some_and(|w| w.confirm.is_some()),
             Some(Command::Ci(ngt_core::grammar::CiArgs {
                 action: Some(ngt_core::grammar::CiAction::Rerun(r)),
                 ..
@@ -327,6 +335,16 @@ pub enum Fetch {
     },
     /// The search of the section `pr list` names (`--sync`, NEX-236).
     List(ngt_core::grammar::PrListArgs),
+    /// The issue tab `issue list` names (`--sync`, NEX-425).
+    IssueList(ngt_core::grammar::IssueListArgs),
+    /// One issue's detail (`issue show|status --sync`, NEX-425).
+    Issue(ngt_core::grammar::IssueTarget),
+    /// Plan an issue write, and send it with the dry run's `plan_id`
+    /// (`issue comment`, `issue close` …, NEX-425).
+    IssueWrite {
+        target: ngt_core::grammar::IssueTarget,
+        call: ngt_core::grammar::IssueWriteCall,
+    },
     /// One PR's detail, CI failures and commits (`agent-context --sync`,
     /// NEX-236); `max_bytes` bounds the failures' text.
     Context {
@@ -564,6 +582,65 @@ where
             status: report.exit_status(),
         });
     }
+    // NEX-425: issue writes print records and always read GitHub.
+    let issue_write = match command {
+        Command::Issue(i) => i.write(),
+        _ => None,
+    };
+    if issue_write.is_some() && (paging || cli.feed.sync) {
+        return Err(Error::Usage(
+            "issue writes take --ndjson or --json, and none of --after, --fields, --limit \
+             or --sync: they always read GitHub"
+                .into(),
+        ));
+    }
+    if let Some(call) = issue_write {
+        let target = ngt_core::grammar::IssueTarget::parse(&call.issue)?;
+        let comment = call.request.kind == Some(ngt_core::issue_writes::Kind::Comment);
+        if comment && call.text.body.is_none() && call.text.body_file.is_none() {
+            return Err(Error::Usage(
+                "`issue comment` needs a text: --body TEXT or --body-file PATH (- reads stdin)"
+                    .into(),
+            ));
+        }
+        let src = source(Fetch::IssueWrite { target, call }).await?;
+        let Some(report) = &src.issue_write else {
+            return Err(Error::Internal("the issue write was not planned".into()));
+        };
+        return Ok(Printed {
+            text: issues::write(report, out, &src),
+            status: report.exit_status(),
+        });
+    }
+    let issue_read = matches!(
+        command,
+        Command::Issue(IssueCommand::List(_) | IssueCommand::Show(_) | IssueCommand::Status(_))
+    );
+    if let Command::Issue(IssueCommand::List(_)) = command {
+        if cli.feed.after.is_some() || cli.feed.fields.is_some() {
+            return Err(Error::Usage(
+                "`issue list` prints a tab from the top: --limit N cuts it; it takes --sync, \
+                 --json and --ndjson, and none of --after or --fields"
+                    .into(),
+            ));
+        }
+        if cli
+            .feed
+            .limit
+            .is_some_and(|n| !(1..=ngt_core::issue_records::LIST_MAX).contains(&n))
+        {
+            return Err(Error::Usage(format!(
+                "`issue list --limit` takes 1 to {} rows",
+                ngt_core::issue_records::LIST_MAX
+            )));
+        }
+    } else if issue_read && paging {
+        return Err(Error::Usage(
+            "`issue show` and `issue status` print one issue: they take --sync, --json and \
+             --ndjson; --after, --fields and --limit work only with the list commands"
+                .into(),
+        ));
+    }
     // NEX-236: `pr show`, `pr list` and `agent-context`.
     let show = matches!(command, Command::Pr(PrCommand::Show(_)));
     if show && paging {
@@ -656,6 +733,7 @@ where
         && !list
         && !context
         && !ci_view
+        && !issue_read
         && cli.feed_flags()
     {
         return Err(Error::Usage(
@@ -663,7 +741,8 @@ where
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
              `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray compare`, `xray path`, \
              `agent-context`, `ci`, `ci <PR>`, `ci rerun`, \
-             `ci failures`, `sync` and the review writes"
+             `ci failures`, `sync`, `issue list`, `issue show`, `issue status`, the review \
+             writes and the issue writes"
                 .into(),
         ));
     }
@@ -784,6 +863,48 @@ where
             | PrCommand::Close(_)
             | PrCommand::Reopen(_),
         ) => Err(Error::Internal("a review write was not run".into())),
+        Command::Issue(IssueCommand::List(args)) => {
+            let src = source(if cli.feed.sync {
+                Fetch::IssueList(args.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            issues::list(args, cli.feed.limit, out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::Issue(IssueCommand::Status(args)) => {
+            let target = ngt_core::grammar::IssueTarget::parse(&args.issue)?;
+            let src = source(if cli.feed.sync {
+                Fetch::Issue(target.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            issues::status(&target, out, &src).await.map(Printed::from)
+        }
+        Command::Issue(IssueCommand::Show(args)) => {
+            ngt_core::threads::check_budget(args.max_bytes)?;
+            let target = ngt_core::grammar::IssueTarget::parse(&args.issue)?;
+            let src = source(if cli.feed.sync {
+                Fetch::Issue(target.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            issues::show(&target, (args.max_bytes, args.include_hidden), out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::Issue(
+            IssueCommand::Comment(_)
+            | IssueCommand::Label(_)
+            | IssueCommand::Assign(_)
+            | IssueCommand::Close(_)
+            | IssueCommand::Reopen(_)
+            | IssueCommand::Transfer(_),
+        ) => Err(Error::Internal("an issue write was not run".into())),
         Command::Pr(PrCommand::Show(args)) => {
             ngt_core::threads::check_budget(args.max_bytes)?;
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
@@ -1027,6 +1148,15 @@ mod tests {
         (&["pr", "merge", "o/r#1"], &["ndjson"]),
         (&["pr", "close", "o/r#1"], &["ndjson"]),
         (&["pr", "reopen", "o/r#1"], &["ndjson"]),
+        (&["issue", "list"], &["limit", "ndjson", "sync"]),
+        (&["issue", "show", "o/r#1"], &["ndjson", "sync"]),
+        (&["issue", "status", "o/r#1"], &["ndjson", "sync"]),
+        (&["issue", "comment", "o/r#1"], &["ndjson"]),
+        (&["issue", "label", "o/r#1"], &["ndjson"]),
+        (&["issue", "assign", "o/r#1"], &["ndjson"]),
+        (&["issue", "close", "o/r#1"], &["ndjson"]),
+        (&["issue", "reopen", "o/r#1"], &["ndjson"]),
+        (&["issue", "transfer", "o/r#1", "o/s"], &["ndjson"]),
         (
             &["xray", "pr", "o/r#1"],
             &["after", "limit", "ndjson", "sync"],
@@ -1276,7 +1406,7 @@ mod tests {
             assert_eq!(shown(path), want, "ngt {}", path.join(" "));
         }
         // A new command gets a line in COMMANDS.
-        let groups = ["pr", "xray", "ci", "watch", "skill", "config"];
+        let groups = ["pr", "xray", "ci", "watch", "skill", "config", "issue"];
         for path in all.iter().filter(|p| !p.is_empty()) {
             if path.len() == 1 && groups.contains(&path[0].as_str()) && path[0] != "ci" {
                 continue;

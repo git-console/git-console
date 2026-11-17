@@ -827,3 +827,246 @@ pub mod ratatui {
         }
     }
 }
+
+/// The issues of `store_issue_ships`, each with the ship the issues view
+/// gives it (NEX-425: the CLI and MCP must say the same).
+#[allow(dead_code)]
+pub const SHIP_ISSUES: [u64; 5] = [101, 102, 103, 104, 105];
+
+#[allow(dead_code)]
+impl Events {
+    /// Landed's store and one issue tab (`tab_key`) for the ship rules of
+    /// the issues view (NEX-422), at `now_ms`. `org/app` (7) landed `c`,
+    /// then `a`, then `b`, which reverts `a`; v1.0.0 holds `c`. `org/lib`
+    /// (8) landed `e`, and its v2.0.0 holds it. The issues of `org/app`:
+    /// #101 closed as done, its fix #11 merged as `a` (reverted); #102
+    /// open, its fix #12 merged as `c`; #103 closed as not planned, its
+    /// linked #13 merged as `c`; #104 closed as done, its fix
+    /// `org/lib#14` merged as `e`; #105 closed as done, its fix #15
+    /// merged as `c`.
+    pub fn store_issue_ships(&self, tab_key: &str, now_ms: i64) {
+        use ngt_core::issues::{
+            ClosedBy, Closer, FixPr, Fixes, IssueLink, IssueLinkRepo, IssueRecord, IssueSearch,
+            StateReason, TabFetch,
+        };
+        use ngt_core::landed::{
+            ChainUpdate, EventState, Frontier, LandedCommit, ReleasesRead, RepoLanded, StoredTag,
+            Tag, TagSource,
+        };
+        use ngt_proto::{AuthorKind, IssueState};
+        const HOUR: i64 = 3_600_000;
+        let oid = |c: char| c.to_string().repeat(40);
+        let lib = RepoRecord {
+            db_id: 8,
+            node_id: "R_8".into(),
+            full_name: "org/lib".into(),
+            is_private: false,
+        };
+        self.rt
+            .block_on(self.cache.record_repo(lib, now_ms))
+            .unwrap();
+        self.rt
+            .block_on(self.cache.mark_world(vec![7, 8], now_ms))
+            .unwrap();
+        // One push to main per landed commit: (repo, activity ID, commit,
+        // hours ago).
+        let pushes = [
+            (7, 1, 'c', 3),
+            (7, 2, 'a', 2),
+            (7, 3, 'b', 1),
+            (8, 4, 'e', 2),
+        ];
+        for (repo, id, c, ago) in pushes {
+            let event = ngt_core::events::EventRecord {
+                key: format!("activity:{id}"),
+                repo_db_id: repo,
+                kind: "push".into(),
+                git_ref: "refs/heads/main".into(),
+                before_oid: Some("0".repeat(40)),
+                after_oid: Some(oid(c)),
+                actor_login: Some("lena".into()),
+                actor_db_id: Some(3),
+                actor_kind: AuthorKind::User,
+                occurred_at: format!("host time {id}"),
+                occurred_at_ms: now_ms - ago * HOUR,
+            };
+            self.rt
+                .block_on(self.cache.record_repo_events(
+                    ngt_core::events::RepoEvents {
+                        repo_db_id: repo,
+                        events: vec![event],
+                        etag: None,
+                        complete_since_ms: Some(0),
+                        not_modified: false,
+                        older_cursor: None,
+                    },
+                    now_ms,
+                    now_ms,
+                ))
+                .unwrap();
+        }
+        let landed = |repo: u64, commits: &[(u64, char, Option<char>)], tag: (&str, char)| {
+            RepoLanded {
+                repo_db_id: repo,
+                branch: Some("main".into()),
+                commits: commits
+                    .iter()
+                    .map(|(id, c, reverts)| LandedCommit {
+                        oid: oid(*c),
+                        event_key: format!("activity:{id}"),
+                        position: 0,
+                        headline: format!("Change {c}"),
+                        author_login: Some("lena".into()),
+                        pr: ngt_core::landed::PrLink::None,
+                        pr_facts: None,
+                        reverts: reverts.map(oid),
+                    })
+                    .collect(),
+                events: commits
+                    .iter()
+                    .map(|(id, ..)| (format!("activity:{id}"), EventState::Done))
+                    .collect(),
+                runs: Vec::new(),
+                push: None,
+                queue: None,
+                runs_full: false,
+                // Landed in order: the first is 1 on the chain.
+                chain: Some(ChainUpdate {
+                    reset: false,
+                    cut_above: None,
+                    rows: commits
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, c, _))| (oid(*c), i as i64 + 1))
+                        .rev()
+                        .collect(),
+                }),
+                releases: Some(ReleasesRead::Read {
+                    source: TagSource::Releases,
+                    tags: vec![StoredTag {
+                        tag: Tag {
+                            name: tag.0.into(),
+                            commit_oid: oid(tag.1),
+                            at_ms: now_ms - HOUR / 2,
+                            prerelease: false,
+                        },
+                        moving: false,
+                        base_seq: Some(1),
+                    }],
+                    complete_from_ms: 0,
+                }),
+                frontier: Frontier::Keep,
+                chain_below: None,
+                sizes: Vec::new(),
+                run_facts: Default::default(),
+                rollups: Default::default(),
+            }
+        };
+        let app = landed(
+            7,
+            &[(1, 'c', None), (2, 'a', None), (3, 'b', Some('a'))],
+            ("v1.0.0", 'c'),
+        );
+        let lib = landed(8, &[(4, 'e', None)], ("v2.0.0", 'e'));
+        for read in [app, lib] {
+            self.rt
+                .block_on(self.cache.record_landed(read, now_ms, now_ms))
+                .unwrap();
+        }
+        let issue = |number: u64,
+                     state: (IssueState, Option<StateReason>),
+                     (fix_repo, pr, merge): ((u64, &str), u64, char)| {
+            let closed = state.0 == IssueState::Closed;
+            IssueRecord {
+                repo: repo(),
+                number,
+                node_id: format!("I_{number}"),
+                title: format!("Issue {number}"),
+                body: None,
+                state: state.0,
+                state_reason: state.1,
+                state_reason_known: true,
+                issue_type: Some(None),
+                author_login: Some("reporter".into()),
+                author_kind: AuthorKind::User,
+                author_association: "NONE".into(),
+                labels: Vec::new(),
+                labels_total: 0,
+                assignees: Vec::new(),
+                assignees_total: 0,
+                comments_total: Some(0),
+                thumbs_up: Some(0),
+                sub_issues: None,
+                dependencies: None,
+                parent: Some(None),
+                duplicate_of: Some(None),
+                created_at_ms: now_ms - 9 * HOUR,
+                updated_at_ms: now_ms - HOUR / 4 - number as i64,
+                host_updated_at: "2026-11-17T00:00:00Z".into(),
+                closed_at_ms: closed.then_some(now_ms - HOUR / 4),
+                fixes: Some(Fixes {
+                    total: 1,
+                    prs: vec![FixPr {
+                        node_id: format!("PR_{pr}"),
+                        repo: IssueLinkRepo {
+                            db_id: fix_repo.0,
+                            full_name: fix_repo.1.into(),
+                        },
+                        number: pr,
+                        state: ngt_proto::PrState::Merged,
+                        is_draft: false,
+                        created_at_ms: now_ms - 8 * HOUR,
+                        merged_at_ms: Some(now_ms - 4 * HOUR),
+                        merge_oid: Some(oid(merge)),
+                        review_decision: Some(ReviewDecision::Approved),
+                        review_known: true,
+                        ci_state: Some(CiState::Success),
+                        ci_known: true,
+                        author_login: Some("alice".into()),
+                        author_kind: AuthorKind::User,
+                    }],
+                }),
+                closer: closed.then(|| Closer {
+                    by: ClosedBy::Pr {
+                        pr: IssueLink {
+                            repo_db_id: fix_repo.0,
+                            full_name: fix_repo.1.into(),
+                            number: pr,
+                        },
+                    },
+                    at_ms: Some(now_ms - HOUR / 4),
+                    actor: None,
+                    reason: None,
+                }),
+            }
+        };
+        let app = (7, "org/app");
+        let done = (IssueState::Closed, Some(StateReason::Completed));
+        let issues = vec![
+            issue(101, done, (app, 11, 'a')),
+            issue(102, (IssueState::Open, None), (app, 12, 'c')),
+            issue(
+                103,
+                (IssueState::Closed, Some(StateReason::NotPlanned)),
+                (app, 13, 'c'),
+            ),
+            issue(104, done, ((8, "org/lib"), 14, 'e')),
+            issue(105, done, (app, 15, 'c')),
+        ];
+        let fetch = TabFetch {
+            tab_key: tab_key.into(),
+            started_ms: now_ms - 60_000,
+            finished_ms: now_ms - 59_000,
+            search: IssueSearch {
+                total: issues.len() as u64,
+                issues,
+                complete: true,
+                hidden: None,
+                read_all: true,
+            },
+        };
+        self.rt
+            .block_on(self.cache.record_issue_tab(fetch))
+            .unwrap();
+    }
+}

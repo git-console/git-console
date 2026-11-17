@@ -208,6 +208,40 @@ write"` prints the records.
 | `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent: spaces other than U+0020 made plain), `spaces_replaced` (how many), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
+## `ngt issue list|show|status` (NEX-425)
+
+From the cache; `--sync` reads GitHub first. Host text: the fields in
+`meta.untrusted_fields`. Every `"unknown"` comes with a `*_unknown`
+field that says why (`not_read`, `not_known_value`, `more_than_read`,
+`no_decision`, `new_value`, `no_merge_commit`, `not_placed`,
+`revert_not_known`, `revert_reverted`, `not_given`). `fix` and `ship`
+come from the same code as the TUI's issues view.
+
+| Command | Record | Fields |
+|---|---|---|
+| `issue list` | `meta` | `schema`, `command`, `account`, `read_at_ms`, `tab`, `tab_query`, `repo`, `synced_at_ms`, `complete`, `error`, `total`, `rows`, `untrusted_fields`, `trust` |
+| | `issue` | `id`, `repo`, `number`, `title`, `url`, `state` (`open`, `closed`), `state_reason` (`completed`, `not_planned`, `duplicate`, `reopened`, `null`: none, `unknown`), `author`, `author_kind`, `labels`, `labels_total`, `assignees`, `assignees_total`, `comments`, `fix` (`merged`, `failing`, `approved`, `open`, `draft`, `closed`, `no_linked_pr`, `unknown`), `fix_unknown`, `fix_pr`, `fixes_total`, `ship` (`released`, `unreleased`, `no_releases`, `reverted`, `merged_open`, `not_claimed`, `not_merged`, `no_fix`, `unknown`), `ship_unknown`, `ship_pr`, `release` (a tag, or `null`), `prerelease`, `moved_to`, `created_at_ms`, `updated_at_ms`, `closed_at_ms`, `read_at_ms`, `trust` |
+| | `end` | `count`, `more` (cut by `--limit`), `next` |
+| `issue status` | `meta` | `schema`, `command`, `account`, `read_at_ms`, `issue`, `issue_id`, `synced_at_ms`, `fixes_synced_at_ms`, `untrusted_fields`, `trust` |
+| | `status` | as `issue` above, and `closed_by` (`pr`, `commit`, `no_closer`, `project`, `unknown`; `null` while open), `closed_by_pr`, `closed_by_commit`, `closed_by_actor`, `duplicate_of`, `fixes`: each `pr`, `author`, `state`, `draft`, `merged_at_ms`, `merge_commit`, `ci`, `review` |
+| `issue show` | `meta` | `issue`, `issue_id`, `synced_at_ms`, `detail_synced_at_ms` (`null`: comments never read), `comments_total`, `comments_stored`, `max_bytes`, `include_hidden` |
+| | `issue`, `body`, `comment` | as `pr show`, with `author_association` and `issue_type` |
+| | `end` | `count`, `bytes`, `comments_left_out`, `comments_not_read`, `hidden_left_out`, `truncated` |
+
+## `ngt issue comment|label|assign|close|reopen|transfer` (NEX-425, ADR 0019)
+
+Issue writes, on the rule of the review writes: without `--confirm`
+nothing is sent (exit 6); `--confirm <plan_id>` sends each step once,
+only when the issue is unchanged on GitHub since the dry run and the
+write is the same (else 11, `plan_stale`). `ngt schema "issue write"`
+prints the records.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (for example `"issue close"`), `account`, `read_at_ms`, `issue`, `issue_id`, `updated_at` (GitHub's, when planned), `state`, `confirm`, `plan_id`, `untrusted_fields`, `trust` (a transfer: the stricter of both repos) |
+| `write` | `action` (`comment`, `label`, `assign`, `close`, `reopen`, `transfer`), `body`, `spaces_replaced`, `add`, `remove` (labels or logins), `reason` (`completed`, `not_planned`, `duplicate`), `duplicate_of`, `to`, `moves` (a transfer), `moved_to` (where the issue lives after a sent transfer), `lines`, `skipped` (parts that change nothing, not sent), `steps` (each `mutation`, `outcome`: `would_send`, `sent`, `unknown`, `failed`, `not_sent`, and `message`), `outcome` (`would_send`, `sent`, `unknown`, `partly_sent`) |
+| `end` | `sent` (a step was sent, or its answer was lost and it may have applied) |
+
 ## `ngt ci failures <PR>` (NEX-81)
 
 Why a PR's CI failed, read from GitHub now: `meta`, one `annotation` per

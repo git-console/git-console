@@ -21,8 +21,13 @@ use super::*;
 /// 1,132 bytes, each with only its needed arguments and `sync`). Then
 /// to 20 KB for `ci` and `ci_checks` (996 and 1,064 bytes; NEX-403's
 /// commands): 20,470 bytes with them. `ci_checks` lists only the checks
-/// that need a look (founder, 2026-11-15).
-const TOOLS_LIST_MAX_BYTES: usize = 20 * 1024;
+/// that need a look (founder, 2026-11-15). NEX-425 raised it to 24 KB
+/// for `issues`, `issue_show` and `issue_status` (1,210, 1,079 and
+/// 1,100 bytes, each trimmed to its needed arguments and `sync`) and the
+/// issue kinds of `pr_write_plan` (1,924 bytes; its argument texts no
+/// longer list kinds, `KIND_PARAMS` refuses a wrong one): 20,470 bytes
+/// before, 24,314 with them.
+const TOOLS_LIST_MAX_BYTES: usize = 24 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
@@ -32,8 +37,10 @@ const TOOLS_LIST_MAX_BYTES: usize = 20 * 1024;
 /// 16,299 with it). NEX-345 raised it to 18 KB for `xray_compare`, as
 /// the default form (17,796 bytes with it). NEX-404 raised it to 20 KB
 /// for `pr_show` and `xray_path` (17,888 before, 20,125 with them),
-/// then to 22 KB for `ci` and `ci_checks` (22,187 bytes).
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 22 * 1024;
+/// then to 22 KB for `ci` and `ci_checks` (22,187 bytes). NEX-425
+/// raised it to 26 KB for the issue tools and the issue kinds of both
+/// write tools (`pr_write_send` 2,152 bytes): 26,467 bytes.
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 26 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -196,7 +203,7 @@ fn the_gate_sees_a_removed_argument_or_value() {
         .unwrap()
         .pop();
     let gone: Vec<_> = before.difference(&contract(&cut)).cloned().collect();
-    assert_eq!(gone, ["pr_write_plan.inputSchema.kind = \"ci_rerun\""]);
+    assert_eq!(gone, ["pr_write_plan.inputSchema.kind = \"issue_reopen\""]);
 
     // NEX-181: a narrowed range breaks a client that sent the old
     // limit; a widened one does not.
@@ -239,6 +246,34 @@ fn the_gate_sees_a_removed_argument_or_value() {
     );
 }
 
+/// No tool transfers an issue (founder, review of #603): no kind names
+/// it, and a command line that does is refused whoever built it.
+#[test]
+fn no_tool_transfers_an_issue() {
+    assert!(!write_kinds().iter().any(|k| k.contains("transfer")));
+    let line: Vec<String> = [
+        "ngt",
+        "--json",
+        "issue",
+        "transfer",
+        "--confirm=i1.a.b",
+        "--",
+        "o/r#1",
+        "o/s",
+    ]
+    .map(String::from)
+    .into();
+    for sends in [true, false] {
+        assert!(parse(&line, sends).is_err(), "sends: {sends}");
+    }
+    let dry: Vec<String> = line
+        .iter()
+        .filter(|w| !w.starts_with("--confirm"))
+        .cloned()
+        .collect();
+    assert!(parse(&dry, false).is_err());
+}
+
 #[test]
 fn the_tool_list_stays_small() {
     for (allow_writes, max) in [
@@ -279,6 +314,9 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "landed",
             "search",
             "sync",
+            "issues",
+            "issue_show",
+            "issue_status",
             "pr_write_plan"
         ]
     );
@@ -307,7 +345,9 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
     for (kind, command) in WRITE_KINDS {
         let joined = command.join(" ");
         assert!(
-            ngt_core::records::WRITE_COMMANDS.contains(&joined.as_str()) || joined == "ci rerun",
+            ngt_core::records::WRITE_COMMANDS.contains(&joined.as_str())
+                || ngt_core::records::ISSUE_WRITE_COMMANDS.contains(&joined.as_str())
+                || joined == "ci rerun",
             "{kind}: {joined}"
         );
     }
@@ -542,10 +582,15 @@ fn no_argument_makes_a_tool_send() {
     assert_eq!(call.text.body.as_deref(), Some("--confirm abc"));
     assert_eq!(call.thread.as_deref(), Some("PRRT_1"));
     for kind in write_kinds() {
-        let mut a = json!({ "kind": kind, "pr": "o/r#1" });
+        let mut a = json!({ "kind": kind });
         for (param, kinds) in KIND_PARAMS {
             if kinds.contains(&kind.as_str()) {
-                a[*param] = "x".into();
+                a[*param] = match *param {
+                    "pr" | "issue" => "o/r#1".into(),
+                    "reason" => "completed".into(),
+                    "add" | "remove" => json!(["x"]),
+                    _ => "x".into(),
+                };
             }
         }
         let cli = parse(&line("pr_write_plan", a.clone()).unwrap(), false).unwrap();
@@ -555,6 +600,7 @@ fn no_argument_makes_a_tool_send() {
         let cli = parse(&line("pr_write_send", a).unwrap(), true).unwrap();
         let confirm = match &cli.command {
             Some(Command::Pr(p)) => p.write().unwrap().confirm.clone(),
+            Some(Command::Issue(i)) => i.write().unwrap().confirm.clone(),
             Some(Command::Ci(c)) => match &c.action {
                 Some(CiAction::Rerun(r)) => r.confirm.clone(),
                 other => panic!("{other:?}"),

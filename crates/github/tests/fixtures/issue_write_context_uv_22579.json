@@ -1,0 +1,46 @@
+{
+ "data": {
+  "viewer": {
+   "login": "ngt-viewer"
+  },
+  "repository": {
+   "databaseId": 699532645,
+   "id": "R_kgDOKbIFZQ",
+   "nameWithOwner": "astral-sh/uv",
+   "isPrivate": false,
+   "viewerPermission": "READ",
+   "hasIssuesEnabled": true,
+   "isArchived": false,
+   "owner": {
+    "login": "astral-sh"
+   },
+   "issue": {
+    "id": "I_kwDOKbIFZc8AAAABXS-znQ",
+    "number": 22579,
+    "state": "CLOSED",
+    "stateReason": "COMPLETED",
+    "updatedAt": "2026-10-15T02:06:25Z",
+    "locked": false,
+    "labels": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "id": "LA_kwDOKbIFZc8AAAABZ7MKrA",
+       "name": "bug"
+      }
+     ]
+    },
+    "assignedActors": {
+     "totalCount": 1,
+     "nodes": [
+      {
+       "__typename": "User",
+       "id": "MDQ6VXNlcjEzMDkxNzc=",
+       "login": "charliermarsh"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

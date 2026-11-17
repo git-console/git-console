@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422). Not yet: the issue view (NEX-423), Triage, the CLI and MCP.
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). `triage_queue` comes with the triage queue (NEX-424). Not yet: the issue view (NEX-423), Triage.
 
 ## Why
 
@@ -403,7 +403,11 @@ template never takes host text the preview does not show.
 MCP `triage_queue` returns the queue with each row's rule and facts;
 `issue_show` returns the issue with host text tagged. An agent proposes
 decisions through the write plan; a person sends them (`--allow-writes`
-and the confirm, as every write).
+and the confirm, as every write). No MCP tool transfers an issue
+(founder, review of #603): a transfer moves an issue, and the text a
+reader there sees, across an audience boundary, and issue text is
+untrusted and can steer an agent. A person runs `ngt issue transfer`
+in a shell; adding it to MCP later is additive.
 
 ## CLI and MCP
 
@@ -412,10 +416,25 @@ and the confirm, as every write).
   comment|label|assign|close|reopen <ref>`, each with a plan and
   `--confirm` (bulk: a dry run first).
 - MCP: `issues`, `issue_show`, `issue_status`; writes through the
-  existing write plan tools, only with `--allow-writes`.
+  existing write plan tools, only with `--allow-writes` (NEX-425: the
+  kinds `issue_comment`, `issue_label`, `issue_assign`, `issue_close`
+  and `issue_reopen` of `pr_write_plan` and `pr_write_send`). `ngt
+  issue transfer <ref> <owner/name>` is a write too, in the CLI only;
+  its plan says the issue moves.
 - Records follow `{meta, items, end}`. Titles, bodies, comments and
   label names are in `meta.untrusted_fields`. A fact ngt does not know is
   `"unknown"` with a reason field, never `null` or a default.
+- The fix and the ship of `issue list`, `issue status` and their MCP
+  tools come from the code of the view (NEX-425): `fix` is
+  `issues::fix_of` (`merged`, `failing`, `approved`, `open`, `draft`,
+  `closed`), and `ship` is the ship the cache places for the row
+  (`issues::ship_placed`, the same read as the view's). A ship the row
+  shows no tag for, because the issue was closed as not planned or as
+  a duplicate, is `not_claimed`; `reverted` and `merged_open` are as
+  the preview says them; `ship_pr` names the PR whose merge decides,
+  so a fix in another repo names that repo. `docs/specs/cli.md` lists
+  every value. A test reads one store through both and compares them
+  (`issue_ships_say_what_the_issues_view_says`).
 
 ## Tests each part must have
 

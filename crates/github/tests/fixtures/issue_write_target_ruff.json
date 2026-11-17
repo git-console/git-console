@@ -1,0 +1,16 @@
+{
+ "data": {
+  "repository": {
+   "databaseId": 523043277,
+   "id": "R_kgDOHy0BzQ",
+   "nameWithOwner": "astral-sh/ruff",
+   "isPrivate": false,
+   "viewerPermission": "READ",
+   "hasIssuesEnabled": true,
+   "isArchived": false,
+   "owner": {
+    "login": "astral-sh"
+   }
+  }
+ }
+}

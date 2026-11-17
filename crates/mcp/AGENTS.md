@@ -51,3 +51,12 @@ actionable.
   Cap a count only with a byte budget behind it: the review of #594
   found 300 cancelled checks uncapped. Size tests use pytorch-like
   check names (`checks_detail` in `agent.rs`) and the MCP JSON shape (`json_bytes`).
+- The issue tools (NEX-425) raised the caps to 24 KB and 26 KB
+  (24,314 and 26,467 bytes): three read tools of 1.1 to 1.2 KB, and
+  the issue kinds and their arguments in both write tools (about 540
+  bytes each). An argument's text names no kinds: `KIND_PARAMS`
+  refuses a wrong one. `issue_transfer` is not a kind (founder, review
+  of #603): the CLI keeps it. Writes of a new object go into `pr_write_plan` and
+  `pr_write_send` as kinds, with their own target argument (`issue`),
+  never as new tools; `KIND_PARAMS` refuses an argument a kind does
+  not take, and a tool's `pr` is optional there.
