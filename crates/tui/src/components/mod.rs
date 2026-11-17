@@ -19,6 +19,7 @@ pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
 pub mod input;
+pub mod issues;
 pub mod landed;
 pub mod list_view;
 pub mod log;

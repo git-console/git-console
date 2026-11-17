@@ -12,7 +12,7 @@ use super::write::{
 };
 use crate::issues::{
     Actor, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord, IssueLink,
-    IssueLinkRepo, IssueRecord, StateReason, SubIssues, TabFetch, Timeline,
+    IssueLinkRepo, IssueRecord, Landing, Ship, StateReason, SubIssues, TabFetch, Timeline,
 };
 use crate::{Error, Result};
 
@@ -89,8 +89,9 @@ const ROW_COLUMNS: [&str; 30] = [
 /// Store one issue's row, body and closing PRs (rule 74). The key is
 /// `(repo, number)`; the node ID is data. An older `updatedAt` never
 /// overwrites newer fields; on a tie the later-started read wins (rule
-/// 3). The closing PRs change without moving `updatedAt` (CI, a merge):
-/// they are ordered by the read's start alone. A live row of another
+/// 3). The closing PRs follow the same rule: they change without moving
+/// `updatedAt` (CI, a merge), so among reads of one update the
+/// later-started wins, but an older update never writes them. A live row of another
 /// repo and number with the same node ID is the issue before a transfer:
 /// it gets `moved_to` and keeps its last data (ADR 0034).
 fn upsert_issue(
@@ -133,9 +134,15 @@ fn upsert_issue(
 
     let newer_row = match existing {
         None => true,
+        // GitHub's `updatedAt` decides, as for a PR: it is the host's
+        // clock, so a clock step of this machine never lets an older
+        // answer win. A read that started 16 minutes before the stored
+        // one (a late answer after a 5-minute step back) once did, and
+        // put an older update time back (NEX-422, the issue model test).
+        // On a tie, the later-started read, which `older` judges with the
+        // clock step in mind.
         Some((_, stored_updated, stored_fetched, _)) => {
-            clock_stepped(started, stored_fetched)
-                || issue.updated_at_ms > stored_updated
+            issue.updated_at_ms > stored_updated
                 || (issue.updated_at_ms == stored_updated && !older(started, stored_fetched))
         }
     };
@@ -167,8 +174,19 @@ fn upsert_issue(
     };
 
     if let Some(fixes) = &issue.fixes {
-        let stored_fixes = existing.and_then(|(_, _, _, at)| at);
-        if stored_fixes.is_none_or(|at| !older(started, at)) {
+        // An answer older than the stored update never writes them: its
+        // read can start later and still answer older (a late answer, a
+        // clock step). On a tie (CI and merges move no `updatedAt`), the
+        // later-started read wins.
+        let newer_fixes = match existing {
+            None => true,
+            Some((_, stored_updated, _, stored_fixes)) => {
+                issue.updated_at_ms > stored_updated
+                    || (issue.updated_at_ms == stored_updated
+                        && stored_fixes.is_none_or(|at| !older(started, at)))
+            }
+        };
+        if newer_fixes {
             record_fixes(tx, pk, fixes, started)
                 .map_err(|e| Error::cache(format!("store the closing PRs of {}", what()), e))?;
         }
@@ -448,6 +466,44 @@ pub(super) fn record_tab(
     Ok(result)
 }
 
+/// Store one search page of an issue tab's sync (NEX-422, as
+/// `record_section_page`): its issues and their membership, in one
+/// transaction, so the view shows them before the walk ends. Nothing of
+/// the sync's state: the tab is not synced until the whole read is stored
+/// (`record_tab`), and a page prunes nothing. Each issue is an upsert with
+/// the walk's start time, so a newer stored row stays. A page of a walk
+/// that started before the tab's last stored read changes nothing: that
+/// read pruned what left. Returns whether it stored the page.
+pub(super) fn record_tab_page(
+    conn: &mut Connection,
+    host: &Host,
+    tab_key: &str,
+    started: i64,
+    issues: &[IssueRecord],
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let synced: Option<i64> = tx
+        .query_row(
+            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            [tab_scope(tab_key)],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read issue tab state", e))?
+        .flatten();
+    if synced.is_some_and(|last| older(started, last)) {
+        return Ok(false);
+    }
+    for issue in issues {
+        let (pk, _) = upsert_issue(&tx, host, issue, started)?;
+        add_member(&tx, tab_key, pk, started)?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(true)
+}
+
 /// A failed read of an issue tab: keeps every row and the last good
 /// read's time; stores the error and the next allowed try.
 pub(super) fn record_tab_failure(
@@ -609,6 +665,11 @@ pub struct StoredIssue {
     pub fixes_at_ms: Option<i64>,
     /// The issue now lives elsewhere (ADR 0034).
     pub moved_to: Option<IssueId>,
+    /// Whether its fix shipped (NEX-422), from Landed's stored releases.
+    pub ship: Ship,
+    /// The place in `record.fixes` of the PR whose merge decides `ship`
+    /// (`issues::ship_placed`); `None`: no PR does.
+    pub ship_at: Option<usize>,
 }
 
 /// An issue tab as stored: its sync and its issues, newest update first.
@@ -628,8 +689,9 @@ pub struct StoredIssueDetail {
     pub timeline: Timeline,
 }
 
+/// `SELECT_ISSUE` with the body (`?BODY?` is its column).
 const SELECT_ISSUE: &str = "SELECT i.pk, i.repo_db_id, r.node_id, r.full_name, r.is_private,
-    i.number, i.node_id, i.title, b.body, i.state, i.state_reason, i.state_reason_known,
+    i.number, i.node_id, i.title, ?BODY?, i.state, i.state_reason, i.state_reason_known,
     i.type_known, i.type_name,
     i.author_login, i.author_kind, i.author_association, i.labels_json, i.labels_total,
     i.assignees_json,
@@ -637,8 +699,7 @@ const SELECT_ISSUE: &str = "SELECT i.pk, i.repo_db_id, r.node_id, r.full_name, r
     i.blocked_by_open, i.blocked_by_total, i.blocking_open, i.blocking_total, i.parent_json,
     i.duplicate_of_json, i.closer_json, i.created_at_ms, i.updated_at_ms, i.host_updated_at,
     i.closed_at_ms, i.fetched_at_ms, i.fixes_total, i.fixes_at_ms, i.moved_to
-  FROM issues i JOIN repos r ON r.repo_db_id = i.repo_db_id
-  LEFT JOIN issue_bodies b ON b.issue_pk = i.pk";
+  FROM issues i JOIN repos r ON r.repo_db_id = i.repo_db_id";
 
 fn corrupt(what: &str) -> Error {
     Error::Internal(format!("the cache holds an unreadable {what}"))
@@ -657,15 +718,27 @@ fn parse_json<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<
 }
 
 /// Read issue rows with `SELECT_ISSUE` and `tail` (a WHERE and ORDER).
+/// `body`: read each issue's body; without it the record's body is
+/// `None` (not read). A list shows no body: a big body costs a read that
+/// does not select it (core AGENTS.md, NEX-422).
 fn read_issues(
     conn: &Connection,
     host: &Host,
     tail: &str,
     values: impl rusqlite::Params,
+    body: bool,
 ) -> Result<Vec<StoredIssue>> {
     type Raw = Vec<rusqlite::types::Value>;
+    let select = SELECT_ISSUE.replace(
+        "?BODY?",
+        if body {
+            "(SELECT b.body FROM issue_bodies b WHERE b.issue_pk = i.pk)"
+        } else {
+            "NULL"
+        },
+    );
     let mut stmt = conn
-        .prepare_cached(&format!("{SELECT_ISSUE} {tail}"))
+        .prepare_cached(&format!("{select} {tail}"))
         .map_err(|e| Error::cache("read issues", e))?;
     let raws: Vec<Raw> = stmt
         .query_map(values, |r| {
@@ -678,7 +751,10 @@ fn read_issues(
     let mut pks = Vec::with_capacity(raws.len());
     let mut out = Vec::with_capacity(raws.len());
     for raw in raws {
-        let (pk, issue) = issue_of(host, raw)?;
+        let (pk, mut issue) = issue_of(host, raw)?;
+        if !body {
+            issue.record.body = None;
+        }
         pks.push(pk);
         out.push(issue);
     }
@@ -695,7 +771,147 @@ fn read_issues(
             fixes.prs = prs.remove(&pk).unwrap_or_default();
         }
     }
+    // Whether each fix shipped, from Landed's stored releases (NEX-422):
+    // each repo's releases are read once.
+    let mut releases = Releases::default();
+    for issue in &mut out {
+        let mut failed = None;
+        let state = issue.record.state;
+        (issue.ship, issue.ship_at) = crate::issues::ship_placed(
+            issue.record.fixes.as_ref(),
+            state,
+            |pr, oid| match releases.first(conn, pr, oid) {
+                Ok(r) => r,
+                Err(e) => {
+                    failed = Some(e);
+                    Landing::Release(crate::landed::Release::Unknown)
+                }
+            },
+        );
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
     Ok(out)
+}
+
+/// The stored releases of the repos a read asks about, and whether the
+/// repo holds landed commits whose revert link was not read; each read
+/// once.
+#[derive(Default)]
+struct Releases(
+    std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState, bool)>,
+);
+
+impl Releases {
+    /// Where Landed's store puts merge commit `oid` of `pr`: reverted by
+    /// a stored landed commit of its repo (NEX-69), or its first stored
+    /// release, as Landed places a landed commit (NEX-65): by its number
+    /// on the stored first-parent chain, its landing's time and when ngt
+    /// read that landing. A commit Landed has not placed is not known.
+    fn first(&mut self, conn: &Connection, pr: &FixPr, oid: &str) -> Result<Landing> {
+        let repo = to_i64(pr.repo.db_id, "repo ID")?;
+        // Both through `landed_reverts` by key: the revert, then a revert
+        // of it (`CROSS JOIN` keeps that order; else the planner can read
+        // every revert of the repo first).
+        let (reverted, undone): (bool, bool) = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM landed_commits
+                                WHERE repo_db_id = ?1 AND reverts_oid = ?2),
+                        EXISTS (SELECT 1 FROM landed_commits r
+                                CROSS JOIN landed_commits u
+                                  ON u.repo_db_id = r.repo_db_id AND u.reverts_oid = r.oid
+                                WHERE r.repo_db_id = ?1 AND r.reverts_oid = ?2)",
+            )
+            .and_then(|mut s| s.query_row(params![repo, oid], |r| Ok((r.get(0)?, r.get(1)?))))
+            .map_err(|e| Error::cache("read the revert of a fix", e))?;
+        if undone {
+            return Ok(Landing::RevertReverted);
+        }
+        if reverted {
+            return Ok(Landing::Reverted);
+        }
+        let placed: Option<(i64, i64, i64)> = conn
+            .prepare_cached(
+                "SELECT m.seq, e.occurred_at_ms, e.fetched_at_ms FROM main_chain m
+                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE m.repo_db_id = ?1 AND m.oid = ?2",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, oid], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()
+            })
+            .map_err(|e| Error::cache("read the landing of a fix", e))?;
+        let (tags, state, unread) = match self.0.entry(repo) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let unread: bool = conn
+                    .prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM landed_commits
+                                        WHERE repo_db_id = ?1 AND reverts_known = 0)",
+                    )
+                    .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
+                    .map_err(|e| Error::cache("read the revert links of a repo", e))?;
+                e.insert((
+                    super::read::release_tags(conn, repo)?,
+                    super::read::tag_state(conn, repo)?,
+                    unread,
+                ))
+            }
+        };
+        // Not placed: `first_release` says no releases, or not known.
+        let (seq, at, fetched) = match placed {
+            Some((seq, at, fetched)) => (Some(seq), at, fetched),
+            None => (None, pr.merged_at_ms.unwrap_or(i64::MAX), i64::MAX),
+        };
+        let release = crate::landed::first_release(seq, at, fetched, tags, state);
+        // The chain the claim covers: up to the release's base, or the
+        // tip for "not released".
+        let upto = match &release {
+            crate::landed::Release::Tag { name, .. } => tags
+                .iter()
+                .find(|t| !t.moving && t.tag.name == *name)
+                .and_then(|t| t.base_seq),
+            crate::landed::Release::NotYet => Some(i64::MAX),
+            _ => None,
+        };
+        // A release claimed while a revert may be stored unread: not known,
+        // as Landed's "reverted by" (rule 23). So is one claimed while a
+        // commit after the merge on the chain has no landing whose revert
+        // link was read: Landed did not read what it reverts (second review
+        // of NEX-422).
+        let gap = match (seq, upto) {
+            (Some(seq), Some(upto)) if !*unread => chain_gap(conn, repo, seq, upto)?,
+            _ => false,
+        };
+        Ok(match release {
+            crate::landed::Release::Tag { .. } | crate::landed::Release::NotYet
+                if *unread || gap =>
+            {
+                Landing::RevertNotKnown
+            }
+            release => Landing::Release(release),
+        })
+    }
+}
+
+/// Whether a commit of repo `repo`'s stored first-parent chain after
+/// number `after`, up to `upto`, has no stored landing whose revert link
+/// was read (NEX-69). It stops at the first one, through the chain's
+/// `(repo_db_id, seq)` index and each landing's key.
+fn chain_gap(conn: &Connection, repo: i64, after: i64, upto: i64) -> Result<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM main_chain m
+                        WHERE m.repo_db_id = ?1 AND m.seq > ?2 AND m.seq <= ?3
+                          AND NOT EXISTS (SELECT 1 FROM landed_commits c
+                                          WHERE c.repo_db_id = m.repo_db_id
+                                            AND c.oid = m.oid AND c.reverts_known = 1))",
+    )
+    .and_then(|mut s| s.query_row(params![repo, after, upto], |r| r.get(0)))
+    .map_err(|e| Error::cache("read the chain after a fix", e))
 }
 
 fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, StoredIssue)> {
@@ -821,6 +1037,8 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
             fetched_at_ms,
             fixes_at_ms,
             moved_to,
+            ship: Ship::NoFix,
+            ship_at: None,
         },
     ))
 }
@@ -930,6 +1148,27 @@ pub(super) fn tab(
     tab_key: &str,
     limit: usize,
 ) -> Result<IssueTabView> {
+    tab_with(conn, host, tab_key, limit, true)
+}
+
+/// An issue tab as the list shows it (NEX-422): `tab` without the
+/// bodies, and with each tab member's count beside it.
+pub(super) fn tab_rows(
+    conn: &Connection,
+    host: &Host,
+    tab_key: &str,
+    limit: usize,
+) -> Result<IssueTabView> {
+    tab_with(conn, host, tab_key, limit, false)
+}
+
+fn tab_with(
+    conn: &Connection,
+    host: &Host,
+    tab_key: &str,
+    limit: usize,
+    body: bool,
+) -> Result<IssueTabView> {
     let sync = super::read::sync_status_of(conn, &tab_scope(tab_key))?;
     let issues = read_issues(
         conn,
@@ -937,8 +1176,67 @@ pub(super) fn tab(
         "JOIN issue_members m ON m.issue_pk = i.pk AND m.tab_key = ?1
          ORDER BY i.updated_at_ms DESC, i.pk DESC LIMIT ?2",
         params![tab_key, i64::try_from(limit).unwrap_or(i64::MAX)],
+        body,
     )?;
     Ok(IssueTabView { sync, issues })
+}
+
+/// One issue tab's size as stored (NEX-422, the NEX-405 rules): its sync
+/// and its members per repo, so a tab counts under any scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueTabSize {
+    pub key: String,
+    pub sync: Option<SyncStatus>,
+    /// `owner/name` and how many of the tab's issues it holds.
+    pub repos: Vec<(String, usize)>,
+}
+
+impl IssueTabSize {
+    /// Every member as of the last whole read.
+    pub fn rows(&self) -> usize {
+        self.repos.iter().map(|(_, n)| n).sum()
+    }
+}
+
+/// The stored size of each of these tabs, in their order: the members as
+/// of the tab's last whole read. A member that only a later walk's page
+/// stored (`first_seen_ms` after that read's start) is left out, so the
+/// count stays as it was until a whole read is stored, also after a walk
+/// that failed or was dropped, however long after (reviews of NEX-422).
+/// A whole read stores its members at its own start, so they count. After
+/// the clock steps back, members first seen before the step may be left
+/// out until a whole read starts after them.
+pub(super) fn tab_sizes(conn: &Connection, keys: &[String]) -> Result<Vec<IssueTabSize>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT r.full_name, count(*) FROM issue_members m
+             JOIN issues i ON i.pk = m.issue_pk
+             JOIN repos r ON r.repo_db_id = i.repo_db_id
+             WHERE m.tab_key = ?1
+               AND m.first_seen_ms <= ?2
+             GROUP BY r.full_name ORDER BY r.full_name",
+        )
+        .map_err(|e| Error::cache("count issue tabs", e))?;
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        let sync = super::read::sync_status_of(conn, &tab_scope(key))?;
+        // No whole read yet: no member counts.
+        let repos = match sync.as_ref().and_then(|s| s.last_synced_at_ms) {
+            Some(synced) => stmt
+                .query_map(params![key, synced], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
+                })
+                .and_then(Iterator::collect)
+                .map_err(|e| Error::cache("count issue tabs", e))?,
+            None => Vec::new(),
+        };
+        out.push(IssueTabSize {
+            key: key.clone(),
+            sync,
+            repos,
+        });
+    }
+    Ok(out)
 }
 
 /// One stored issue by its stable ID; a moved row too.
@@ -951,6 +1249,7 @@ pub(super) fn issue(conn: &Connection, host: &Host, id: &IssueId) -> Result<Opti
             to_i64(id.repo_db_id, "repo ID")?,
             to_i64(id.number, "issue number")?
         ],
+        true,
     )?
     .pop())
 }
@@ -1003,4 +1302,200 @@ pub(super) fn detail(conn: &Connection, id: &IssueId) -> Result<Option<StoredIss
         older,
         timeline: parse_json(&timeline, "timeline")?,
     }))
+}
+
+/// What the issues view's preview reads from the cache for one issue
+/// (NEX-422): the issue as stored, its description as lines, and the
+/// first member reply from its last detail read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuePreview {
+    pub issue: StoredIssue,
+    /// The body as lines for a terminal, parsed off the UI loop.
+    pub doc: std::sync::Arc<crate::markdown::Doc>,
+    /// `None`: the issue's comments were never read (its detail).
+    pub reply: Option<crate::issues::Reply>,
+    /// Where a moved issue lives now, as `owner/name#n`; `None`: it did
+    /// not move, or the cache holds no name for its new repo.
+    pub moved_ref: Option<String>,
+}
+
+/// The preview of issue `id`; `None`: not in the cache.
+pub(super) fn preview(
+    conn: &Connection,
+    host: &Host,
+    id: &IssueId,
+) -> Result<Option<IssuePreview>> {
+    let Some(issue) = self::issue(conn, host, id)? else {
+        return Ok(None);
+    };
+    let doc = std::sync::Arc::new(crate::markdown::Doc::parse(
+        issue.record.body.as_deref().unwrap_or(""),
+    ));
+    let reply = detail(conn, id)?.map(|d| crate::issues::first_reply(&issue.record, &d));
+    let moved_ref = match &issue.moved_to {
+        Some(to) => {
+            let repo = to_i64(to.repo_db_id, "repo ID")?;
+            conn.prepare_cached("SELECT full_name FROM repos WHERE repo_db_id = ?1")
+                .and_then(|mut s| s.query_row([repo], |r| r.get::<_, String>(0)).optional())
+                .map_err(|e| Error::cache("read the repo of a moved issue", e))?
+                .map(|name| format!("{name}#{}", to.number))
+        }
+        None => None,
+    };
+    Ok(Some(IssuePreview {
+        issue,
+        doc,
+        reply,
+        moved_ref,
+    }))
+}
+
+/// One issue a PR closes, with what the cache knows of it (NEX-422: the
+/// PR view's Fixes line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedIssue {
+    /// `owner/name`, host text.
+    pub repo: String,
+    pub number: u64,
+    /// The issue as an issue tab stored it; `None`: not in the cache.
+    pub issue: Option<StoredIssue>,
+}
+
+/// The issues PR `pr` closes, as GitHub links them (NEX-422): the PR's
+/// stored closing links for its last update (`issue_links`, step 54),
+/// in GitHub's order. They are the whole answer when they hold every
+/// link: an issue tab's read of the same link can be older, from before
+/// the PR's body changed (review of NEX-422). Without them, or when the
+/// PR closes more issues than they hold, every stored issue whose
+/// closing PRs name the PR (`issue_fixes`) adds to them. Empty: no
+/// stored link names it, which is not "it closes none".
+pub(super) fn closed_by(
+    conn: &Connection,
+    host: &Host,
+    pr: &ngt_proto::PrId,
+    links: Option<&crate::links::Links>,
+) -> Result<Vec<ClosedIssue>> {
+    let repo = to_i64(pr.repo_db_id, "repo ID")?;
+    let number = to_i64(pr.number, "PR number")?;
+    let mut out: Vec<ClosedIssue> = links
+        .into_iter()
+        .flat_map(|l| &l.issues)
+        .map(|i| ClosedIssue {
+            repo: i.repo.clone(),
+            number: i.number,
+            issue: None,
+        })
+        .collect();
+    let whole = links.is_some_and(|l| !l.more_issues);
+    let linked: Vec<(String, i64)> = if whole {
+        Vec::new()
+    } else {
+        conn.prepare_cached(
+            "SELECT r.full_name, i.number FROM issue_fixes f
+             JOIN issues i ON i.pk = f.issue_pk
+             JOIN repos r ON r.repo_db_id = i.repo_db_id
+             WHERE f.pr_repo_db_id = ?1 AND f.pr_number = ?2
+             ORDER BY i.updated_at_ms DESC, i.pk DESC",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![repo, number], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        })
+        .map_err(|e| Error::cache("read the issues a PR closes", e))?
+    };
+    for (repo, number) in linked {
+        let number = u64_of(number, "issue number")?;
+        if !out
+            .iter()
+            .any(|c| c.number == number && c.repo.eq_ignore_ascii_case(&repo))
+        {
+            out.push(ClosedIssue {
+                repo,
+                number,
+                issue: None,
+            });
+        }
+    }
+    for c in &mut out {
+        c.issue = read_issues(
+            conn,
+            host,
+            "WHERE i.number = ?2 AND i.repo_db_id =
+               (SELECT repo_db_id FROM repos WHERE full_name = ?1 COLLATE NOCASE)",
+            params![c.repo, to_i64(c.number, "issue number")?],
+            false,
+        )?
+        .pop();
+    }
+    Ok(out)
+}
+
+/// Issues by the repo ID and number of the PR that closes them, each as
+/// `owner/name` and number.
+pub(super) type ClosesByPr = std::collections::HashMap<(u64, u64), Vec<(String, u64)>>;
+
+/// The issues each of these merged PRs closes (`keys`: repo ID and
+/// number), by the PR's repo ID and number (NEX-422: Landed's `closes
+/// #n`): from the closing PRs the issue tabs read, and from merged PRs'
+/// own stored closing links for their last update. Each issue as
+/// `owner/name` and number. Only the keys asked are read: Landed shows a
+/// window of rows, not every merged PR (review of NEX-422).
+pub(super) fn closes_by_pr(conn: &Connection, keys: &[(u64, u64)]) -> Result<ClosesByPr> {
+    if keys.is_empty() {
+        return Ok(ClosesByPr::new());
+    }
+    let keys = serde_json::to_string(keys).expect("integers serialize");
+    // `issue_fixes` has no index on the PR: one pass over it, keeping
+    // the keys asked.
+    let rows: Vec<(i64, i64, String, i64)> = conn
+        .prepare_cached(
+            "SELECT f.pr_repo_db_id, f.pr_number, r.full_name, i.number FROM issue_fixes f
+             JOIN issues i ON i.pk = f.issue_pk
+             JOIN repos r ON r.repo_db_id = i.repo_db_id
+             WHERE f.state = 'merged' AND i.moved_to IS NULL
+               AND (f.pr_repo_db_id, f.pr_number) IN
+                   (SELECT j.value ->> 0, j.value ->> 1 FROM json_each(?1) j)
+             ORDER BY f.pr_repo_db_id, f.pr_number, i.number",
+        )
+        .and_then(|mut s| {
+            s.query_map([&keys], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read the issues merged PRs close", e))?;
+    // The stored closing links of these PRs, for their last update
+    // (step 54).
+    let links: Vec<(i64, i64, String)> = conn
+        .prepare_cached(
+            "SELECT p.repo_db_id, p.number, l.links_json FROM json_each(?1) j
+             CROSS JOIN pull_requests p
+               ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+             JOIN issue_links l ON l.pr_pk = p.pk
+             WHERE l.updated_ms = p.updated_at_ms AND p.state = 'merged'",
+        )
+        .and_then(|mut s| {
+            s.query_map([&keys], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })
+        .map_err(|e| Error::cache("read the issues merged PRs close", e))?;
+    let mut rows = rows;
+    for (repo, pr, json) in links {
+        for issue in crate::links::from_stored(&json)?.issues {
+            rows.push((repo, pr, issue.repo, to_i64(issue.number, "issue number")?));
+        }
+    }
+    let mut out = ClosesByPr::new();
+    for (repo, pr, full_name, number) in rows {
+        let key = (u64_of(repo, "repo ID")?, u64_of(pr, "PR number")?);
+        let issue = (full_name, u64_of(number, "issue number")?);
+        let list = out.entry(key).or_default();
+        if !list
+            .iter()
+            .any(|(r, n)| *n == issue.1 && r.eq_ignore_ascii_case(&issue.0))
+        {
+            list.push(issue);
+        }
+    }
+    Ok(out)
 }

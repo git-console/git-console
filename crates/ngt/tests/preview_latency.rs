@@ -503,6 +503,7 @@ async fn run(sc: Scenario) -> Outcome {
                 config_file: None,
                 scopes: Vec::new(),
                 warm_sections: false,
+                issue_tabs: Vec::new(),
             },
             move |_rebuild| {
                 let provider = provider.lock().unwrap().take();

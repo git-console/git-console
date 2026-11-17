@@ -6,7 +6,7 @@ expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      o open in browser               /   filter      w wrap          : command       S scope         ctrl-e small or large header    "
-"  files    4, 1 read                    ]/[ next/previous hunk                                          tab files       s split         A activity                                                      "
+"  files    4, 1 read                    ]/[ next/previous hunk                                          tab files       s split         A activity      I issues                                        "
 "                                        }/{ next/previous file                                          t   files pane  E whole file    L landed                                                        "
 "                                        esc back                                                        r   sync        W whitespace    T path          ? all keys                                      "
 "                                                                                                                                                                                                        "

@@ -928,7 +928,11 @@ pub async fn more_comments(
 /// the PR search does (ADR 0013). Complete only when every page was read
 /// in one stable walk under GitHub's cap, the rows counted equal the
 /// host's count, and no organization hid one.
-pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
+pub async fn search(
+    gh: &crate::GitHub,
+    query: &str,
+    paging: ngt_core::provider::Paging<'_, IssueRecord>,
+) -> Result<IssueSearch> {
     let document = gh.queries.issue_search;
     let host = gh.client.host().clone();
     let mut issues = Vec::new();
@@ -941,13 +945,31 @@ pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
     let mut hidden_rows = 0_u64;
     let max_pages = crate::search::RESULT_CAP.div_ceil(crate::search::MIN_PAGE_SIZE);
     let mut size = PAGE_SIZE;
+    let mut pages = 0_u64;
+    // A smaller first page comes sooner (NEX-422, as NEX-169 for PRs);
+    // one more page at most.
+    let mut first_page = paging
+        .first
+        .map(|n| n.clamp(crate::search::MIN_PAGE_SIZE, PAGE_SIZE));
     for _ in 0..=max_pages {
+        let first = first_page.map_or(size, |n| n.min(size));
         let answer = match gh
-            .search_page_of::<SearchData>(document, query, size, &after)
+            .search_page_of::<SearchData>(document, query, first, &after)
             .await
         {
-            Err(e) if crate::client::asked_too_much(&e) && size > crate::search::MIN_PAGE_SIZE => {
-                size = (size / 2).max(crate::search::MIN_PAGE_SIZE);
+            // A page GitHub stopped for asking too much: the same cursor,
+            // half as many issues (NEX-99). The small first page halves
+            // alone: later pages halve from their own size, not from it
+            // (second review of NEX-422: 10 made every page 6).
+            Err(e) if crate::client::asked_too_much(&e) && first > crate::search::MIN_PAGE_SIZE => {
+                let half = |n: u64| (n / 2).max(crate::search::MIN_PAGE_SIZE);
+                if first < size {
+                    size = half(size);
+                    first_page = Some(half(first));
+                } else {
+                    size = half(first);
+                    first_page = None;
+                }
                 tracing::warn!(
                     first = size,
                     "issue search page asked too much; reading fewer issues per page"
@@ -956,6 +978,7 @@ pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
             }
             other => other?,
         };
+        first_page = None;
         denied.extend(answer.denied);
         let page = answer.data.search;
         hidden_rows = hidden_rows.saturating_add(denied_rows(&answer.denied_paths, &page) as u64);
@@ -968,6 +991,7 @@ pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
             .page_info
             .has_next_page
             .then(|| page.page_info.end_cursor.clone());
+        let start = issues.len();
         for issue in to_records(&host, page, &denied_paths)? {
             if seen.insert(issue.node_id.clone()) {
                 issues.push(issue);
@@ -975,6 +999,10 @@ pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
                 stable = false;
             }
         }
+        if let Some(each) = paging.each {
+            each(&issues[start..]);
+        }
+        pages += 1;
         match next {
             None => {
                 pages_complete = true;
@@ -986,7 +1014,12 @@ pub async fn search(gh: &crate::GitHub, query: &str) -> Result<IssueSearch> {
                     message: "search says there is a next page but gives no cursor".into(),
                 });
             }
-            Some(cursor) => after = cursor,
+            Some(cursor) => {
+                if pages >= paging.pages.unwrap_or(u64::MAX).max(1) {
+                    break;
+                }
+                after = cursor;
+            }
         }
     }
     let counted = (issues.len() as u64).saturating_add(hidden_rows);
@@ -1481,7 +1514,7 @@ mod tests {
     #[ignore = "asks GitHub; a live check by hand"]
     async fn live_tab_sync_on_public_repos() {
         use ngt_core::cache::{Cache, Owner};
-        use ngt_core::issues::{Synced, Tab, sync_tab};
+        use ngt_core::issues::{Asked, Synced, Tab, sync_tab};
         let root = std::env::var_os("NGT_LIVE_CACHE_DIR").expect("set NGT_LIVE_CACHE_DIR");
         let token = crate::auth::resolve(
             &Host::github_com(),
@@ -1517,9 +1550,17 @@ mod tests {
         ];
         for tab in &tabs {
             let start = std::time::Instant::now();
-            let done = sync_tab(&gh, &cache, tab, ngt_core::time::now_ms, 0, true)
-                .await
-                .unwrap();
+            let done = sync_tab(
+                &gh,
+                &cache,
+                tab,
+                ngt_core::time::now_ms,
+                0,
+                Asked::user(),
+                None,
+            )
+            .await
+            .unwrap();
             let Synced::Stored(r) = done else {
                 panic!("{done:?}")
             };

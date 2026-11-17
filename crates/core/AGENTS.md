@@ -886,6 +886,29 @@ actionable.
   with `gh issue view --json closedByPullRequestsReferences`: gh leaves
   closed PRs out (`includeClosedPrs` false), ngt asks for them; gh
   prints an app's login as `app/<name>`, GraphQL as `<name>`.
+- The issues view (NEX-422): the session's tab schedule is
+  `session/issue_tabs.rs` (`Command::IssueTab`, `IssuesLeft`,
+  `IssuePreview`); the sync is NEX-421's `issues::sync_tab`. A list read
+  of a tab is `Cache::issue_rows` (no bodies; the ship placed). The ship
+  places a fix's merge commit as Landed places a landed commit: by its
+  `main_chain` number and its landing event's times. The read of the
+  fixes (`fixes_at_ms`) is not when ngt learned of the commit:
+  `first_release` with it answers Unknown after every tab sync.
+  A sync the user waits for reads through `search_issues_paged` and
+  `issues::Showing` (the section's `Early`): each page goes through
+  `record_issue_tab_page`, and the walk tells the session (cache path,
+  tab). The session sends the tab from the cache on screen, only when
+  that cache and tab are on screen (`issue_page_stored`): a walk that
+  sent its own rows could send the old account's after a switch (second
+  review). An account change drops the running walk (`issues_for`), as
+  `warm_pending`. A background walk the user starts to wait for stores
+  its later pages too (`Running::go_first`). The count is the members of
+  the last whole read (`tab_sizes`). A session test that counts
+  `IssueTab` updates sees a page's before the synced one.
+- A struct literal of a type many tests build (`LandedRow`) gets a new
+  field from the compiler's errors: `cargo check --tests` names each
+  `missing field` with its line; insert there. A text search for the
+  literal also hits impls and nested braces.
 - A new config key goes into `config.example.toml` too:
   `config::tests::the_example_lists_every_key` serializes a filled
   `Config` (the config types derive `Serialize` in tests only) and

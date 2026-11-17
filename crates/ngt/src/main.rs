@@ -355,6 +355,7 @@ fn run(
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
                 loaded.scopes.clone(),
+                loaded.issue_tabs.clone(),
                 start,
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`

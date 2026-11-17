@@ -527,6 +527,12 @@ impl Preview {
         self.retry();
     }
 
+    /// Another row is on screen: its pane starts at the top (NEX-422,
+    /// a view that draws its pane with `render_top` and no key).
+    pub fn to_top(&self) {
+        self.scroll.set(0);
+    }
+
     /// `J` and `K`: one row down or up, never past the end.
     pub fn scroll(&self, down: bool) {
         let at = self.scroll.get();
@@ -1377,7 +1383,12 @@ pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<
 
 /// A section head in faint capitals, as the PR view's (NEX-285); `more`:
 /// what follows it, muted.
-fn section_head(name: &'static str, more: &str, cols: usize, t: &Theme) -> Line<'static> {
+pub(crate) fn section_head(
+    name: &'static str,
+    more: &str,
+    cols: usize,
+    t: &Theme,
+) -> Line<'static> {
     let used = 4 + name.len() + super::text::width(more);
     Line::from(vec![
         Span::styled(format!(" {} ", t.icons.rule.repeat(2)), t.rule),

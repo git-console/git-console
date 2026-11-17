@@ -29,6 +29,11 @@ pub enum Command {
     /// The PRs that wait on me, each with its reasons.
     #[command(long_about = NEXT_HELP, after_long_help = EXAMPLES_NEXT)]
     Next,
+    /// Issues assigned to me, reported by me or that mention me, each with
+    /// the PR that fixes it and the release that ships it.
+    // NEX-422: a view of the TUI only (`TUI_ONLY`): hidden in the shell.
+    #[command(hide = true)]
+    Issues,
     /// A pull request's checks, or the CI board without one; `ci rerun`
     /// re-runs their failed jobs.
     #[command(long_about = CI_HELP, after_long_help = EXAMPLES_CI)]
@@ -981,6 +986,7 @@ impl Command {
             | Self::Activity(_)
             | Self::Landed(_)
             | Self::Next
+            | Self::Issues
             | Self::Search(_)
             | Self::Schema(_)
             | Self::Skill(_)
@@ -1249,6 +1255,10 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
 pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp", "agent-context", "config"];
+
+/// Commands that are views of the TUI only (NEX-422): the shell hides
+/// them and says where they run; the bar offers them.
+pub const TUI_ONLY: &[&str] = &["issues"];
 
 /// The bar's one-line help where the shell's does not fit the TUI, and
 /// whether the command writes (NEX-153): `(parent, name, help, write)`.

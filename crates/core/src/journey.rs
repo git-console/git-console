@@ -935,6 +935,7 @@ mod tests {
     fn landed_row(at: i64) -> crate::landed::LandedRow {
         use crate::landed::{PrLink, RevertLink};
         crate::landed::LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

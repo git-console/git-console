@@ -9998,7 +9998,7 @@ mod sync_recovery {
 mod issues {
     use super::*;
     use ngt_core::cache::{Cache, Owner};
-    use ngt_core::issues::{Skipped, Synced, Tab, sync_tab};
+    use ngt_core::issues::{Asked, Skipped, Synced, Tab, sync_tab};
     use ngt_proto::{AccountId, Host, IssueId};
     use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -10099,7 +10099,7 @@ mod issues {
                     .json_body(fixture("issue_search_cli_parent.json"));
             })
             .await;
-        let done = sync_tab(&gh, &cache, &tab(), clock, 0, false)
+        let done = sync_tab(&gh, &cache, &tab(), clock, 0, Asked::default(), None)
             .await
             .unwrap();
         let Synced::Stored(r) = done else {
@@ -10138,7 +10138,9 @@ mod issues {
                     .json_body(fixture("issue_search_cli_parent.json"));
             })
             .await;
-        sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        sync_tab(&gh, &cache, &tab(), clock, 0, Asked::user(), None)
+            .await
+            .unwrap();
         full.delete_async().await;
         let mut short = fixture("issue_search_cli_parent.json");
         short["data"]["search"]["issueCount"] = 30.into();
@@ -10152,7 +10154,9 @@ mod issues {
                 then.status(200).json_body(short.clone());
             })
             .await;
-        sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        sync_tab(&gh, &cache, &tab(), clock, 0, Asked::user(), None)
+            .await
+            .unwrap();
         let view = cache.issue_tab(tab().key, 100).await.unwrap();
         assert_eq!(view.issues.len(), 24, "no member left");
         assert_eq!(view.sync.unwrap().complete, Some(false));
@@ -10196,7 +10200,9 @@ mod issues {
                         .json_body(fixture("issue_search_cli_parent.json"));
                 })
                 .await;
-            sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+            sync_tab(&gh, &cache, &tab(), clock, 0, Asked::user(), None)
+                .await
+                .unwrap();
             seed.delete_async().await;
             let before = cache.issue_tab(tab().key, 100).await.unwrap();
             let rows = stored(&cache).await;
@@ -10237,7 +10243,7 @@ mod issues {
                 )
                 .unwrap(),
             );
-            let failure = sync_tab(&fault, &cache, &tab(), clock, 0, true)
+            let failure = sync_tab(&fault, &cache, &tab(), clock, 0, Asked::user(), None)
                 .await
                 .unwrap_err();
             assert_eq!(failure.error.code(), code, "{name}");
@@ -10266,7 +10272,9 @@ mod issues {
                     then.status(500);
                 })
                 .await;
-            let held = sync_tab(&gh, &cache, &tab(), clock, 1, true).await.unwrap();
+            let held = sync_tab(&gh, &cache, &tab(), clock, 1, Asked::user(), None)
+                .await
+                .unwrap();
             assert!(
                 matches!(held, Synced::Skipped(Skipped::Held(_))),
                 "{name}: {held:?}"
@@ -10277,6 +10285,112 @@ mod issues {
 
     /// The shared schedule: a slot another process claimed is not read
     /// again; asking (`manual`) takes it.
+    /// NEX-422: a paged issue search reads a small first page, then
+    /// pages of 25, and tells each page's issues as it comes; the result
+    /// still holds them all. Pages cut from a real answer.
+    #[tokio::test]
+    async fn a_paged_issue_search_reads_a_small_first_page() {
+        let (server, gh) = setup().await;
+        let whole = fixture("issue_search_cli_parent.json");
+        let nodes = whole["data"]["search"]["nodes"].as_array().unwrap().clone();
+        let page = |nodes: &[Value], next: Option<&str>| {
+            let mut p = whole.clone();
+            p["data"]["search"]["nodes"] = Value::Array(nodes.to_vec());
+            p["data"]["search"]["pageInfo"] =
+                json!({ "hasNextPage": next.is_some(), "endCursor": next });
+            p
+        };
+        let asked = |first: u64, after: Option<&str>| {
+            json!({ "variables": { "first": first, "after": after } }).to_string()
+        };
+        let first = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(10, None));
+                then.status(200).json_body(page(&nodes[..10], Some("c1")));
+            })
+            .await;
+        let rest = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(25, Some("c1")));
+                then.status(200).json_body(page(&nodes[10..], None));
+            })
+            .await;
+        let told = std::sync::Mutex::new(Vec::new());
+        let each = |issues: &[ngt_core::issues::IssueRecord]| {
+            told.lock().unwrap().push(issues.len());
+        };
+        let paging = ngt_core::provider::Paging {
+            first: Some(10),
+            pages: None,
+            each: Some(&each),
+        };
+        let found = gh.search_issues_paged("q", paging).await.unwrap();
+        assert_eq!(*told.lock().unwrap(), [10, 14]);
+        assert_eq!(found.issues.len(), 24);
+        assert!(found.complete);
+        first.assert_async().await;
+        rest.assert_async().await;
+    }
+
+    /// Second review of NEX-422: a small first page GitHub stops for
+    /// asking too much is read again at half its size, and the later
+    /// pages halve from their own size, not from the first page's.
+    #[tokio::test]
+    async fn a_first_page_that_asks_too_much_halves_alone() {
+        let (server, gh) = setup().await;
+        let whole = fixture("issue_search_cli_parent.json");
+        let nodes = whole["data"]["search"]["nodes"].as_array().unwrap().clone();
+        let page = |nodes: &[Value], next: Option<&str>| {
+            let mut p = whole.clone();
+            p["data"]["search"]["nodes"] = Value::Array(nodes.to_vec());
+            p["data"]["search"]["pageInfo"] =
+                json!({ "hasNextPage": next.is_some(), "endCursor": next });
+            p
+        };
+        let asked = |first: u64, after: Option<&str>| {
+            json!({ "variables": { "first": first, "after": after } }).to_string()
+        };
+        let stopped = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(10, None));
+                then.status(200).json_body(json!({
+                    "data": null,
+                    "errors": [ { "type": "RESOURCE_LIMITS_EXCEEDED", "path": ["search"],
+                                  "message": "Resource limits for this query exceeded." } ]
+                }));
+            })
+            .await;
+        let first = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(6, None));
+                then.status(200).json_body(page(&nodes[..6], Some("c1")));
+            })
+            .await;
+        let rest = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(12, Some("c1")));
+                then.status(200).json_body(page(&nodes[6..], None));
+            })
+            .await;
+        let told = std::sync::Mutex::new(Vec::new());
+        let each = |issues: &[ngt_core::issues::IssueRecord]| {
+            told.lock().unwrap().push(issues.len());
+        };
+        let paging = ngt_core::provider::Paging {
+            first: Some(10),
+            pages: None,
+            each: Some(&each),
+        };
+        let found = gh.search_issues_paged("q", paging).await.unwrap();
+        assert_eq!(*told.lock().unwrap(), [6, 18]);
+        assert_eq!(found.issues.len(), 24);
+        assert!(stopped.calls_async().await >= 1);
+        first.assert_async().await;
+        rest.assert_async().await;
+    }
+
     #[tokio::test]
     async fn a_claimed_tab_is_left_to_its_holder() {
         let dir = scratch("tab-claim");
@@ -10296,12 +10410,14 @@ mod issues {
                 .await
                 .unwrap()
         );
-        let skipped = sync_tab(&gh, &cache, &tab(), clock, 0, false)
+        let skipped = sync_tab(&gh, &cache, &tab(), clock, 0, Asked::default(), None)
             .await
             .unwrap();
         assert_eq!(skipped, Synced::Skipped(Skipped::Claimed));
         search.assert_calls_async(0).await;
-        let done = sync_tab(&gh, &cache, &tab(), clock, 0, true).await.unwrap();
+        let done = sync_tab(&gh, &cache, &tab(), clock, 0, Asked::user(), None)
+            .await
+            .unwrap();
         assert!(matches!(done, Synced::Stored(_)), "{done:?}");
         search.assert_calls_async(1).await;
     }

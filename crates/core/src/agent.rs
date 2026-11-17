@@ -1739,6 +1739,7 @@ mod tests {
     fn a_landed_row_has_every_field() {
         use crate::landed::Change;
         let row = LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -4951,6 +4952,7 @@ mod golden {
 
     fn landed_row(pr: PrLink, release: Release, reverts: crate::landed::RevertLink) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

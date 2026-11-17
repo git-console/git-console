@@ -4,8 +4,8 @@ expression: screen
 ---
 " ngt                                                                                                                                                                                      synced 1m ago "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
-"  account  torben@github.com            enter   open                    o open in browser               /      filter   s      sort     : command       d diff                                          "
+"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
+"  account  torben@github.com            enter   open                    o open in browser               /      filter   s      sort     : command       d diff          I issues                        "
 "  showing  5 PRs                        j/k     move                                                    r      sync     ctrl-e header   A activity      O overlap                                       "
 "  sort     newest update first          tab/1-9 section                                                 ctrl-d drafts                   L landed        S scope                                         "
 "  filter   none                         q       quit                                                    f      values                   C checks        ? all keys                                      "

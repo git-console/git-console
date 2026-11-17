@@ -521,7 +521,11 @@ actionable.
   GitHub's issue search answers 0 rows, with no error, for
   `closed:>@today-30d`: ngt sends UTC dates (`issues::Tab::search_query`).
   `closedByPullRequestsReferences` lists PRs of other repos too (uv-dev
-  for uv#23202), and a reopened issue keeps its old `CLOSED_EVENT`: a
+  for uv#23202). The row reads 3 of them with `orderByState: true`
+  ("ordered by state", the schema says no more; valid on github.com,
+  GHE.com and GHES 3.19 to 3.22, 2026-11-17), so a closed PR takes no
+  place of an open or merged one as often (review of NEX-422). A
+  reopened issue keeps its old `CLOSED_EVENT`: a
   closer is read only for a closed issue. `repository.issue(number:)`
   for a PR's number is `NOT_FOUND`, and so is a transferred issue's old
   number (REST redirects; ADR 0034 notes).

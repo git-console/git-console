@@ -1893,6 +1893,21 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (ascii `#`, `*`, `+`, `-`, `~`, `.`). A file that shows no lines
   (folded, too large) marks what GitHub counts for it. Its column does
   not switch the split view: the width for that counts it.
+- The issues view (NEX-422, `docs/specs/issues.md`, mockup
+  `67-mockups/issues.html`): the Flow row is ` S FIX REPO # TITLE UPD`.
+  S in its tone: open `◦` body, done `✓` good, not planned `-` and
+  duplicate `=` muted, a close reason not known `?` muted (ascii `o`,
+  `+`, `-`, `=`, `?`). FIX: merged `✓` and approved `☑` good, CI failing
+  `✗` alert, open `◉` pending, draft `◦` and closed `-` muted, not known
+  `?` muted; the PR's number muted, `+N` faint, blank when no PR links
+  the issue. The REPO column takes the widest name of the rows (at most
+  14 cells below 140 columns; the owner too from 140, as the list).
+  Tags end the title cell: `in v3.8.0` good, `not released`, `moved`
+  and `blocked` notable, `not planned` and `duplicate` faint, `agent`
+  muted; they give way, the last first, to a title under 12 cells. The
+  pane is the shared one (`preview::split`): the ref line, then Fix,
+  Ship, Labels, Type, Assign, Reply, Blocked, Subs as labelled facts,
+  the update line, and DESCRIPTION.
 
 ## Change and motion
 

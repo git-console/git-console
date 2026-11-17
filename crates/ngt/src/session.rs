@@ -40,6 +40,7 @@ pub fn start(
     let repos = loaded.config.changes.repos.clone();
     let alerts = loaded.config.alerts.kinds().0;
     let scopes = loaded.scopes.clone();
+    let issue_tabs = loaded.issue_tabs.clone();
     move |updates, commands| {
         tokio::spawn(async move {
             let (preload, last_host) = {
@@ -79,6 +80,7 @@ pub fn start(
                 config_file: Some(config_file),
                 scopes,
                 warm_sections: true,
+                issue_tabs,
             };
             session::run(
                 preload,

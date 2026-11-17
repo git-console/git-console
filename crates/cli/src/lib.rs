@@ -979,6 +979,10 @@ where
         Command::Config(_) => Err(Error::Internal("config runs before this point".into())),
         // It serves until stdin closes: the binary runs it (`ngt_mcp`).
         Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
+        // NEX-422: a view of the TUI; the CLI's issue commands come later.
+        Command::Issues => Err(Error::Usage(
+            "issues is a view of the TUI: run ngt, then press I or type :issues".into(),
+        )),
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),
@@ -1045,6 +1049,8 @@ mod tests {
         (&["skill", "uninstall"], &[]),
         (&["config", "example"], &[]),
         (&["mcp"], &[]),
+        // NEX-422: a view of the TUI; it takes no feed flag.
+        (&["issues"], &[]),
     ];
 
     /// The command words of a command line: up to the first argument.
@@ -1203,6 +1209,11 @@ mod tests {
         let mut checked = 0;
         for (line, _) in COMMANDS {
             let words = words(line);
+            // A view of the TUI (NEX-422) is hidden in the shell: it has
+            // no shell use to show.
+            if ngt_core::grammar::TUI_ONLY.contains(&words[0].as_str()) {
+                continue;
+            }
             let mut cmd = &mut root;
             for w in &words {
                 cmd = cmd.find_subcommand_mut(w).unwrap();

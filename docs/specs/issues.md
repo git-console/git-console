@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`). No view, CLI command or MCP tool yet.
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422). Not yet: the issue view (NEX-423), Triage, the CLI and MCP.
 
 ## Why
 
@@ -32,6 +32,34 @@ The design principles of `docs/specs/design.md` hold. For issues also:
 A top-level view (`Component::view_key`), opened with `I` or `:issues`,
 like Activity and Landed. It has the list, the shared preview from
 120x30, `/` and `f`, the scope (`S`), and the large or small header.
+Built (NEX-422):
+
+- `I` is the last key of the header's grid and footer, as `S`: no
+  view's key gives way to it; `?` and the palette always list it.
+  `:issues` is a command of the bar only; the shell says where it runs.
+- The tab on screen syncs when the view shows it and its last good read
+  is older than a focused poll, on `r`, and on the poll while the view
+  is on screen, a poll after its last good read (none once the user is
+  gone). When the view opens, the other tabs that are due sync once
+  after it, so each tab counts its issues. The tab on screen is the
+  user's own read: the GraphQL budget's reserve holds only the other
+  tabs and the poll. An ask for the tab that syncs now is met by that
+  sync: `r` starts no second read, and a background read the user now
+  waits for goes before other background requests. A failed sync keeps
+  every row; the banner says why and how old the rows are, and the
+  header says the sync failed. A rate limit holds every tab and section
+  of the account (`issues::sync_tab`).
+- A sync the user waits for (the tab on screen, `r`) shows page by page,
+  as a PR section does (NEX-169): a first page of 10 issues, then 25
+  each, each page stored and shown while the tab is on screen. A page
+  prunes nothing and is no sync: the count stays as it was (`?` before
+  the first whole read) until the whole read is stored, and a walk that
+  fails keeps the pages it stored. A background read is stored once,
+  at its end. The first 3 pages go before other background requests.
+- The pane splits where every other view's pane does
+  (`preview::split`): the list keeps 80 columns at 120.
+- Until the issue view comes (NEX-423), Enter opens the issue in the
+  browser, as `o` does.
 
 ### Tabs
 
@@ -57,7 +85,9 @@ config error.
 ```
 
 - **S**, the issue: `◦` open, `✓` closed as done, `-` closed as not
-  planned, `=` closed as a duplicate. The ascii set has a letter for each.
+  planned, `=` closed as a duplicate. The ascii set has a letter for each
+  (`o`, `+`, `-`, `=`). A closed issue whose reason GitHub did not give
+  is `?`.
 - **FIX**, the PR GitHub links as closing the issue, with that PR's own
   state, in this order of precedence: `✓` merged, `✗` CI failing,
   `☑` approved, `◉` open, `◦` draft. Several PRs: the first by that
@@ -66,13 +96,51 @@ config error.
   (`fixes_total` above the stored fixes), the view treats which PR
   merged first as uncertain: a PR it did not read can have merged
   before the stored ones.
+  Built (NEX-422, `issues::fix_of`): a failing draft is `✗` (CI first);
+  a CI or review ngt could not read is never `✗` or `☑`; a PR closed
+  without a merge comes last, as `-`; among merged PRs the first merged,
+  else GitHub's order. With more PRs than read and none of those read
+  merged, the glyph is `?` with the stored PR's number and `+N`: a PR
+  not read could come first. With none read at all, `?` and `+N`.
 - **Ship tag**, after the title: `in vX` (good) when a stored release
   holds the fix's merge commit; `not released` (notable) when the repo
   has stored releases and none holds it yet; nothing when the repo has
   no releases or the chain is not known. Other tags: `not planned`,
   `duplicate`, `moved`, `blocked`, `agent` (the fix PR is a bot's).
+  Built (NEX-422, `issues::ship_of`): the fix is the first merged PR,
+  placed against its repo's releases as Landed places a landed commit
+  (`landed::first_release`: its number on the stored first-parent
+  chain, its landing's time and when ngt read it). A merge commit Landed
+  has not placed (a repo outside my world, or not read so far back),
+  and GitHub linking more PRs than read, give no tag: the preview says
+  why it is not known. A merge commit that a stored landing of its
+  repo reverts (NEX-69) is placed in no release: the tag is `reverted`
+  (notable), and the preview says "merged, but its merge was
+  reverted". When another merged PR was read, the next one by merge
+  time is placed instead (a fix reverted, then landed again); a revert
+  that a later commit reverts is not known. A release (or `not
+  released`) holds only when every commit after the merge on the
+  stored chain, up to the release's base (the tip for `not released`),
+  has a landing whose revert link Landed read: else it is not known,
+  since such a commit could revert the fix. An open issue whose fix merged has no ship tag (GitHub
+  closes an issue only on a merge into the default branch, or the
+  issue was opened again): the preview says "merged, but the issue is
+  open". An issue closed as not planned or as a duplicate shows no
+  ship tag: the PR that links it did not fix it. Its preview says only
+  where that PR is ("the linked PR is in v3.8.0; the issue was closed
+  as not planned", muted), and `ship:released` and `ship:unreleased`
+  leave it out. A fix in another repo
+  names that repo's release: `in cli/go-gh v2.11.0`, `in go-gh
+  v2.11.0` where the REPO column shows no owners; the preview names
+  the repo too. The tags lose their brackets only where the
+  terminal's tones show them (ADR 0005).
 - **UPD**, the age of the last update. Change marks and the new-activity
   mark work as in the PR list (NEX-255, NEX-315).
+  Built (NEX-422, `issues::changes`): a sync marks and tints a row new
+  to the tab, a newer update, and a fix or ship that moved; a fix whose
+  CI failed since, and an issue opened again, are escalations. GitHub's
+  issue search gives no "read by viewer", so there is no new-activity
+  mark yet.
 
 ### The preview
 
@@ -81,6 +149,20 @@ open threads), Ship, Labels, Type, Assign (people and agents), Reply
 (the first human member reply and its wait), Blocked, Sub-issues
 (`3 of 7 closed`), the update line with the data's age, then the
 description. Enter opens the issue view.
+
+Built (NEX-422): the facts come from the row; the description and the
+first member reply from one cache read (`Command::IssuePreview`), never
+from the host. Fix lists each closing PR read, the one the row shows
+first, with its review and CI at the read (open threads are not read by
+the tab sync, so they are left out); a PR not read is counted. With no
+PR, Fix says what closed the issue, never "closed by hand" ("closed by
+alice, no PR links it", "closed by commit 4f2a91c, and no PR links
+it"). Ship words every `Ship` (not merged, merged and not released,
+not known and why). Reply shows only when the issue's comments were
+read (its detail, NEX-423): the first comment of an owner, member or
+collaborator who is a person and not the reporter, `not known` when
+older comments were not read. A part with nothing to say leaves no
+row; Type shows only when not known (an older GHES).
 
 ## The issue view
 
@@ -149,7 +231,17 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
 - **PR view:** a Fixes line, first in the facts: each issue the PR
   closes, with its state, type, `+1` count and reporter. From the stored
   closing links (`issue_links`, step 54). Enter on it opens the issue.
+  Built (NEX-422): from the PR's own stored closing links for its last
+  update, which are the whole answer when they hold every link; without
+  them, or when the PR closes more issues than they hold, also from
+  every stored issue whose closing PRs name it (the issue tabs' reads,
+  which can be older than an edit of the PR's body). An issue the cache
+  does not hold shows its ref after `?`. The line comes again with each
+  new read of the open PR. No stored link, no line: never "closes
+  none". Enter on it comes with the issue view (NEX-423).
 - **Landed:** a `closes #n` tag on a landing whose PR closes issues.
+  Built (NEX-422): `closes #1190`, `closes cli/go-gh#12` for another
+  repo, `closes #1190 +2` for more, from the same stored links.
 - **Landed releases:** the issues each release fixed, from the same
   links.
 - **`:next`:** an issue lane, YOUR ISSUES: issues assigned to me whose

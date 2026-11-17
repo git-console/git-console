@@ -534,6 +534,7 @@ mod board_tests {
 
     fn landed(repo: &str, oid: char, at: i64, ci: Ci) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

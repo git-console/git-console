@@ -731,16 +731,16 @@ mod tests {
         assert_eq!(
             texts("", &[]),
             [
-                "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "xray",
-                "theme", "scope", "quit", "mine", "sh"
+                "pr", "doctor", "sync", "activity", "landed", "next", "issues", "ci", "search",
+                "xray", "theme", "scope", "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
-        assert_eq!(texts("s", &[]), ["sync", "search", "scope", "sh"]);
+        assert_eq!(texts("s", &[]), ["sync", "search", "scope", "sh", "issues"]);
         assert_eq!(texts("sh", &[]), ["sh"], "exact");
         assert_eq!(
             texts("i", &[]),
-            ["activity", "ci", "quit", "mine"],
+            ["issues", "activity", "ci", "quit", "mine"],
             "substring"
         );
     }
@@ -827,7 +827,11 @@ mod tests {
         );
         // Recency never lifts a match over a better tier.
         // (The recent line itself follows, as a whole line.)
-        assert_eq!(texts("s", &["sh"]), ["sync", "search", "scope", "sh", "sh"]);
+        // NEX-422: `issues` holds an `s` too, in a lower tier.
+        assert_eq!(
+            texts("s", &["sh"]),
+            ["sync", "search", "scope", "sh", "issues", "sh"]
+        );
     }
 
     /// NEX-153: an empty line offers the newest lines first. A typed

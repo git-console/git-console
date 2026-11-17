@@ -480,21 +480,146 @@ pub enum Synced {
     Skipped(Skipped),
 }
 
+/// Who asked for a tab's sync (review of NEX-422: taking the slot and
+/// skipping the budget are two things).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// `r`: take the tab's slot from another process.
+    pub take_slot: bool,
+    /// The user waits for it (the tab on screen, or `r`): the budget's
+    /// tenth is for the user's own reads, so it does not hold this one.
+    pub by_user: bool,
+}
+
+impl Asked {
+    /// `r`: the user waits, and the read takes the slot.
+    pub fn user() -> Self {
+        Self {
+            take_slot: true,
+            by_user: true,
+        }
+    }
+}
+
+/// A tab sync's pages while its walk runs (NEX-422, as `Early` for a
+/// section): stored as they come while the user waits for the tab, so
+/// the first rows show after one small page, not after the whole walk.
+#[derive(Debug, Clone)]
+pub struct Showing {
+    /// Store each page as it comes (the user waits for the tab); else
+    /// the read is stored once, at its end. A background walk the user
+    /// starts to wait for turns it on (second review of NEX-422).
+    pub store: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The session hears of each page stored: the cache's path and the
+    /// tab's index. The session sends the tab, only when that cache and
+    /// tab are on screen (second review of NEX-422: a page of the old
+    /// account's walk must never reach the new account's screen).
+    pub pages: tokio::sync::mpsc::UnboundedSender<(std::path::PathBuf, usize)>,
+    /// The index of the tab on screen now; `usize::MAX`: none.
+    pub screen: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The index of the tab this sync reads.
+    pub tab: usize,
+    /// The walk's priority among background requests (NEX-220), and how
+    /// many more pages it goes first: then, or once the tab is off
+    /// screen, its pages take turns.
+    pub walk: crate::provider::Walk,
+    pub first_pages: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Showing {
+    fn on_screen(&self) -> bool {
+        self.screen.load(std::sync::atomic::Ordering::Relaxed) == self.tab
+    }
+
+    fn stores(&self) -> bool {
+        self.store.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A page came: its walk goes first for fewer pages now.
+    fn paged(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let left = self
+            .first_pages
+            .try_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+            .map_or(0, |n| n - 1);
+        if left == 0 || !self.on_screen() {
+            self.walk.end();
+        }
+    }
+}
+
+/// The search of a tab's sync, page by page (NEX-422, as
+/// `search_showing` for a section): with `rows.store`, a first page of
+/// `FIRST_PAGE` issues, each page stored as it comes and the session
+/// told, which sends the tab while it is on screen. A page never prunes and never marks the tab
+/// synced, so a walk that fails keeps the pages it stored and the sync
+/// state it found.
+async fn search_showing<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    tab_key: &str,
+    query: &str,
+    started_ms: i64,
+    rows: &Showing,
+) -> Result<IssueSearch> {
+    let (pages, mut came) = tokio::sync::mpsc::unbounded_channel::<Vec<IssueRecord>>();
+    let search = async {
+        let each = |page: &[IssueRecord]| {
+            if rows.stores() {
+                // A closed channel: nobody shows pages any more.
+                let _ = pages.send(page.to_vec());
+            }
+            rows.paged();
+        };
+        let paging = crate::provider::Paging {
+            first: rows.stores().then_some(crate::session::FIRST_PAGE),
+            pages: None,
+            each: Some(&each),
+        };
+        let found = provider.search_issues_paged(query, paging).await;
+        drop(pages);
+        found
+    };
+    let show = async {
+        while let Some(page) = came.recv().await {
+            match cache
+                .record_issue_tab_page(tab_key.to_owned(), started_ms, page)
+                .await
+            {
+                // The session sends the tab if it is still on screen. A
+                // closed channel: the session is gone.
+                Ok(true) => {
+                    let _ = rows.pages.send((cache.path().to_owned(), rows.tab));
+                }
+                // A newer read of the tab is stored: its rows show.
+                Ok(false) => {}
+                // The whole read is stored after the walk.
+                Err(e) => tracing::warn!("cannot store an issue tab's page: {}", e.log_text()),
+            }
+        }
+    };
+    let (found, ()) = tokio::join!(search, show);
+    found
+}
+
 /// Sync one issue tab under the shared schedule (ADR 0015): nothing while
 /// a stored rate limit holds the account or the tab's own backoff runs;
 /// a claim on the tab's slot so one process reads it; a background read
-/// only while the budget allows. `manual` (the user asked) takes the slot
-/// from another process and skips the budget, never a hold. A good read
-/// is stored in one transaction; a failed one changes no row, stores the
-/// error and the next allowed time, and a rate limit holds every section
-/// and tab of the account. `failures` counts the failures just before.
+/// only while the budget allows. `asked` says whether the read takes the
+/// slot from another process and whether the budget holds it; nothing
+/// passes a hold. A good read is stored in one transaction; a failed one
+/// changes no row, stores the error and the next allowed time, and a rate
+/// limit holds every section and tab of the account. `failures` counts
+/// the failures just before. `showing`: the session's pages while the
+/// walk runs; `None` reads the whole search and stores it once.
 pub async fn sync_tab<P: Provider>(
     provider: &P,
     cache: &Cache,
     tab: &Tab,
     clock: Clock,
     failures: u32,
-    manual: bool,
+    asked: Asked,
+    showing: Option<&Showing>,
 ) -> std::result::Result<Synced, Failure> {
     let now = clock();
     let fail = |error: Error| Failure {
@@ -516,7 +641,7 @@ pub async fn sync_tab<P: Provider>(
     if let Some(until) = hold.into_iter().chain(own).filter(|t| *t > now).max() {
         return Ok(Synced::Skipped(Skipped::Held(until)));
     }
-    if !manual
+    if !asked.by_user
         && provider
             .graphql_budget()
             .is_some_and(|b| !b.allows_background(now))
@@ -525,14 +650,19 @@ pub async fn sync_tab<P: Provider>(
     }
     let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
     if !cache
-        .claim_scope(tab.scope(), now, until, manual)
+        .claim_scope(tab.scope(), now, until, asked.take_slot)
         .await
         .map_err(stored)?
     {
         return Ok(Synced::Skipped(Skipped::Claimed));
     }
     let started_ms = clock();
-    match provider.search_issues(&tab.search_query(started_ms)).await {
+    let query = tab.search_query(started_ms);
+    let found = match showing {
+        Some(rows) => search_showing(provider, cache, &tab.key, &query, started_ms, rows).await,
+        None => provider.search_issues(&query).await,
+    };
+    match found {
         Ok(search) => {
             let fetch = TabFetch {
                 tab_key: tab.key.clone(),
@@ -583,6 +713,441 @@ pub async fn sync_tab<P: Provider>(
 
 fn ms(d: std::time::Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// One closing PR's own state, as the FIX column shows it (NEX-422), in
+/// the column's order of precedence: the first wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FixState {
+    /// Merged.
+    Merged,
+    /// Open, and its CI failed at the read.
+    Failing,
+    /// Open, ready, and GitHub's review decision is approved.
+    Approved,
+    /// Open and ready.
+    Open,
+    /// Open as a draft.
+    Draft,
+    /// Closed without a merge.
+    Closed,
+}
+
+impl FixState {
+    /// The state of `pr` at its read. A CI or a review ngt could not
+    /// read is not failing or approved: the PR is then only open.
+    pub fn of(pr: &FixPr) -> Self {
+        use ngt_proto::CiState;
+        match pr.state {
+            PrState::Merged => Self::Merged,
+            PrState::Closed => Self::Closed,
+            PrState::Open => {
+                let failing =
+                    pr.ci_known && matches!(pr.ci_state, Some(CiState::Failure | CiState::Error));
+                let approved =
+                    pr.review_known && pr.review_decision == Some(ReviewDecision::Approved);
+                if failing {
+                    Self::Failing
+                } else if pr.is_draft {
+                    Self::Draft
+                } else if approved {
+                    Self::Approved
+                } else {
+                    Self::Open
+                }
+            }
+        }
+    }
+
+    /// The word for it, as the preview and the filter say it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Merged => "merged",
+            Self::Failing => "CI failing",
+            Self::Approved => "approved",
+            Self::Open => "open",
+            Self::Draft => "draft",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// What the FIX column says about an issue (NEX-422,
+/// `docs/specs/issues.md`): the PR GitHub links as closing it, with that
+/// PR's own state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fix {
+    /// The closing PRs were not read: `?`.
+    NotRead,
+    /// No PR links the issue: blank, never "no fix".
+    None,
+    /// GitHub links PRs, and ngt read none of them: `?`.
+    Unread { total: u64 },
+    /// The PR shown: `at` in the stored list, first by precedence (the
+    /// first merged among merged ones, else GitHub's order). `others`:
+    /// how many more PRs link the issue (`+N`). `sure`: false when
+    /// GitHub links more PRs than ngt read and none of those read
+    /// merged, so a PR not read could come first; the glyph is `?`.
+    Pr {
+        at: usize,
+        state: FixState,
+        others: u64,
+        sure: bool,
+    },
+}
+
+/// The FIX column of an issue whose closing PRs read as `fixes`
+/// (`None`: not read).
+pub fn fix_of(fixes: Option<&Fixes>) -> Fix {
+    let Some(f) = fixes else {
+        return Fix::NotRead;
+    };
+    let Some((at, state)) = f
+        .prs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, FixState::of(p)))
+        .min_by_key(|(i, s)| {
+            let merged = match s {
+                FixState::Merged => f.prs[*i].merged_at_ms.unwrap_or(i64::MAX),
+                _ => 0,
+            };
+            (*s, merged, *i)
+        })
+    else {
+        return if f.total == 0 {
+            Fix::None
+        } else {
+            Fix::Unread { total: f.total }
+        };
+    };
+    let linked = f.total.max(f.prs.len() as u64);
+    Fix::Pr {
+        at,
+        state,
+        others: linked - 1,
+        sure: state == FixState::Merged || !f.more(),
+    }
+}
+
+/// Whether the fix shipped (NEX-422): the release of the fix's merge
+/// commit, from Landed's stored releases (ADR 0034). The row shows a tag
+/// only for `In` and `NotReleased`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ship {
+    /// No PR links the issue: nothing to ship.
+    NoFix,
+    /// The PRs that close it were all read, and none merged.
+    NotMerged,
+    /// A stored release holds the fix's merge commit.
+    In { release: String, prerelease: bool },
+    /// The repo has stored releases, and none holds the merge commit yet.
+    NotReleased,
+    /// The fix's repo makes no releases.
+    NoReleases,
+    /// A stored landed commit of the fix's repo reverts the merge commit
+    /// (NEX-69's revert link): no release is placed for it.
+    Reverted,
+    /// The fix merged, and the issue is open: GitHub closes an issue
+    /// only on a merge into the default branch, or someone opened it
+    /// again. No release is placed for it.
+    MergedOpen,
+    /// Not known, and why.
+    Unknown(ShipUnknown),
+}
+
+impl Ship {
+    /// Whether the row shows this ship as a tag (`in vX`, `not
+    /// released`, `reverted`) for an issue that stands as `standing`.
+    /// An issue closed as not planned or as a duplicate was not fixed by
+    /// the PR that links it: its release is no news of the issue. A
+    /// revert is, also on an issue opened again (an open issue's merged
+    /// fix is `MergedOpen`, which has no tag).
+    pub fn tagged(&self, standing: Standing) -> bool {
+        let fixed = matches!(standing, Standing::Done | Standing::Closed);
+        match self {
+            Self::In { .. } | Self::NotReleased => fixed,
+            Self::Reverted => fixed || standing == Standing::Open,
+            _ => false,
+        }
+    }
+}
+
+/// Where Landed's store puts a fix's merge commit (NEX-422).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landing {
+    /// A stored landed commit of the repo reverts it.
+    Reverted,
+    /// A stored landed commit reverts it, and another reverts that revert:
+    /// whether the change is in now is not known (second review of
+    /// NEX-422).
+    RevertReverted,
+    /// The store holds landed commits whose revert link was not read
+    /// (rows from before NEX-69): whether one reverts it is not known.
+    RevertNotKnown,
+    /// No stored landing reverts it: its first release.
+    Release(crate::landed::Release),
+}
+
+/// Why ngt does not know whether a fix shipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShipUnknown {
+    /// The closing PRs were not read.
+    NotRead,
+    /// GitHub links more PRs than ngt read: one not read may have merged
+    /// first, or be the only one that merged.
+    MoreThanRead,
+    /// GitHub gave no merge commit for the merged PR.
+    NoMergeCommit,
+    /// Landed's store cannot place the merge commit against its releases
+    /// (the repo is not in my world, or not read so far back).
+    NotPlaced,
+    /// Whether a later commit reverts the merge is not known.
+    RevertNotKnown,
+    /// A later commit reverts the merge, and another reverts that revert.
+    RevertReverted,
+}
+
+impl ShipUnknown {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NotRead => "the closing PRs were not read",
+            Self::MoreThanRead => "more PRs link it than were read",
+            Self::NoMergeCommit => "GitHub gave no merge commit",
+            Self::NotPlaced => "its merge commit is not in Landed's history",
+            Self::RevertNotKnown => "whether a later commit reverts its merge is not known",
+            Self::RevertReverted => "its merge was reverted, and the revert was reverted",
+        }
+    }
+}
+
+/// The merged PRs whose merge commits can decide `Ship`, first merged
+/// first (their places in `f.prs`): none when GitHub links more PRs than
+/// ngt read, since which merged first is then not known.
+fn merged_in_order(f: &Fixes) -> Vec<usize> {
+    if f.more() {
+        return Vec::new();
+    }
+    let mut merged: Vec<usize> = (0..f.prs.len())
+        .filter(|i| FixState::of(&f.prs[*i]) == FixState::Merged)
+        .collect();
+    merged.sort_by_key(|i| (f.prs[*i].merged_at_ms.unwrap_or(i64::MAX), *i));
+    merged
+}
+
+/// Whether the fix of an issue with closing PRs `fixes` shipped. `state`:
+/// the issue's own. `landing`: where Landed's store puts a merged PR's
+/// merge commit (a revert, or `landed::first_release`), asked only when
+/// there is one.
+pub fn ship_of(
+    fixes: Option<&Fixes>,
+    state: IssueState,
+    landing: impl FnMut(&FixPr, &str) -> Landing,
+) -> Ship {
+    ship_placed(fixes, state, landing).0
+}
+
+/// `ship_of`, and the place in `fixes.prs` of the PR whose merge decides
+/// it (`None`: no PR does). The first merged PR decides, unless a stored
+/// landing reverts its merge and another merged PR was read: a fix
+/// reverted and then landed again (second review of NEX-422). Then the
+/// next merged PR decides; a revert that was reverted itself is not
+/// known.
+pub fn ship_placed(
+    fixes: Option<&Fixes>,
+    state: IssueState,
+    mut landing: impl FnMut(&FixPr, &str) -> Landing,
+) -> (Ship, Option<usize>) {
+    use crate::landed::Release;
+    let unknown = |why| (Ship::Unknown(why), None);
+    let fix = match fix_of(fixes) {
+        Fix::NotRead => return unknown(ShipUnknown::NotRead),
+        Fix::None => return (Ship::NoFix, None),
+        Fix::Unread { .. } => return unknown(ShipUnknown::MoreThanRead),
+        Fix::Pr { sure: false, .. } => return unknown(ShipUnknown::MoreThanRead),
+        Fix::Pr { state, .. } => state,
+    };
+    if fix != FixState::Merged {
+        return (Ship::NotMerged, None);
+    }
+    let Some(f) = fixes else {
+        return unknown(ShipUnknown::NotRead);
+    };
+    let merged = merged_in_order(f);
+    let Some(&first) = merged.first() else {
+        return unknown(ShipUnknown::MoreThanRead);
+    };
+    // The first merged PR whose merge no stored landing reverts.
+    let mut placed = None;
+    for &at in &merged {
+        let pr = &f.prs[at];
+        let Some(oid) = pr.merge_oid.as_deref() else {
+            placed = Some((at, None));
+            break;
+        };
+        match landing(pr, oid) {
+            Landing::Reverted => continue,
+            Landing::RevertReverted => {
+                return (Ship::Unknown(ShipUnknown::RevertReverted), Some(at));
+            }
+            other => {
+                placed = Some((at, Some(other)));
+                break;
+            }
+        }
+    }
+    // Every merged PR's merge was reverted. A revert is news even for an
+    // issue opened again (often why).
+    let Some((at, landing)) = placed else {
+        return (Ship::Reverted, Some(first));
+    };
+    if state == IssueState::Open {
+        return (Ship::MergedOpen, Some(at));
+    }
+    let ship = match landing {
+        None => Ship::Unknown(ShipUnknown::NoMergeCommit),
+        Some(Landing::Reverted) => Ship::Reverted,
+        Some(Landing::RevertReverted) => Ship::Unknown(ShipUnknown::RevertReverted),
+        Some(Landing::RevertNotKnown) => Ship::Unknown(ShipUnknown::RevertNotKnown),
+        Some(Landing::Release(Release::Tag { name, prerelease })) => Ship::In {
+            release: name,
+            prerelease,
+        },
+        Some(Landing::Release(Release::NotYet)) => Ship::NotReleased,
+        Some(Landing::Release(Release::NoReleases)) => Ship::NoReleases,
+        Some(Landing::Release(Release::Unknown)) => Ship::Unknown(ShipUnknown::NotPlaced),
+    };
+    (ship, Some(at))
+}
+
+/// The first reply of a member to an issue (NEX-422: the preview's
+/// Reply): a comment by the repo's owner, a member or a collaborator
+/// (`authorAssociation`) that is a person's, not the reporter's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// The first member reply, and how long after the issue opened.
+    First {
+        login: String,
+        association: String,
+        at_ms: i64,
+        wait_ms: i64,
+    },
+    /// Every comment was read, and no member replied.
+    None,
+    /// Not known: older comments were not read, or a comment's account
+    /// kind is not known.
+    NotKnown,
+}
+
+/// The first member reply among the comments of `detail`, the last
+/// detail read of `issue`.
+pub fn first_reply(issue: &IssueRecord, detail: &crate::cache::StoredIssueDetail) -> Reply {
+    if detail.older {
+        return Reply::NotKnown;
+    }
+    let member = |a: &str| matches!(a, "OWNER" | "MEMBER" | "COLLABORATOR");
+    for c in &detail.comments {
+        if !member(&c.author_association) {
+            continue;
+        }
+        let Some(login) = c.author_login.as_deref() else {
+            continue;
+        };
+        if issue.author_login.as_deref() == Some(login) {
+            continue;
+        }
+        match c.author_kind {
+            AuthorKind::Bot => continue,
+            AuthorKind::Unknown => return Reply::NotKnown,
+            _ => {
+                return Reply::First {
+                    login: login.to_owned(),
+                    association: c.author_association.clone(),
+                    at_ms: c.created_at_ms,
+                    wait_ms: (c.created_at_ms - issue.created_at_ms).max(0),
+                };
+            }
+        }
+    }
+    Reply::None
+}
+
+/// What a read of an issue tab changed since the read before (NEX-422,
+/// as `changes::of` does for PRs, NEX-255): a row new to the tab, a newer
+/// update, or a fix or ship that moved. An escalation when the fix's CI
+/// failed since, or a closed issue opened again. The view compares two
+/// reads of one tab only after the tab's first good sync, as the PR list
+/// does: a first read marks nothing.
+pub fn changes(
+    old: &[crate::cache::StoredIssue],
+    new: &[crate::cache::StoredIssue],
+) -> Vec<(IssueId, crate::changes::Change)> {
+    use crate::changes::Change;
+    let before: std::collections::HashMap<&IssueId, &crate::cache::StoredIssue> =
+        old.iter().map(|i| (&i.id, i)).collect();
+    let fix = |i: &crate::cache::StoredIssue| fix_of(i.record.fixes.as_ref());
+    let failing = |f: Fix| {
+        matches!(
+            f,
+            Fix::Pr {
+                state: FixState::Failing,
+                ..
+            }
+        )
+    };
+    new.iter()
+        .filter_map(|n| {
+            let Some(o) = before.get(&n.id) else {
+                return Some((n.id.clone(), Change::Update));
+            };
+            let reopened =
+                o.record.state == IssueState::Closed && n.record.state == IssueState::Open;
+            if reopened || (failing(fix(n)) && !failing(fix(o))) {
+                return Some((n.id.clone(), Change::Escalation));
+            }
+            let moved = n.record.updated_at_ms > o.record.updated_at_ms
+                || fix(n) != fix(o)
+                || n.ship != o.ship;
+            moved.then(|| (n.id.clone(), Change::Update))
+        })
+        .collect()
+}
+
+/// How an issue stands (the S column, NEX-422).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Open,
+    /// Closed as done.
+    Done,
+    /// Closed as not planned.
+    NotPlanned,
+    /// Closed as a duplicate.
+    Duplicate,
+    /// Closed, and GitHub gave no reason ngt knows.
+    Closed,
+}
+
+impl Standing {
+    pub fn of(issue: &IssueRecord) -> Self {
+        match (issue.state, issue.state_reason) {
+            (IssueState::Open, _) => Self::Open,
+            (IssueState::Closed, Some(StateReason::Completed)) => Self::Done,
+            (IssueState::Closed, Some(StateReason::NotPlanned)) => Self::NotPlanned,
+            (IssueState::Closed, Some(StateReason::Duplicate)) => Self::Duplicate,
+            (IssueState::Closed, _) => Self::Closed,
+        }
+    }
+
+    /// The words for it, as the preview and the filter say it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Done => "closed as done",
+            Self::NotPlanned => "closed as not planned",
+            Self::Duplicate => "closed as a duplicate",
+            Self::Closed => "closed",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -644,5 +1209,535 @@ mod tests {
         assert_eq!(with_dates("closed:>@today-xd", now), "closed:>@today-xd");
         let sorted = Tab::new("s", "is:issue sort:created-asc").unwrap();
         assert_eq!(sorted.search_query(now), "is:issue sort:created-asc");
+    }
+
+    /// An open issue by `reporter`, opened at 1,000.
+    fn record() -> IssueRecord {
+        IssueRecord {
+            repo: RepoRecord {
+                db_id: 7,
+                node_id: "R_7".into(),
+                full_name: "o/r".into(),
+                is_private: false,
+            },
+            number: 1,
+            node_id: "I_1".into(),
+            title: "t".into(),
+            body: None,
+            state: IssueState::Open,
+            state_reason: None,
+            state_reason_known: true,
+            issue_type: None,
+            author_login: Some("reporter".into()),
+            author_kind: AuthorKind::User,
+            author_association: "NONE".into(),
+            labels: Vec::new(),
+            labels_total: 0,
+            assignees: Vec::new(),
+            assignees_total: 0,
+            comments_total: None,
+            thumbs_up: None,
+            sub_issues: None,
+            dependencies: None,
+            parent: None,
+            duplicate_of: None,
+            created_at_ms: 1_000,
+            updated_at_ms: 5_000,
+            host_updated_at: "2026-11-16T00:00:00Z".into(),
+            closed_at_ms: None,
+            fixes: None,
+            closer: None,
+        }
+    }
+
+    /// A closing PR as stored, open and ready, its CI and review not read.
+    fn pr(number: u64) -> FixPr {
+        FixPr {
+            node_id: format!("PR_{number}"),
+            repo: IssueLinkRepo {
+                db_id: 7,
+                full_name: "o/r".into(),
+            },
+            number,
+            state: PrState::Open,
+            is_draft: false,
+            created_at_ms: 1,
+            merged_at_ms: None,
+            merge_oid: None,
+            review_decision: None,
+            review_known: false,
+            ci_state: None,
+            ci_known: false,
+            author_login: Some("max".into()),
+            author_kind: AuthorKind::User,
+        }
+    }
+
+    fn merged(number: u64, at: i64) -> FixPr {
+        FixPr {
+            state: PrState::Merged,
+            merged_at_ms: Some(at),
+            merge_oid: Some(format!("{number:040x}")),
+            ..pr(number)
+        }
+    }
+
+    fn failing(number: u64) -> FixPr {
+        FixPr {
+            ci_state: Some(ngt_proto::CiState::Failure),
+            ci_known: true,
+            ..pr(number)
+        }
+    }
+
+    fn approved(number: u64) -> FixPr {
+        FixPr {
+            review_decision: Some(ReviewDecision::Approved),
+            review_known: true,
+            ..pr(number)
+        }
+    }
+
+    fn draft(number: u64) -> FixPr {
+        FixPr {
+            is_draft: true,
+            ..pr(number)
+        }
+    }
+
+    fn fixes(prs: Vec<FixPr>) -> Fixes {
+        Fixes {
+            total: prs.len() as u64,
+            prs,
+        }
+    }
+
+    /// The PR the column shows, and its state.
+    fn shown(f: &Fixes) -> (u64, FixState, u64, bool) {
+        match fix_of(Some(f)) {
+            Fix::Pr {
+                at,
+                state,
+                others,
+                sure,
+            } => (f.prs[at].number, state, others, sure),
+            other => panic!("no PR shown: {other:?}"),
+        }
+    }
+
+    /// NEX-422: FIX shows the closing PR first by ✓ merged, ✗ CI
+    /// failing, ☑ approved, ◉ open, ◦ draft, then closed; `+N` counts
+    /// the others. Among merged PRs the first merged; among equals,
+    /// GitHub's order.
+    #[test]
+    fn fix_picks_by_precedence() {
+        let all = fixes(vec![
+            draft(1),
+            pr(2),
+            approved(3),
+            failing(4),
+            merged(5, 200),
+        ]);
+        assert_eq!(shown(&all), (5, FixState::Merged, 4, true));
+        let open = fixes(vec![draft(1), pr(2), approved(3), failing(4)]);
+        assert_eq!(shown(&open), (4, FixState::Failing, 3, true));
+        let calm = fixes(vec![draft(1), pr(2), approved(3)]);
+        assert_eq!(shown(&calm), (3, FixState::Approved, 2, true));
+        assert_eq!(
+            shown(&fixes(vec![draft(1), pr(2)])),
+            (2, FixState::Open, 1, true)
+        );
+        assert_eq!(shown(&fixes(vec![draft(1)])), (1, FixState::Draft, 0, true));
+        let closed = FixPr {
+            state: PrState::Closed,
+            ..pr(9)
+        };
+        assert_eq!(
+            shown(&fixes(vec![closed.clone(), draft(1)])),
+            (1, FixState::Draft, 1, true)
+        );
+        assert_eq!(shown(&fixes(vec![closed])), (9, FixState::Closed, 0, true));
+        // The first merged, whatever GitHub's order.
+        let two = fixes(vec![merged(5, 300), merged(6, 100)]);
+        assert_eq!(shown(&two), (6, FixState::Merged, 1, true));
+        // Equals keep GitHub's order.
+        assert_eq!(
+            shown(&fixes(vec![pr(8), pr(2)])),
+            (8, FixState::Open, 1, true)
+        );
+        // A failing draft is failing: CI first. A CI or a review not read
+        // is never failing or approved.
+        let failing_draft = FixPr {
+            is_draft: true,
+            ..failing(3)
+        };
+        assert_eq!(FixState::of(&failing_draft), FixState::Failing);
+        let unread = FixPr {
+            ci_state: Some(ngt_proto::CiState::Failure),
+            review_decision: Some(ReviewDecision::Approved),
+            ..pr(1)
+        };
+        assert_eq!(FixState::of(&unread), FixState::Open);
+    }
+
+    /// NEX-422: unknown stays unknown. Links not read and links GitHub
+    /// has but ngt did not read are `?`; no link is blank; with more
+    /// links than read, a PR not read could come first unless one read
+    /// merged.
+    #[test]
+    fn fix_says_what_it_does_not_know() {
+        assert_eq!(fix_of(None), Fix::NotRead);
+        assert_eq!(fix_of(Some(&fixes(Vec::new()))), Fix::None);
+        let none_read = Fixes {
+            total: 2,
+            prs: Vec::new(),
+        };
+        assert_eq!(fix_of(Some(&none_read)), Fix::Unread { total: 2 });
+        let cut = Fixes {
+            total: 3,
+            prs: vec![approved(1)],
+        };
+        assert_eq!(shown(&cut), (1, FixState::Approved, 2, false));
+        let cut_merged = Fixes {
+            total: 3,
+            prs: vec![approved(1), merged(2, 5)],
+        };
+        assert_eq!(shown(&cut_merged), (2, FixState::Merged, 2, true));
+    }
+
+    /// NEX-422: the preview's Reply is the first comment of a person who
+    /// is the repo's owner, a member or a collaborator, not the reporter.
+    /// Older comments not read, or a member's account kind not known,
+    /// make it not known, never "none".
+    #[test]
+    fn the_first_member_reply_is_a_person_who_is_not_the_reporter() {
+        let record = record();
+        let comment = |login: &str, kind: AuthorKind, assoc: &str, at: i64| IssueComment {
+            node_id: format!("C_{at}"),
+            author_login: Some(login.into()),
+            author_kind: kind,
+            author_association: assoc.into(),
+            body: "hi".into(),
+            created_at_ms: at,
+            updated_at_ms: at,
+            is_minimized: false,
+            minimized_reason: None,
+        };
+        let detail = |comments: Vec<IssueComment>, older: bool| crate::cache::StoredIssueDetail {
+            fetched_at_ms: 9_000,
+            comments_total: comments.len() as u64,
+            comments,
+            older,
+            timeline: Timeline::default(),
+        };
+        let all = vec![
+            comment("triage-bot", AuthorKind::Bot, "MEMBER", 1_100),
+            comment("reporter", AuthorKind::User, "MEMBER", 1_200),
+            comment("passer", AuthorKind::User, "NONE", 1_300),
+            comment("lena", AuthorKind::User, "COLLABORATOR", 4_600),
+            comment("max", AuthorKind::User, "OWNER", 5_000),
+        ];
+        assert_eq!(
+            first_reply(&record, &detail(all.clone(), false)),
+            Reply::First {
+                login: "lena".into(),
+                association: "COLLABORATOR".into(),
+                at_ms: 4_600,
+                wait_ms: 3_600,
+            }
+        );
+        assert_eq!(
+            first_reply(&record, &detail(all.clone(), true)),
+            Reply::NotKnown
+        );
+        assert_eq!(
+            first_reply(&record, &detail(all[..3].to_vec(), false)),
+            Reply::None
+        );
+        let unknown = vec![comment("ghost", AuthorKind::Unknown, "MEMBER", 2_000)];
+        assert_eq!(
+            first_reply(&record, &detail(unknown, false)),
+            Reply::NotKnown
+        );
+    }
+
+    /// NEX-422: a read marks a row new to the tab, a newer update and a
+    /// fix that moved; a fix whose CI failed since, and an issue opened
+    /// again, are escalations.
+    #[test]
+    fn a_read_marks_what_changed() {
+        use crate::changes::Change;
+        let stored = |number: u64, updated: i64, fixes: Option<Fixes>| crate::cache::StoredIssue {
+            id: IssueId {
+                host: ngt_proto::Host::github_com(),
+                repo_db_id: 7,
+                number,
+            },
+            record: IssueRecord {
+                number,
+                updated_at_ms: updated,
+                fixes,
+                ..record()
+            },
+            fetched_at_ms: 1,
+            fixes_at_ms: None,
+            moved_to: None,
+            ship: Ship::NoFix,
+            ship_at: None,
+        };
+        let old = vec![
+            stored(1, 10, None),
+            stored(2, 10, Some(fixes(vec![pr(5)]))),
+            stored(3, 10, None),
+            stored(4, 10, Some(fixes(vec![pr(6)]))),
+        ];
+        let mut reopened = stored(3, 10, None);
+        old_closed(&mut reopened);
+        let old = {
+            let mut o = old;
+            o[2] = reopened;
+            o
+        };
+        let new = vec![
+            stored(1, 10, None),
+            stored(2, 10, Some(fixes(vec![failing(5)]))),
+            stored(3, 10, None),
+            stored(4, 20, Some(fixes(vec![pr(6)]))),
+            stored(9, 10, None),
+        ];
+        let got: Vec<(u64, Change)> = changes(&old, &new)
+            .into_iter()
+            .map(|(id, c)| (id.number, c))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (2, Change::Escalation),
+                (3, Change::Escalation),
+                (4, Change::Update),
+                (9, Change::Update),
+            ]
+        );
+    }
+
+    fn old_closed(i: &mut crate::cache::StoredIssue) {
+        i.record.state = IssueState::Closed;
+        i.record.state_reason = Some(StateReason::Completed);
+        i.record.closed_at_ms = Some(9);
+    }
+
+    /// NEX-422: the ship tag. `in vX` only when a stored release holds the
+    /// merge commit; `not released` only when the repo has releases and
+    /// none holds it; every other case says nothing in the row and says
+    /// why in the preview.
+    #[test]
+    fn ship_follows_the_stored_release_of_the_merge_commit() {
+        use crate::landed::Release;
+        let closed = IssueState::Closed;
+        let tag = || {
+            Landing::Release(Release::Tag {
+                name: "v3.8.0".into(),
+                prerelease: false,
+            })
+        };
+        let asked = std::cell::Cell::new(None);
+        let one = fixes(vec![pr(1), merged(2, 50), merged(3, 10)]);
+        let ship = ship_of(Some(&one), closed, |p, oid| {
+            asked.set(Some((p.number, oid.to_owned())));
+            tag()
+        });
+        assert_eq!(
+            ship,
+            Ship::In {
+                release: "v3.8.0".into(),
+                prerelease: false
+            }
+        );
+        // The first merged PR's merge commit.
+        assert_eq!(asked.take(), Some((3, format!("{:040x}", 3))));
+        let only = fixes(vec![merged(2, 50)]);
+        assert_eq!(
+            ship_of(Some(&only), closed, |_, _| Landing::Release(
+                Release::NotYet
+            )),
+            Ship::NotReleased
+        );
+        assert_eq!(
+            ship_of(Some(&only), closed, |_, _| Landing::Release(
+                Release::NoReleases
+            )),
+            Ship::NoReleases
+        );
+        assert_eq!(
+            ship_of(Some(&only), closed, |_, _| Landing::Release(
+                Release::Unknown
+            )),
+            Ship::Unknown(ShipUnknown::NotPlaced)
+        );
+        let never = |_: &FixPr, _: &str| -> Landing { panic!("no release is asked") };
+        assert_eq!(
+            ship_of(None, closed, never),
+            Ship::Unknown(ShipUnknown::NotRead)
+        );
+        assert_eq!(
+            ship_of(Some(&fixes(Vec::new())), closed, never),
+            Ship::NoFix
+        );
+        assert_eq!(
+            ship_of(Some(&fixes(vec![failing(1), draft(2)])), closed, never),
+            Ship::NotMerged
+        );
+        // More PRs than read: which merged first, or whether one did, is
+        // not known.
+        let cut = Fixes {
+            total: 2,
+            prs: vec![merged(2, 50)],
+        };
+        assert_eq!(
+            ship_of(Some(&cut), closed, never),
+            Ship::Unknown(ShipUnknown::MoreThanRead)
+        );
+        let cut_open = Fixes {
+            total: 2,
+            prs: vec![pr(1)],
+        };
+        assert_eq!(
+            ship_of(Some(&cut_open), closed, never),
+            Ship::Unknown(ShipUnknown::MoreThanRead)
+        );
+        let none_read = Fixes {
+            total: 1,
+            prs: Vec::new(),
+        };
+        assert_eq!(
+            ship_of(Some(&none_read), closed, never),
+            Ship::Unknown(ShipUnknown::MoreThanRead)
+        );
+        let no_oid = fixes(vec![FixPr {
+            merge_oid: None,
+            ..merged(2, 50)
+        }]);
+        assert_eq!(
+            ship_of(Some(&no_oid), closed, never),
+            Ship::Unknown(ShipUnknown::NoMergeCommit)
+        );
+    }
+
+    /// Second review of NEX-422: the first merged PR decides the ship
+    /// unless its merge was reverted and another merged PR was read; then
+    /// the next merged one, by merge time, decides. Every merge reverted
+    /// is `reverted`; a reverted revert is not known.
+    #[test]
+    fn the_next_merged_fix_decides_after_a_revert() {
+        use crate::landed::Release;
+        let closed = IssueState::Closed;
+        let two = fixes(vec![merged(6, 50), merged(5, 10)]);
+        // #5 merged first and was reverted; #6 landed the fix again.
+        let landing = |p: &FixPr, _: &str| match p.number {
+            5 => Landing::Reverted,
+            _ => Landing::Release(Release::NotYet),
+        };
+        assert_eq!(
+            ship_placed(Some(&two), closed, landing),
+            (Ship::NotReleased, Some(0))
+        );
+        assert_eq!(
+            ship_placed(Some(&two), IssueState::Open, landing),
+            (Ship::MergedOpen, Some(0))
+        );
+        let all = |_: &FixPr, _: &str| Landing::Reverted;
+        assert_eq!(
+            ship_placed(Some(&two), closed, all),
+            (Ship::Reverted, Some(1))
+        );
+        assert_eq!(
+            ship_placed(Some(&two), IssueState::Open, all),
+            (Ship::Reverted, Some(1))
+        );
+        let undone = |_: &FixPr, _: &str| Landing::RevertReverted;
+        assert_eq!(
+            ship_placed(Some(&two), closed, undone),
+            (Ship::Unknown(ShipUnknown::RevertReverted), Some(1))
+        );
+        // More PRs than read: a reverted fix never lets a guess through.
+        let cut = Fixes {
+            total: 3,
+            prs: two.prs.clone(),
+        };
+        assert_eq!(
+            ship_placed(Some(&cut), closed, landing),
+            (Ship::Unknown(ShipUnknown::MoreThanRead), None)
+        );
+        // The second merged PR has no merge commit: not known.
+        let no_oid = fixes(vec![
+            FixPr {
+                merge_oid: None,
+                ..merged(6, 50)
+            },
+            merged(5, 10),
+        ]);
+        assert_eq!(
+            ship_placed(Some(&no_oid), closed, landing),
+            (Ship::Unknown(ShipUnknown::NoMergeCommit), Some(0))
+        );
+    }
+
+    /// Review of NEX-422: a fix whose merge a stored landing reverts never
+    /// says `in vX`, and an open issue whose fix merged says no release
+    /// either way; a release claimed while revert links are unread is
+    /// not known. Only an issue closed as done (or for no reason GitHub
+    /// gave) takes the `in vX` tag; a revert also tags an open issue.
+    #[test]
+    fn a_reverted_or_open_fix_never_ships() {
+        use crate::landed::Release;
+        let only = fixes(vec![merged(2, 50)]);
+        let tag = || {
+            Landing::Release(Release::Tag {
+                name: "v3.8.0".into(),
+                prerelease: false,
+            })
+        };
+        let closed = IssueState::Closed;
+        let open = IssueState::Open;
+        assert_eq!(
+            ship_of(Some(&only), closed, |_, _| Landing::Reverted),
+            Ship::Reverted
+        );
+        assert_eq!(
+            ship_of(Some(&only), open, |_, _| Landing::Reverted),
+            Ship::Reverted
+        );
+        assert_eq!(ship_of(Some(&only), open, |_, _| tag()), Ship::MergedOpen);
+        assert_eq!(
+            ship_of(Some(&only), open, |_, _| Landing::Release(Release::NotYet)),
+            Ship::MergedOpen
+        );
+        assert_eq!(
+            ship_of(Some(&only), closed, |_, _| Landing::RevertNotKnown),
+            Ship::Unknown(ShipUnknown::RevertNotKnown)
+        );
+        // An open issue whose fix did not merge is still "not merged".
+        assert_eq!(
+            ship_of(Some(&fixes(vec![pr(1)])), open, |_, _| tag()),
+            Ship::NotMerged
+        );
+        let shipped = Ship::In {
+            release: "v3.8.0".into(),
+            prerelease: false,
+        };
+        for (standing, want) in [
+            (Standing::Done, true),
+            (Standing::Closed, true),
+            (Standing::NotPlanned, false),
+            (Standing::Duplicate, false),
+            (Standing::Open, false),
+        ] {
+            assert_eq!(shipped.tagged(standing), want, "{standing:?}");
+            assert_eq!(Ship::NotReleased.tagged(standing), want, "{standing:?}");
+        }
+        assert!(Ship::Reverted.tagged(Standing::Open));
+        assert!(Ship::Reverted.tagged(Standing::Done));
+        assert!(!Ship::Reverted.tagged(Standing::NotPlanned));
+        assert!(!Ship::MergedOpen.tagged(Standing::Open));
     }
 }

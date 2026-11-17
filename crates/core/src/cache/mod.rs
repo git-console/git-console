@@ -17,7 +17,9 @@ mod seed;
 #[cfg(test)]
 mod tests;
 
-pub use issues::{IssueTabView, StoredIssue, StoredIssueDetail};
+pub use issues::{
+    ClosedIssue, IssuePreview, IssueTabSize, IssueTabView, StoredIssue, StoredIssueDetail,
+};
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
@@ -357,6 +359,20 @@ impl Cache {
         .await
     }
 
+    /// Store one search page of an issue tab's sync (NEX-422): its issues
+    /// and their membership, nothing of the sync's state. `false`: a newer
+    /// read of the tab is stored, and the page changed nothing.
+    pub async fn record_issue_tab_page(
+        &self,
+        tab_key: String,
+        started_ms: i64,
+        issues: Vec<crate::issues::IssueRecord>,
+    ) -> Result<bool> {
+        let host = self.account.host.clone();
+        self.call(move |conn| issues::record_tab_page(conn, &host, &tab_key, started_ms, &issues))
+            .await
+    }
+
     /// Store one whole read of an issue tab in one transaction (rule 74).
     pub async fn record_issue_tab(&self, fetch: crate::issues::TabFetch) -> Result<FetchResult> {
         let host = self.account.host.clone();
@@ -412,6 +428,40 @@ impl Cache {
     pub async fn issue_tab(&self, tab_key: String, limit: usize) -> Result<IssueTabView> {
         let host = self.account.host.clone();
         self.read(move |conn| issues::tab(conn, &host, &tab_key, limit))
+            .await
+    }
+
+    /// An issue tab as the list shows it (NEX-422): at most `limit`
+    /// issues, newest update first, without their bodies, each with
+    /// whether its fix shipped.
+    pub async fn issue_rows(&self, tab_key: String, limit: usize) -> Result<IssueTabView> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::tab_rows(conn, &host, &tab_key, limit))
+            .await
+    }
+
+    /// Each issue tab's stored size, in the order of `keys` (NEX-422).
+    pub async fn issue_tab_sizes(&self, keys: Vec<String>) -> Result<Vec<IssueTabSize>> {
+        self.read(move |conn| issues::tab_sizes(conn, &keys)).await
+    }
+
+    /// What the issues view's preview shows of issue `id` (NEX-422);
+    /// `None`: not in the cache.
+    pub async fn issue_preview(&self, id: ngt_proto::IssueId) -> Result<Option<IssuePreview>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::preview(conn, &host, &id))
+            .await
+    }
+
+    /// The issues PR `pr` closes, as stored (NEX-422): `links` are the
+    /// PR's own stored closing links for its last update.
+    pub async fn issues_closed_by(
+        &self,
+        pr: ngt_proto::PrId,
+        links: Option<crate::links::Links>,
+    ) -> Result<Vec<ClosedIssue>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| issues::closed_by(conn, &host, &pr, links.as_ref()))
             .await
     }
 

@@ -57,6 +57,11 @@ pub enum Page {
         from: String,
         to: String,
     },
+    /// An issue (NEX-422).
+    Issue {
+        repo: String,
+        number: u64,
+    },
 }
 
 /// `owner/name` with only the characters the host allows in them.
@@ -140,6 +145,10 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             (is_oid(from) && is_oid(to)).then_some(())?;
             Some(format!("{}/compare/{from}..{to}", base(repo)?))
         }
+        Page::Issue { repo, number } => {
+            (*number > 0).then_some(())?;
+            Some(format!("{}/issues/{number}", base(repo)?))
+        }
     }
 }
 
@@ -152,7 +161,8 @@ pub fn label(page: &Page) -> Option<String> {
     match page {
         Page::Pr { repo, number, .. }
         | Page::Checks { repo, number, .. }
-        | Page::PrCommits { repo, number } => {
+        | Page::PrCommits { repo, number }
+        | Page::Issue { repo, number } => {
             (*number > 0).then_some(())?;
             Some(format!("{}#{number}", checked_repo(repo)?))
         }
@@ -575,6 +585,21 @@ mod tests {
         assert_eq!(
             url(&checks(None), &gh).as_deref(),
             Some("https://github.com/cli/cli/pull/14437/checks")
+        );
+        // NEX-422: an issue, from the same checked parts.
+        let issue = |repo: &str, number| Page::Issue {
+            repo: repo.into(),
+            number,
+        };
+        assert_eq!(
+            url(&issue("cli/cli", 14090), &gh).as_deref(),
+            Some("https://github.com/cli/cli/issues/14090")
+        );
+        assert_eq!(url(&issue("cli/../x", 14090), &gh), None);
+        assert_eq!(url(&issue("cli/cli", 0), &gh), None);
+        assert_eq!(
+            label(&issue("cli/cli", 14090)).as_deref(),
+            Some("cli/cli#14090")
         );
         // NEX-290: a run, and a job in it, built from their IDs.
         let run = |repo: &str, run_id, job| Page::Run {

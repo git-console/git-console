@@ -2220,6 +2220,10 @@ impl LandedView {
         if revert_words("reverted by", &r.reverted_by).is_some() {
             tags.push(("reverted".to_owned(), t.notable));
         }
+        // NEX-422: the issues its PR closes, as GitHub links them.
+        if let Some(tag) = closes_tag(r) {
+            tags.push((tag, t.muted));
+        }
         let bare = t.toned();
         let tag_text = if tags.is_empty() {
             String::new()
@@ -2282,6 +2286,22 @@ impl LandedView {
         }
         Line::from(spans)
     }
+}
+
+/// `closes #1190`, `closes cli/go-gh#12`, `closes #1190 +2` (NEX-422):
+/// the first issue the landing's PR closes, and how many more. `None`
+/// when none is stored, which is not "it closes none".
+pub(crate) fn closes_tag(r: &LandedRow) -> Option<String> {
+    let (repo, number) = r.closes.first()?;
+    let first = if repo.eq_ignore_ascii_case(&r.repo) {
+        format!("#{number}")
+    } else {
+        format!("{}#{number}", clean(repo))
+    };
+    Some(match r.closes.len() - 1 {
+        0 => format!("closes {first}"),
+        more => format!("closes {first} +{more}"),
+    })
 }
 
 /// Cells of the hourly bar's label: ` per 12 hours `.

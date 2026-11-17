@@ -5,7 +5,7 @@ expression: "activity(IconSet::Ascii, Some(\"astral-sh/uv\"), not_read).screen(2
 " ngt · activity                                                                                                                                                                                not read "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                                                           "
-"  account  torben@github.com            tab/1-2 events or by PR                                         r sync          p      preview  : command                                                       "
+"  account  torben@github.com            tab/1-2 events or by PR                                         r sync          p      preview  : command       I issues                                        "
 "  showing  0 events                                                                                     / filter        ctrl-e header   A activity                                                      "
 "  window   last 7 days                                                                                  m older                         L landed                                                        "
 "  filter   none                         esc     back                                                    f values                        S scope         ? all keys                                      "

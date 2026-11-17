@@ -802,6 +802,154 @@ impl Fields for crate::events::FeedRow {
     }
 }
 
+/// The issues view's fields (NEX-422), in help order: the issue's own
+/// texts, how it stands (`is:`), its fix as the FIX column shows it
+/// (`fix:`), and whether that fix shipped (`ship:`).
+const ISSUE_FIELDS: &[Field] = &[
+    text("author"),
+    values("author-kind", AUTHOR_KIND),
+    text("repo"),
+    text("org"),
+    text("label"),
+    text("assignee"),
+    text("type"),
+    values(
+        "is",
+        &[
+            "open",
+            "closed",
+            "done",
+            "not-planned",
+            "duplicate",
+            "blocked",
+            "moved",
+        ],
+    ),
+    values(
+        "fix",
+        &[
+            "merged", "failing", "approved", "open", "draft", "closed", "none", "unknown",
+        ],
+    ),
+    values("ship", &["released", "unreleased"]),
+];
+
+impl Fields for crate::cache::StoredIssue {
+    const FIELDS: &'static [Field] = ISSUE_FIELDS;
+    const AT: &'static str = "author";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        let r = &self.record;
+        match field {
+            "repo" => out.push(r.repo.full_name.as_str().into()),
+            "org" => out.extend(owner(&r.repo.full_name).map(Cow::Borrowed)),
+            "author" => out.extend(r.author_login.as_deref().map(Cow::Borrowed)),
+            "label" => out.extend(r.labels.iter().map(|l| Cow::Borrowed(l.name.as_str()))),
+            "assignee" => out.extend(r.assignees.iter().map(|a| Cow::Borrowed(a.login.as_str()))),
+            "type" => out.extend(
+                r.issue_type
+                    .as_ref()
+                    .and_then(|t| t.as_deref())
+                    .map(Cow::Borrowed),
+            ),
+            _ => {}
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        let r = &self.record;
+        n.has(&r.title)
+            || n.has(&r.repo.full_name)
+            || n.has(&format!("#{}", r.number))
+            || self.text("author", n) == Some(true)
+            || self.text("label", n) == Some(true)
+            || self.text("type", n) == Some(true)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        let r = &self.record;
+        Some(match field {
+            "author" => r.author_login.as_deref().is_some_and(|a| n.has(a)),
+            "repo" => repo_is(&r.repo.full_name, n),
+            "org" => org_is(&r.repo.full_name, n),
+            // A list GitHub cut can hold more: a miss is not known.
+            "label" => match r.labels.iter().any(|l| n.has(&l.name)) {
+                true => true,
+                false if r.labels_total > r.labels.len() as u64 => return None,
+                false => false,
+            },
+            "assignee" => match r.assignees.iter().any(|a| n.has(&a.login)) {
+                true => true,
+                false if r.assignees_total > r.assignees.len() as u64 => return None,
+                false => false,
+            },
+            // Not read (an older GitHub Enterprise Server): not known.
+            "type" => r.issue_type.as_ref()?.as_deref().is_some_and(|t| n.has(t)),
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
+        use crate::issues::{Fix, FixState, Ship, Standing};
+        let r = &self.record;
+        match field {
+            "author-kind" => kind_is(value, r.author_kind),
+            "is" => {
+                let standing = Standing::of(r);
+                Some(match value {
+                    "open" => standing == Standing::Open,
+                    "closed" => standing != Standing::Open,
+                    // A close whose reason GitHub did not give is none
+                    // of the three, and not known.
+                    "done" | "not-planned" | "duplicate" if standing == Standing::Closed => {
+                        return None;
+                    }
+                    "done" => standing == Standing::Done,
+                    "not-planned" => standing == Standing::NotPlanned,
+                    "duplicate" => standing == Standing::Duplicate,
+                    "blocked" => r.dependencies?.blocked_by_open > 0,
+                    "moved" => self.moved_to.is_some(),
+                    _ => return None,
+                })
+            }
+            "fix" => match crate::issues::fix_of(r.fixes.as_ref()) {
+                Fix::NotRead | Fix::Unread { .. } | Fix::Pr { sure: false, .. } => {
+                    (value == "unknown").then_some(true)
+                }
+                Fix::None => Some(value == "none"),
+                Fix::Pr { state, .. } => Some(
+                    value
+                        == match state {
+                            FixState::Merged => "merged",
+                            FixState::Failing => "failing",
+                            FixState::Approved => "approved",
+                            FixState::Open => "open",
+                            FixState::Draft => "draft",
+                            FixState::Closed => "closed",
+                        },
+                ),
+            },
+            "ship" => match &self.ship {
+                // Not planned or a duplicate: the PR that links it did not
+                // ship the issue, as the row's tag says (second review of
+                // NEX-422).
+                Ship::In { .. } | Ship::NotReleased
+                    if !self.ship.tagged(crate::issues::Standing::of(&self.record)) =>
+                {
+                    Some(false)
+                }
+                Ship::In { .. } => Some(value == "released"),
+                Ship::NotReleased => Some(value == "unreleased"),
+                Ship::NoFix | Ship::NotMerged | Ship::NoReleases => Some(false),
+                // A release may have shipped it before the revert, or
+                // before the issue opened again: not known.
+                Ship::Reverted | Ship::MergedOpen | Ship::Unknown(_) => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 /// A group of activity's "By PR" tab with the feed's rows (NEX-314): it
 /// has a value when one of its events has it, so the `f` picker counts
 /// the groups a term keeps, as the tab then shows them.
@@ -2733,6 +2881,7 @@ mod tests {
 
     fn landed(n: u64, repo: &str, pr: PrLink, ci: LandedCi) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

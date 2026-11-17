@@ -750,8 +750,12 @@ impl Provider for GitHub {
         landed::merge_base(&self.client, repo_db_id, a, b).await
     }
 
-    async fn search_issues(&self, query: &str) -> Result<ngt_core::issues::IssueSearch> {
-        issues::search(self, query).await
+    async fn search_issues_paged(
+        &self,
+        query: &str,
+        paging: Paging<'_, ngt_core::issues::IssueRecord>,
+    ) -> Result<ngt_core::issues::IssueSearch> {
+        issues::search(self, query, paging).await
     }
 
     async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {

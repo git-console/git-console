@@ -91,6 +91,17 @@ impl Walk {
     pub fn end(&self) {
         self.0.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+
+    /// From now on its pages go first again: the user started to wait
+    /// for a walk that began in the background (NEX-422).
+    pub fn go_first(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether its pages go first now.
+    pub fn goes_first(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// Run the search walk of the section on screen (NEX-220): in the
@@ -222,22 +233,41 @@ pub struct IssueLinks {
 pub type Rollups = Vec<(String, Option<Option<ngt_proto::CiState>>)>;
 
 /// Told the new PRs of each search page as it comes (NEX-169).
-pub type OnPage<'a> = &'a (dyn Fn(&[PrRecord]) + Sync);
+pub type OnPage<'a, T = PrRecord> = &'a (dyn Fn(&[T]) + Sync);
 
-/// How a search reads its pages (NEX-169). The default reads every page
-/// at the provider's own size and tells nobody.
-#[derive(Clone, Copy, Default)]
-pub struct Paging<'a> {
-    /// At most this many PRs on the first page: a small page comes sooner
-    /// (10 PRs in 1.8 s, 25 in 4.0 s, cli/cli, 2026-10-09). The pages
-    /// after it have the provider's own size.
+/// How a search reads its pages (NEX-169): of PRs, or of issues
+/// (`Paging<'_, IssueRecord>`, NEX-422). The default reads every page at
+/// the provider's own size and tells nobody.
+pub struct Paging<'a, T = PrRecord> {
+    /// At most this many rows on the first page: a small page comes
+    /// sooner (10 PRs in 1.8 s, 25 in 4.0 s, cli/cli, 2026-10-09). The
+    /// pages after it have the provider's own size.
     pub first: Option<u64>,
     /// Maximum successful pages. A capped read stays incomplete when
     /// the host still has a next page. Zero means one; None reads every page.
     pub pages: Option<u64>,
-    /// Told the new PRs of each page as it comes. The result still holds
-    /// every PR; a page is no snapshot of the section.
-    pub each: Option<OnPage<'a>>,
+    /// Told the new rows of each page as it comes. The result still
+    /// holds every row; a page is no snapshot of the section or tab.
+    pub each: Option<OnPage<'a, T>>,
+}
+
+// By hand: a derive would ask `T: Copy`, and a record is not.
+impl<T> Clone for Paging<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Paging<'_, T> {}
+
+impl<T> Default for Paging<'_, T> {
+    fn default() -> Self {
+        Self {
+            first: None,
+            pages: None,
+            each: None,
+        }
+    }
 }
 
 /// What is left of the host's GraphQL rate limit, from its last answer
@@ -338,7 +368,16 @@ pub trait Provider {
     /// with the facts of the issue list's row and the closing PRs.
     fn search_issues(
         &self,
+        query: &str,
+    ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
+        self.search_issues_paged(query, Paging::default())
+    }
+
+    /// `search_issues`, with the pages read as `paging` says (NEX-422).
+    fn search_issues_paged(
+        &self,
         _query: &str,
+        _paging: Paging<'_, crate::issues::IssueRecord>,
     ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
         async { Err(Error::NotImplemented("issues")) }
     }
@@ -866,11 +905,12 @@ impl<P: Provider> Provider for Guarded<P> {
         self.inner.pr_by_number(full_name, number)
     }
 
-    fn search_issues(
+    fn search_issues_paged(
         &self,
         query: &str,
+        paging: Paging<'_, crate::issues::IssueRecord>,
     ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
-        self.inner.search_issues(query)
+        self.inner.search_issues_paged(query, paging)
     }
 
     fn issue_detail(

@@ -319,6 +319,7 @@ mod tests {
     fn the_newest_settled_landing_decides() {
         use crate::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
         let row = |repo: &str, ci| LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

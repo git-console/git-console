@@ -8,7 +8,7 @@ ccccc
   CONTEXT                       NAVIGATE                                      VIEW                 GO TO               MORE
   account  torben@github.com    tab/esc back to the diff                      /      filter names  : command           S scope
 ................................cccccccc
-  files    7, +40910 −40017     j/k     move                                  z      generated     A activity
+  files    7, +40910 −40017     j/k     move                                  z      generated     A activity          I issues
   seen     2 of 3 files         enter   jump                                  ctrl-e header        L landed
   viewed   2 of 7, 1 ?                                                                             ? all keys
 

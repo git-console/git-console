@@ -11469,6 +11469,397 @@ mod flow_rows {
         );
     }
 
+    /// NEX-422: an issue's ship tag comes from Landed's stored releases
+    /// of its fix's merge commit: `in v1.0.0` for a commit the release
+    /// holds, `not released` for one on the chain above it, not known for
+    /// a commit Landed never placed. Landed's rows say which issues their
+    /// PR closes, and each tab counts its members per repo.
+    #[tokio::test]
+    async fn an_issue_ships_in_the_release_that_holds_its_fix() {
+        use crate::issues::{Ship, ShipUnknown};
+        use crate::landed::{ChainUpdate, Filter, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-issue-ship",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+                ev(7, "push", main, 'd'),
+            ],
+        )
+        .await;
+        // `d` reverts `c` (review of NEX-422: a reverted fix never ships).
+        let revert = LandedCommit {
+            reverts: Some(oid('c')),
+            ..commit(7, 'd', 0, PrLink::None, None)
+        };
+        let mut read = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(9, 'b', 0, PrLink::None, None),
+                commit(8, 'c', 0, PrLink::None, None),
+                revert,
+            ],
+            &[10, 9, 8, 7],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('d'), 4), (oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('a'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        // Issue 20's fix (PR #5) merged as `a`; 21's as `b`; 22's as a
+        // commit Landed never placed; 23's as `c`, which `d` reverts. 24
+        // is open, and its fix merged as `a`.
+        let fixed = |number: u64, pr: u64, merge: char| {
+            let mut i = super::issues::issue(1, number, T - 5_000);
+            let f = i.fixes.as_mut().unwrap();
+            f.total = 1;
+            f.prs[0].number = pr;
+            f.prs[0].node_id = format!("PR_{pr}");
+            f.prs[0].merge_oid = Some(oid(merge));
+            f.prs[0].merged_at_ms = Some(T - 20 * 60_000);
+            i
+        };
+        let fetch = super::issues::tab(
+            "is:issue mine",
+            T,
+            true,
+            vec![
+                fixed(20, 5, 'a'),
+                fixed(21, 6, 'b'),
+                fixed(22, 7, 'e'),
+                fixed(23, 8, 'c'),
+                crate::issues::IssueRecord {
+                    state: ngt_proto::IssueState::Open,
+                    state_reason: None,
+                    closed_at_ms: None,
+                    closer: None,
+                    ..fixed(24, 9, 'a')
+                },
+            ],
+        );
+        cache.record_issue_tab(fetch).await.unwrap();
+        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+        let mut ships: Vec<(u64, Ship)> = rows
+            .issues
+            .iter()
+            .map(|i| (i.record.number, i.ship.clone()))
+            .collect();
+        ships.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        assert_eq!(
+            ships,
+            [
+                (24, Ship::MergedOpen),
+                (23, Ship::Reverted),
+                (22, Ship::Unknown(ShipUnknown::NotPlaced)),
+                (21, Ship::NotReleased),
+                (
+                    20,
+                    Ship::In {
+                        release: "v1.0.0".into(),
+                        prerelease: false
+                    }
+                ),
+            ]
+        );
+        assert!(
+            rows.issues.iter().all(|i| i.record.body.is_none()),
+            "a list reads no body"
+        );
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], false)
+            .await
+            .unwrap();
+        let closes: Vec<(String, Vec<(String, u64)>)> = feed
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.closes.clone()))
+            .collect();
+        assert_eq!(
+            closes,
+            [
+                (oid('d'), Vec::new()),
+                (oid('c'), Vec::new()),
+                (oid('b'), Vec::new()),
+                (oid('a'), vec![("org/repo1".to_owned(), 20)]),
+            ]
+        );
+        let sizes = cache
+            .issue_tab_sizes(vec!["is:issue mine".into(), "is:issue other".into()])
+            .await
+            .unwrap();
+        assert_eq!(sizes[0].repos, [("org/repo1".to_owned(), 5)]);
+        assert!(sizes[0].sync.as_ref().unwrap().last_synced_at_ms.is_some());
+        assert_eq!((sizes[1].rows(), sizes[1].sync.clone()), (0, None));
+        // The PR view's Fixes line: the issues whose closing PRs name the
+        // PR, with the issue as stored.
+        let five = ngt_proto::PrId {
+            host: Host::github_com(),
+            repo_db_id: 1,
+            number: 5,
+        };
+        let closed = cache.issues_closed_by(five.clone(), None).await.unwrap();
+        let named = |closed: &[crate::cache::ClosedIssue]| {
+            closed
+                .iter()
+                .map(|c| (c.repo.clone(), c.number, c.issue.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named(&closed), [("org/repo1".to_owned(), 20, true)]);
+        // The PR's own links for its last update are the whole answer: the
+        // tab's read of #20 can be from before the PR's body changed
+        // (review of NEX-422). Links that hold fewer than GitHub's add the
+        // tabs' reads.
+        let links = |more_issues: bool| crate::links::Links {
+            issues: vec![crate::links::Issue {
+                repo: "org/repo1".into(),
+                number: 21,
+                prs: Vec::new(),
+                more: false,
+            }],
+            more_issues,
+        };
+        let closed = cache
+            .issues_closed_by(five.clone(), Some(links(false)))
+            .await
+            .unwrap();
+        assert_eq!(named(&closed), [("org/repo1".to_owned(), 21, true)]);
+        let closed = cache
+            .issues_closed_by(five, Some(links(true)))
+            .await
+            .unwrap();
+        assert_eq!(
+            named(&closed),
+            [
+                ("org/repo1".to_owned(), 21, true),
+                ("org/repo1".to_owned(), 20, true)
+            ]
+        );
+    }
+
+    /// The issue tab `is:issue mine` of repo 1, read at `T`: each issue
+    /// closed as done, its fixes merged as the given commits, in order.
+    async fn ships_of(
+        cache: &Cache,
+        issues: Vec<(u64, Vec<(u64, char)>)>,
+    ) -> Vec<(u64, crate::issues::Ship, Option<usize>)> {
+        let records = issues
+            .into_iter()
+            .map(|(number, merges)| {
+                let mut i = super::issues::issue(1, number, T - 5_000);
+                let f = i.fixes.as_mut().unwrap();
+                let one = f.prs[0].clone();
+                f.prs = merges
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (pr, merge))| crate::issues::FixPr {
+                        number: *pr,
+                        node_id: format!("PR_{pr}"),
+                        merge_oid: Some(oid(*merge)),
+                        merged_at_ms: Some(T - (30 - n as i64) * 60_000),
+                        ..one.clone()
+                    })
+                    .collect();
+                f.total = f.prs.len() as u64;
+                i
+            })
+            .collect();
+        let fetch = super::issues::tab("is:issue mine", T, true, records);
+        cache.record_issue_tab(fetch).await.unwrap();
+        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+        let mut ships: Vec<_> = rows
+            .issues
+            .iter()
+            .map(|i| (i.record.number, i.ship.clone(), i.ship_at))
+            .collect();
+        ships.sort_by_key(|(n, ..)| *n);
+        ships
+    }
+
+    /// Second review of NEX-422: a fix reverted and then landed again
+    /// ships in the release of the merge that stayed, and a revert that
+    /// was reverted itself is not known; a fix whose every merge was
+    /// reverted stays `reverted`.
+    #[tokio::test]
+    async fn a_fix_landed_again_after_its_revert_ships() {
+        use crate::issues::{Ship, ShipUnknown};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let ids = [20, 19, 18, 17, 16, 15];
+        let chars = ['a', 'b', 'c', 'd', 'e', 'f'];
+        let (_dir, cache) = setup(
+            "landed-issue-relanded",
+            ids.iter()
+                .zip(chars)
+                .map(|(id, c)| ev(*id, "push", main, c))
+                .collect(),
+        )
+        .await;
+        // `a` merges PR #5; `b` reverts it; `c` merges PR #6, the fix
+        // again. `d` merges PR #7; `e` reverts it; `f` reverts `e`.
+        let reverts = |id: u64, c: char, of: char| LandedCommit {
+            reverts: Some(oid(of)),
+            ..commit(id, c, 0, PrLink::None, None)
+        };
+        let mut read = landed(
+            vec![
+                commit(20, 'a', 0, PrLink::Pr(5), Some("Five")),
+                reverts(19, 'b', 'a'),
+                commit(18, 'c', 0, PrLink::None, None),
+                commit(17, 'd', 0, PrLink::None, None),
+                reverts(16, 'e', 'd'),
+                reverts(15, 'f', 'e'),
+            ],
+            &ids,
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: chars
+                .iter()
+                .rev()
+                .zip((1..=6).rev())
+                .map(|(c, n)| (oid(*c), n))
+                .collect(),
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('f'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(6),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let ships = ships_of(
+            &cache,
+            vec![
+                (30, vec![(5, 'a'), (6, 'c')]),
+                (31, vec![(7, 'd')]),
+                (32, vec![(5, 'a')]),
+            ],
+        )
+        .await;
+        assert_eq!(
+            ships,
+            [
+                (
+                    30,
+                    Ship::In {
+                        release: "v1.0.0".into(),
+                        prerelease: false
+                    },
+                    Some(1)
+                ),
+                (31, Ship::Unknown(ShipUnknown::RevertReverted), Some(0)),
+                (32, Ship::Reverted, Some(0)),
+            ]
+        );
+    }
+
+    /// Second review of NEX-422: a release claimed for a fix holds only
+    /// when every commit after its merge on the stored chain, up to the
+    /// release's base (or the tip, for "not released"), has a landing
+    /// whose revert link was read. A commit Landed did not read could
+    /// revert the fix.
+    #[tokio::test]
+    async fn a_commit_landed_did_not_read_leaves_the_ship_unknown() {
+        use crate::issues::{Ship, ShipUnknown};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-issue-gap",
+            vec![
+                ev(20, "push", main, 'a'),
+                ev(18, "push", main, 'c'),
+                ev(16, "push", main, 'e'),
+            ],
+        )
+        .await;
+        // The chain holds `b` (2) and `f` (6) with no landing.
+        let mut read = landed(
+            vec![
+                commit(20, 'a', 0, PrLink::None, None),
+                commit(18, 'c', 0, PrLink::None, None),
+                commit(16, 'e', 0, PrLink::None, None),
+            ],
+            &[20, 18, 16],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: ['f', 'e', 'd', 'c', 'b', 'a']
+                .iter()
+                .zip((1..=6).rev())
+                .map(|(c, n)| (oid(*c), n))
+                .collect(),
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('c'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(3),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let ships = ships_of(
+            &cache,
+            vec![
+                (40, vec![(5, 'a')]),
+                (41, vec![(6, 'c')]),
+                (42, vec![(7, 'e')]),
+            ],
+        )
+        .await;
+        let ships: Vec<(u64, Ship)> = ships.into_iter().map(|(n, s, _)| (n, s)).collect();
+        assert_eq!(
+            ships,
+            [
+                (40, Ship::Unknown(ShipUnknown::RevertNotKnown)),
+                (
+                    41,
+                    Ship::In {
+                        release: "v1.0.0".into(),
+                        prerelease: false
+                    }
+                ),
+                (42, Ship::Unknown(ShipUnknown::RevertNotKnown)),
+            ]
+        );
+    }
+
     /// NEX-262: the window by hour. Commits count in the hour they
     /// landed; an hour with a failed one is red; an hour with a landing
     /// not mapped yet is not read and has no count, never 0; an hour
@@ -17661,7 +18052,7 @@ mod issues {
     };
     use ngt_proto::{AuthorKind, IssueId, IssueState};
 
-    fn issue(repo: u64, number: u64, updated: i64) -> IssueRecord {
+    pub(super) fn issue(repo: u64, number: u64, updated: i64) -> IssueRecord {
         IssueRecord {
             repo: RepoRecord {
                 db_id: repo,
@@ -17752,7 +18143,12 @@ mod issues {
         }
     }
 
-    fn tab(key: &str, started: i64, complete: bool, issues: Vec<IssueRecord>) -> TabFetch {
+    pub(super) fn tab(
+        key: &str,
+        started: i64,
+        complete: bool,
+        issues: Vec<IssueRecord>,
+    ) -> TabFetch {
         TabFetch {
             tab_key: key.into(),
             started_ms: started,
@@ -17886,7 +18282,10 @@ mod issues {
     }
 
     /// Rule 3 for issues: an older `updatedAt` never overwrites newer
-    /// facts; the closing PRs follow the read's start alone, as CI does.
+    /// facts, the closing PRs too (review of NEX-422: a read that started
+    /// later can answer older). Among reads of one update the closing PRs
+    /// follow the read's start, as CI does: CI and merges move no
+    /// `updatedAt`.
     #[tokio::test]
     async fn older_news_keeps_the_newer_row() {
         let (_dir, cache) = open("issues-older");
@@ -17908,19 +18307,134 @@ mod issues {
         assert_eq!(stored.record.title, "new title");
         assert_eq!(
             stored.record.fixes.unwrap().prs[0].ci_state,
+            Some(CiState::Success),
+            "an older update keeps the stored closing PRs"
+        );
+        assert_eq!(stored.fixes_at_ms, Some(100));
+        // The same update read later: its CI wins.
+        let mut later = issue(1, 1, 9_000);
+        later.fixes.as_mut().unwrap().prs[0].ci_state = Some(CiState::Failure);
+        cache
+            .record_issue_tab(tab("t", 300, true, vec![later]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(
+            stored.record.fixes.unwrap().prs[0].ci_state,
             Some(CiState::Failure),
             "the later read's CI"
         );
-        assert_eq!(stored.fixes_at_ms, Some(200));
-        // A read that started earlier never replaces the fixes.
+        assert_eq!(stored.fixes_at_ms, Some(300));
+        // A read of the same update that started earlier never replaces
+        // the fixes.
         let mut earlier = issue(1, 1, 9_000);
         earlier.fixes.as_mut().unwrap().total = 9;
         cache
-            .record_issue_tab(tab("t", 150, false, vec![earlier]))
+            .record_issue_tab(tab("t", 250, false, vec![earlier]))
             .await
             .unwrap();
         let stored = cache.issue(id(1, 1)).await.unwrap().unwrap();
         assert_eq!(stored.record.fixes.unwrap().total, 2);
+    }
+
+    /// NEX-422: a page of a tab's walk shows its issues before the walk
+    /// ends, and claims no sync: a walk that fails after it keeps the
+    /// page's rows and the sync state it found. A page of a walk that
+    /// started before the last stored read changes nothing.
+    #[tokio::test]
+    async fn a_tab_page_shows_its_rows_and_claims_no_sync() {
+        let (_dir, cache) = open("issues-page");
+        let stored = cache
+            .record_issue_tab_page(
+                "t".into(),
+                100,
+                vec![issue(1, 1, 5_000), issue(1, 2, 5_000)],
+            )
+            .await
+            .unwrap();
+        assert!(stored);
+        assert_eq!(numbers(&cache, "t").await, [1, 2]);
+        let e = Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        };
+        cache
+            .record_issue_tab_failure("t".into(), 100, &e, Some(200))
+            .await
+            .unwrap();
+        let view = cache.issue_tab("t".into(), 10).await.unwrap();
+        assert_eq!(view.issues.len(), 2, "the failed walk keeps the page");
+        let sync = view.sync.unwrap();
+        assert_eq!(sync.last_synced_at_ms, None, "a page is no sync");
+        assert!(sync.last_error.is_some());
+        let counted = || async {
+            let sizes = cache.issue_tab_sizes(vec!["t".into()]).await.unwrap();
+            sizes[0].rows()
+        };
+        assert_eq!(counted().await, 0, "no whole read: no count");
+        // A whole read at 300 drops #2.
+        cache
+            .record_issue_tab(tab("t", 300, true, vec![issue(1, 1, 6_000)]))
+            .await
+            .unwrap();
+        assert_eq!(counted().await, 1);
+        // Second review: a page of a walk from 400 that then fails shows
+        // its rows, and the count stays the last whole read's.
+        assert!(
+            cache
+                .record_issue_tab_page(
+                    "t".into(),
+                    400,
+                    vec![issue(1, 1, 7_000), issue(1, 3, 7_000)]
+                )
+                .await
+                .unwrap()
+        );
+        cache
+            .record_issue_tab_failure("t".into(), 400, &e, Some(500))
+            .await
+            .unwrap();
+        assert_eq!(numbers(&cache, "t").await, [1, 3]);
+        assert_eq!(counted().await, 1, "the count of the last whole read");
+        // Third review: so does a page of a walk that starts long after the
+        // whole read, past the clock-step window.
+        let late = 300 + 2 * crate::time::CLOCK_STEP_MS;
+        assert!(
+            cache
+                .record_issue_tab_page("t".into(), late, vec![issue(1, 4, 7_000)])
+                .await
+                .unwrap()
+        );
+        assert_eq!(counted().await, 1, "a page hours later does not count");
+        cache
+            .record_issue_tab(tab(
+                "t",
+                600,
+                true,
+                vec![issue(1, 1, 7_000), issue(1, 3, 7_000)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(counted().await, 2);
+        // A whole read at 700 drops #3; a late page of a walk from 250
+        // brings neither #2 back nor an older #1.
+        cache
+            .record_issue_tab(tab("t", 700, true, vec![issue(1, 1, 7_000)]))
+            .await
+            .unwrap();
+        let mut old = issue(1, 1, 5_000);
+        old.title = "old title".into();
+        let stored = cache
+            .record_issue_tab_page("t".into(), 250, vec![old, issue(1, 2, 5_000)])
+            .await
+            .unwrap();
+        assert!(!stored);
+        assert_eq!(numbers(&cache, "t").await, [1]);
+        let one = cache.issue(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(
+            (one.record.title.as_str(), one.record.updated_at_ms),
+            ("issue 1", 7_000)
+        );
     }
 
     /// A failed read changes and removes nothing; a rejected record rolls
@@ -17996,6 +18510,10 @@ mod issues {
         let old = cache.issue(id(1, 5)).await.unwrap().unwrap();
         assert_eq!(old.moved_to, Some(id(2, 40)));
         assert_eq!(old.record.title, "issue 5", "keeps its last data");
+        // The preview names its new place, never its ID (review of
+        // NEX-422).
+        let preview = cache.issue_preview(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(preview.moved_ref.as_deref(), Some("org/repo2#40"));
         assert_eq!(
             cache.issue(id(2, 40)).await.unwrap().unwrap().moved_to,
             None
@@ -18413,7 +18931,31 @@ mod issue_model {
             updated_at_ms: updated,
             host_updated_at: "2026-11-16T00:00:00Z".into(),
             closed_at_ms: None,
-            fixes: None,
+            // The fix as the host had it at that update: its number is
+            // the update time, so a stored fix must match the stored
+            // update (review of NEX-422).
+            fixes: Some(crate::issues::Fixes {
+                total: 1,
+                prs: vec![crate::issues::FixPr {
+                    node_id: format!("PR_{updated}"),
+                    repo: crate::issues::IssueLinkRepo {
+                        db_id: 1,
+                        full_name: "org/repo".into(),
+                    },
+                    number: u64::try_from(updated).unwrap(),
+                    state: PrState::Open,
+                    is_draft: false,
+                    created_at_ms: 1,
+                    merged_at_ms: None,
+                    merge_oid: None,
+                    review_decision: None,
+                    review_known: false,
+                    ci_state: None,
+                    ci_known: false,
+                    author_login: None,
+                    author_kind: ngt_proto::AuthorKind::Unknown,
+                }],
+            }),
             closer: None,
         }
     }
@@ -18538,6 +19080,20 @@ mod issue_model {
                     i,
                     step
                 );
+                let fix = issue
+                    .record
+                    .fixes
+                    .as_ref()
+                    .and_then(|f| f.prs.first())
+                    .map(|p| p.number);
+                prop_assert_eq!(
+                    fix,
+                    u64::try_from(issue.record.updated_at_ms).ok(),
+                    "closing PRs of #{} after step {} ({:?})",
+                    issue.record.number,
+                    i,
+                    step
+                );
             }
             if let Step::Sync(_) | Step::LateSync { .. } = step {
                 let error = view.sync.as_ref().and_then(|s| s.last_error.as_ref());
@@ -18563,6 +19119,26 @@ mod issue_model {
             );
         }
         Ok(())
+    }
+
+    /// NEX-422: the case the model found. A read that started 16 minutes
+    /// before the stored one, after a 5-minute step back, answered with an
+    /// older update time; the clock step let it win. GitHub's `updatedAt`
+    /// decides, as for a PR, for the closing PRs too (review of NEX-422).
+    #[test]
+    fn a_late_read_after_a_clock_step_keeps_the_newer_update() {
+        let steps = [
+            Step::Open(5),
+            Step::Touch(5),
+            Step::Sync(Outcome::Complete),
+            Step::Open(1),
+            Step::Back { minutes: 5 },
+            Step::LateSync {
+                ago: 2,
+                minutes: 11,
+            },
+        ];
+        run(&steps, u64::MAX).unwrap();
     }
 
     static CASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -9,7 +9,7 @@ ccccc
   account  torben@github.com            j/k   move              o open in browser       /      search           : command               d diff
   query    token refresh                enter open                                      p      preview          A activity              C checks
   PRs      42                           J/K   scroll preview                            ctrl-e header           L landed                S scope
-  commits  2                            esc   back                                                              ? all keys
+  commits  2                            esc   back                                                              ? all keys              I issues
 
  search token refresh
  42 PRs, the best 4 shown · 2 landed commits · from the cache

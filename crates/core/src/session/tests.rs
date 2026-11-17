@@ -254,6 +254,16 @@ struct State {
     /// long, one at a time per lane, so a user request never waits for a
     /// background one; a search is `walk_pages` requests.
     serial: Mutex<Option<Duration>>,
+    /// `search_issues` answers (NEX-422) and the queries asked; with none
+    /// queued, a whole search that found nothing.
+    issue_answers: Mutex<VecDeque<Result<crate::issues::IssueSearch>>>,
+    issue_queries: Mutex<Vec<String>>,
+    /// Each issue search's first page size, and whether it was a walk
+    /// that went first (NEX-422); the pages a failing issue search sends
+    /// before it fails. Pages come `page_gap` apart.
+    issue_first_pages: Mutex<Vec<Option<u64>>>,
+    issue_walks: Mutex<Vec<bool>>,
+    issue_pages_before_error: Mutex<Vec<crate::issues::IssueRecord>>,
     walk_pages: AtomicU32,
     /// Pages of a paged search come this far apart (NEX-169); each search
     /// records the first page size it was asked for.
@@ -1037,6 +1047,43 @@ impl Provider for Fake {
         next.unwrap_or(Ok(Vec::new()))
     }
 
+    async fn search_issues_paged(
+        &self,
+        query: &str,
+        paging: crate::provider::Paging<'_, crate::issues::IssueRecord>,
+    ) -> Result<crate::issues::IssueSearch> {
+        self.0.request("search_issues").await;
+        self.0.issue_queries.lock().unwrap().push(query.to_owned());
+        self.0.issue_first_pages.lock().unwrap().push(paging.first);
+        self.0
+            .issue_walks
+            .lock()
+            .unwrap()
+            .push(crate::provider::walking());
+        let next = self.0.issue_answers.lock().unwrap().pop_front();
+        let result = next.unwrap_or_else(|| Ok(issues_found(Vec::new())));
+        // Pages as the host sends them: `first`, then 25 each; a failing
+        // search sends its pages before the failure, a gap later.
+        let paged = match &result {
+            Ok(r) => r.issues.clone(),
+            Err(_) => std::mem::take(&mut *self.0.issue_pages_before_error.lock().unwrap()),
+        };
+        if let Some(each) = paging.each {
+            let gap = *self.0.page_gap.lock().unwrap();
+            let mut rest: &[crate::issues::IssueRecord] = &paged;
+            let mut size = paging.first.unwrap_or(25) as usize;
+            while !rest.is_empty() {
+                let (page, more) = rest.split_at(size.min(rest.len()));
+                each(page);
+                (rest, size) = (more, 25);
+                if (!rest.is_empty() || result.is_err()) && !gap.is_zero() {
+                    tokio::time::sleep(gap).await;
+                }
+            }
+        }
+        result
+    }
+
     async fn search_prs_paged(
         &self,
         query: &str,
@@ -1411,6 +1458,7 @@ impl Run {
             config_file,
             scopes: Vec::new(),
             warm_sections: WARM.with(Cell::get),
+            issue_tabs: crate::issues::Tab::defaults(),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -21442,4 +21490,580 @@ async fn pr_status_sync_reads_the_own_files_under_a_fresh_drift_read() {
     assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 1, "the files");
     assert_eq!(asked(), 1, "no second compare");
     assert_eq!(status().await["drift"]["prs_touching"], 0);
+}
+
+/// A whole issue search that found `issues` (NEX-422).
+fn issues_found(issues: Vec<crate::issues::IssueRecord>) -> crate::issues::IssueSearch {
+    crate::issues::IssueSearch {
+        total: issues.len() as u64,
+        issues,
+        complete: true,
+        hidden: None,
+        read_all: true,
+    }
+}
+
+/// An open issue of `org/app`, its closing PRs read: none.
+fn issue(number: u64) -> crate::issues::IssueRecord {
+    crate::issues::IssueRecord {
+        repo: RepoRecord {
+            db_id: 7,
+            node_id: "R_7".into(),
+            full_name: "org/app".into(),
+            is_private: false,
+        },
+        number,
+        node_id: format!("I_{number}"),
+        title: format!("issue {number}"),
+        body: None,
+        state: ngt_proto::IssueState::Open,
+        state_reason: None,
+        state_reason_known: true,
+        issue_type: Some(None),
+        author_login: Some("me".into()),
+        author_kind: ngt_proto::AuthorKind::User,
+        author_association: "OWNER".into(),
+        labels: Vec::new(),
+        labels_total: 0,
+        assignees: Vec::new(),
+        assignees_total: 0,
+        comments_total: Some(0),
+        thumbs_up: Some(0),
+        sub_issues: None,
+        dependencies: None,
+        parent: Some(None),
+        duplicate_of: Some(None),
+        created_at_ms: 1_000,
+        updated_at_ms: 2_000 + number as i64,
+        host_updated_at: "2026-11-16T00:00:00Z".into(),
+        closed_at_ms: None,
+        fixes: Some(crate::issues::Fixes {
+            total: 0,
+            prs: Vec::new(),
+        }),
+        closer: None,
+    }
+}
+
+/// The issue numbers of an `IssueTab` update for `key`, and its sync.
+fn issue_tab(u: &Update, key: &str) -> Option<(Vec<u64>, Option<crate::cache::SyncStatus>)> {
+    match u {
+        Update::IssueTab { key: k, view } if k == key => Some((
+            view.issues.iter().map(|i| i.record.number).collect(),
+            view.sync.clone(),
+        )),
+        _ => None,
+    }
+}
+
+/// NEX-422: the tab the user waits for shows page by page: a first page
+/// of 10, each page stored and sent while the tab is on screen, the count
+/// unknown until the whole read is stored. A page of a tab the view no
+/// longer shows sends nothing. Background reads are stored once. A walk
+/// that fails keeps the pages it stored, as no sync.
+#[tokio::test(start_paused = true)]
+async fn an_issue_tab_shows_page_by_page() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("issue-pages").await;
+    let tabs = crate::issues::Tab::defaults();
+    let (assigned, reported) = (tabs[0].key.clone(), tabs[1].key.clone());
+    *state.page_gap.lock().unwrap() = Duration::from_secs(2);
+    let forty: Vec<_> = (1..=40).map(issue).collect();
+    state
+        .issue_answers
+        .lock()
+        .unwrap()
+        .extend([Ok(issues_found(forty.clone()))]);
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    let rows = |u: &Update, key: &str| issue_tab(u, key).map(|(n, s)| (n.len(), s));
+    let first = run
+        .until(|u| rows(u, &assigned).is_some_and(|(n, _)| n > 0))
+        .await;
+    let (n, sync) = rows(&first, &assigned).unwrap();
+    assert_eq!(n, 10, "the first page");
+    assert_eq!(sync.and_then(|s| s.last_synced_at_ms), None);
+    let second = run
+        .until(|u| rows(u, &assigned).is_some_and(|(n, _)| n > 10))
+        .await;
+    assert_eq!(rows(&second, &assigned).unwrap().0, 35);
+    let synced = run
+        .until(|u| {
+            rows(u, &assigned)
+                .is_some_and(|(_, s)| s.is_some_and(|s| s.last_synced_at_ms.is_some()))
+        })
+        .await;
+    assert_eq!(rows(&synced, &assigned).unwrap().0, 40);
+    // The other tabs, read in the background, are stored once.
+    run.until(|u| {
+        matches!(u, Update::IssueTabSizes(s)
+            if s.iter().all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
+    })
+    .await;
+    assert_eq!(
+        state.issue_first_pages.lock().unwrap().clone(),
+        [Some(10), None, None]
+    );
+
+    // `r` on tab 1; after its first page the view shows tab 0: tab 1's
+    // later pages send nothing.
+    state
+        .issue_answers
+        .lock()
+        .unwrap()
+        .extend([Ok(issues_found(forty.clone()))]);
+    run.send(Command::IssueTab { tab: 1, sync: true }).await;
+    run.until(|u| rows(u, &reported).is_some_and(|(n, _)| n == 10))
+        .await;
+    let from = run.seen.len();
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| matches!(u, Update::IssueSyncing(None))).await;
+    assert!(
+        run.seen[from..]
+            .iter()
+            .all(|u| issue_tab(u, &reported).is_none()),
+        "a page of a tab off screen sends nothing"
+    );
+
+    // A walk that fails after its first page keeps it, as no sync.
+    run.send(Command::IssueTab {
+        tab: 2,
+        sync: false,
+    })
+    .await;
+    let mentioned = tabs[2].key.clone();
+    run.until(|u| issue_tab(u, &mentioned).is_some()).await;
+    *state.issue_pages_before_error.lock().unwrap() = (41..=50).map(issue).collect();
+    state
+        .issue_answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+    run.send(Command::IssueTab { tab: 2, sync: true }).await;
+    let failed = run
+        .until(|u| {
+            issue_tab(u, &mentioned).is_some_and(|(_, s)| s.is_some_and(|s| s.last_error.is_some()))
+        })
+        .await;
+    let (numbers, sync) = issue_tab(&failed, &mentioned).unwrap();
+    assert_eq!(numbers.len(), 10, "the stored page stays");
+    let sync = sync.unwrap();
+    assert!(
+        sync.last_synced_at_ms.is_some(),
+        "the last good read's time"
+    );
+    run.quit().await;
+}
+
+/// Second review of NEX-422: the account changes while the old account's
+/// tab walks. None of its later pages reach the new account's screen (the
+/// default tabs have the same keys in both accounts), and the new
+/// account's tab syncs at once: the old walk stops.
+#[tokio::test(start_paused = true)]
+async fn an_account_switch_stops_the_old_walk_and_hides_its_pages() {
+    fresh_clock();
+    let dir = Dir::new("issue-switch");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    let state = Arc::new(State::default());
+    // Alice's sync, then a refused token: the session reads the token
+    // again and gets bob's.
+    let revoked = Err(Error::Auth {
+        message: "the token was revoked".into(),
+        remediation: "Run `gh auth login` again.".into(),
+    });
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(vec![pr(1)]), revoked, found(vec![pr(1)])]);
+    // Alice's tab: pages of 10, 25 and 25, 20 s apart. Bob's: 3 issues.
+    *state.page_gap.lock().unwrap() = Duration::from_secs(20);
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found((1..=60).map(issue).collect())),
+        Ok(issues_found((101..=103).map(issue).collect())),
+    ]);
+    let (connect, _) = connects(vec![
+        ok(&state, &alice, "alice@github.com"),
+        ok(&state, &bob, "bob@github.com"),
+    ]);
+    let mut run = Run::start(Some((alice.clone(), "alice@github.com".into())), connect);
+    run.sync_done().await;
+    let assigned = crate::issues::Tab::defaults()[0].key.clone();
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| n.len() == 10))
+        .await;
+    let first_page = clock();
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+        .await;
+    let from = run.seen.len();
+    let synced = run
+        .until(|u| {
+            issue_tab(u, &assigned)
+                .is_some_and(|(_, s)| s.is_some_and(|s| s.last_synced_at_ms.is_some()))
+        })
+        .await;
+    let waited = clock() - first_page;
+    // Alice's walk would have ended by now.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    run.drain();
+    let alices: Vec<_> = run.seen[from..]
+        .iter()
+        .filter_map(|u| issue_tab(u, &assigned))
+        .filter(|(n, _)| n.iter().any(|n| *n <= 60))
+        .collect();
+    assert!(
+        alices.is_empty(),
+        "alice's rows on bob's screen: {alices:?}"
+    );
+    assert_eq!(issue_tab(&synced, &assigned).unwrap().0, [103, 102, 101]);
+    assert!(
+        waited < 40_000,
+        "bob's tab waited {waited} ms for alice's walk"
+    );
+    run.quit().await;
+}
+
+/// Second review of NEX-422: `r` syncs the tab also when the cache cannot
+/// say when the tab last synced. A stored state the read refuses (an
+/// error code with no message) fails both of the tab's reads.
+#[tokio::test(start_paused = true)]
+async fn r_syncs_a_tab_whose_state_cannot_be_read() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("issue-r-unread").await;
+    let tab = crate::issues::Tab::defaults()[0].clone();
+    let path = Cache::open(&dir.0, &owner()).unwrap().path().to_owned();
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "INSERT INTO sync_state (scope, last_attempt_at_ms, last_error_code)
+             VALUES (?1, 1, 'network')",
+            [tab.scope()],
+        )
+        .unwrap();
+    run.send(Command::IssueTab { tab: 0, sync: true }).await;
+    run.until(|u| matches!(u, Update::IssueTabFailed { key, .. } if *key == tab.key))
+        .await;
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(key)) if *key == tab.key))
+        .await;
+    assert!(
+        state.issue_queries.lock().unwrap().is_empty(),
+        "the sync's own read of the state fails before the host"
+    );
+    run.quit().await;
+}
+
+/// Second review of NEX-422: a background walk of a tab the user then
+/// looks at stores and shows its later pages as they come, not only at
+/// its end.
+#[tokio::test(start_paused = true)]
+async fn a_background_walk_the_user_watches_shows_its_pages() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("issue-watched-walk").await;
+    let tabs = crate::issues::Tab::defaults();
+    let reported = tabs[1].key.clone();
+    *state.page_gap.lock().unwrap() = Duration::from_secs(20);
+    // Tab 0 on screen; tabs 1 and 2 sync after it, in the background:
+    // tab 1 in pages of 25, 20 s apart.
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found(Vec::new())),
+        Ok(issues_found((1..=60).map(issue).collect())),
+    ]);
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(key)) if *key == reported))
+        .await;
+    run.send(Command::IssueTab {
+        tab: 1,
+        sync: false,
+    })
+    .await;
+    let shown = run
+        .until(|u| issue_tab(u, &reported).is_some_and(|(n, _)| !n.is_empty()))
+        .await;
+    let (numbers, sync) = issue_tab(&shown, &reported).unwrap();
+    assert!(numbers.len() < 60, "a page: {}", numbers.len());
+    assert_eq!(sync.and_then(|s| s.last_synced_at_ms), None);
+    run.until(|u| {
+        issue_tab(u, &reported)
+            .is_some_and(|(n, s)| n.len() == 60 && s.is_some_and(|s| s.last_synced_at_ms.is_some()))
+    })
+    .await;
+    run.quit().await;
+}
+
+/// Review of NEX-422: the tab on screen is the user's own read, so the
+/// GraphQL budget's reserve does not hold it (the other tabs wait); and
+/// its poll comes a poll after its last good read, not a poll after the
+/// view last showed it: switching tabs never moves the poll on.
+#[tokio::test(start_paused = true)]
+async fn the_tab_on_screen_skips_the_budget_and_keeps_its_poll() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("issue-tab-budget").await;
+    *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+        remaining: 10,
+        limit: 5_000,
+        reset_ms: clock() + 30 * 60_000,
+    });
+    let tabs = crate::issues::Tab::defaults();
+    let assigned = tabs[0].key.clone();
+    let asked = |state: &State| {
+        state
+            .issue_queries
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| q.contains("assignee:@me"))
+            .count()
+    };
+    let start = clock();
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| issue_tab(u, &assigned).is_some_and(|(_, s)| s.is_some()))
+        .await;
+    assert_eq!(asked(&state), 1);
+    assert!(
+        clock() - start < 10_000,
+        "the budget does not hold the tab on screen until its window ends"
+    );
+    // A lot of budget again; the other tabs are read on their next ask.
+    *state.budget.lock().unwrap() = None;
+    // 20 s later the view shows tab 1, then tab 0 again: the poll stays
+    // a poll (27 to 33 s) after tab 0's read.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    for tab in [1, 0] {
+        run.send(Command::IssueTab { tab, sync: false }).await;
+    }
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    run.drain();
+    assert_eq!(asked(&state), 2, "the poll came 40 s after the read");
+    run.quit().await;
+}
+
+/// Review of NEX-422: the PR view's Fixes line takes the PR's own
+/// closing links for its last update as the whole answer when they hold
+/// every link (an issue tab's read of the same link can be older, from
+/// before the PR's body changed), and a new read of the open PR sends it
+/// again.
+#[tokio::test(start_paused = true)]
+async fn the_fixes_line_follows_the_prs_own_links() {
+    fresh_clock();
+    // A PR with list facts: its stored links show with them.
+    let dir = Dir::new("pr-fixes");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![waiting_pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![waiting_pr(1)]);
+    state.auto_details.store(true, Ordering::SeqCst);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    // An issue tab read #20 as closed by PR #1.
+    let mut fixed = issue(20);
+    fixed.fixes = Some(crate::issues::Fixes {
+        total: 1,
+        prs: vec![crate::issues::FixPr {
+            node_id: "PR_1".into(),
+            repo: crate::issues::IssueLinkRepo {
+                db_id: 7,
+                full_name: "org/app".into(),
+            },
+            number: 1,
+            state: PrState::Open,
+            is_draft: false,
+            created_at_ms: 1,
+            merged_at_ms: None,
+            merge_oid: None,
+            review_decision: None,
+            review_known: false,
+            ci_state: None,
+            ci_known: false,
+            author_login: None,
+            author_kind: ngt_proto::AuthorKind::Unknown,
+        }],
+    });
+    cache
+        .record_issue_tab(crate::issues::TabFetch {
+            tab_key: "is:issue mine".into(),
+            started_ms: clock(),
+            finished_ms: clock(),
+            search: issues_found(vec![fixed]),
+        })
+        .await
+        .unwrap();
+    let fixes = |u: &Update| match u {
+        Update::PrFixes { id, issues } if *id == pr_id(1) => {
+            Some(issues.iter().map(|i| i.number).collect::<Vec<_>>())
+        }
+        _ => None,
+    };
+    run.send(Command::Open(pr_id(1))).await;
+    let first = run.until(|u| fixes(u).is_some()).await;
+    assert_eq!(fixes(&first), Some(vec![20]), "no links of its own");
+    // The PR's links for its update now name #21 alone: the next read of
+    // the open PR sends the line again, with #21 and without #20.
+    let updated = cache
+        .get_pr(pr_id(1))
+        .await
+        .unwrap()
+        .unwrap()
+        .summary
+        .updated_at_ms;
+    let links = crate::provider::IssueLinks {
+        node_id: "PR_1".into(),
+        links: crate::links::Links {
+            issues: vec![crate::links::Issue {
+                repo: "org/app".into(),
+                number: 21,
+                prs: Vec::new(),
+                more: false,
+            }],
+            more_issues: false,
+        },
+    };
+    cache
+        .record_links(clock(), vec![(links, updated)])
+        .await
+        .unwrap();
+    let next = run.until(|u| fixes(u).is_some_and(|n| n != [20])).await;
+    assert_eq!(fixes(&next), Some(vec![21]));
+    run.quit().await;
+}
+
+/// NEX-422: the issues view's tab syncs when the view shows it, the
+/// other tabs once after it, the tab on screen again on the focused
+/// poll; a failed `r` keeps every row and says why with the data's age;
+/// a rate limit holds the next `r`; and nothing syncs once the view left.
+#[tokio::test(start_paused = true)]
+async fn issue_tabs_sync_while_the_view_shows_them() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("issue-tabs").await;
+    let tabs = crate::issues::Tab::defaults();
+    let assigned = tabs[0].key.clone();
+    // The first read, then the other two tabs' (nothing found), then the
+    // focused poll's.
+    state.issue_answers.lock().unwrap().extend([
+        Ok(issues_found(vec![issue(11), issue(12)])),
+        Ok(issues_found(Vec::new())),
+        Ok(issues_found(Vec::new())),
+        Ok(issues_found(vec![issue(11), issue(12)])),
+    ]);
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    // The stored tab first: never synced, no rows.
+    let first = run.until(|u| issue_tab(u, &assigned).is_some()).await;
+    assert_eq!(issue_tab(&first, &assigned), Some((Vec::new(), None)));
+    // Its first page shows before the walk ends, as no sync yet
+    // (NEX-422); then its rows as stored with their sync.
+    let page = run
+        .until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| !n.is_empty()))
+        .await;
+    let (numbers, sync) = issue_tab(&page, &assigned).unwrap();
+    assert_eq!(numbers, [12, 11]);
+    assert_eq!(sync.and_then(|s| s.last_synced_at_ms), None, "a page");
+    let synced = run
+        .until(|u| {
+            issue_tab(u, &assigned)
+                .is_some_and(|(_, s)| s.is_some_and(|s| s.last_synced_at_ms.is_some()))
+        })
+        .await;
+    let (numbers, sync) = issue_tab(&synced, &assigned).unwrap();
+    assert_eq!(numbers, [12, 11]);
+    let good_at = sync.unwrap().last_synced_at_ms.expect("a good read");
+    // The other two tabs sync once, so every tab counts its issues.
+    run.until(|u| {
+        matches!(u, Update::IssueTabSizes(s)
+            if s.iter().all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
+    })
+    .await;
+    assert_eq!(state.issue_queries.lock().unwrap().len(), 3);
+    // The view shows the tab again while its data is fresh (a Back to
+    // it): nothing syncs now, and the poll still comes.
+    run.send(Command::IssueTab {
+        tab: 0,
+        sync: false,
+    })
+    .await;
+    run.until(|u| issue_tab(u, &assigned).is_some()).await;
+    assert_eq!(state.issue_queries.lock().unwrap().len(), 3);
+    // The focused poll reads the tab on screen again, on its own.
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(k)) if *k == assigned))
+        .await;
+    run.until(|u| matches!(u, Update::IssueSyncing(None))).await;
+    assert_eq!(state.issue_queries.lock().unwrap().len(), 4);
+    // The tab on screen at the open is in the user lane: the user waits
+    // for it, and a background read must not hold it (NEX-154); the other
+    // tabs and the poll go in the background lane.
+    let lanes: Vec<crate::provider::Lane> = state
+        .lanes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| *m == "search_issues")
+        .map(|(_, l)| *l)
+        .collect();
+    use crate::provider::Lane::{Background, User};
+    assert_eq!(lanes, [User, Background, Background, Background]);
+    // `r` fails with a rate limit: the rows stay, with the error and the
+    // last good read's age.
+    state
+        .issue_answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    let from = run.seen.len();
+    run.send(Command::IssueTab { tab: 0, sync: true }).await;
+    run.until(|u| matches!(u, Update::IssueSyncing(Some(_))))
+        .await;
+    run.until(|u| matches!(u, Update::IssueSyncing(None))).await;
+    // The failed sync itself sends the tab, before it ends.
+    let failed = run.seen[from..]
+        .iter()
+        .rev()
+        .find_map(|u| issue_tab(u, &assigned))
+        .expect("the tab after its failed sync");
+    let (numbers, sync) = failed;
+    let sync = sync.unwrap();
+    assert_eq!(numbers, [12, 11], "a failed read keeps every row");
+    assert!(sync.last_synced_at_ms.unwrap() >= good_at);
+    assert!(sync.last_attempt_at_ms >= sync.last_synced_at_ms.unwrap());
+    assert!(sync.next_allowed_at_ms.unwrap() > clock(), "held");
+    let asked = state.issue_queries.lock().unwrap().len();
+    // The hold binds `r` too, and the account's sections.
+    run.send(Command::IssueTab { tab: 0, sync: true }).await;
+    run.until(|u| issue_tab(u, &assigned).is_some()).await;
+    run.until(|u| matches!(u, Update::IssueSyncing(None))).await;
+    assert_eq!(state.issue_queries.lock().unwrap().len(), asked);
+    // The view leaves: nothing syncs on its own any more.
+    run.send(Command::IssuesLeft).await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    run.drain();
+    assert_eq!(state.issue_queries.lock().unwrap().len(), asked);
+    run.quit().await;
 }

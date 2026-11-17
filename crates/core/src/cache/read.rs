@@ -5707,7 +5707,26 @@ fn landed_rows<P: rusqlite::Params>(
             mapped_seq,
             // Set by the feed, which knows my marks (NEX-380).
             new: false,
+            closes: Vec::new(),
         });
+    }
+    // The issues each landing's PR closes (NEX-422), in one read.
+    let keys: Vec<(u64, u64)> = rows
+        .iter()
+        .filter_map(|r| match r.pr {
+            PrLink::Pr(n) => Some((r.repo_db_id, n)),
+            _ => None,
+        })
+        .collect();
+    if !keys.is_empty() {
+        let closes = super::issues::closes_by_pr(conn, &keys)?;
+        for r in &mut rows {
+            if let PrLink::Pr(n) = r.pr
+                && let Some(c) = closes.get(&(r.repo_db_id, n))
+            {
+                r.closes = c.clone();
+            }
+        }
     }
     Ok(rows)
 }
@@ -5958,7 +5977,7 @@ fn red_workflow(
 }
 
 /// Where a repo's stored releases stand (NEX-65).
-fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
+pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
     let (source, synced_ms, complete_from_ms): (Option<String>, _, _) = conn
         .query_row(
             "SELECT tags_source, tags_success_ms, tags_complete_from_ms
@@ -5980,7 +5999,7 @@ fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
 }
 
 /// A repo's stored releases, earliest first (NEX-65).
-fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
+pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
     use crate::landed::{StoredTag, Tag};
     conn.prepare_cached(
         "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq

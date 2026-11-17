@@ -32,7 +32,10 @@ use crate::provider::{Provider, as_user};
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
+mod issue_tabs;
 pub mod schedule;
+
+pub use issue_tabs::ISSUES_LIMIT;
 
 use schedule::Presence;
 
@@ -64,6 +67,8 @@ pub struct Setup {
     pub scopes: Vec<crate::scope::Scope>,
     /// Warm two empty off-screen sections after the visible load.
     pub warm_sections: bool,
+    /// The issues view's tabs (`[[issues.tabs]]`, NEX-422), in order.
+    pub issue_tabs: Vec<crate::issues::Tab>,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -221,6 +226,40 @@ pub enum Update {
     SectionSizes(Vec<crate::cache::SectionSize>),
     /// A sync started (`true`) or ended (`false`).
     Syncing(bool),
+    /// An issue tab as stored (NEX-422), by its key: after the view asks
+    /// for it, and after each sync of it while it is on screen.
+    IssueTab {
+        key: String,
+        view: Arc<crate::cache::IssueTabView>,
+    },
+    /// The cache could not read an issue tab: the view keeps what it shows
+    /// and says why.
+    IssueTabFailed {
+        key: String,
+        message: String,
+    },
+    /// Every issue tab's stored size, in the tabs' order (NEX-405 rules),
+    /// sent after each `IssueTab`.
+    IssueTabSizes(Vec<crate::cache::IssueTabSize>),
+    /// The issue tab a sync reads now (its key), or none.
+    IssueSyncing(Option<String>),
+    /// What the issues view's preview reads of one issue, as stored
+    /// (NEX-422). `None`: not in this account's cache.
+    IssuePreview {
+        id: ngt_proto::IssueId,
+        preview: Option<Arc<crate::cache::IssuePreview>>,
+    },
+    /// The cache could not read the issue the preview asked for.
+    IssuePreviewFailed {
+        id: ngt_proto::IssueId,
+        message: String,
+    },
+    /// The issues an opened PR closes, as stored (NEX-422: the PR view's
+    /// Fixes line), sent after its `Pr`.
+    PrFixes {
+        id: PrId,
+        issues: Arc<Vec<crate::cache::ClosedIssue>>,
+    },
     /// What the session reads from the host now (NEX-157), sent when it
     /// changes: a view says "updating" while a read for its data runs.
     Reading(Reading),
@@ -671,6 +710,13 @@ impl Update {
             Self::Section(_) => "Section",
             Self::SectionSizes(_) => "SectionSizes",
             Self::Syncing(_) => "Syncing",
+            Self::IssueTab { .. } => "IssueTab",
+            Self::IssueTabFailed { .. } => "IssueTabFailed",
+            Self::IssueTabSizes(_) => "IssueTabSizes",
+            Self::IssueSyncing(_) => "IssueSyncing",
+            Self::IssuePreview { .. } => "IssuePreview",
+            Self::IssuePreviewFailed { .. } => "IssuePreviewFailed",
+            Self::PrFixes { .. } => "PrFixes",
             Self::Reading(_) => "Reading",
             Self::Pr(_) => "Pr",
             Self::PrMissing(_) => "PrMissing",
@@ -1016,6 +1062,17 @@ pub enum Command {
     /// built-in search is due for a focused refresh, sync the searches
     /// and my PRs' details, and send it again. Answered with `Next`.
     Next { sync: bool },
+    /// The issues view shows tab `tab` (NEX-422): send it as stored, then
+    /// sync it when `sync` (`r`) or when it is due, and while it stays on
+    /// screen. Answered with `IssueTab` and `IssueTabSizes`.
+    IssueTab { tab: usize, sync: bool },
+    /// The issues view left the screen: its tabs stop syncing on their
+    /// own.
+    IssuesLeft,
+    /// Read one issue from the cache for the issues view's preview
+    /// (NEX-422). Nothing is read from the host. Answered with
+    /// `IssuePreview` or `IssuePreviewFailed`.
+    IssuePreview(ngt_proto::IssueId),
     /// Snooze a PR in `:next` at `fingerprint` (`next::fingerprint`), or
     /// wake it with `None`. Answered with `Next`.
     Snooze {
@@ -1749,12 +1806,12 @@ const WAITING_CHUNK: usize = 10;
 
 /// PRs on the first search page of a section's sync (NEX-169): one
 /// GraphQL point more per sync at most.
-const FIRST_PAGE: u64 = 10;
+pub(crate) const FIRST_PAGE: u64 = 10;
 
 /// Pages of a walk that go before other background requests: 10 + 25 +
 /// 25 rows fill a screen. Later pages take turns (NEX-220 review: a
 /// 28-page walk held prefetch, the world sync and `:next` for 134 s).
-const WALK_FIRST_PAGES: usize = 3;
+pub(crate) const WALK_FIRST_PAGES: usize = 3;
 
 /// The search of a section on screen (NEX-169; every sync since NEX-220):
 /// the user waits for its rows. Read a small first page, then store and
@@ -1884,6 +1941,16 @@ async fn show_checking(cache: &Cache, section_key: &str, due: &[(String, PrId)],
         }
         Err(e) => tracing::warn!("cannot read the section to show it early: {}", e.log_text()),
     }
+}
+
+/// The PR's own stored closing links for its last update (NEX-261), for
+/// its Fixes line (NEX-422).
+fn pr_links(pr: &crate::cache::PrView) -> Option<crate::links::Links> {
+    pr.summary
+        .details
+        .as_ref()
+        .and_then(|d| d.links.as_ref())
+        .map(|(l, _)| l.clone())
 }
 
 /// The shared schedule without times from before a backward clock step
@@ -2038,6 +2105,13 @@ struct PrefetchContext {
 
 enum Done<P> {
     Connected(Result<Connected<P>>),
+    /// An issue tab's sync (NEX-422): the cache it wrote to, the tab's
+    /// index, and what it did.
+    IssuesSynced(
+        PathBuf,
+        usize,
+        std::result::Result<crate::issues::Synced, Failure>,
+    ),
     Warmed(String, Result<()>),
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
@@ -2386,6 +2460,8 @@ const COMMITS_ON_OPEN: Duration = Duration::from_secs(30);
 struct Session<P> {
     /// Every section, in order; `visible` is the one on screen.
     sections: Vec<Section>,
+    /// The issues view's tabs and their schedule (NEX-422).
+    issue_tabs: issue_tabs::IssueTabs,
     warm_enabled: bool,
     warm_account: Option<PathBuf>,
     warm_queue: std::collections::VecDeque<Section>,
@@ -2646,7 +2722,19 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// (closed, ready, CI), and the list must not show the old one until
     /// the next sync.
     async fn show_fresh_pr(&self, pr: Box<crate::cache::PrView>) -> bool {
-        self.send(Update::Pr(pr)).await && self.show_section().await
+        // The open PR's Fixes line follows the read (NEX-422).
+        let fixes = match (&self.shown, &self.open_pr) {
+            (Some((cache, _)), Some((open, _))) if *open == pr.summary.id => {
+                Some((cache.clone(), open.clone(), pr_links(&pr)))
+            }
+            _ => None,
+        };
+        self.send(Update::Pr(pr)).await
+            && self.show_section().await
+            && match fixes {
+                Some((cache, id, links)) => self.send_pr_fixes(&cache, id, links).await,
+                None => true,
+            }
     }
 
     /// The schedule other processes share. `None` when the cache cannot
@@ -3047,10 +3135,15 @@ impl<P: Provider + Send + Sync> Session<P> {
                 // calls it stale while its fetch starts (NEX-157).
                 let due = self.detail_wake_ms().is_some_and(|w| w <= now);
                 let reading = Reading {
-                    pr: due.then_some(id),
+                    pr: due.then_some(id.clone()),
                     ..self.reading.clone()
                 };
-                self.tell_reading(reading).await && self.send(Update::Pr(Box::new(pr))).await
+                // The issues it closes, as stored (NEX-422), after it.
+                let links = pr_links(&pr);
+                let cache = cache.clone();
+                self.tell_reading(reading).await
+                    && self.send(Update::Pr(Box::new(pr))).await
+                    && self.send_pr_fixes(&cache, id, links).await
             }
             Ok(None) => self.send(Update::PrMissing(id)).await,
             // Another ngt rebuilt the cache: open it again after the
@@ -6755,13 +6848,18 @@ impl<P: Provider + Send + Sync> Session<P> {
         .await
     }
 
-    /// Send the open PR as stored now.
+    /// Send the open PR as stored now, and the issues it closes (its
+    /// Fixes line follows a new read of its links, NEX-422).
     async fn show_open_pr(&self) -> bool {
         let (Some((cache, _)), Some((id, _))) = (&self.shown, &self.open_pr) else {
             return true;
         };
         match cache.get_pr(id.clone()).await {
-            Ok(Some(pr)) => self.send(Update::Pr(Box::new(pr))).await,
+            Ok(Some(pr)) => {
+                let links = pr_links(&pr);
+                self.send(Update::Pr(Box::new(pr))).await
+                    && self.send_pr_fixes(cache, id.clone(), links).await
+            }
             Ok(None) => true,
             Err(e) => {
                 tracing::warn!("cannot read the open PR: {}", e.log_text());
@@ -7068,6 +7166,7 @@ pub async fn run<P, C, F>(
         config_file,
         scopes,
         warm_sections,
+        issue_tabs,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -7075,6 +7174,7 @@ pub async fn run<P, C, F>(
     );
     let mut s: Session<P> = Session {
         sections,
+        issue_tabs: issue_tabs::IssueTabs::new(issue_tabs),
         warm_enabled: warm_sections,
         warm_account: None,
         warm_queue: std::collections::VecDeque::new(),
@@ -7239,6 +7339,12 @@ pub async fn run<P, C, F>(
     let mut diff_search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
+    // The issue tab a sync reads (NEX-422), and the cache it writes to.
+    let mut issues_pending: Option<Pending<'_, P>> = None;
+    let mut issues_for: Option<PathBuf> = None;
+    // Its pages as they are stored: the session sends the tab on screen.
+    let (issue_pages, mut issue_pages_came) =
+        tokio::sync::mpsc::unbounded_channel::<(PathBuf, usize)>();
     // Colour (NEX-72): one job for files on screen at a time, the newest
     // first, each with the turn the user asked with (NEX-169). Files read
     // ahead (NEX-156) have a slot of their own in the background lane, so
@@ -7392,10 +7498,37 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
+        // The old account's tab sync stops (second review of NEX-422):
+        // the new account's tab waits for no read of it. Its writes are
+        // each one transaction, done or not done; its claim ends on its
+        // own.
+        if issues_for.as_ref().is_some_and(|path| {
+            s.shown
+                .as_ref()
+                .is_none_or(|(cache, _)| cache.path() != path)
+        }) {
+            issues_pending = None;
+            issues_for = None;
+        }
+        // An issue tab waits to sync (NEX-422): start it.
+        if issues_pending.is_none() && s.issue_tabs.wants_start() {
+            issues_pending = s.start_issue_sync(&issue_pages).await;
+            issues_for = issues_pending
+                .as_ref()
+                .and_then(|_| s.shown.as_ref().map(|(c, _)| c.path().to_owned()));
+        }
+        let issues_wake = if issues_pending.is_none() {
+            s.issues_wake_ms()
+        } else {
+            None
+        };
         let claim_wake = s.claim_renew_ms(pending.is_some(), events_pending.is_some());
         let wake_ms = earliest(
-            earliest(earliest(section_wake, detail_wake), events_wake),
-            earliest(earliest(prefetch_wake, next_wake), claim_wake),
+            earliest(
+                earliest(earliest(section_wake, detail_wake), events_wake),
+                earliest(earliest(prefetch_wake, next_wake), claim_wake),
+            ),
+            issues_wake,
         );
         if warm_pending.as_ref().is_some_and(|(path, key, _)| {
             s.shown
@@ -7853,6 +7986,12 @@ pub async fn run<P, C, F>(
                     }
                     true
                 }
+                Some(Command::IssueTab { tab, sync }) => s.issue_tab_shown(tab, sync).await,
+                Some(Command::IssuesLeft) => {
+                    s.issues_left();
+                    true
+                }
+                Some(Command::IssuePreview(id)) => s.send_issue_preview(id).await,
                 Some(Command::Snooze { id, fingerprint }) => {
                     s.snooze(id, fingerprint).await;
                     s.send_next(next_pending.is_some(), false).await;
@@ -8156,7 +8295,10 @@ pub async fn run<P, C, F>(
                 pending = None;
                 connect_pending = false;
                 match done {
-                    Done::Connected(Ok(c)) => s.connected(c).await,
+                    Done::Connected(Ok(c)) => {
+                        let same = s.shown.as_ref().is_some_and(|(cache, _)| cache.path() == c.cache.path());
+                        s.connected(c).await && s.issues_reconnected(same).await
+                    }
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => {
                         let ok = result.is_ok();
@@ -8215,6 +8357,7 @@ pub async fn run<P, C, F>(
                     | Done::DriftRead(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
+                    | Done::IssuesSynced(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
                     | Done::Warmed(..)
@@ -8264,6 +8407,17 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     _ => unreachable!("only event syncs run here"),
+                }
+            },
+            Some((cache, index)) = issue_pages_came.recv() => s.issue_page_stored(cache, index).await,
+            done = async { issues_pending.as_mut().expect("guarded").await }, if issues_pending.is_some() => {
+                issues_pending = None;
+                issues_for = None;
+                match done {
+                    Done::IssuesSynced(cache, index, result) => {
+                        s.issue_synced(cache, index, result).await
+                    }
+                    _ => unreachable!("only issue tab syncs run here"),
                 }
             },
             done = async { next_pending.as_mut().expect("guarded").await }, if next_pending.is_some() => {
@@ -8802,6 +8956,9 @@ pub async fn run<P, C, F>(
                         feed_alive = s.send(Update::EventsChanged).await
                             && s.send_red_mains().await;
                     }
+                }
+                if issues_wake.is_some_and(|w| w <= now) {
+                    s.issues_woke();
                 }
                 if s.next_held_ms.is_some_and(|h| h <= now) && next_wake.is_some() {
                     // A sync asked during a rate limit, now that it ended

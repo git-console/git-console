@@ -16,7 +16,7 @@ fragment IssueRow on Issue {
   subIssuesSummary { total completed }
   parent { number repository { databaseId nameWithOwner } }
   duplicateOf { number repository { databaseId nameWithOwner } }
-  closedByPullRequestsReferences(first: 3, includeClosedPrs: true) {
+  closedByPullRequestsReferences(first: 3, includeClosedPrs: true, orderByState: true) {
     totalCount
     nodes {
       id number state isDraft createdAt mergedAt reviewDecision

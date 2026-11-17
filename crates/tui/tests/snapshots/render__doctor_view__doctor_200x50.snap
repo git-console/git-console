@@ -5,7 +5,7 @@ expression: screen
 " ngt · doctor                                                                                                                                                                         checks ran 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
-"  account  torben@github.com            j/k scroll                      y copy the report               r      run again                : command                                                       "
+"  account  torben@github.com            j/k scroll                      y copy the report               r      run again                : command       I issues                                        "
 "  result   1 warning                                                                                    ctrl-e small or large header    A activity                                                      "
 "  checks   8                                                                                                                            L landed                                                        "
 "  flags    --online                     esc back                                                                                        S scope         ? all keys                                      "

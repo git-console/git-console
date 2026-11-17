@@ -8,7 +8,7 @@ same change as a key.
 ## Rules
 
 - A lowercase letter acts on the chosen item. Shift and a letter opens a
-  view (`A`, `L`, `C`, `T`, `O`). Ctrl and a letter switches something on
+  view (`A`, `L`, `I`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
   `J`, `K`, `P` and `S` act and open no view. `N` and `G` go the other way of `n`
@@ -99,11 +99,25 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `S` | scope (NEX-321): show only some repos in every view. The picker lists `none` first, then the config's `[[scopes]]` and the last scopes you typed, each with what it shows and hides in the view under it, then `hide` and `only` the repo of the PR under the cursor. It opens on the scope in use, so off and back on is one move each way. Type to narrow them, or type a scope with no name: `owner/name` or a link for a repo, `acme` or `acme/*` for an org, `-` (or `!`) before one to hide it. As you type, it completes the repos and orgs ngt knows (for a typo, the nearest names) and counts what the line shows; a word still being typed lists its completions first, so Enter never takes a repo that does not exist, and a word that names no repo you know says so. Tab puts the chosen completion, or the chosen scope's words, in the line to change. Enter uses it and keeps it per account, Esc closes. Turning a scope off says how to bring it back. `:scope work`, `:scope acme/api` and `:scope off` do the same from the bar, with the same completion. The top line shows `scope work`, or `outside scope work` while a full `repo:` filter or a PR opened by number asks outside it |
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
+| `I` | issues (NEX-422, `docs/specs/issues.md`; as you left it: the tab, the row, the filter; it reads again). Last among the keys of the header's grid and footer, so no view's key gives way to it; `?` and the palette list it |
 | `y` `Y` | copy menu, copy the ref (views with `o`) |
 | `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |
 | PgDn PgUp, Space | page |
 | `g` `G`, Home End | first, last |
+
+## The issues view (NEX-422)
+
+| Key | Meaning |
+| --- | --- |
+| Enter, `o` | open the issue in the browser (until the issue view comes, NEX-423) |
+| `y` `Y` | copy menu, copy the ref |
+| `r` | sync the tab on screen (it reads from GitHub) |
+| Tab, Shift-Tab, `1`-`9` | the next, the last, or that tab |
+| `/` | filter: text, `author:`, `author-kind:`, `repo:`, `org:`, `label:`, `assignee:`, `type:`, `is:` (`open`, `closed`, `done`, `not-planned`, `duplicate`, `blocked`, `moved`), `fix:` (the FIX column: `merged`, `failing`, `approved`, `open`, `draft`, `closed`, `none`, `unknown`) and `ship:` (`released`, `unreleased`). A value ngt does not know passes neither a term nor its negation |
+| `f` | filter by value: the values of the rows shown, with their counts |
+| Esc | clear the filter, then back |
+| `p`, `J` `K` | the preview on or off, scroll it |
 
 ## Letters by view
 

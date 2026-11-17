@@ -526,6 +526,7 @@ mod tests {
     fn row(n: u64, at: i64, ci: crate::landed::Ci) -> crate::landed::LandedRow {
         use crate::landed::{LandedRow, PrLink, Release, RevertLink};
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

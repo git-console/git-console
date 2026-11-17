@@ -6,7 +6,7 @@ expression: screen
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                    o open in browser               r sync          p      preview  : command       S scope         J/K scroll preview              "
-"  showing  7 events                                                                                     / filter        ctrl-e header   L landed                                                        "
+"  showing  7 events                                                                                     / filter        ctrl-e header   L landed        I issues                                        "
 "  window   last 7 days                  tab/1-2 events or by PR                                         m older                                                                                         "
 "  filter   none                         esc     back                                                    f values                                        ? all keys                                      "
 "                                                                                                                                                                                                        "

@@ -807,3 +807,21 @@ actionable.
 - A fact made of parts (Journey, Base with drift; NEX-411) wraps with
   `labelled_rows`: rows break between parts and start with `·`. Give
   it parts, not one line: `hang` breaks inside a part.
+
+- The issues view (NEX-422, `components/issues.rs`) words core's facts
+  only: `issues::fix_of`, `ship_of`, `Standing` and `changes`. Put a new
+  rule there, never in the view. Its pane is `Preview::render_top` with
+  no key (the facts and the cached description as `Top` lines); call
+  `Preview::to_top` when another row is chosen. The app pushes a view
+  after `Update::Account`, which it does not replay: a view that needs
+  the viewer gets it when built (`IssuesView::with_account`, as
+  `PrDetailView::with_viewer`). A sync's pages come as separate
+  `IssueTab` updates: the rows they change count together against
+  `TINTS_AT_MOST` until a newer whole read (`IssuesView::walk`), or a
+  big change in pages tints every row. The row tag, the preview's Ship
+  line and `ship:` gate a release on `Ship::tagged` alike.
+- A new global key changes every large-header snapshot (the grid) and
+  can push a view's key out of a footer or a full grid at 120x35. Put
+  it last in `GLOBAL` at priority 9, as `S` and `I`: it takes only free
+  cells. Check the changed snapshots by their words (a diff whose only
+  new words are the key and its label, or `MORE`), not one by one.

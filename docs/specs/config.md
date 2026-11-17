@@ -280,8 +280,12 @@ title = "Mentioned"
 query = "is:issue is:open mentions:@me archived:false"
 ```
 
-ngt reads and checks this key now; the issues view that shows the tabs
-comes with NEX-420 step 2.
+The issues view (`I`, `:issues`, NEX-422) shows these tabs, numbered
+from 1 in this order. The tab on screen syncs when the view shows it and
+its data is older than a focused poll, on `r`, and on the poll while the
+view is on screen; the others sync once when the view opens, so each
+tab counts its issues. A rate limit on a tab holds every tab and
+section of the account, and the other way round.
 
 ## `[aliases]`
 

@@ -1671,6 +1671,7 @@ fn landed_row(landing: usize) -> LandedRow {
     let mut checks: Vec<String> = runs.iter().map(|r| r.name.clone()).collect();
     checks.sort();
     LandedRow {
+        closes: Vec::new(),
         repo: full(p.repo),
         oid: landing_oid(number),
         headline: format!("{} (#{number})", p.title),

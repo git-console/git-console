@@ -1297,6 +1297,7 @@ mod merged_pr {
 
     pub(super) fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -4721,7 +4722,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 30 "), "{screen}");
+    assert!(screen.contains(" 9 of 31 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -13440,6 +13441,7 @@ mod landed_view {
         ago: i64,
     ) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -16079,6 +16081,34 @@ mod landed_view {
             )
         );
     }
+
+    /// NEX-422: a landing whose PR closes issues says so after its title:
+    /// the first, then how many more; another repo's issue by its ref.
+    #[test]
+    fn a_landing_says_which_issues_its_pr_closes() {
+        let mut f = feed();
+        f.rows[0].closes = vec![("cli/cli".into(), 14090), ("cli/go-gh".into(), 12)];
+        f.rows[1].closes = vec![("cli/go-gh".into(), 12)];
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(160, 34);
+        let rows: Vec<&str> = screen.lines().collect();
+        let of = |n: &str| {
+            rows.iter()
+                .find(|l| l.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {screen}"))
+                .to_string()
+        };
+        assert!(of("#14437").contains("closes #14090 +1]"), "{screen}");
+        let bump = of("Bump the TLS crate");
+        assert!(bump.contains("closes cli/go-gh#12"), "{bump}");
+        // No stored link says nothing: never "closes none".
+        assert!(
+            !of("Rewrite the deploy script").contains("closes"),
+            "{screen}"
+        );
+    }
 }
 
 /// Every view and overlay, opened with data.
@@ -16197,6 +16227,8 @@ fn the_cursor_sits_on_the_selection() {
     let mut views = every_view();
     views.extend([
         ("next", next_view::with_queue(IconSet::Unicode)),
+        // NEX-422.
+        ("issues", issues_view::open(IconSet::Unicode)),
         ("ci", ci_view::shown(IconSet::Unicode)),
         ("ci board", ci_board::shown(IconSet::Unicode)),
         ("search", search_view::shown(IconSet::Unicode)),
@@ -18198,6 +18230,7 @@ mod ci_board {
 
     fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -19529,6 +19562,7 @@ mod search_view {
             "3 days and an hour back: 4 whole days, and 1"
         );
         let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -23979,6 +24013,7 @@ mod status_row {
             ("diff", diff_view::diff_open(IconSet::Unicode), true),
             ("activity", activity_view::opened(IconSet::Unicode), true),
             ("landed", landed_view::opened(IconSet::Unicode), true),
+            ("issues", issues_view::open(IconSet::Unicode), true),
             ("runs", runs_view::shown(IconSet::Unicode), true),
             (":next", next_view::with_queue(IconSet::Unicode), true),
             (":ci", ci_board::shown(IconSet::Unicode), true),
@@ -24129,6 +24164,7 @@ mod status_row {
                     "diff" => ("· Needs my review › #4812 › diff ", "· #4812 › diff "),
                     "activity" => ("· activity ", "· activity "),
                     "landed" => ("· landed ", "· landed "),
+                    "issues" => ("· issues ", "· issues "),
                     "runs" => ("· landed › ccccccc runs ", "· landed › ccccccc runs "),
                     ":next" => ("· next ", "· next "),
                     ":ci" => ("· ci ", "· ci "),
@@ -29559,6 +29595,7 @@ mod xray_path_view {
 
     fn landed(oid: String, ci: Ci, release: Release, reverted: bool) -> LandedRow {
         LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -30683,6 +30720,7 @@ mod header_size {
             ("list typing", typing),
             ("pr view", opened_with(with_detail(MIN))),
             ("landed", landed_view::opened(IconSet::Unicode)),
+            ("issues", issues_view::open(IconSet::Unicode)),
             (
                 "landed filtered",
                 filtered(landed_view::opened(IconSet::Unicode), "ci:fail"),
@@ -31427,6 +31465,11 @@ mod shots {
             ),
             view("activity", &|| activity_view::opened(IconSet::Unicode)),
             view("activity by PR", &|| activity_view::by_pr(IconSet::Unicode)),
+            // NEX-422: the issues view, its Flow row and its pane.
+            view("issues", &|| issues_view::open(IconSet::Unicode)),
+            view("issues, failed sync", &|| {
+                issues_view::failed(IconSet::Unicode)
+            }),
             // Founder 2026-11-05: the preview beside landed and activity,
             // its PR from the cache, and a landing with no PR.
             view("landed preview", &|| {
@@ -32866,6 +32909,9 @@ mod feed_preview {
                 at,
                 "activity at {w}x{rows}"
             );
+            // NEX-422: the issues view too.
+            let issues = super::issues_view::open(IconSet::Unicode);
+            assert_eq!(rule_at(&issues.screen(w, rows)), at, "issues at {w}x{rows}");
         }
     }
 
@@ -36606,6 +36652,29 @@ mod theme_picker {
         only_colours_of(&h, 140, 35, ThemeName::Kanagawa, dark);
         h.app.set_mode(Mode::Light);
         only_colours_of(&h, 140, 35, ThemeName::Kanagawa, Background::Light);
+        // NEX-422: the issues view's pane caches its description too.
+        let mut h = super::issues_view::open_with(
+            truecolor(IconSet::Unicode).look(ThemeName::Primer, false),
+            super::issues_view::rows(),
+            synced(MIN, None),
+        );
+        h.screen(140, 35);
+        h.app.ask_prefetch();
+        let issue = super::issues_view::rows().remove(0);
+        h.app.update(&Update::IssuePreview {
+            id: issue.id.clone(),
+            preview: Some(std::sync::Arc::new(ngt_core::cache::IssuePreview {
+                issue,
+                doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+                    "## Why\n\nSee [the issue](https://example.com) and `lock()`.",
+                )),
+                reply: None,
+                moved_ref: None,
+            })),
+        });
+        only_colours_of(&h, 140, 35, ThemeName::Primer, dark);
+        h.app.set_look(ThemeName::Kanagawa);
+        only_colours_of(&h, 140, 35, ThemeName::Kanagawa, dark);
     }
 }
 
@@ -39220,5 +39289,761 @@ mod base_moved {
         let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(m))));
         h.press(KeyCode::Char('B'));
         assert!(!h.screen(80, 24).contains("Base moved:"));
+    }
+}
+
+/// NEX-422: the issues view, its Flow row and its preview; the PR view's
+/// Fixes line; Landed's `closes #n`.
+mod issues_view {
+    use super::*;
+    use ngt_core::cache::{
+        ClosedIssue, IssuePreview, IssueTabSize, IssueTabView, RepoRecord, StoredIssue,
+    };
+    use ngt_core::issues::{
+        Actor, ClosedBy, Closer, Dependencies, FixPr, Fixes, IssueLinkRepo, IssueRecord, Reply,
+        Ship, StateReason, SubIssues, Tab,
+    };
+    use ngt_proto::{AuthorKind, IssueId, IssueState};
+    use std::sync::Arc;
+
+    pub(super) fn repo(name: &str) -> RepoRecord {
+        let id = 100 + name.len() as u64;
+        RepoRecord {
+            db_id: id,
+            node_id: format!("R_{id}"),
+            full_name: format!("ochre-labs/{name}"),
+            is_private: false,
+        }
+    }
+
+    /// A closing PR of `repo`: open and ready, CI and review read.
+    pub(super) fn fix(repo_name: &str, number: u64, by: &str) -> FixPr {
+        let r = repo(repo_name);
+        FixPr {
+            node_id: format!("PR_{number}"),
+            repo: IssueLinkRepo {
+                db_id: r.db_id,
+                full_name: r.full_name,
+            },
+            number,
+            state: PrState::Open,
+            is_draft: false,
+            created_at_ms: NOW - 3 * DAY,
+            merged_at_ms: None,
+            merge_oid: None,
+            review_decision: Some(ReviewDecision::ReviewRequired),
+            review_known: true,
+            ci_state: Some(CiState::Pending),
+            ci_known: true,
+            author_login: Some(by.into()),
+            author_kind: AuthorKind::User,
+        }
+    }
+
+    fn merged(repo_name: &str, number: u64, by: &str, ago: i64) -> FixPr {
+        FixPr {
+            state: PrState::Merged,
+            merged_at_ms: Some(NOW - ago),
+            merge_oid: Some(format!("{number:040x}")),
+            review_decision: Some(ReviewDecision::Approved),
+            ci_state: Some(CiState::Success),
+            ..fix(repo_name, number, by)
+        }
+    }
+
+    fn fixes(prs: Vec<FixPr>) -> Option<Fixes> {
+        Some(Fixes {
+            total: prs.len() as u64,
+            prs,
+        })
+    }
+
+    /// An open issue of `repo`, reported by the viewer, read a minute ago.
+    pub(super) fn issue(repo_name: &str, number: u64, title: &str, updated: i64) -> StoredIssue {
+        let r = repo(repo_name);
+        let record = IssueRecord {
+            repo: r.clone(),
+            number,
+            node_id: format!("I_{number}"),
+            title: title.into(),
+            body: None,
+            state: IssueState::Open,
+            state_reason: None,
+            state_reason_known: true,
+            issue_type: Some(None),
+            author_login: Some("torben".into()),
+            author_kind: AuthorKind::User,
+            author_association: "MEMBER".into(),
+            labels: Vec::new(),
+            labels_total: 0,
+            assignees: Vec::new(),
+            assignees_total: 0,
+            comments_total: Some(2),
+            thumbs_up: Some(0),
+            sub_issues: Some(SubIssues {
+                total: 0,
+                completed: 0,
+            }),
+            dependencies: None,
+            parent: Some(None),
+            duplicate_of: Some(None),
+            created_at_ms: NOW - 6 * DAY,
+            updated_at_ms: NOW - updated,
+            host_updated_at: "2026-09-24T10:00:00Z".into(),
+            closed_at_ms: None,
+            fixes: fixes(Vec::new()),
+            closer: None,
+        };
+        StoredIssue {
+            id: IssueId {
+                host: Host::github_com(),
+                repo_db_id: r.db_id,
+                number,
+            },
+            record,
+            fetched_at_ms: NOW - MIN,
+            fixes_at_ms: Some(NOW - MIN),
+            moved_to: None,
+            ship: Ship::NoFix,
+            ship_at: None,
+        }
+    }
+
+    fn closed(mut i: StoredIssue, reason: StateReason, ago: i64) -> StoredIssue {
+        i.record.state = IssueState::Closed;
+        i.record.state_reason = Some(reason);
+        i.record.closed_at_ms = Some(NOW - ago);
+        i
+    }
+
+    /// The mockup's rows (docs/research/engineering/67-mockups), and one
+    /// of each other case: not read, more links than read, an agent's fix
+    /// that is blocked, a draft.
+    pub(super) fn rows() -> Vec<StoredIssue> {
+        let mut sessions = issue(
+            "api-gateway",
+            4788,
+            "Sessions drop after token refresh under load",
+            12 * MIN,
+        );
+        let mut failing = fix("api-gateway", 4812, "max-ochre");
+        failing.ci_state = Some(CiState::Failure);
+        let mut draft = fix("api-gateway", 4829, "nina-ochre");
+        draft.is_draft = true;
+        sessions.record.fixes = fixes(vec![draft, failing]);
+        sessions.record.issue_type = Some(Some("bug".into()));
+        sessions.record.labels = vec![
+            Label {
+                name: "bug".into(),
+                color: "d73a4a".into(),
+            },
+            Label {
+                name: "area/auth".into(),
+                color: "ededed".into(),
+            },
+        ];
+        sessions.record.labels_total = 2;
+        sessions.record.assignees = vec![Actor {
+            login: "max-ochre".into(),
+            kind: AuthorKind::User,
+        }];
+        sessions.record.assignees_total = 1;
+        sessions.record.comments_total = Some(9);
+        sessions.ship = Ship::NotMerged;
+        let mut settings = issue(
+            "web-app",
+            9902,
+            "Settings page loses unsaved changes on tab switch",
+            HOUR,
+        );
+        let mut settings_fix = fix("web-app", 9921, "lena-ochre");
+        settings_fix.is_draft = true;
+        settings.record.fixes = fixes(vec![settings_fix]);
+        settings.ship = Ship::NotMerged;
+        let tax = issue("billing", 1219, "Tax ID missing on PDF invoices", 3 * HOUR);
+        let mut camera = closed(
+            issue(
+                "mobile-ios",
+                2199,
+                "App crashes when camera access is denied",
+                DAY,
+            ),
+            StateReason::Completed,
+            DAY,
+        );
+        camera.record.fixes = fixes(vec![merged("mobile-ios", 2207, "nina-ochre", DAY)]);
+        camera.ship = Ship::NotReleased;
+        let mut invoice = closed(
+            issue(
+                "billing",
+                1190,
+                "Invoice sync fails on a provider 502",
+                2 * DAY,
+            ),
+            StateReason::Completed,
+            2 * DAY,
+        );
+        invoice.record.fixes = fixes(vec![merged("billing", 1212, "jo-ochre", 4 * DAY)]);
+        invoice.ship = Ship::In {
+            release: "v3.8.0".into(),
+            prerelease: false,
+        };
+        let mut spot = closed(
+            issue("infra", 305, "Use spot instances for CI runners", 7 * DAY),
+            StateReason::NotPlanned,
+            7 * DAY,
+        );
+        spot.record.closer = Some(Closer {
+            by: ClosedBy::NoCloser,
+            at_ms: Some(NOW - 7 * DAY),
+            actor: Some(Actor {
+                login: "jo-ochre".into(),
+                kind: AuthorKind::User,
+            }),
+            reason: Some("NOT_PLANNED".into()),
+        });
+        let mut unread = issue(
+            "web-app",
+            9944,
+            "Router breaks deep links with a hash",
+            8 * DAY,
+        );
+        unread.record.fixes = None;
+        unread.ship = Ship::Unknown(ngt_core::issues::ShipUnknown::NotRead);
+        let mut cut = issue("api-gateway", 4831, "Support JWKS key rotation", 9 * DAY);
+        let mut approved = fix("api-gateway", 4840, "akira-ochre");
+        approved.review_decision = Some(ReviewDecision::Approved);
+        approved.ci_state = Some(CiState::Success);
+        cut.record.fixes = Some(Fixes {
+            total: 3,
+            prs: vec![approved],
+        });
+        cut.ship = Ship::Unknown(ngt_core::issues::ShipUnknown::MoreThanRead);
+        let mut agent = issue(
+            "mobile-ios",
+            2221,
+            "Push notifications arrive twice",
+            10 * DAY,
+        );
+        let mut bot = fix("mobile-ios", 2230, "copilot-swe-agent");
+        bot.author_kind = AuthorKind::Bot;
+        agent.record.fixes = fixes(vec![bot]);
+        agent.record.dependencies = Some(Dependencies {
+            blocked_by_open: 1,
+            blocked_by_total: 1,
+            blocking_open: 0,
+            blocking_total: 0,
+        });
+        agent.ship = Ship::NotMerged;
+        vec![
+            sessions, settings, tax, camera, invoice, spot, unread, cut, agent,
+        ]
+    }
+
+    fn sync(ago: i64, error: Option<&str>) -> SyncStatus {
+        synced(ago, error)
+    }
+
+    fn assigned_key() -> String {
+        Tab::defaults()[0].key.clone()
+    }
+
+    /// The tab sizes the session sends: Assigned as shown, Reported 6,
+    /// Mentioned never read.
+    fn sizes(n: usize) -> Vec<IssueTabSize> {
+        let tabs = Tab::defaults();
+        vec![
+            IssueTabSize {
+                key: tabs[0].key.clone(),
+                sync: Some(sync(MIN, None)),
+                repos: vec![("ochre-labs/api-gateway".into(), n)],
+            },
+            IssueTabSize {
+                key: tabs[1].key.clone(),
+                sync: Some(sync(MIN, None)),
+                repos: vec![("ochre-labs/billing".into(), 6)],
+            },
+            IssueTabSize {
+                key: tabs[2].key.clone(),
+                sync: None,
+                repos: Vec::new(),
+            },
+        ]
+    }
+
+    /// The issues view with `rows`, synced a minute ago.
+    pub(super) fn open_with(theme: Theme, rows: Vec<StoredIssue>, sync: SyncStatus) -> Harness {
+        fill(Harness::themed(theme), rows, sync)
+    }
+
+    /// `h` with the issues view open on `rows`.
+    fn fill(mut h: Harness, rows: Vec<StoredIssue>, sync: SyncStatus) -> Harness {
+        h.press(KeyCode::Char('I'));
+        let n = rows.len();
+        h.app.update(&Update::IssueTab {
+            key: assigned_key(),
+            view: Arc::new(IssueTabView {
+                sync: Some(sync),
+                issues: rows,
+            }),
+        });
+        h.app.update(&Update::IssueTabSizes(sizes(n)));
+        h
+    }
+
+    pub(super) fn open(icons: IconSet) -> Harness {
+        fill(Harness::new(icons), rows(), sync(MIN, None))
+    }
+
+    /// The view after a failed sync, for the colour frames.
+    pub(super) fn failed(icons: IconSet) -> Harness {
+        fill(
+            Harness::new(icons),
+            rows(),
+            sync(20 * MIN, Some("rate limited by github.com")),
+        )
+    }
+
+    /// The preview's read of the selected issue: its description and its
+    /// first member reply.
+    fn answer_preview(h: &mut Harness, w: u16, rows_: u16) {
+        h.drawn(w, rows_);
+        h.app.ask_prefetch();
+        let issue = super::issues_view::rows().remove(0);
+        let body = "Under load, about 1 in 200 requests gets a 401 right after the access token is refreshed. Two requests refresh at once, and the second one stores the old token.";
+        h.app.update(&Update::IssuePreview {
+            id: issue.id.clone(),
+            preview: Some(Arc::new(IssuePreview {
+                issue,
+                doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+                reply: Some(Reply::First {
+                    login: "lena-ochre".into(),
+                    association: "MEMBER".into(),
+                    at_ms: NOW - 6 * DAY + 2 * HOUR,
+                    wait_ms: 2 * HOUR,
+                }),
+                moved_ref: None,
+            })),
+        });
+    }
+
+    #[test]
+    fn issues_80x24() {
+        insta::assert_snapshot!(open(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn issues_ascii_80x24() {
+        insta::assert_snapshot!(open(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn issues_200x50() {
+        let mut h = open(IconSet::Unicode);
+        answer_preview(&mut h, 200, 50);
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    /// The mockup's frame: 120 columns with the preview, small header.
+    #[test]
+    fn issues_preview_120x30() {
+        let mut h = open(IconSet::Unicode);
+        answer_preview(&mut h, 120, 30);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn issues_painted() {
+        let h = open_with(Theme::new(IconSet::Unicode, true), rows(), sync(MIN, None));
+        insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    }
+
+    /// The FIX column says what it does not know: `?` with no read and
+    /// with more links than read (unless a read one merged); blank with
+    /// none. The ship tag shows only from a stored release, or as not
+    /// released.
+    #[test]
+    fn the_flow_row_says_unknown_as_unknown() {
+        let screen = open(IconSet::Unicode).screen(80, 24);
+        let line = |n: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {screen}"))
+                .to_owned()
+        };
+        assert!(line("#4788").contains("◦ ✗ #4812+1"), "{}", line("#4788"));
+        assert!(line("#1219").contains("◦          "), "{}", line("#1219"));
+        assert!(line("#9944").contains("◦ ?"), "{}", line("#9944"));
+        assert!(line("#4831").contains("◦ ? #4840+2"), "{}", line("#4831"));
+        assert!(line("#1190").contains("✓ ✓ #1212") && line("#1190").contains("in v3.8.0"));
+        assert!(line("#2199").contains("not released"));
+        assert!(line("#305").contains("- ") && line("#305").contains("not planned"));
+        for n in ["#4788", "#9902", "#1219", "#9944", "#4831"] {
+            assert!(
+                !line(n).contains("released") && !line(n).contains(" in v"),
+                "{n}: {}",
+                line(n)
+            );
+        }
+        assert!(line("#2221").contains("blocked") && line("#2221").contains("agent"));
+    }
+
+    /// Rows for the ship tag's rules: a fix in another repo, a reverted
+    /// fix, an open issue whose fix merged, and an issue closed as not
+    /// planned whose linked PR shipped.
+    fn ship_rows() -> Vec<StoredIssue> {
+        let mut other = closed(
+            issue("billing", 1307, "Fixed in the client", HOUR),
+            StateReason::Completed,
+            HOUR,
+        );
+        other.record.fixes = fixes(vec![merged("go-gh", 12, "jo-ochre", DAY)]);
+        other.ship = Ship::In {
+            release: "v2.11.0".into(),
+            prerelease: false,
+        };
+        other.ship_at = Some(0);
+        let mut reverted = closed(
+            issue("billing", 1301, "Fix that was reverted", 2 * HOUR),
+            StateReason::Completed,
+            HOUR,
+        );
+        reverted.record.fixes = fixes(vec![merged("billing", 1302, "jo-ochre", DAY)]);
+        reverted.ship = Ship::Reverted;
+        let mut open_merged = issue("billing", 1303, "Open after the merge", 3 * HOUR);
+        open_merged.record.fixes = fixes(vec![merged("billing", 1304, "jo-ochre", DAY)]);
+        open_merged.ship = Ship::MergedOpen;
+        let mut dropped = closed(
+            issue("billing", 1305, "Not planned after all", 4 * HOUR),
+            StateReason::NotPlanned,
+            HOUR,
+        );
+        dropped.record.fixes = fixes(vec![merged("billing", 1306, "jo-ochre", DAY)]);
+        dropped.ship = Ship::In {
+            release: "v3.8.0".into(),
+            prerelease: false,
+        };
+        vec![other, reverted, open_merged, dropped]
+    }
+
+    /// Review of NEX-422: the ship tag says only what shipped the issue.
+    /// A reverted fix reads `reverted`, never `in vX`; an open issue whose
+    /// fix merged has no ship tag; an issue closed as not planned shows no
+    /// release; a fix in another repo names that repo's release, with the
+    /// owner where the row has room. The preview words each.
+    #[test]
+    fn the_ship_tag_names_only_what_shipped_the_issue() {
+        let theme = || Theme::new(IconSet::Unicode, false);
+        let line = |screen: &str, n: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(n))
+                .unwrap_or_else(|| panic!("{n}: {screen}"))
+                .to_owned()
+        };
+        let h = open_with(theme(), ship_rows(), sync(MIN, None)).no_preview();
+        let wide = h.screen(200, 34);
+        assert!(
+            line(&wide, "#1307").contains("in ochre-labs/go-gh v2.11.0"),
+            "{wide}"
+        );
+        let narrow = h.screen(120, 30);
+        assert!(
+            line(&narrow, "#1307").contains("in go-gh v2.11.0"),
+            "{narrow}"
+        );
+        for screen in [&wide, &narrow] {
+            let r = line(screen, "#1301");
+            assert!(r.contains("reverted") && !r.contains(" in v"), "{r}");
+            let o = line(screen, "#1303");
+            assert!(
+                !o.contains("released") && !o.contains(" in v") && !o.contains("reverted"),
+                "{o}"
+            );
+            let d = line(screen, "#1305");
+            assert!(d.contains("not planned") && !d.contains("v3.8.0"), "{d}");
+        }
+        // The preview's Ship line of each.
+        for (row, words) in [
+            (0, "in ochre-labs/go-gh v2.11.0"),
+            (1, "merged, but its merge was reverted"),
+            (2, "merged, but the issue is open"),
+        ] {
+            let chosen = ship_rows().remove(row);
+            let screen = open_with(theme(), vec![chosen], sync(MIN, None)).screen(200, 50);
+            let ship = line(&screen, "Ship");
+            assert!(ship.contains(words), "{words}: {ship}");
+        }
+        // Second review: the issue closed as not planned names no release
+        // of its own in the preview, and `ship:released` leaves it out.
+        let dropped = ship_rows().remove(3);
+        let screen = open_with(theme(), vec![dropped], sync(MIN, None)).screen(200, 50);
+        let ship = line(&screen, "Ship");
+        assert!(
+            ship.contains("the linked PR is in v3.8.0; the issue was closed as not planned")
+                && !ship.contains(theme().icons.ok),
+            "{ship}"
+        );
+        let mut h = open_with(theme(), ship_rows(), sync(MIN, None)).no_preview();
+        h.drawn(200, 34);
+        h.press(KeyCode::Char('/'));
+        for c in "ship:released".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let released = h.screen(200, 34);
+        assert!(
+            released.contains("#1307") && !released.contains("#1305"),
+            "{released}"
+        );
+    }
+
+    /// Review of NEX-422: a moved issue's preview names where it lives
+    /// now from the pane's read, and says "another repo" before it; never
+    /// the stored ID.
+    #[test]
+    fn a_moved_issue_says_where_by_name() {
+        let mut moved = issue("billing", 1219, "Tax ID missing on PDF invoices", HOUR);
+        moved.moved_to = Some(IssueId {
+            host: Host::github_com(),
+            repo_db_id: 999,
+            number: 40,
+        });
+        let mut h = open_with(
+            Theme::new(IconSet::Unicode, false),
+            vec![moved.clone()],
+            sync(MIN, None),
+        );
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("moved to another repo"), "{screen}");
+        assert!(!screen.contains("issue:gh"), "{screen}");
+        h.app.ask_prefetch();
+        h.app.update(&Update::IssuePreview {
+            id: moved.id.clone(),
+            preview: Some(Arc::new(IssuePreview {
+                issue: moved,
+                doc: Arc::new(ngt_core::markdown::Doc::parse("")),
+                reply: None,
+                moved_ref: Some("ochre-labs/payments#40".into()),
+            })),
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("moved to ochre-labs/payments#40"),
+            "{screen}"
+        );
+    }
+
+    /// From 140 columns the REPO column shows the owner too, sized to the
+    /// widest name; narrower, the names alone.
+    #[test]
+    fn a_wide_list_names_the_owner() {
+        let h = open(IconSet::Unicode).no_preview();
+        let wide = h.screen(200, 34);
+        assert!(wide.contains("ochre-labs/api-gateway #4788"), "{wide}");
+        let narrow = h.screen(120, 30);
+        assert!(narrow.contains(" api-gateway #4788"), "{narrow}");
+        assert!(!narrow.contains("ochre-labs/api-gateway #4788"), "{narrow}");
+    }
+
+    /// NEX-422: the first sync's pages show their rows at once; the count
+    /// stays `?` until the whole read is stored, and the header says the
+    /// tab is updating.
+    #[test]
+    fn a_first_sync_shows_its_pages_with_an_unknown_count() {
+        let mut h = Harness::new(IconSet::Unicode);
+        h.press(KeyCode::Char('I'));
+        h.app.update(&Update::IssueSyncing(Some(assigned_key())));
+        h.app.update(&Update::IssueTab {
+            key: assigned_key(),
+            view: Arc::new(IssueTabView {
+                sync: None,
+                issues: rows()[..3].to_vec(),
+            }),
+        });
+        let screen = h.screen(80, 24);
+        let tabs = screen.lines().nth(1).unwrap();
+        assert!(tabs.contains("Assigned ?"), "{tabs}");
+        assert!(
+            screen.contains("#4788") && screen.contains("#1219"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Not synced yet"), "{screen}");
+        assert!(screen.contains("updating"), "{screen}");
+    }
+
+    /// Before the first read of a tab its count is `?`, never 0.
+    #[test]
+    fn a_tab_never_read_counts_unknown() {
+        let screen = open(IconSet::Unicode).screen(80, 24);
+        let tabs = screen.lines().nth(1).unwrap();
+        assert!(tabs.contains("Mentioned ?"), "{tabs}");
+        assert!(tabs.contains("Reported 6"), "{tabs}");
+    }
+
+    /// A failed sync keeps every row, says why, and how old they are.
+    #[test]
+    fn a_failed_sync_keeps_the_rows_with_their_age() {
+        let h = open_with(
+            Theme::new(IconSet::Unicode, false),
+            rows(),
+            sync(20 * MIN, Some("rate limited by github.com")),
+        );
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("#4788"), "{screen}");
+        assert!(
+            screen.contains("sync failed 3m ago: rate limited by github.com"),
+            "{screen}"
+        );
+        assert!(screen.contains("showing data from 20m ago"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// `I` and `:issues` open the view, which asks for its first tab; `r`
+    /// syncs it; Enter and `o` open the issue in the browser until the
+    /// issue view comes (NEX-423); Tab shows the next tab.
+    #[test]
+    fn keys_reach_the_session() {
+        let mut h = Harness::new(IconSet::Unicode);
+        commands_of(&mut h);
+        h.press(KeyCode::Char('I'));
+        assert!(commands_of(&mut h).contains(&Command::IssueTab {
+            tab: 0,
+            sync: false
+        }));
+        let mut h = open(IconSet::Unicode);
+        h.drawn(80, 24);
+        commands_of(&mut h);
+        h.press(KeyCode::Char('r'));
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Tab);
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.contains(&Command::IssueTab { tab: 0, sync: true }),
+            "{sent:?}"
+        );
+        assert!(
+            sent.contains(&Command::Browse(ngt_core::web::Page::Issue {
+                repo: "ochre-labs/api-gateway".into(),
+                number: 4788
+            })),
+            "{sent:?}"
+        );
+        assert!(sent.contains(&Command::IssueTab {
+            tab: 1,
+            sync: false
+        }));
+        // The bar's `:issues` goes back to the view open already.
+        let mut h = Harness::new(IconSet::Unicode);
+        commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        for c in "issues".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::IssueTab {
+            tab: 0,
+            sync: false
+        }));
+        assert!(h.screen(80, 24).contains("Assigned"));
+    }
+
+    /// `/` filters the rows by their facts: `fix:merged` keeps the two
+    /// merged fixes, `fix:unknown` the rows whose fix is not known.
+    #[test]
+    fn the_filter_reads_the_flow_facts() {
+        let mut h = open(IconSet::Unicode);
+        h.drawn(80, 24);
+        let filtered = |h: &mut Harness, q: &str| {
+            h.press(KeyCode::Char('/'));
+            for c in q.chars() {
+                h.press(KeyCode::Char(c));
+            }
+            h.press(KeyCode::Enter);
+            let screen = h.screen(80, 24);
+            // Esc clears the applied filter; a second would leave.
+            h.press(KeyCode::Esc);
+            screen
+        };
+        let merged = filtered(&mut h, "fix:merged");
+        assert!(
+            merged.contains("#1190") && merged.contains("#2199"),
+            "{merged}"
+        );
+        assert!(!merged.contains("#4788"), "{merged}");
+        let unknown = filtered(&mut h, "fix:unknown");
+        assert!(
+            unknown.contains("#9944") && unknown.contains("#4831"),
+            "{unknown}"
+        );
+        assert!(!unknown.contains("#1219"), "{unknown}");
+        let released = filtered(&mut h, "ship:released");
+        assert!(
+            released.contains("#1190") && !released.contains("#2199"),
+            "{released}"
+        );
+    }
+
+    /// The PR view's Fixes line: each issue it closes, first in the facts,
+    /// with its state, type, `+1` count and reporter; an issue the cache
+    /// does not hold by its ref, after `?`.
+    #[test]
+    fn the_pr_view_names_the_issues_it_fixes() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        let id = h.opened_id().unwrap();
+        let mut stored = issue(
+            "api-gateway",
+            4788,
+            "Sessions drop after token refresh under load",
+            12 * MIN,
+        );
+        stored.record.issue_type = Some(Some("bug".into()));
+        stored.record.thumbs_up = Some(4);
+        h.app.update(&Update::PrFixes {
+            id,
+            issues: Arc::new(vec![
+                ClosedIssue {
+                    repo: "ochre-labs/api-gateway".into(),
+                    number: 4788,
+                    issue: Some(stored),
+                },
+                ClosedIssue {
+                    repo: "acme/web".into(),
+                    number: 12,
+                    issue: None,
+                },
+            ]),
+        });
+        let screen = h.screen(80, 24);
+        let at = |s: &str| {
+            screen
+                .lines()
+                .position(|l| l.contains(s))
+                .unwrap_or_else(|| panic!("{s}: {screen}"))
+        };
+        let fixes = at("Fixes");
+        assert!(
+            screen.lines().nth(fixes).unwrap().contains(
+                "◦ ochre-labs/api-gateway#4788 Sessions drop after token refresh under load"
+            ) || screen
+                .lines()
+                .nth(fixes)
+                .unwrap()
+                .contains("#4788 Sessions drop"),
+            "{screen}"
+        );
+        assert!(screen.contains("bug · 4 +1 · reported by you"), "{screen}");
+        assert!(at("? acme/web#12") > fixes, "{screen}");
+        assert!(fixes < at("Size"), "first in the facts: {screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Commands the app sent, without `Active`.
+    fn commands_of(h: &mut Harness) -> Vec<Command> {
+        std::iter::from_fn(|| h.commands.try_recv().ok())
+            .filter(|c| *c != Command::Active)
+            .collect()
     }
 }

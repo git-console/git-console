@@ -820,6 +820,11 @@ pub struct LandedRow {
     /// Mapped after my last look at its repo (NEX-380): by mapping, not
     /// by when it landed, so a landing mapped late still counts as new.
     pub new: bool,
+    /// The issues its PR closes, as GitHub links them (NEX-422), each as
+    /// `owner/name` and number: from the closing PRs the issue tabs read
+    /// and the PR's stored closing links. Empty also when none is
+    /// stored: not "it closes none".
+    pub closes: Vec<(String, u64)>,
 }
 
 /// How long a landed commit's CI took, over the newest run of each

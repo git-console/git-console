@@ -145,7 +145,8 @@ Query text stays inside the GitHub crate (ADR 0026's direction).
 - The tab sync is built in core (`issues::sync_tab`): the account's
   stored rate limit and the tab's own backoff hold it, a claim on the
   tab's `sync_state` row (`issues:<key>`) shares the slot, and a
-  background read waits while the GraphQL budget keeps its tenth. When
+  background read waits while the GraphQL budget keeps its tenth (the
+  tab on screen is the user's own read and does not wait, NEX-422). When
   the session runs it (timers, presence, the tab on screen) comes with
   the issues view (NEX-420 step 2).
 - Transfers on the host (2026-11-16, public repos): GraphQL

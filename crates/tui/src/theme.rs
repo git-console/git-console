@@ -53,6 +53,8 @@ pub struct Icons {
     pub minus: &'static str,
     /// The host reported nothing (no checks, no review decision).
     pub none: &'static str,
+    /// An issue closed as a duplicate (NEX-422).
+    pub duplicate: &'static str,
     /// Not fetched yet: we do not know.
     pub unknown: &'static str,
     pub sort_desc: &'static str,
@@ -130,6 +132,7 @@ impl Icons {
             conflict: "↯",
             minus: "−",
             none: "-",
+            duplicate: "=",
             unknown: "?",
             sort_desc: "▾",
             sort_asc: "▴",
@@ -179,6 +182,7 @@ impl Icons {
                 conflict: "X",
                 minus: "-",
                 none: "-",
+                duplicate: "=",
                 unknown: "?",
                 sort_desc: "v",
                 sort_asc: "^",

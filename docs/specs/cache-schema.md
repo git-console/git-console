@@ -2514,9 +2514,12 @@ only when the stored field of its own direction is 0.
       holds the tabs (`world_hold` reads both).
     - An issue's row follows rule 3: an older `updatedAt` never
       overwrites newer facts, and on a tie the later-started read wins.
-      Its closing PRs change without moving the issue's `updatedAt` (CI,
-      a merge): they follow the read's start alone, and one read
-      replaces them whole. A read that did not ask for them keeps them.
+      Its closing PRs follow the same rule: an answer with an older
+      `updatedAt` never writes them, though its read can start later (a
+      late answer, a clock step; review of NEX-422). They change without
+      moving the issue's `updatedAt` (CI, a merge), so among reads of one
+      update the later-started read wins, and one read replaces them
+      whole. A read that did not ask for them keeps them.
     - A transfer: a read that stores an issue whose node ID a live row
       of another repo and number holds marks that row `moved_to` (unless
       that row's `updatedAt` is newer). A detail read for a stored issue

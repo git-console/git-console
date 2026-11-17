@@ -2466,6 +2466,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
     let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -2830,6 +2831,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
     app.update(&Update::Landed(Box::new(Feed {
         filter: ngt_core::landed::Filter::default(),
         rows: vec![LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -3511,6 +3513,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         conversation: None,
     };
     let tip = |i: usize| ngt_core::landed::LandedRow {
+        closes: Vec::new(),
         repo_db_id: 1,
         mapped_seq: 1,
         new: false,
@@ -5177,4 +5180,251 @@ fn a_list_with_fading_rows_repaints_within_budget() {
     }));
     assert_eq!(app.next_frame_ms(), None, "the fades are done");
     within_budget("fading rows", times);
+}
+
+/// The issues view's row `i` at the list limit (NEX-422): titles of each
+/// length, every FIX state and ship tag, labels, assignees and a fix in
+/// another repo.
+fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
+    use ngt_core::cache::{Label, RepoRecord, StoredIssue};
+    use ngt_core::issues::{
+        Actor, FixPr, Fixes, IssueLinkRepo, IssueRecord, Ship, StateReason, SubIssues,
+    };
+    use ngt_proto::{AuthorKind, CiState, IssueId, IssueState, PrState, ReviewDecision};
+    let repo_id = 1 + (i % 23) as u64;
+    let repo = RepoRecord {
+        db_id: repo_id,
+        node_id: format!("R_{repo_id}"),
+        full_name: format!("org/repo-{repo_id}"),
+        is_private: false,
+    };
+    let number = 10_000 + i as u64;
+    let closed = i % 4 == 3;
+    let fix = |n: u64, state: PrState| FixPr {
+        node_id: format!("PR_{n}"),
+        repo: IssueLinkRepo {
+            db_id: repo_id,
+            full_name: repo.full_name.clone(),
+        },
+        number: n,
+        state,
+        is_draft: n.is_multiple_of(5),
+        created_at_ms: queue::NOW - 86_400_000,
+        merged_at_ms: (state == PrState::Merged).then_some(queue::NOW - 3_600_000),
+        merge_oid: (state == PrState::Merged).then(|| format!("{n:040x}")),
+        review_decision: Some(ReviewDecision::Approved),
+        review_known: n.is_multiple_of(3),
+        ci_state: Some(if n.is_multiple_of(7) {
+            CiState::Failure
+        } else {
+            CiState::Success
+        }),
+        ci_known: true,
+        author_login: Some(format!("author-{}", n % 40)),
+        author_kind: if n.is_multiple_of(11) {
+            AuthorKind::Bot
+        } else {
+            AuthorKind::User
+        },
+    };
+    let prs: Vec<FixPr> = (0..i % 3)
+        .map(|k| {
+            let state = match (closed, k) {
+                (true, 0) => PrState::Merged,
+                (_, 1) => PrState::Closed,
+                _ => PrState::Open,
+            };
+            fix(20_000 + (i * 3 + k) as u64, state)
+        })
+        .collect();
+    let total = prs.len() as u64 + u64::from(i.is_multiple_of(17));
+    StoredIssue {
+        id: IssueId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: repo_id,
+            number,
+        },
+        record: IssueRecord {
+            repo: repo.clone(),
+            number,
+            node_id: format!("I_{i}"),
+            title: format!(
+                "{} issue {i}",
+                "Sessions drop after token refresh ".repeat(1 + i % 5)
+            ),
+            body: None,
+            state: if closed {
+                IssueState::Closed
+            } else {
+                IssueState::Open
+            },
+            state_reason: closed.then_some(if i % 8 == 3 {
+                StateReason::NotPlanned
+            } else {
+                StateReason::Completed
+            }),
+            state_reason_known: true,
+            issue_type: Some(Some("Bug".into())),
+            author_login: Some(format!("user{}", i % 50)),
+            author_kind: AuthorKind::User,
+            author_association: "MEMBER".into(),
+            labels: (0..3)
+                .map(|k| Label {
+                    name: format!("label-{}", (i + k) % 300),
+                    color: "ededed".into(),
+                })
+                .collect(),
+            labels_total: 3,
+            assignees: vec![Actor {
+                login: format!("user{}", i % 30),
+                kind: AuthorKind::User,
+            }],
+            assignees_total: 1,
+            comments_total: Some(i as u64 % 40),
+            thumbs_up: Some(i as u64 % 9),
+            sub_issues: Some(SubIssues {
+                total: 7,
+                completed: 3,
+            }),
+            dependencies: None,
+            parent: Some(None),
+            duplicate_of: Some(None),
+            created_at_ms: queue::NOW - 30 * 86_400_000,
+            updated_at_ms: queue::NOW - i as i64 * 60_000,
+            host_updated_at: "2026-09-24T10:00:00Z".into(),
+            closed_at_ms: closed.then_some(queue::NOW - 86_400_000),
+            fixes: (!i.is_multiple_of(13)).then_some(Fixes { total, prs }),
+            closer: None,
+        },
+        fetched_at_ms: queue::NOW - 60_000,
+        fixes_at_ms: Some(queue::NOW - 60_000),
+        moved_to: None,
+        ship: match i % 4 {
+            0 => Ship::In {
+                release: format!("v3.{}.0", i % 20),
+                prerelease: false,
+            },
+            1 => Ship::NotReleased,
+            _ => Ship::NotMerged,
+        },
+        ship_at: None,
+    }
+}
+
+/// NEX-422: the issues view at its list limit (`ISSUES_LIMIT`): the tab's
+/// arrival, every key with the preview's description read and drawn, the
+/// tab switch, the facet picker and the `/` filter on the Flow facts.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_issues_view_at_its_limit_repaints_within_budget() {
+    use ngt_core::session::{ISSUES_LIMIT, Update};
+    use std::sync::Arc;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('I')));
+    let tabs = ngt_core::issues::Tab::defaults();
+    let issues: Vec<_> = (0..ISSUES_LIMIT).map(full_issue).collect();
+    let sync = ngt_core::cache::SyncStatus {
+        last_attempt_at_ms: queue::NOW,
+        last_synced_at_ms: Some(queue::NOW),
+        last_synced_end_ms: None,
+        complete: Some(true),
+        read_all: Some(true),
+        total: Some(ISSUES_LIMIT as u64),
+        last_error: None,
+        next_allowed_at_ms: None,
+        hidden: None,
+        waiting_error: None,
+        asks_error: None,
+        since_error: None,
+        links_error: None,
+    };
+    let arrival = Update::IssueTab {
+        key: tabs[0].key.clone(),
+        view: Arc::new(ngt_core::cache::IssueTabView {
+            sync: Some(sync.clone()),
+            issues: issues.clone(),
+        }),
+    };
+    app.update(&Update::IssueTabSizes(
+        tabs.iter()
+            .map(|t| ngt_core::cache::IssueTabSize {
+                key: t.key.clone(),
+                sync: Some(sync.clone()),
+                repos: (1..=23)
+                    .map(|r| (format!("org/repo-{r}"), ISSUES_LIMIT / 23))
+                    .collect(),
+            })
+            .collect(),
+    ));
+    within_budget(
+        "issues: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
+    // The preview of every row: a long description, read once per row,
+    // built before the clock starts (crates/tui/AGENTS.md).
+    let body = "Under load, about 1 in 200 requests gets a 401 right after the token refresh. "
+        .repeat(400);
+    let doc = Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let answers: Vec<Update> = issues
+        .iter()
+        .map(|i| Update::IssuePreview {
+            id: i.id.clone(),
+            preview: Some(Arc::new(ngt_core::cache::IssuePreview {
+                issue: i.clone(),
+                doc: doc.clone(),
+                reply: Some(ngt_core::issues::Reply::NotKnown),
+                moved_ref: None,
+            })),
+        })
+        .collect();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            app.ask_prefetch();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("issues: key to frame", times);
+    // Each move's answer arrives and draws.
+    let reads: Vec<Duration> = (0..RUNS)
+        .map(|i| {
+            app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            app.ask_prefetch();
+            let answer = &answers[(i + 1).min(ISSUES_LIMIT - 1)];
+            let start = Instant::now();
+            app.update(answer);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("DESCRIPTION"), "{screen}");
+    assert!(screen.contains("Under load, about 1 in 200"), "{screen}");
+    within_budget("issues: preview arrival", reads);
+    within_budget(
+        "issues: tab switch",
+        timed_switches(&mut app, &mut term, '1', '2'),
+    );
+    facet_budget(&mut app, &mut term);
+    within_budget(
+        "issues: filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "fix:merged|failing -is:closed ship:released repo:repo-1 @user1",
+        ),
+    );
 }

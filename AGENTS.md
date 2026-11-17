@@ -282,6 +282,10 @@ nearest one.
   Make the backup folder in the same command, and stop when `cp` fails
   (`|| exit 1`): a `/tmp` folder from earlier in the session was gone
   once, the backup failed, and the probe edits stayed in the code.
+- A full disk (ENOSPC) can stop a probe script before its restore,
+  and the tool then shows no output: the probe stays in the code and
+  compiles (NEX-422, `if false &&`). After a run that hit a full disk,
+  grep `git diff` for the probe's text before anything else.
 - zsh (the shell here) does not split `$var` into words. A probe script
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.

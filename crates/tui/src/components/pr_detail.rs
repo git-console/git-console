@@ -282,6 +282,56 @@ fn label(name: &str, t: &crate::Theme) -> Span<'static> {
     Span::styled(format!(" {name:<w$} ", w = LABEL_W - 2), t.faint)
 }
 
+/// The Fixes line's words for one issue the PR closes (NEX-422): how it
+/// stands, its ref, title, type, `+1` count and reporter, from the
+/// stored issue; the ref alone, after `?`, when the cache does not hold
+/// it.
+fn fixed_issue(
+    c: &ngt_core::cache::ClosedIssue,
+    pr_repo: &str,
+    me: Option<&str>,
+    t: &crate::Theme,
+) -> Vec<Span<'static>> {
+    use ngt_core::issues::Standing;
+    let reference = if c.repo.eq_ignore_ascii_case(pr_repo) {
+        format!("#{}", c.number)
+    } else {
+        format!("{}#{}", clean(&c.repo), c.number)
+    };
+    let Some(issue) = &c.issue else {
+        return vec![
+            Span::styled(t.icons.unknown, t.muted),
+            Span::raw(format!(" {reference} ")),
+            Span::styled("(not in the cache)", t.muted),
+        ];
+    };
+    let r = &issue.record;
+    let (glyph, style) = match Standing::of(r) {
+        Standing::Open => (t.icons.expected, t.body),
+        Standing::Done => (t.icons.ok, t.good),
+        Standing::NotPlanned => (t.icons.none, t.muted),
+        Standing::Duplicate => (t.icons.duplicate, t.muted),
+        Standing::Closed => (t.icons.unknown, t.muted),
+    };
+    let mut more = Vec::new();
+    if let Some(Some(kind)) = &r.issue_type {
+        more.push(clean(kind));
+    }
+    if let Some(n) = r.thumbs_up.filter(|n| *n > 0) {
+        more.push(format!("{n} +1"));
+    }
+    let reporter = match r.author_login.as_deref() {
+        Some(a) if Some(a) == me => "you".to_owned(),
+        login => clean(&super::text::author_in_text(login, r.author_kind)),
+    };
+    more.push(format!("reported by {reporter}"));
+    vec![
+        Span::styled(glyph, style),
+        Span::raw(format!(" {reference} {}", clean(&r.title))),
+        Span::styled(format!(" · {}", more.join(" · ")), t.muted),
+    ]
+}
+
 /// From this width the PR view has two columns (NEX-294, founder
 /// 2026-11-03): facts, checks and reviews at the left; the description
 /// and the threads at the right, at a reading width.
@@ -348,6 +398,9 @@ pub struct PrDetailView {
     body: Option<String>,
     /// Checks, reviews and threads as stored; `None` until fetched once.
     detail: Option<Detail>,
+    /// The issues the PR closes, as stored (NEX-422): the Fixes line.
+    /// `None`: not read yet.
+    fixes: Option<std::sync::Arc<Vec<ngt_core::cache::ClosedIssue>>>,
     /// The threads in the order the view lists them (open first), as
     /// indexes into `detail.threads`: sorted once per detail, not per frame
     /// (NEX-73).
@@ -737,6 +790,7 @@ impl PrDetailView {
             pr,
             body: None,
             detail: None,
+            fixes: None,
             thread_order: Vec::new(),
             generation: std::cell::Cell::new(0),
             head_cache: std::cell::RefCell::new(None),
@@ -1481,7 +1535,9 @@ impl PrDetailView {
             title_cols,
             ctx,
         ));
-        let mut lines = vec![self.size_line(ctx), self.areas_line(ctx), Line::raw("")];
+        // NEX-422: the issues it closes, first in the facts.
+        let mut lines = self.fixes_lines(ctx);
+        lines.extend([self.size_line(ctx), self.areas_line(ctx), Line::raw("")]);
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
             lines.extend(self.tinted(&changes::Fact::Merge, self.merge_line(ctx, cols), cols, ctx));
@@ -1679,6 +1735,26 @@ impl PrDetailView {
             threads: wrapped(&head_of_threads, c.text),
             tail: std::rc::Rc::new(tail),
         }
+    }
+
+    /// The Fixes line (NEX-422): each issue the PR closes, as stored,
+    /// one per row. Nothing while none is stored: no stored link is not
+    /// "it closes none".
+    fn fixes_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(fixes) = self.fixes.as_ref().filter(|f| !f.is_empty()) else {
+            return Vec::new();
+        };
+        let me = self.me.as_deref();
+        fixes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut spans = vec![label(if i == 0 { "Fixes" } else { "" }, t)];
+                spans.extend(fixed_issue(c, &self.pr.pr_ref.full_name, me, t));
+                Line::from(spans)
+            })
+            .collect()
     }
 
     /// The conversation (NEX-161), wrapped at `cols`: each comment's
@@ -3693,6 +3769,9 @@ impl Component for PrDetailView {
     fn update(&mut self, event: &AppEvent) {
         self.changed();
         match event {
+            Update::PrFixes { id, issues } if *id == self.pr.id => {
+                self.fixes = Some(issues.clone());
+            }
             Update::Pr(view) if view.summary.id == self.pr.id => {
                 let old_pr = std::mem::replace(&mut self.pr, view.summary.clone());
                 self.node_id = Some(view.node_id.clone());

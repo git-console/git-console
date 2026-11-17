@@ -7,6 +7,23 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The issues view (NEX-422), on `I` and `:issues`: the config's issue
+  tabs (Assigned, Reported, Mentioned by default), each with its count,
+  `?` before its first read. Each row is the fix chain: how the issue
+  stands, the PR that closes it with that PR's own state (merged, CI
+  failing, approved, open, draft; `+N` for more, `?` when not known),
+  `in v3.8.0` when a release Landed stored holds the fix (`in
+  cli/go-gh v2.11.0` for a fix in another repo), `not released` when
+  none does yet, `reverted` when a stored landing reverts it and no
+  other merged PR landed it again, and the age of the last update. An open issue, or one closed as not planned
+  or as a duplicate, shows no release. The
+  preview shows each fix PR's review and CI, the ship, labels,
+  assignees, the first member reply and the description. `/`, `f` and
+  the scope work on the rows; `r` syncs the tab, its rows show page by
+  page as they come, and a failed sync keeps the rows with their age. Enter and `o` open the issue in the browser
+  until the issue view comes. The PR view gets a Fixes line, first in
+  its facts, and Landed a `closes #n` tag, from the stored closing
+  links.
 - `ngt ci` and `ngt ci <PR>` give each check `required` (`true` when the
   base branch's rules name it, as `pr status` reads them; `null` where
   `pr status` says `required_checks` is unknown: the rules were not read

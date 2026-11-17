@@ -150,6 +150,18 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "scope",
     },
+    // NEX-422 (founder, 2026-11-16): issues in their own view, as
+    // activity and landed. Last, as `S`: it takes only cells the view's
+    // keys and the others leave free, so no footer or grid loses a key it
+    // showed before; `?` and the palette always list it.
+    Entry {
+        keys: &[Key::char('I')],
+        hint: "I",
+        label: "issues",
+        priority: 9,
+        group: Group::GoTo,
+        short: "issues",
+    },
 ];
 
 /// What `A` opens: the activity of my world, default window.
@@ -211,6 +223,7 @@ const ACTIVITY: usize = 9;
 const LANDED: usize = 10;
 const HEADER: usize = 11;
 const SCOPE: usize = 12;
+const ISSUES: usize = 13;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -560,6 +573,8 @@ pub struct App {
     /// The `f` picker's last choice per kind of view (NEX-270), shared
     /// with each view of that kind, so one opened again finds it.
     facet_memory: std::collections::HashMap<&'static str, crate::components::facets::Shared>,
+    /// The issues view's tabs (NEX-422), as the session got them.
+    issue_tabs: Vec<ngt_core::issues::Tab>,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -705,6 +720,9 @@ impl Sent {
             // Enter on a run (NEX-290): the view waits for its jobs.
             | Command::RunJobs { .. }
             | Command::Next { sync: true }
+            // NEX-422: `r` in the issues view, and its leave.
+            | Command::IssueTab { sync: true, .. }
+            | Command::IssuesLeft
             // Sent only when it changes (NEX-337).
             | Command::FeedOnScreen(_) => Self::Kept,
             // A versions diff (NEX-233) is its view's read: the view asks
@@ -781,6 +799,7 @@ impl App {
             reviewer_memory: Memories::new(PRS_KEPT),
             file_picks: crate::components::diff::file_picks(),
             facet_memory: std::collections::HashMap::new(),
+            issue_tabs: ngt_core::issues::Tab::defaults(),
             bar: None,
             sections,
             section_titles,
@@ -1783,6 +1802,11 @@ impl App {
                 let action = self.landed_view(filter);
                 self.handle_action(action);
             }
+            grammar::Command::Issues => {
+                self.bar = None;
+                let action = self.issues_view();
+                self.handle_action(action);
+            }
             grammar::Command::Doctor(args) => {
                 self.bar = None;
                 // A top-level view, as `:next` (NEX-158). It has no view
@@ -2036,6 +2060,21 @@ impl App {
             filter,
             self.tz.clone(),
         )))
+    }
+
+    /// The issues view, a top-level view (NEX-422).
+    fn issues_view(&self) -> Action {
+        Action::Top(Box::new(
+            crate::components::issues::IssuesView::new(self.issue_tabs.clone())
+                .with_account(self.account.as_deref()),
+        ))
+    }
+
+    /// The issue tabs of the config, in its order (NEX-422).
+    pub fn set_issue_tabs(&mut self, tabs: Vec<ngt_core::issues::Tab>) {
+        if !tabs.is_empty() {
+            self.issue_tabs = tabs;
+        }
     }
 
     /// What landed, with `filter`, a top-level view.
@@ -2605,6 +2644,7 @@ impl App {
         let key = match index {
             ACTIVITY => crate::components::activity::view_key(&activity_filter()),
             LANDED => crate::components::landed::view_key(&landed_filter()),
+            ISSUES => crate::components::issues::view_key(),
             _ => return false,
         };
         self.top().view_key().as_deref() == Some(key.as_str())
@@ -2650,6 +2690,7 @@ impl App {
             LAST => Action::Forward,
             ACTIVITY => self.activity_view(activity_filter()),
             LANDED => self.landed_view(landed_filter()),
+            ISSUES => self.issues_view(),
             HELP => {
                 // The row last chosen in this kind of view (NEX-246).
                 let at = self
@@ -5022,6 +5063,14 @@ mod tests {
                 "landed, loaded",
                 Box::new(|| Box::new(landed_view()) as Box<dyn Component>),
             ),
+            // NEX-422.
+            (
+                "issues, empty",
+                Box::new(|| {
+                    Box::new(crate::components::issues::IssuesView::new(Vec::new()))
+                        as Box<dyn Component>
+                }),
+            ),
             // NEX-33.
             (
                 "tree, empty",
@@ -5402,6 +5451,7 @@ mod tests {
             jiff::tz::TimeZone::UTC,
         );
         let row = |oid: char, pr: PrLink| LandedRow {
+            closes: Vec::new(),
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
