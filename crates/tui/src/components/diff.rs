@@ -4710,7 +4710,7 @@ impl DiffView {
         let first = th.comments.first();
         let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
         let age = first.map_or(String::new(), |c| {
-            format!(" · {}", ago(ctx.now_ms, c.created_at_ms))
+            format!(" · {}", ago(ctx.now_ms, c.sent_at_ms()))
         });
         // Unfolded, the text shows below: the row does not repeat it.
         let words = match first {
@@ -4782,8 +4782,7 @@ impl DiffView {
         let comment = |c: &usize| self.list[k].comments.get(*c);
         let who =
             |c: &usize| super::text::author(comment(c).and_then(|c| c.author_login.as_deref()));
-        let age =
-            |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.created_at_ms));
+        let age = |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.sent_at_ms()));
         let bold = Style::new().add_modifier(Modifier::BOLD);
         match line {
             TextLine::Author(c) => {
@@ -7700,6 +7699,7 @@ mod tests {
                     author_kind: ngt_proto::AuthorKind::User,
                     body: (*t).into(),
                     created_at_ms: 0,
+                    published_at_ms: None,
                     diff_hunk: String::new(),
                     author_association: None,
                     state: None,

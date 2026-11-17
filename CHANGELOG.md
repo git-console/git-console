@@ -1913,6 +1913,28 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A review comment drafted before you last looked at a PR, and sent
+  after it, is now marked ` · new` in the PR view and counted in "new
+  since you looked" (NEX-318). GitHub shows a review's comments only
+  when the review is sent, which can be minutes or hours after they
+  were drafted (cli/cli#14796: 6 minutes; cli/cli#14475: 4 h 43 min).
+  ngt now reads and stores when GitHub sent each review comment
+  (`publishedAt`), and uses it for "new", for how long a thread waits
+  on you in `:next`, and for the age a thread comment shows in every
+  view, in `pr threads` and in `agent-context`: the later of
+  `publishedAt` and `createdAt`, as GitHub can date `publishedAt`
+  before the comment was written. `pr threads` and `agent-context`
+  records add `published_at_ms` (GitHub's value). In `ngt next`
+  records, `waits_since_ms` and the `threads_wait_on_me` reason's
+  `since_ms` now hold the time GitHub sent the reply. Comments stored
+  before this change read as before until the next read of their PR.
+- `pr threads --after` no longer misses a review comment that was
+  drafted before the cursor and sent after it (NEX-318). GitHub's
+  comment IDs grow in the order comments are drafted
+  (ratatui#1997: a comment sent at 06:57 has a lower ID than one sent
+  at 06:51). Threads and their comments now come in the order GitHub
+  sent them, and `next` is a new cursor, `t2.<sent ms>.<id>`. A `t1`
+  cursor from before still works as before.
 - A PR with many outdated review threads opens without a timeout
   (NEX-388). GitHub took 6 to 9 s to compute the start line of 100
   outdated threads on kubernetes/kubernetes#137050, and its detail

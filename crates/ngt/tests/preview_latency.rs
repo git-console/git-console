@@ -154,7 +154,8 @@ fn detail_answer(n: u64, version: u64) -> Value {
                 "databaseId": n * 10_000 + t * 10 + c + 1,
                 "author": { "login": "reviewer", "__typename": "User" },
                 "body": format!("Comment {c} on thread {t}: this needs a lock around the refresh."),
-                "createdAt": "2026-11-01T10:00:00Z", "diffHunk": "@@ -1 +1 @@",
+                "createdAt": "2026-11-01T10:00:00Z", "publishedAt": "2026-11-01T10:00:00Z",
+                "diffHunk": "@@ -1 +1 @@",
                 "authorAssociation": "MEMBER", "state": "SUBMITTED",
                 "isMinimized": false, "minimizedReason": null,
                 "originalCommit": { "oid": head }

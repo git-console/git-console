@@ -483,6 +483,19 @@ actionable.
   (MeshMC#9). To find a slow field, time `reviewThreads(first: 100) {
   nodes { id <field> } }` one field at a time. `diffHunk` is most of
   the bytes (89% on #137050), not the time.
+
+- A review comment's `publishedAt` (NEX-318, live 2026-11-16) is when
+  its review was sent; `createdAt` is when it was drafted. Of 103
+  comments on 50 merged cli/cli PRs, 3 were sent more than 5 s later
+  (cli/cli#14796: 6 min). It is not always the later one: rust-lang/
+  rust#166005 and #166011 have it 1 s before `createdAt`, MeshMC#9
+  11 min before. A new fixture with threads needs `publishedAt` on
+  each comment (`every_fixture_thread_comment_has_its_start_line_and_
+  sent_time`); for a repo that is gone or private, copy `createdAt`
+  and say so in `contract.rs`. To add a field to old fixtures, read it
+  by thread ID (`nodes(ids:)`) and insert it after `createdAt` in the
+  file's own format.
+
 - Issues (NEX-421, live 2026-11-16, cli/cli and astral-sh/uv): a
   search page of 25 issues with the row's facts, bodies, the first 3
   closing PRs and the last close event costs 1 point (50: 2) and took

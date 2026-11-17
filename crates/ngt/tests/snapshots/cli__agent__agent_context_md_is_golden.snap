@@ -69,7 +69,7 @@ path: ratatui-widgets/src/block.rs
 +        ]);
 +        assert_eq!(buffer, expected);
 +    }
---- j-g00da (MEMBER), 2025-07-19 06:42 UTC:
+--- j-g00da (MEMBER), 2025-07-19 06:51 UTC:
 nit: maybe add a second test with no `.clear_first()` too
 ```
 untrusted-[nonce] ends
@@ -87,7 +87,7 @@ path: ratatui-widgets/src/block.rs
      }
  
 +    /// Clears the area to allow overdrawing with [Clear] before rendering.
---- j-g00da (MEMBER), 2025-07-19 06:44 UTC:
+--- j-g00da (MEMBER), 2025-07-19 06:51 UTC:
 ```suggestion
     /// Clears the area with [Clear] before rendering.
 ```
@@ -114,7 +114,7 @@ path: ratatui-widgets/src/block.rs
 +    /// Clears the area with [Clear] before rendering.
 +    ///
 +    /// ```
---- joshka (MEMBER), 2025-07-20 19:11 UTC:
+--- joshka (MEMBER), 2025-07-20 19:21 UTC:
 The doc comments produce the API docs, so they should in general capture enough information that the reader never has to wonder about why the method exists. The first line should be a simple sentence about the effect, this likely doesn't need to capture how it does things (e.g. it doesn't need to state it uses the Clear widget). Then there's a blank line and a more detailed narrative. Try to capture the essence of the PR, and information from the Clear widget and the popup article on the website in this part. Think about this from the perspective of someone that asks at least the following questions:
 - how do I clear the background behind a block
 - why do I need to do this
@@ -140,7 +140,7 @@ path: ratatui-widgets/src/block.rs
 +    /// ```
 +    #[must_use = "method moves the value of self and returns the modified value"]
 +    pub const fn clear_first(mut self) -> Self {
---- joshka (MEMBER), 2025-07-20 19:14 UTC:
+--- joshka (MEMBER), 2025-07-20 19:21 UTC:
 I like the implementation as it's reasonably simple and straightforward. I'm not convinced though that clear_first is 100% the best name for this (it's adequate though if we can't find a better one). As a name, it sort of captures how this acts rather than what the effect is. I'm not sure though what a better name might be here. Perhaps [bikeshed](https://en.wikipedia.org/wiki/Law_of_triviality) a few good options before we merge this?
 
 One approach to this might be to consider whether in the future we might extend this idea to allow some transparency to see the items behind the block. In that case assume that the bool becomes an enum and has some sort of name that captures how it works. What would you call the two cases that we're handling here today (ignoring transparency)? What is the concept?

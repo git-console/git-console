@@ -1019,7 +1019,7 @@ pub enum Reason {
         /// Of them, how many end with a bot's comment (by GitHub's
         /// account type).
         bots: u64,
-        /// When the oldest of their last comments was written.
+        /// When GitHub sent the oldest of their last comments.
         since_ms: i64,
     },
     Code {
@@ -1101,8 +1101,8 @@ pub struct NextPr {
     /// When its CI and review were read (NEX-345); `null`: never.
     pub checked_at_ms: Option<i64>,
     /// Since when the row waits on me, the TUI's `waits` (NEX-345): when
-    /// my review was asked; in `returned_to_you`, when the oldest reply
-    /// that waits on me was written. `null`: neither, or not known (a
+    /// my review was asked; in `returned_to_you`, when GitHub sent the
+    /// oldest reply that waits on me. `null`: neither, or not known (a
     /// re-review, my own PR, or the request's time was not read).
     pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
@@ -1958,7 +1958,14 @@ pub struct ThreadComment {
     /// The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,
     /// `CONTRIBUTOR`, `NONE`, …), verbatim.
     pub association: OrUnknown<String>,
+    /// When the author wrote it. A comment of a review is drafted first.
     pub created_at_ms: i64,
+    /// GitHub's `publishedAt`, verbatim: when it was sent with its review
+    /// (NEX-318). `null`: not known (stored before ngt read it). GitHub
+    /// can date it before `created_at_ms` (the review it joined); others
+    /// could first see the comment at the later of the two, which is the
+    /// order `--after` pages in and the age ngt shows.
+    pub published_at_ms: Option<i64>,
     /// Newer than the cursor (always `true` without one).
     pub new: bool,
     /// Cleaned; at most 4 KB.

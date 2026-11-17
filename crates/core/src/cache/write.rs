@@ -162,7 +162,13 @@ pub struct CommentRecord {
     /// As GitHub types the account (NEX-237).
     pub author_kind: ngt_proto::AuthorKind,
     pub body: String,
+    /// When the author wrote it. A comment of a review is drafted
+    /// first, and others see it only when the review is sent.
     pub created_at_ms: i64,
+    /// When GitHub sent it, and others could first see it (NEX-318).
+    /// `None`: not sent (the viewer's own pending review), or stored
+    /// before ngt read it. Read it through `sent_at_ms`.
+    pub published_at_ms: Option<i64>,
     /// The diff lines the comment was written on, as GitHub sends them.
     pub diff_hunk: String,
     /// The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,
@@ -175,6 +181,23 @@ pub struct CommentRecord {
     pub minimized: Option<bool>,
     /// Why, as GitHub words it (`OUTDATED`, `spam`, …); only when hidden.
     pub minimized_reason: Option<String>,
+}
+
+impl CommentRecord {
+    /// When others could first see the comment (NEX-318): what "new"
+    /// compares, the order `pr threads` pages in, and the age a view
+    /// shows. The later of GitHub's `publishedAt` and `created_at_ms`:
+    /// GitHub can date `publishedAt` before the comment existed
+    /// (Project-Tick/MeshMC#9: comment 3855647048 written at 20:22:41,
+    /// `publishedAt` 20:11:57, the review it joined; rust-lang/rust
+    /// #166005: 1 s), and nobody saw it before it was written. With no
+    /// `publishedAt`, `created_at_ms`: a row stored before ngt read it
+    /// then reads as before, and a pending comment is seen only by its
+    /// author, since it was drafted.
+    pub fn sent_at_ms(&self) -> i64 {
+        self.published_at_ms
+            .map_or(self.created_at_ms, |p| p.max(self.created_at_ms))
+    }
 }
 
 /// One comment of a PR's conversation, not on a line (NEX-161).
@@ -483,7 +506,7 @@ pub(super) const THREAD_COLUMNS: [&str; 13] = [
     "commit_known",
     "commit_oid",
 ];
-pub(super) const COMMENT_COLUMNS: [&str; 10] = [
+pub(super) const COMMENT_COLUMNS: [&str; 11] = [
     "thread_node_id",
     "author_login",
     "author_kind",
@@ -494,6 +517,7 @@ pub(super) const COMMENT_COLUMNS: [&str; 10] = [
     "state",
     "is_minimized",
     "minimized_reason",
+    "published_at_ms",
 ];
 static THREAD_UPSERT: LazyLock<String> =
     LazyLock::new(|| upsert("review_threads", "thread_node_id", &THREAD_COLUMNS));
@@ -1196,6 +1220,7 @@ pub(super) fn record_pr_detail(
                     c.minimized_reason
                         .as_ref()
                         .filter(|_| c.minimized == Some(true)),
+                    c.published_at_ms,
                 ],
             )
             .map_err(|e| Error::cache("store comment", e))?;

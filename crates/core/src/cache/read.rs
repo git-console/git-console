@@ -4074,7 +4074,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut comments = conn
         .prepare(
             "SELECT comment_db_id, author_login, author_kind, body, created_at_ms, diff_hunk,
-                    author_association, state, is_minimized, minimized_reason
+                    author_association, state, is_minimized, minimized_reason, published_at_ms
              FROM review_comments WHERE thread_node_id = ?1
              ORDER BY created_at_ms, comment_db_id",
         )
@@ -4114,6 +4114,9 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         author_kind: ngt_proto::AuthorKind::Unknown,
                         body: r.get(3)?,
                         created_at_ms: r.get(4)?,
+                        // NULL before step 75 (NEX-318): `sent_at_ms`
+                        // then takes `created_at_ms`, as before.
+                        published_at_ms: r.get(10)?,
                         diff_hunk: r.get(5)?,
                         author_association: r.get(6)?,
                         state: r.get(7)?,

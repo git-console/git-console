@@ -21,28 +21,77 @@ pub const HUNK_LINES: usize = 8;
 /// A hunk of long lines (generated code) is cut here.
 const HUNK_MAX: usize = 2 * 1024;
 
-/// Where an agent stopped reading: the newest comment it saw. GitHub's
-/// comment IDs only grow, so a later comment has a higher one.
+/// Where an agent stopped reading: the newest comment it saw.
+///
+/// GitHub's comment IDs grow in the order comments are drafted, not in
+/// the order they are sent (NEX-318): a comment drafted in a pending
+/// review gets its ID then, and others see it only when the review is
+/// sent. On ratatui#1997, orhun's comment 2217170287 was drafted at
+/// 06:28:06 and sent at 06:57:14, after j-g00da's 2217175306 (sent
+/// 06:51:29). So the cursor is by when GitHub sent a comment, then its
+/// ID (`t2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cursor(pub u64);
+pub enum Cursor {
+    /// `t1.<id>`, given before NEX-318: by comment ID alone. Still read,
+    /// as before, so an old cursor works; never given.
+    Id(u64),
+    /// `t2.<sent ms>.<id>`: after this sent time, or at it with a higher
+    /// ID (`CommentRecord::sent_at_ms`).
+    Sent { at_ms: i64, id: u64 },
+}
 
 impl Cursor {
+    /// The cursor at `c`.
+    pub fn at(c: &CommentRecord) -> Self {
+        Self::Sent {
+            at_ms: c.sent_at_ms(),
+            id: c.db_id,
+        }
+    }
+
+    /// Whether `c` comes after the cursor.
+    pub fn before(self, c: &CommentRecord) -> bool {
+        match self {
+            Self::Id(a) => c.db_id > a,
+            Self::Sent { at_ms, id } => key(c) > (at_ms, id),
+        }
+    }
+
     pub fn encode(self) -> String {
-        format!("t1.{}", self.0)
+        match self {
+            Self::Id(a) => format!("t1.{a}"),
+            Self::Sent { at_ms, id } => format!("t2.{at_ms}.{id}"),
+        }
     }
 
     /// A cursor that is not one `pr threads` gave is a usage error.
     pub fn parse(text: &str) -> Result<Self> {
-        text.strip_prefix("t1.")
-            .and_then(|n| n.parse().ok())
-            .map(Self)
-            .ok_or_else(|| {
-                Error::Usage(format!(
-                    "`{}` is not a cursor `pr threads` gave; pass the `next` of its `end` record",
-                    clean(text)
-                ))
+        let sent = |rest: &str| {
+            let (at, id) = rest.split_once('.')?;
+            Some(Self::Sent {
+                at_ms: at.parse().ok()?,
+                id: id.parse().ok()?,
             })
+        };
+        let parsed = if let Some(rest) = text.strip_prefix("t2.") {
+            sent(rest)
+        } else {
+            text.strip_prefix("t1.")
+                .and_then(|n| n.parse().ok())
+                .map(Self::Id)
+        };
+        parsed.ok_or_else(|| {
+            Error::Usage(format!(
+                "`{}` is not a cursor `pr threads` gave; pass the `next` of its `end` record",
+                clean(text)
+            ))
+        })
     }
+}
+
+/// The order the cursor walks: when GitHub sent a comment, then its ID.
+fn key(c: &CommentRecord) -> (i64, u64) {
+    (c.sent_at_ms(), c.db_id)
 }
 
 /// One comment as printed.
@@ -255,34 +304,38 @@ fn sent(c: &CommentRecord) -> bool {
 
 /// The threads to print: unresolved ones only if asked, with a comment
 /// after the cursor if one is given; in the order their newest comment
-/// came, so a cut never skips a thread (it comes again after `next`).
+/// was sent (`key`), so a cut never skips a thread (it comes again after
+/// `next`). A thread's comments come in that order too.
 pub fn select(
     threads: &[ThreadRecord],
     unresolved: bool,
     after: Option<Cursor>,
     max_bytes: usize,
 ) -> Shown {
-    let newest = |t: &ThreadRecord| t.comments.iter().filter(|c| sent(c)).map(|c| c.db_id).max();
+    fn newest(t: &ThreadRecord) -> Option<&CommentRecord> {
+        t.comments.iter().filter(|c| sent(c)).max_by_key(|c| key(c))
+    }
     let mut matched: Vec<&ThreadRecord> = threads
         .iter()
         .filter(|t| !unresolved || !t.is_resolved)
-        .filter(|t| match (newest(t), after) {
-            (None, _) => false,
-            (Some(n), Some(Cursor(a))) => n > a,
-            (Some(_), None) => true,
+        .filter(|t| {
+            t.comments
+                .iter()
+                .filter(|c| sent(c))
+                .any(|c| after.is_none_or(|a| a.before(c)))
         })
         .collect();
-    matched.sort_by_key(|t| newest(t));
+    matched.sort_by_key(|t| newest(t).map(key));
     let mut out = Shown {
         matched: matched.len(),
         next: after,
         ..Shown::default()
     };
     for t in matched {
-        let mut comments: Vec<ShownComment> = t
-            .comments
-            .iter()
-            .filter(|c| sent(c))
+        let mut kept: Vec<&CommentRecord> = t.comments.iter().filter(|c| sent(c)).collect();
+        kept.sort_by_key(|c| key(c));
+        let mut comments: Vec<ShownComment> = kept
+            .into_iter()
             .map(|c| {
                 let (body, body_truncated) = cut(&clean_lines(&c.body, clean), BODY_MAX);
                 ShownComment {
@@ -291,7 +344,7 @@ pub fn select(
                     body_truncated,
                     hidden_markup: hides_markup(&c.body),
                     code_hidden: crate::markdown::code_hidden_chars(&c.body),
-                    new: after.is_none_or(|Cursor(a)| c.db_id > a),
+                    new: after.is_none_or(|a| a.before(c)),
                 }
             })
             .collect();
@@ -320,7 +373,7 @@ pub fn select(
             }
         }
         out.bytes += size(&comments);
-        out.next = newest(t).map(Cursor);
+        out.next = newest(t).map(Cursor::at);
         out.threads.push(ShownThread {
             thread: t.clone(),
             comments,
@@ -395,6 +448,7 @@ mod tests {
             author_kind: ngt_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: id as i64,
+            published_at_ms: None,
             diff_hunk: (1..=12)
                 .map(|n| format!("+line {n}"))
                 .collect::<Vec<_>>()
@@ -420,6 +474,14 @@ mod tests {
             comments,
             viewer_can_resolve: Some(false),
             viewer_can_unresolve: Some(false),
+        }
+    }
+
+    /// The cursor at a comment of `comment`, sent when it was drafted.
+    fn at(id: u64) -> Cursor {
+        Cursor::Sent {
+            at_ms: id as i64,
+            id,
         }
     }
 
@@ -460,7 +522,7 @@ mod tests {
             ["PRRT_a", "PRRT_r", "PRRT_b"],
             "a pending thread is not there"
         );
-        assert_eq!(all.next, Some(Cursor(5)));
+        assert_eq!(all.next, Some(at(5)));
         let open = select(&threads, true, None, DEFAULT_MAX_BYTES);
         assert_eq!(ids(&open), ["PRRT_a", "PRRT_b"]);
         // New since the cursor: only threads with a newer comment, and
@@ -470,16 +532,104 @@ mod tests {
         let later = select(
             &[replied, threads[0].clone()],
             false,
-            Some(Cursor(5)),
+            Some(at(5)),
             DEFAULT_MAX_BYTES,
         );
         assert_eq!(ids(&later), ["PRRT_a"]);
         let new: Vec<bool> = later.threads[0].comments.iter().map(|c| c.new).collect();
         assert_eq!(new, [false, true]);
-        assert_eq!(later.next, Some(Cursor(7)));
-        let none = select(&threads, false, Some(Cursor(99)), DEFAULT_MAX_BYTES);
+        assert_eq!(later.next, Some(at(7)));
+        let none = select(&threads, false, Some(at(99)), DEFAULT_MAX_BYTES);
         assert!(none.threads.is_empty());
-        assert_eq!(none.next, Some(Cursor(99)), "nothing new: the cursor stays");
+        assert_eq!(none.next, Some(at(99)), "nothing new: the cursor stays");
+        // A cursor given before NEX-318 (`t1`) still pages by ID, and the
+        // next one is a `t2`.
+        let old = select(
+            &[later.threads[0].thread.clone(), threads[0].clone()],
+            false,
+            Some(Cursor::Id(5)),
+            DEFAULT_MAX_BYTES,
+        );
+        assert_eq!(ids(&old), ["PRRT_a"]);
+        assert_eq!(old.next, Some(at(7)));
+    }
+
+    /// NEX-318: GitHub's comment IDs grow in the order comments are
+    /// drafted, not sent. ratatui#1997, as GitHub answered (fixture): an
+    /// agent reads the threads at 06:55, after j-g00da's review was sent
+    /// (06:51:29, its newest comment 2217175306) and before orhun's
+    /// (06:57:14). orhun's comment 2217170287 in thread `…5VEJob` was
+    /// drafted at 06:28:06: by ID it is older than the cursor. The next
+    /// read with that cursor still gives it, as new.
+    #[test]
+    fn a_comment_drafted_before_the_cursor_and_sent_after_it_comes_next() {
+        let all = ratatui_1997();
+        let read_at = utc_ms("2025-07-19T06:55:00Z");
+        let then: Vec<ThreadRecord> = all
+            .iter()
+            .filter_map(|t| {
+                let mut t = t.clone();
+                t.comments.retain(|c| c.sent_at_ms() <= read_at);
+                t.comments_total = t.comments.len() as u64;
+                (!t.comments.is_empty()).then_some(t)
+            })
+            .collect();
+        let first = select(&then, false, None, usize::MAX);
+        assert!(!first.more);
+        assert!(!ids(&first).contains(&"PRRT_kwDOI9DLB85VEJob"));
+        let next = select(&all, false, first.next, usize::MAX);
+        let orhun = next
+            .threads
+            .iter()
+            .find(|t| t.thread.node_id == "PRRT_kwDOI9DLB85VEJob")
+            .unwrap_or_else(|| panic!("missed: {:?} after {:?}", ids(&next), first.next));
+        assert_eq!(orhun.comments[0].comment.db_id, 2_217_170_287);
+        assert!(orhun.comments[0].new);
+    }
+
+    /// The review threads of ratatui#1997 as GitHub answered (read live
+    /// 2026-11-16), from the GitHub crate's fixture.
+    fn ratatui_1997() -> Vec<ThreadRecord> {
+        let text = include_str!("../../github/tests/fixtures/pr_detail_ratatui_1997.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let pr = &v["data"]["repository"]["pullRequest"];
+        let pr = if pr.is_null() { &v["data"]["node"] } else { pr };
+        pr["reviewThreads"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                let comments = t["comments"]["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| CommentRecord {
+                        db_id: c["databaseId"].as_u64().unwrap(),
+                        created_at_ms: utc_ms(c["createdAt"].as_str().unwrap()),
+                        published_at_ms: c["publishedAt"].as_str().map(utc_ms),
+                        state: c["state"].as_str().map(Into::into),
+                        ..comment(0, c["body"].as_str().unwrap(), None)
+                    })
+                    .collect();
+                ThreadRecord {
+                    is_resolved: t["isResolved"].as_bool().unwrap(),
+                    ..thread(t["id"].as_str().unwrap(), false, comments)
+                }
+            })
+            .collect()
+    }
+
+    /// `2025-07-19T06:55:00Z` in ms since the epoch.
+    fn utc_ms(text: &str) -> i64 {
+        let n = |r: std::ops::Range<usize>| text[r].parse::<i64>().unwrap();
+        let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+        // Days from the civil date (Howard Hinnant's algorithm).
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+        let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+        ((days * 24 + n(11..13)) * 60 + n(14..16)) * 60_000 + n(17..19) * 1000
     }
 
     /// A cut stops before a thread that does not fit; `next` is the last
@@ -522,7 +672,7 @@ mod tests {
             10,
             "the newest stays"
         );
-        assert_eq!(one.next, Some(Cursor(10)));
+        assert_eq!(one.next, Some(at(10)));
     }
 
     /// Bodies are cut at 4 KB and cleaned line by line; hidden markup is
@@ -559,8 +709,28 @@ mod tests {
 
     #[test]
     fn a_cursor_round_trips_and_a_bad_one_is_refused() {
-        assert_eq!(Cursor::parse(&Cursor(42).encode()).unwrap(), Cursor(42));
-        for bad in ["", "42", "t1.", "t1.x", "v1.0000.1"] {
+        let c = Cursor::Sent {
+            at_ms: 1_752_908_234_000,
+            id: 42,
+        };
+        assert_eq!(c.encode(), "t2.1752908234000.42");
+        assert_eq!(Cursor::parse(&c.encode()).unwrap(), c);
+        // NEX-318: a cursor given before still reads, as before.
+        assert_eq!(Cursor::parse("t1.42").unwrap(), Cursor::Id(42));
+        for bad in [
+            "",
+            "42",
+            "t1.",
+            "t1.x",
+            "v1.0000.1",
+            "t2.",
+            "t2.5",
+            "t2.5.",
+            "t2.x.5",
+            "t2.5.x",
+            "t2.5.6.7",
+            "t2.5.-6",
+        ] {
             assert_eq!(
                 Cursor::parse(bad).unwrap_err().code(),
                 crate::ErrorCode::Usage

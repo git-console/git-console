@@ -13,10 +13,12 @@ fragment Threads on PullRequestReviewThreadConnection {
     viewerCanUnresolve
     # The first comment's commit is the commit the thread was written
     # on (NEX-33): `:xray pr` puts the thread under it.
+    # `createdAt` is when the comment was drafted; `publishedAt` is when
+    # GitHub sent it with its review, and others could see it (NEX-318).
     comments(first: 50) {
       totalCount
       nodes {
-        databaseId author { login __typename } body createdAt diffHunk
+        databaseId author { login __typename } body createdAt publishedAt diffHunk
         startLine authorAssociation state isMinimized minimizedReason
         originalCommit { oid }
       }

@@ -227,12 +227,14 @@ pub fn is_new(at_ms: Option<i64>, by: Option<&str>, since_ms: i64, me: Option<&s
 }
 
 /// Whether thread `th` is new after `since_ms`, by `is_new`: its first
-/// comment is. A thread that is not new can hold new replies, also one
-/// the viewer started: a reply by another to it is news to the viewer.
+/// comment is. A review comment is dated when GitHub sent it
+/// (`CommentRecord::sent_at_ms`, NEX-318), not when it was drafted. A
+/// thread that is not new can hold new replies, also one the viewer
+/// started: a reply by another to it is news to the viewer.
 pub fn thread_is_new(th: &crate::cache::ThreadRecord, since_ms: i64, me: Option<&str>) -> bool {
     th.comments.first().is_some_and(|c| {
         is_new(
-            Some(c.created_at_ms),
+            Some(c.sent_at_ms()),
             c.author_login.as_deref(),
             since_ms,
             me,
@@ -269,7 +271,7 @@ pub fn new_replies_in(th: &crate::cache::ThreadRecord, since_ms: i64, me: Option
         .iter()
         .filter(|c| {
             is_new(
-                Some(c.created_at_ms),
+                Some(c.sent_at_ms()),
                 c.author_login.as_deref(),
                 since_ms,
                 me,
@@ -929,6 +931,7 @@ mod tests {
             author_kind: ngt_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
+            published_at_ms: None,
             diff_hunk: String::new(),
             author_association: None,
             state: None,
@@ -982,6 +985,62 @@ mod tests {
         cut.comments_total = 60;
         assert_eq!(waits(&cut, None), None);
         assert_eq!(waits_on_me(&threads[0], None, None), None);
+    }
+
+    /// NEX-318: a review comment is new by when GitHub sent it, not by
+    /// when it was drafted. A comment with no sent time (stored before
+    /// ngt read it, or pending) counts by when it was drafted, as before.
+    #[test]
+    fn a_comment_is_new_by_when_github_sent_it() {
+        use crate::cache::{CommentRecord, ThreadRecord};
+        let c = |who: &str, drafted: i64, sent: Option<i64>| CommentRecord {
+            db_id: drafted as u64,
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: String::new(),
+            created_at_ms: drafted,
+            published_at_ms: sent,
+            diff_hunk: String::new(),
+            author_association: None,
+            state: None,
+            minimized: None,
+            minimized_reason: None,
+        };
+        let th = |comments: Vec<CommentRecord>| ThreadRecord {
+            node_id: "T".into(),
+            path: "p".into(),
+            line: None,
+            original_line: None,
+            start_line: None,
+            diff_side: None,
+            is_resolved: false,
+            is_outdated: false,
+            comments_total: comments.len() as u64,
+            comments,
+            viewer_can_resolve: None,
+            viewer_can_unresolve: None,
+        };
+        // Drafted before 100, sent after it: new.
+        let started = th(vec![c("lena", 90, Some(110))]);
+        assert!(thread_is_new(&started, 100, Some("me")));
+        let replied = th(vec![c("lena", 10, Some(10)), c("jdoe", 95, Some(105))]);
+        assert_eq!(new_replies_in(&replied, 100, Some("me")), 1);
+        assert_eq!(activity_since(&[started, replied], 100, Some("me")), (1, 1));
+        // GitHub can date the sending before the comment was written
+        // (Project-Tick/MeshMC#9): the later of the two decides.
+        assert!(thread_is_new(
+            &th(vec![c("lena", 101, Some(99))]),
+            100,
+            None
+        ));
+        assert!(!thread_is_new(
+            &th(vec![c("lena", 99, Some(98))]),
+            100,
+            None
+        ));
+        // No sent time: the draft time, as before NEX-318.
+        assert!(thread_is_new(&th(vec![c("lena", 110, None)]), 100, None));
+        assert!(!thread_is_new(&th(vec![c("lena", 90, None)]), 100, None));
     }
 
     /// NEX-199: GitHub gives one permission for each direction. Live, a

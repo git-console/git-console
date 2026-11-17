@@ -624,17 +624,29 @@ actionable.
   read-back, in 7 of 10 runs at the 15 s cadence (NEX-241).
 
 - The PR view's visit (NEX-315, `seen::Opened`) compares GitHub's
-  `createdAt` and `submittedAt` with ngt's fetch start of the detail
-  shown, or the newest host time in it if later (`seen::data_of`:
-  GitHub reads after the request starts): two clocks, by founder
-  decision. `Command::Open` reads the visit after it sends the stored
-  PR: the whole seen file parses in 20 ms with 2,000 hunks in each of
-  200 PRs, 440 ms at `HUNKS_KEPT` (release, 2026-11-09). A review comment's
-  `createdAt` is when it was drafted, not sent: on cli/cli 2 of 89
-  thread comments were sent up to 6 minutes later (2026-11-08), so one
-  drafted before a visit and sent after it is not marked. Visits have
-  their own cap (`OPENED_KEPT`): under the one `PRS_KEPT` cap, opening
-  PRs would drop the diffs' seen hunks.
+  `createdAt`, `submittedAt` and, for review comments, `publishedAt`
+  with ngt's fetch start of the detail shown, or the newest host time
+  in it if later (`seen::data_of`: GitHub reads after the request
+  starts): two clocks, by founder decision. `Command::Open` reads the
+  visit after it sends the stored PR: the whole seen file parses in
+  20 ms with 2,000 hunks in each of 200 PRs, 440 ms at `HUNKS_KEPT`
+  (release, 2026-11-09). Visits have their own cap (`OPENED_KEPT`):
+  under the one `PRS_KEPT` cap, opening PRs would drop the diffs' seen
+  hunks.
+- A review comment's `createdAt` is when it was drafted; GitHub sends
+  it with its review at `publishedAt` (NEX-318: cli/cli#14475, 4 h 43
+  min later). Whenever ngt asks "when could the user first see it"
+  ("new", `data_of`, how long a thread waits, the age shown), read
+  `CommentRecord::sent_at_ms`, never `created_at_ms`: the later of the
+  two, and `created_at_ms` for a pending comment and a row stored
+  before step 75. The two times are not in order (MeshMC#9: comment
+  3855647048 written at 20:22:41, `publishedAt` 20:11:57; rust-lang/
+  rust#166005: 1 s): never CHECK one against the other, and never show
+  a comment as seen before it was written. Records keep GitHub's
+  `publishedAt` raw. `pr threads --after` pages by (sent time, ID),
+  never by ID alone: IDs grow in draft order (ratatui#1997). A test
+  helper that clones a fixture comment and changes its `createdAt`
+  changes `publishedAt` too.
 
 - Unreleased commits (NEX-313, live on cli/cli 2026-11-08): count them
   on `main_chain`, never from landed rows. GitHub's activity listed no

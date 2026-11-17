@@ -570,6 +570,7 @@ mod tests {
                 author_kind: ngt_proto::AuthorKind::User,
                 body: "x".into(),
                 created_at_ms: at,
+                published_at_ms: None,
                 diff_hunk: String::new(),
                 author_association: None,
                 state: None,

@@ -475,9 +475,14 @@ fn threads_human(records: &[Value], pr_ref: &str, account: &str, now_ms: i64) ->
             if let Some(n) = c["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
                 mark.push_str(&format!(" · {}", code_hidden_words(n)));
             }
+            // The age says when GitHub sent it (NEX-318); with no such
+            // time, when it was written.
+            let sent = c["published_at_ms"]
+                .as_i64()
+                .or_else(|| c["created_at_ms"].as_i64());
             lines.push(format!(
                 "  {who} ({tie}) · {}{mark}",
-                ngt_core::time::ago(now_ms, c["created_at_ms"].as_i64().unwrap_or(0))
+                ngt_core::time::ago(now_ms, sent.unwrap_or(0))
             ));
             for l in c["body"].as_str().unwrap_or_default().lines() {
                 lines.push(format!("    {l}"));
@@ -2617,6 +2622,26 @@ mod tests {
             "kind": "push", "ref": "refs/heads/main", "actor": null });
         let line = super::human(&event, NOW);
         assert!(line.ends_with("  (unknown)"), "{line}");
+    }
+
+    /// NEX-318: a thread comment's age in `pr threads` says when GitHub
+    /// sent it; with no such time (`null`), when it was written.
+    #[test]
+    fn pr_threads_age_a_comment_from_when_github_sent_it() {
+        let threads = [
+            serde_json::json!({ "type": "meta" }),
+            serde_json::json!({ "type": "thread", "path": "src/a.rs", "line": 3, "id": "T_1",
+                "comments": [
+                    { "author": "lena", "association": "MEMBER", "created_at_ms": NOW - 2 * HOUR,
+                      "published_at_ms": NOW - HOUR, "body": "Why?" },
+                    { "author": "sam", "association": "MEMBER", "created_at_ms": NOW - 3 * HOUR,
+                      "published_at_ms": null, "body": "Because." },
+                ] }),
+            serde_json::json!({ "type": "end", "count": 1, "matched": 1, "more": false }),
+        ];
+        let text = threads_human(&threads, "o/r#8", "me@github.com", NOW);
+        assert!(text.contains("\n  lena (MEMBER) · 1h ago\n"), "{text}");
+        assert!(text.contains("\n  sam (MEMBER) · 3h ago\n"), "{text}");
     }
 
     /// NEX-345: `xray compare` for people, as cli/cli#14356 v8..v9 reads

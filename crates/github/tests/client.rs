@@ -1406,6 +1406,7 @@ mod thread_pages {
             json!({
                 "databaseId": 100 * n + c + 1, "author": { "login": "octocat", "__typename": "User" },
                 "body": format!("Comment {c} on thread {n}"), "createdAt": "2026-11-01T10:00:00Z",
+                "publishedAt": "2026-11-01T10:00:00Z",
                 "diffHunk": "@@ -1 +1 @@", "authorAssociation": "MEMBER", "state": "SUBMITTED",
                 "isMinimized": false, "minimizedReason": null,
                 "originalCommit": { "oid": "0123456789abcdef0123456789abcdef01234567" }

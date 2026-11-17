@@ -25,8 +25,15 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 75 (NEX-318): no time a review comment was sent. Run it
+/// first in a test that sets `user_version` below 75 and does not run
+/// `UNDO_70` or `UNDO_58` (they hold it).
+const UNDO_75: &str = "
+ALTER TABLE review_comments DROP COLUMN published_at_ms;
+";
+
 /// Undoes step 74 (NEX-421): no issues. Run it first in a test that
-/// sets `user_version` below 74.
+/// sets `user_version` below 74, after `UNDO_75`.
 const UNDO_74: &str = "
 DROP TABLE issue_triage; DROP TABLE issue_members;
 DROP TABLE issue_comment_fts; DROP TABLE issue_comment_trigram; DROP TABLE issue_comments;
@@ -35,11 +42,13 @@ DROP TABLE issue_fts; DROP TABLE issue_trigram; DROP VIEW issue_text;
 DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 ";
 
-/// Undoes steps 72 to 70: no base drift (step 72, NEX-387), no journey
-/// rule on the life line (step 71, NEX-384), no base commit with a
-/// detail (step 70, NEX-382). Run it first in a test that sets
-/// `user_version` below 70.
+/// Undoes steps 75 to 70: no time a review comment was sent (step 75,
+/// NEX-318), no issues (step 74, NEX-421), no base drift (steps 73 and
+/// 72, NEX-410, NEX-387), no journey rule on the life line (step 71,
+/// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
+/// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE review_comments DROP COLUMN published_at_ms;
 DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
 DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
 DROP TABLE IF EXISTS issue_comments; DROP TABLE IF EXISTS issue_details;
@@ -59,8 +68,10 @@ DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 72 to 58, as a cache from an older release holds them:
-/// no base drift (step 72, NEX-387),
+/// Undoes steps 75 to 58, as a cache from an older release holds them:
+/// no time a review comment was sent (step 75, NEX-318),
+/// no issues (step 74, NEX-421),
+/// no base drift (steps 73 and 72, NEX-410, NEX-387),
 /// no journey rule on the life line (step 71, NEX-384),
 /// no base commit with a detail (step 70, NEX-382),
 /// no mapping numbers on landed commits (step 69, NEX-380),
@@ -73,6 +84,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE review_comments DROP COLUMN published_at_ms;
 DROP TABLE IF EXISTS issue_triage; DROP TABLE IF EXISTS issue_members;
 DROP TABLE IF EXISTS issue_comment_fts; DROP TABLE IF EXISTS issue_comment_trigram;
 DROP TABLE IF EXISTS issue_comments; DROP TABLE IF EXISTS issue_details;
@@ -2311,6 +2323,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
                 author_kind: ngt_proto::AuthorKind::User,
                 body: format!("comment {c}"),
                 created_at_ms: c as i64,
+                published_at_ms: None,
                 diff_hunk: "@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}".into(),
                 author_association: None,
                 state: None,
@@ -2783,6 +2796,51 @@ async fn a_pr_detail_round_trips() {
     assert_eq!(
         cache.get_pr(id(1, 1)).await.unwrap().unwrap().node_id,
         "PR_1_1"
+    );
+}
+
+/// NEX-318: the step that stores when GitHub sent a review comment keeps
+/// the comments stored before it. They have no sent time and read as
+/// before: sent when they were written. The next detail read stores
+/// GitHub's time.
+#[tokio::test]
+async fn a_comment_stored_before_its_sent_time_reads_as_before() {
+    let dir = Dir::new("comment-sent-upgrade");
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let d = detail(vec![], vec![thread("T_1", false, &[5, 6])]);
+        cache.record_pr_detail(200, d).await.unwrap();
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // The cache as the release before the step left it.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "ALTER TABLE review_comments DROP COLUMN published_at_ms;
+         PRAGMA user_version = {};",
+        schema::STEPS.len() - 1
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let times = |d: PrDetailView| -> Vec<(i64, Option<i64>, i64)> {
+        d.threads[0]
+            .comments
+            .iter()
+            .map(|c| (c.created_at_ms, c.published_at_ms, c.sent_at_ms()))
+            .collect()
+    };
+    assert_eq!(times(stored(&cache).await), [(5, None, 5), (6, None, 6)]);
+    let mut d = detail(vec![], vec![thread("T_1", false, &[5, 6])]);
+    d.threads[0].comments[0].published_at_ms = Some(40);
+    cache.record_pr_detail(300, d).await.unwrap();
+    assert_eq!(
+        times(stored(&cache).await),
+        [(5, Some(40), 40), (6, None, 6)]
     );
 }
 
@@ -17369,6 +17427,7 @@ async fn a_step_73_cache_upgrades_to_issues() {
     }
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_75).unwrap();
     conn.execute_batch(UNDO_74).unwrap();
     conn.execute_batch("PRAGMA user_version = 73;").unwrap();
     drop(conn);

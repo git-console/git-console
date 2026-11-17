@@ -2642,6 +2642,7 @@
               "type": "integer"
             },
             "created_at_ms": {
+              "description": "When the author wrote it. A comment of a review is drafted first.",
               "format": "int64",
               "type": "integer"
             },
@@ -2657,6 +2658,14 @@
             "new": {
               "description": "Newer than the cursor (always `true` without one).",
               "type": "boolean"
+            },
+            "published_at_ms": {
+              "description": "GitHub's `publishedAt`, verbatim: when it was sent with its review\n(NEX-318). `null`: not known (stored before ngt read it). GitHub\ncan date it before `created_at_ms` (the review it joined); others\ncould first see the comment at the later of the two, which is the\norder `--after` pages in and the age ngt shows.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2665,6 +2674,7 @@
             "author_kind",
             "association",
             "created_at_ms",
+            "published_at_ms",
             "new",
             "body",
             "body_truncated",
@@ -6351,7 +6361,7 @@
               ]
             },
             "waits_since_ms": {
-              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when the oldest reply\nthat waits on me was written. `null`: neither, or not known (a\nre-review, my own PR, or the request's time was not read).",
+              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when GitHub sent the\noldest reply that waits on me. `null`: neither, or not known (a\nre-review, my own PR, or the request's time was not read).",
               "format": "int64",
               "type": [
                 "integer",
@@ -6627,7 +6637,7 @@
                   "type": "string"
                 },
                 "since_ms": {
-                  "description": "When the oldest of their last comments was written.",
+                  "description": "When GitHub sent the oldest of their last comments.",
                   "format": "int64",
                   "type": "integer"
                 },
@@ -9790,6 +9800,7 @@
               "type": "integer"
             },
             "created_at_ms": {
+              "description": "When the author wrote it. A comment of a review is drafted first.",
               "format": "int64",
               "type": "integer"
             },
@@ -9805,6 +9816,14 @@
             "new": {
               "description": "Newer than the cursor (always `true` without one).",
               "type": "boolean"
+            },
+            "published_at_ms": {
+              "description": "GitHub's `publishedAt`, verbatim: when it was sent with its review\n(NEX-318). `null`: not known (stored before ngt read it). GitHub\ncan date it before `created_at_ms` (the review it joined); others\ncould first see the comment at the later of the two, which is the\norder `--after` pages in and the age ngt shows.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9813,6 +9832,7 @@
             "author_kind",
             "association",
             "created_at_ms",
+            "published_at_ms",
             "new",
             "body",
             "body_truncated",

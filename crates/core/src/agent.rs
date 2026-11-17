@@ -2613,6 +2613,7 @@ pub fn thread_record(t: &crate::threads::ShownThread, trust: Trust) -> r::Review
                     .as_deref()
                     .map_or(OrUnknown::UNKNOWN, |a| OrUnknown::Known(clean(a))),
                 created_at_ms: c.comment.created_at_ms,
+                published_at_ms: c.comment.published_at_ms,
                 new: c.new,
                 body: c.body.clone(),
                 body_truncated: c.body_truncated,
@@ -6143,6 +6144,7 @@ mod golden {
                     author_kind: ngt_proto::AuthorKind::Unknown,
                     body: "Fix this.\n<details>more</details>\n\n```suggestion\nfn a() {}\u{FE01}\u{FE02}\u{FE03}\nlet s = \"\u{202E}x\";\n```".into(),
                     created_at_ms: 4,
+                    published_at_ms: Some(5),
                     diff_hunk:
                         "@@ -1,0 +1,2 @@\n+fn a() {}\u{FE01}\u{FE02}\n+let s = \"\u{202E}x\";"
                             .into(),

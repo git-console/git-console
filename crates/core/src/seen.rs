@@ -161,11 +161,12 @@ pub fn data_of(detail: &crate::cache::PrDetailView) -> i64 {
         .iter()
         .flat_map(|c| &c.comments)
         .map(|c| c.created_at_ms);
+    // When GitHub sent each review comment (NEX-318), as `is_new` reads.
     let threads = detail
         .threads
         .iter()
         .flat_map(|th| &th.comments)
-        .map(|c| c.created_at_ms);
+        .map(crate::cache::CommentRecord::sent_at_ms);
     let opinions = detail.opinions.iter().flat_map(|o| &o.reviews);
     let reviews = detail
         .reviews
@@ -618,6 +619,7 @@ mod tests {
             author_kind: ngt_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
+            published_at_ms: None,
             diff_hunk: String::new(),
             author_association: None,
             state: None,
@@ -646,6 +648,9 @@ mod tests {
         assert_eq!(data_of(&d), 100, "the fetch start");
         d.threads[0].comments.push(comment(130));
         assert_eq!(data_of(&d), 130, "a thread comment");
+        // NEX-318: when GitHub sent it, not when it was drafted.
+        d.threads[0].comments[1].published_at_ms = Some(135);
+        assert_eq!(data_of(&d), 135, "a thread comment, sent later");
         d.reviews.push(review(Some(140)));
         assert_eq!(data_of(&d), 140, "a review");
         d.opinions = Some(crate::cache::Opinionated {

@@ -1396,8 +1396,17 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
    ◉ src/retry.rs:84 · new
   ```
   The rules, so "new" is always true:
-  - New is what GitHub dates (a comment's `createdAt`, a review's
-    `submittedAt`) after the data the last visit showed: the newest
+  - New is what GitHub dates (a conversation comment's `createdAt`, a
+    review's `submittedAt`, a review comment's `publishedAt`) after the data the
+    last visit showed. A review comment is drafted first (`createdAt`)
+    and others see it only when its review is sent (`publishedAt`;
+    cli/cli#14796: 6 minutes later), so one drafted before the visit and
+    sent after it is new (NEX-318). Its age, here and in every view,
+    says when it was sent: the later of `publishedAt` and `createdAt`,
+    as GitHub can date `publishedAt` before the comment was written
+    (MeshMC#9). A comment stored before ngt read `publishedAt`, or a
+    pending one, counts by `createdAt`. The data
+    the last visit showed is the newest
     detail drawn then, as of the start of its fetch, or of the newest
     time GitHub gave an item in it, if later (GitHub reads its answer
     after the request starts; review of #468). GitHub had every older

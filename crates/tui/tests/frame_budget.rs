@@ -4365,6 +4365,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
                     "This needs a lock around the refresh, or the token races. ".repeat(40)
                 },
                 created_at_ms: queue::NOW - t as i64 * 60_000,
+                published_at_ms: None,
                 diff_hunk: String::new(),
                 author_association: None,
                 state: None,

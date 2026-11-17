@@ -453,7 +453,7 @@ fn threads_part(i: &Inputs<'_>, o: &Options, text_budget: usize) -> (Part, Left)
                     .author_association
                     .as_deref()
                     .map_or("unknown".into(), clean),
-                crate::time::utc_minute(c.comment.created_at_ms),
+                crate::time::utc_minute(c.comment.sent_at_ms()),
                 if c.body_truncated { ", cut" } else { "" },
                 c.body
             ));

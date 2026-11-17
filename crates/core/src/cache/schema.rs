@@ -2197,6 +2197,17 @@ CREATE TABLE issue_triage (
   CHECK ((kind = 'staged') = (writes_json IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 75 (NEX-318): when GitHub sent a review comment
+    // (`publishedAt`). A comment of a review is drafted first
+    // (`created_at_ms`), and others see it only when the review is sent:
+    // "new" compares this time. NULL: not sent (the viewer's pending
+    // review), or stored before this step; the reader then takes
+    // `created_at_ms`, as before. No CHECK against `created_at_ms`:
+    // GitHub's `publishedAt` can be the earlier one
+    // (rust-lang/rust#166005: 1 s; Project-Tick/MeshMC#9: 11 min).
+    r#"
+ALTER TABLE review_comments ADD COLUMN published_at_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

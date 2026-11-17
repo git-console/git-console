@@ -2532,6 +2532,24 @@ only when the stored field of its own direction is 0.
       non-empty JSON array) per issue; `seq` orders them for undo.
       Behaviour comes with the Triage tab (NEX-420 step 4).
 
+75. When GitHub sent a review comment (schema step 75, NEX-318; founder
+    2026-11-16, option A). `review_comments.published_at_ms` is GitHub's
+    `publishedAt`: when the comment's review was sent, and others could
+    first see it. `created_at_ms` is when the author drafted it in a
+    pending review (cli/cli#14796: sent 6 minutes later; cli/cli#14475:
+    4 h 43 min later). "New since you looked" (`review::is_new`,
+    `thread_is_new`, `activity_since`, `new_replies_in`, `seen::news`,
+    `seen::data_of`), the time a thread waits on me (`:next`) and the age
+    a thread comment shows, and the order `pr threads --after` pages in,
+    use the later of the two (`CommentRecord::sent_at_ms`). NULL: not
+    sent (the viewer's pending review), or stored before this step;
+    then `created_at_ms`, as before. The next detail read stores it. No
+    CHECK orders the two times: GitHub's `publishedAt` can be earlier
+    (rust-lang/rust#166005: 1 s; Project-Tick/MeshMC#9: comment written
+    at 20:22:41, `publishedAt` 20:11:57, the review it joined). Records
+    keep the stored value as GitHub gave it. Edited comments
+    (`lastEditedAt`) are not stored.
+
 ### Background detail batches
 
 The selected row's missing or old detail reads alone. Later wanted rows

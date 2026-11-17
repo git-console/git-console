@@ -2879,12 +2879,14 @@ impl PrDetailView {
             let who = super::text::author(c.author_login.as_deref());
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
-            until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
-            let new = !new_thread && self.is_new(Some(c.created_at_ms), c.author_login.as_deref());
+            // When GitHub sent it (NEX-318): its age and whether it is new.
+            let sent = c.sent_at_ms();
+            until = until.min(ngt_core::time::age_changes_at(now, sent));
+            let new = !new_thread && self.is_new(Some(sent), c.author_login.as_deref());
             // GitHub hid it: say why; its text shows with `b` (NEX-161).
             if c.minimized == Some(true) && !self.full {
                 let mut spans = vec![Span::styled(
-                    format!("     {who} · {}", ago(now, c.created_at_ms)),
+                    format!("     {who} · {}", ago(now, sent)),
                     t.muted,
                 )];
                 spans.extend(new_mark(new, t));
@@ -2905,10 +2907,7 @@ impl PrDetailView {
             };
             let mut next = 0;
             out.extend(count_rows(blocks, &mut next, 0, 7, t));
-            let mut head = vec![Span::raw(format!(
-                "     {who} · {}",
-                ago(now, c.created_at_ms)
-            ))];
+            let mut head = vec![Span::raw(format!("     {who} · {}", ago(now, sent)))];
             head.extend(new_mark(new, t));
             head.push(Span::raw(format!(": {}", clean(first))));
             let rest = body.len().saturating_sub(1);

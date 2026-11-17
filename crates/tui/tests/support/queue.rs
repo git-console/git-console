@@ -397,6 +397,7 @@ fn every_thread_of(
                         ),
                     },
                     created_at_ms: NOW - (c as i64) * 60_000,
+                    published_at_ms: None,
                     diff_hunk: hunk.into(),
                     author_association: None,
                     state: None,

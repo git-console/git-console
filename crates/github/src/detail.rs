@@ -692,6 +692,9 @@ struct GqlComment {
     author: Option<Author>,
     body: String,
     created_at: String,
+    /// NEX-318: when GitHub sent the comment with its review; `null`
+    /// for a pending one. Missing (not asked): `None` too.
+    published_at: Option<String>,
     diff_hunk: Option<String>,
     /// NEX-388: the first line of the comment's range in the current
     /// diff; `null` for one line.
@@ -1012,6 +1015,10 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
                 author_login: c.author.map(|a| a.login),
                 body: c.body,
                 created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
+                published_at_ms: c
+                    .published_at
+                    .map(|at| parse_ms(&at).ok_or("comment sent time"))
+                    .transpose()?,
                 diff_hunk: c.diff_hunk.unwrap_or_default(),
                 author_association: c.author_association,
                 state: c.state,
@@ -1051,6 +1058,9 @@ mod tests {
             "cli_14952" => {
                 include_str!("../tests/fixtures/pr_detail_cli_14952_moved_threads.json")
             }
+            "cli_14796" => {
+                include_str!("../tests/fixtures/pr_detail_cli_14796_published_later.json")
+            }
             _ => unreachable!(),
         };
         serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
@@ -1083,19 +1093,54 @@ mod tests {
         );
     }
 
+    /// NEX-318: a review comment keeps when GitHub sent it apart from
+    /// when it was drafted (cli/cli#14796, merged; read 2026-11-16). The
+    /// thread's first comment was drafted at 09:44:41 and sent with its
+    /// review at 09:50:45; the reply was sent at once.
+    #[test]
+    fn a_comment_keeps_when_github_sent_it() {
+        let pr = fixture("cli_14796")["repository"]["pullRequest"].clone();
+        let d = map(serde_json::json!({ "node": pr })).unwrap();
+        let times: Vec<_> = d.threads[0]
+            .comments
+            .iter()
+            .map(|c| (c.db_id, c.created_at_ms, c.published_at_ms))
+            .collect();
+        assert_eq!(
+            times,
+            [
+                (
+                    4_358_213_254,
+                    parse_ms("2026-10-23T09:44:41Z").unwrap(),
+                    parse_ms("2026-10-23T09:50:45Z")
+                ),
+                (
+                    4_358_333_969,
+                    parse_ms("2026-10-23T09:59:24Z").unwrap(),
+                    parse_ms("2026-10-23T09:59:24Z")
+                ),
+            ]
+        );
+    }
+
     /// NEX-388 review: every review-thread comment in every fixture has
     /// `startLine`, the field the thread's start now comes from. A fixture
     /// without it reads every thread as one line, and no other test notices.
+    /// NEX-318: and `publishedAt`: without it a comment reads as sent when
+    /// it was drafted.
     #[test]
-    fn every_fixture_thread_comment_has_its_start_line() {
+    fn every_fixture_thread_comment_has_its_start_line_and_sent_time() {
         fn walk(v: &serde_json::Value, file: &str, missing: &mut Vec<String>) {
             match v {
                 serde_json::Value::Object(o) => {
                     let is_thread = o.contains_key("isOutdated") && o.contains_key("comments");
                     if is_thread && let Some(nodes) = o["comments"]["nodes"].as_array() {
                         for c in nodes {
-                            if c.get("startLine").is_none() {
-                                missing.push(format!("{file}: {}", o["id"]));
+                            // NEX-318: and when GitHub sent it.
+                            for key in ["startLine", "publishedAt"] {
+                                if c.get(key).is_none() {
+                                    missing.push(format!("{file}: {} {key}", o["id"]));
+                                }
                             }
                         }
                     }
@@ -1126,10 +1171,23 @@ mod tests {
             threads_seen > 10,
             "the walk found {threads_seen} fixtures with threads"
         );
-        assert!(
-            missing.is_empty(),
-            "comments without startLine: {missing:?}"
-        );
+        assert!(missing.is_empty(), "comments without a field: {missing:?}");
+    }
+
+    /// NEX-318: each thread comment asks when GitHub sent it. Without it
+    /// the answer has no `publishedAt`, and every comment reads as sent
+    /// when it was drafted: no test of a mapping would notice.
+    #[test]
+    fn thread_comments_ask_when_github_sent_them() {
+        let page = include_str!("threads.graphql");
+        let comments = &page[page.find("comments(first:").unwrap()..];
+        let asked: Vec<&str> = comments
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(str::split_whitespace)
+            .collect();
+        assert!(asked.contains(&"createdAt"), "{asked:?}");
+        assert!(asked.contains(&"publishedAt"), "{asked:?}");
     }
 
     /// NEX-388: the thread page never asks for the thread's own
@@ -1968,6 +2026,7 @@ mod opinion_tests {
             c["databaseId"] = db_id.into();
             c["author"] = serde_json::json!({ "login": login, "__typename": "User" });
             c["createdAt"] = "2026-09-24T09:00:00Z".into();
+            c["publishedAt"] = "2026-09-24T09:00:00Z".into();
             th["nodes"].as_array_mut().unwrap().push(c);
             th["totalCount"] = (th["totalCount"].as_u64().unwrap() + 1).into();
         }
@@ -1977,7 +2036,8 @@ mod opinion_tests {
     /// wrote last in two open threads: they wait on BagToad, the author.
     /// In the two others BagToad answered; resolved threads wait on no
     /// one. GitHub's merge state is UNKNOWN, so no merge reason: the row
-    /// is RETURNED TO YOU, aged from the older reply.
+    /// is RETURNED TO YOU, aged from the older reply, from when GitHub
+    /// sent it (NEX-318).
     #[tokio::test]
     async fn threads_that_wait_on_the_author_return_the_pr() {
         use ngt_core::next::{Lane, Replies};
@@ -1985,8 +2045,9 @@ mod opinion_tests {
         let q = next_for(&view, "BagToad", true);
         assert_eq!(codes(&q), ["threads_wait_on_me"]);
         assert_eq!(q.rows[0].lane(), Lane::Returned);
-        // 2026-09-23T08:11:01Z: williammartin's thread with no answer.
-        let since_ms = 1_790_151_061_000;
+        // 2026-09-23T12:54:33Z: williammartin's thread with no answer,
+        // sent with his review; he drafted it at 08:11:01 (NEX-318).
+        let since_ms = 1_790_168_073_000;
         assert_eq!(
             replies(&q),
             Some(Replies {
@@ -2005,8 +2066,9 @@ mod opinion_tests {
         // BagToad wrote last, wait on him.
         let q = next_for(&view, "williammartin", false);
         assert_eq!(codes(&q), ["threads_wait_on_me"]);
-        // 2026-09-23T16:30:31Z: BagToad's older answer.
-        let since_ms = 1_790_181_031_000;
+        // 2026-09-23T16:30:32Z: BagToad's older answer, sent 1 s after
+        // the draft (NEX-318).
+        let since_ms = 1_790_181_032_000;
         assert_eq!(
             replies(&q),
             Some(Replies {
@@ -2056,8 +2118,8 @@ mod opinion_tests {
             Some(Replies {
                 threads: 2,
                 bots: 2,
-                // 2026-10-21T10:12:04Z.
-                since_ms: 1_792_577_524_000
+                // 2026-10-21T10:12:05Z: sent 1 s after the draft.
+                since_ms: 1_792_577_525_000
             })
         );
     }

@@ -212,8 +212,8 @@ pub struct Replies {
     /// Of them, the threads whose last comment is a bot's: by the host's
     /// account type (NEX-237), never by a login.
     pub bots: u64,
-    /// When the oldest of those last comments was written (host time):
-    /// how long the oldest waits on me.
+    /// When GitHub sent the oldest of those last comments (host time,
+    /// `CommentRecord::sent_at_ms`): how long the oldest waits on me.
     pub since_ms: i64,
 }
 
@@ -257,7 +257,9 @@ pub fn thread_facts(d: &PrDetailView, me: &str, author: Option<&str>) -> ThreadF
         };
         threads += 1;
         bots += u64::from(last.author_kind == ngt_proto::AuthorKind::Bot);
-        since = Some(since.map_or(last.created_at_ms, |s| s.min(last.created_at_ms)));
+        // Waiting since GitHub sent it (NEX-318), not since it was drafted.
+        let sent = last.sent_at_ms();
+        since = Some(since.map_or(sent, |s| s.min(sent)));
         f.newest = f.newest.max(last.db_id);
     }
     f.waiting = since.map(|since_ms| Replies {

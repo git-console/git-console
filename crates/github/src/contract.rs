@@ -47,7 +47,7 @@ const SKIPPED: &[(&str, &str)] = &[
     ),
     (
         "pr_detail_sandbox_9_resolved_thread.json",
-        "a private repo that the Actions token cannot read (NEX-199)",
+        "a private repo that the Actions token cannot read (NEX-199); each comment's publishedAt was set to its createdAt, not read live (NEX-318)",
     ),
     (
         "compare_answers_ratatui_v2_v3.json",
@@ -221,6 +221,11 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_14952_moved_threads.json"],
             replay: by_number("cli", "cli", 14952),
         },
+        // NEX-318: a thread comment sent 6 minutes after it was drafted.
+        Case {
+            fixtures: &["pr_detail_cli_14796_published_later.json"],
+            replay: by_number("cli", "cli", 14796),
+        },
         // NEX-39: a layer of a native stack, with the stack's layers.
         Case {
             fixtures: &["pr_detail_cli_13953_stack.json"],
@@ -249,7 +254,8 @@ fn cases() -> Vec<Case> {
         },
         // NEX-388: the repo is gone, so the comments' `startLine` was
         // set from the thread's old `startLine` (one range: 19 to 28;
-        // equal to `line` became `null`), not read live.
+        // equal to `line` became `null`), not read live. NEX-318: and
+        // each comment's `publishedAt` was set to its `createdAt`.
         Case {
             fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
             replay: by_number("hashgraph-online", "hol-guard", 3537),

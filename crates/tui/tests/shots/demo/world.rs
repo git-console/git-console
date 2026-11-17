@@ -695,6 +695,7 @@ fn said(id: u64, who: &str, body: &str, ago: i64, hunk: &str) -> CommentRecord {
         author_kind: kind(who),
         body: body.into(),
         created_at_ms: NOW - ago,
+        published_at_ms: None,
         diff_hunk: hunk.into(),
         author_association: Some("MEMBER".into()),
         state: Some("SUBMITTED".into()),

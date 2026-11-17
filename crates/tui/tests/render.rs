@@ -1145,6 +1145,7 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
         author_kind: ngt_proto::AuthorKind::User,
         body: body.into(),
         created_at_ms: NOW - ago,
+        published_at_ms: None,
         diff_hunk: "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {".into(),
         author_association: Some("MEMBER".into()),
         state: Some("SUBMITTED".into()),
@@ -2512,6 +2513,57 @@ mod since_you_looked {
         assert!(screen.contains("akira · 3h ago: Is"), "{screen}");
         assert!(screen.contains("torben · 5m ago: Thanks"), "{screen}");
         assert_eq!(screen.matches(" · new").count(), 4, "{screen}");
+    }
+
+    /// NEX-318: when GitHub sent cli/cli#14796's first thread comment, and
+    /// when it was drafted, from the real answer (merged; read
+    /// 2026-11-16): drafted at 09:44:41, sent with its review at 09:50:45.
+    fn drafted_and_sent() -> (i64, i64) {
+        let text =
+            include_str!("../../github/tests/fixtures/pr_detail_cli_14796_published_later.json");
+        let comment = text.find("\"databaseId\":4358213254").unwrap();
+        let at = |key: &str| {
+            let key = format!("\"{key}\":\"");
+            let from = comment + text[comment..].find(&key).unwrap() + key.len();
+            let to = from + text[from..].find('"').unwrap();
+            let at: jiff::Timestamp = text[from..to].parse().unwrap();
+            at.as_millisecond()
+        };
+        (at("createdAt"), at("publishedAt"))
+    }
+
+    /// NEX-318: a thread comment drafted before the data the last visit
+    /// showed, and sent after it, is new: the user could not see it then.
+    /// Its age says when GitHub sent it.
+    #[test]
+    fn a_thread_drafted_before_the_visit_and_sent_after_it_is_new() {
+        let (drafted, sent) = drafted_and_sent();
+        assert_eq!(sent - drafted, 364_000, "sent 6 minutes after the draft");
+        // Drafted 2 minutes before the data the visit showed.
+        let shift = visit().data_ms - 2 * MIN - drafted;
+        let mut v = view();
+        let d = v.detail.as_mut().unwrap();
+        let mut thread = d.threads[0].clone();
+        thread.node_id = "T_4".into();
+        thread.path = "src/mock.rs".into();
+        let mut c = comment(8, "babakks", "Check the mock requests too?", 0);
+        c.created_at_ms = drafted + shift;
+        c.published_at_ms = Some(sent + shift);
+        thread.comments = vec![c];
+        thread.comments_total = 1;
+        d.threads.push(thread);
+        d.threads_total = 4;
+        let screen = visited_with(IconSet::Unicode, v, Some(visit())).screen(150, 100);
+        assert!(
+            row(&screen, "src/mock.rs:84").ends_with("src/mock.rs:84 · new"),
+            "{screen}"
+        );
+        // Sent 40 min 56 s ago; drafted 47 min ago.
+        assert!(screen.contains("babakks · 40m ago: Check"), "{screen}");
+        assert!(
+            screen.contains("Looked  5 new since you looked 40m ago"),
+            "{screen}"
+        );
     }
 
     /// The new mark is in the tone of what is new, as `:next`'s
