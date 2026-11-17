@@ -388,15 +388,18 @@ pub struct IssuesView {
     body: RefCell<Option<Body>>,
     wait: super::status::Wait,
     size: Cell<(u16, u16)>,
+    /// The Triage tab, the last tab (NEX-424).
+    triage: super::triage::TriageTab,
 }
 
 impl IssuesView {
     pub fn new(tabs: Vec<Tab>) -> Self {
-        let tabs = if tabs.is_empty() {
+        let mut tabs = if tabs.is_empty() {
             Tab::defaults()
         } else {
             tabs
         };
+        tabs.push(ngt_core::triage::tab());
         Self {
             tabs,
             active: 0,
@@ -436,6 +439,33 @@ impl IssuesView {
             body: RefCell::new(None),
             wait: super::status::Wait::default(),
             size: Cell::new((0, 0)),
+            triage: super::triage::TriageTab::new(),
+        }
+    }
+
+    /// Writes are refused here (`--read-only`): `w` says so.
+    pub fn with_read_only(mut self, on: bool) -> Self {
+        self.triage.read_only = on;
+        self
+    }
+
+    /// The Triage tab is on screen.
+    fn on_triage(&self) -> bool {
+        self.tab().key == ngt_core::triage::TAB_KEY
+    }
+
+    /// `tab`, BackTab and the digits: another tab.
+    fn tab_key(&mut self, key: KeyEvent) -> Action {
+        let n = self.tabs.len();
+        let next = match key.code {
+            KeyCode::Tab => (self.active + 1) % n,
+            KeyCode::BackTab => (self.active + n - 1) % n,
+            KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1'),
+            _ => return Action::None,
+        };
+        match self.switch(next) {
+            Action::None => Action::Consumed,
+            other => other,
         }
     }
 
@@ -619,8 +649,11 @@ impl IssuesView {
             self.burst = false;
             self.walk = None;
             self.hold = None;
+            self.triage.reset();
         }
         self.account = Some(label.to_owned());
+        self.triage
+            .set_viewer(label.rsplit_once('@').map(|(login, _)| login));
         if let Some((_, host)) = label.rsplit_once('@') {
             self.host = host.to_owned();
         }
@@ -746,16 +779,20 @@ impl IssuesView {
     }
 
     fn fresh_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
-        let s = self.sync();
+        let s = if self.on_triage() {
+            self.triage.sync()
+        } else {
+            self.sync()
+        };
         let failed = match (
             &self.blocked,
             &self.failed,
             s.and_then(|s| s.last_error.as_ref()),
         ) {
             (Some((message, _)), _, _) => Some(message.clone()),
-            (None, Some(_), _) => Some(super::status::READ_FAILED.to_owned()),
-            (None, None, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
-            (None, None, None) => None,
+            (None, Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED.to_owned()),
+            (None, _, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
+            (None, _, None) => None,
         };
         Fresh {
             at_ms: s.and_then(|s| s.last_synced_at_ms),
@@ -773,6 +810,9 @@ impl IssuesView {
     /// What tab `i` says of its size: the one on screen counts its rows
     /// as shown; the others their stored sizes.
     fn size_of(&self, i: usize) -> Size {
+        if self.tabs[i].key == ngt_core::triage::TAB_KEY {
+            return self.triage.count().map_or(Size::Unknown, Size::Rows);
+        }
         if i == self.active && self.view.is_some() {
             let scoped = self.tab_scope().is_some();
             Size::of(self.sync(), self.issues().len(), self.in_scope, scoped)
@@ -835,7 +875,13 @@ impl IssuesView {
                 t.new,
             ));
         }
-        let mut note = if t.has_colour() {
+        let mut note = if self.on_triage() {
+            filter.clear();
+            vec![Span::styled(
+                format!(" {} ", self.triage.title_note()),
+                t.muted,
+            )]
+        } else if t.has_colour() {
             vec![
                 Span::styled(" sort ", t.faint),
                 Span::styled(format!("updated {} ", t.icons.sort_desc), t.muted),
@@ -1745,7 +1791,15 @@ impl Component for IssuesView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        KEYS
+        if self.on_triage() {
+            super::triage::KEYS
+        } else {
+            KEYS
+        }
+    }
+
+    fn edited(&mut self, text: std::result::Result<String, String>) -> Action {
+        self.triage.edited(text)
     }
 
     fn filter_to(&mut self, query: &str) -> Action {
@@ -1780,6 +1834,16 @@ impl Component for IssuesView {
     }
 
     fn available(&self, index: usize) -> bool {
+        if self.on_triage() {
+            use super::triage as tr;
+            return match index {
+                tr::TABS => self.tabs.len() > 1,
+                tr::SYNC => true,
+                tr::PREVIEW => self.preview_room(),
+                tr::SCROLL_PREVIEW => self.preview_on() && self.triage.selected().is_some(),
+                i => self.triage.available(i),
+            };
+        }
         match index {
             CLEAR => self.filter.is_some(),
             TABS => self.tabs.len() > 1,
@@ -1792,7 +1856,7 @@ impl Component for IssuesView {
     }
 
     fn take_message(&mut self) -> Option<Message> {
-        self.note.take()
+        self.triage.take_message().or_else(|| self.note.take())
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
@@ -1800,6 +1864,10 @@ impl Component for IssuesView {
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        // A triage dialog shows its keys on its border.
+        if self.on_triage() && self.triage.typing() {
+            return Some(&[]);
+        }
         self.filter
             .as_ref()
             .filter(|q| q.editing())
@@ -1807,6 +1875,9 @@ impl Component for IssuesView {
     }
 
     fn typing(&self) -> bool {
+        if self.on_triage() {
+            return self.triage.typing();
+        }
         self.facets.is_open() || self.filter.as_ref().is_some_and(FilterLine::editing)
     }
 
@@ -1827,7 +1898,8 @@ impl Component for IssuesView {
     /// The selected issue from the cache, when the pane shows and it is
     /// not read yet for this row, or the tab was read again.
     fn wants_preview(&mut self) -> Option<Command> {
-        if !self.preview_on() {
+        // The Triage tab's rows hold what its pane shows.
+        if !self.preview_on() || self.on_triage() {
             return None;
         }
         let (id, stamp) = self.selected().map(|i| (i.id.clone(), i.fetched_at_ms))?;
@@ -1858,6 +1930,29 @@ impl Component for IssuesView {
     }
 
     fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        if self.on_triage() {
+            let q = self.triage.queue();
+            return vec![
+                Fact::new(
+                    "waiting",
+                    q.map_or_else(
+                        || super::status::NOT_KNOWN.to_owned(),
+                        |q| count(q.waiting() as u64, "issue", "issues"),
+                    ),
+                ),
+                Fact::new(
+                    "staged",
+                    q.map_or_else(|| "none".to_owned(), |q| q.staged().to_string()),
+                ),
+                Fact::new(
+                    "repos",
+                    q.map_or_else(
+                        || super::status::NOT_KNOWN.to_owned(),
+                        |q| q.triaged().to_string(),
+                    ),
+                ),
+            ];
+        }
         let total = self.in_scope;
         let shown = self.shown.len();
         let outside = match self.outside {
@@ -1914,6 +2009,9 @@ impl Component for IssuesView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if self.on_triage() && self.triage.dialog_open() {
+            return self.triage.dialog_key(key);
+        }
         if self.facets.is_open() {
             if let Some(word) = self.facets.key(key) {
                 let step = filter_line::toggle(&mut self.filter, &word);
@@ -1944,6 +2042,26 @@ impl Component for IssuesView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        if self.on_triage() {
+            use super::triage as tr;
+            return match index {
+                tr::TABS => self.tab_key(key),
+                tr::SYNC => Action::Send(Command::IssueTab {
+                    tab: self.active,
+                    sync: true,
+                }),
+                tr::PREVIEW => {
+                    let (note, cmd) = super::preview::toggle(&self.pane, 'p');
+                    self.note = Some(note);
+                    Action::Send(cmd)
+                }
+                tr::SCROLL_PREVIEW => {
+                    self.triage.scroll_pane(key.code == KeyCode::Char('J'));
+                    Action::Consumed
+                }
+                i => self.triage.run(i, key),
+            };
+        }
         match index {
             OPEN | BROWSE => return self.browse(),
             MOVE => match key.code {
@@ -1984,19 +2102,7 @@ impl Component for IssuesView {
                 return Action::Send(cmd);
             }
             SCROLL_PREVIEW => self.pane_draw.scroll(key.code == KeyCode::Char('J')),
-            TABS => {
-                let n = self.tabs.len();
-                let next = match key.code {
-                    KeyCode::Tab => (self.active + 1) % n,
-                    KeyCode::BackTab => (self.active + n - 1) % n,
-                    KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1'),
-                    _ => return Action::None,
-                };
-                return match self.switch(next) {
-                    Action::None => Action::Consumed,
-                    other => other,
-                };
-            }
+            TABS => return self.tab_key(key),
             _ => return Action::None,
         }
         self.seen();
@@ -2004,6 +2110,7 @@ impl Component for IssuesView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        self.triage.update(event);
         match event {
             Update::Values(values) => self.values = values.clone(),
             Update::IssueTab { key, view } if *key == self.tab().key => {
@@ -2089,6 +2196,21 @@ impl Component for IssuesView {
         self.now_ms.set(ctx.now_ms);
         let screen = frame.area();
         self.size.set((screen.width, screen.height));
+        if self.on_triage() {
+            let banner = self.triage.banner(ctx);
+            let [title, banner_area, body] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(u16::from(banner.is_some())),
+                Constraint::Fill(1),
+            ])
+            .areas(area);
+            frame.render_widget(self.title_line(ctx, usize::from(title.width)), title);
+            if let Some(line) = banner {
+                frame.render_widget(line, banner_area);
+            }
+            self.triage.render(frame, body, ctx, self.preview_on());
+            return;
+        }
         let banner = self.banner(ctx);
         let editing = self.filter.as_ref().is_some_and(FilterLine::editing);
         let status_line = self.status_line(ctx);

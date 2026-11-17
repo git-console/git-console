@@ -618,6 +618,9 @@ pub struct App {
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
+    /// The editor's text goes to the view on top (`Action::Edit`), not to
+    /// a review write's flow.
+    view_edit: bool,
     /// Text the main loop sends to the terminal's clipboard (OSC 52)
     /// before the next frame (NEX-84).
     clipboard: Option<String>,
@@ -723,6 +726,14 @@ impl Sent {
             // NEX-422: `r` in the issues view, and its leave.
             | Command::IssueTab { sync: true, .. }
             | Command::IssuesLeft
+            // NEX-424: the user's triage decisions and the send.
+            | Command::TriageStage { .. }
+            | Command::TriageUnstage { .. }
+            | Command::TriageSnooze { .. }
+            | Command::TriageAsked(_)
+            | Command::TriageReplies
+            | Command::TriagePrepare
+            | Command::TriageSend { .. }
             // Sent only when it changes (NEX-337).
             | Command::FeedOnScreen(_) => Self::Kept,
             // A versions diff (NEX-233) is its view's read: the view asks
@@ -818,6 +829,7 @@ impl App {
             bar_write: None,
             merge_sent: None,
             edit: None,
+            view_edit: false,
             clipboard: None,
             links: crate::components::Links::default(),
             selection: std::cell::Cell::new(None),
@@ -1163,6 +1175,10 @@ impl App {
 
     /// The editor closed: check the text, keep it as a draft, then ask.
     pub fn edited(&mut self, text: std::result::Result<String, String>) {
+        if std::mem::take(&mut self.view_edit) {
+            let action = self.top_mut().edited(text);
+            return self.handle_action(action);
+        }
         let Some(Flow::Editing(mut w)) = self.flow.take() else {
             return;
         };
@@ -2069,6 +2085,7 @@ impl App {
     fn issues_view(&self) -> Action {
         Action::Top(Box::new(
             crate::components::issues::IssuesView::new(self.issue_tabs.clone())
+                .with_read_only(self.read_only)
                 .with_account(self.account.as_deref()),
         ))
     }
@@ -2959,6 +2976,19 @@ impl App {
             }
             Action::Send(Command::Prepare { .. }) if self.read_only => {
                 self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+            }
+            Action::Send(Command::TriagePrepare | Command::TriageSend { .. }) if self.read_only => {
+                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+            }
+            Action::Edit(text) => {
+                if self.flow.is_some() || self.edit.is_some() {
+                    return self.notify(
+                        "another text is still being written; nothing was staged".into(),
+                        true,
+                    );
+                }
+                self.edit = Some(text);
+                self.view_edit = true;
             }
             Action::Send(Command::PrepareRerun { .. }) if self.read_only => {
                 self.notify(ngt_core::Error::ReadOnly.to_string(), true);

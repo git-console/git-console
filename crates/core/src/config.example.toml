@@ -56,6 +56,27 @@
 # title = "Mentioned"
 # query = "is:issue is:open mentions:@me archived:false"
 
+# The issues view's Triage tab: the repos you can triage in your world
+# and these; WAIT warns and alerts after these days; the window is how
+# long a question after a member's reply counts (rule 3).
+[issues.triage]
+# repos = ["my-org/service"]
+# skip = ["my-org/sandbox"]
+# warn_days = 3
+# alert_days = 7
+# window_days = 30
+#
+# Saved replies for i, x and c: {reporter}, {repo}, {duplicate}.
+# [[issues.triage.replies]]
+# title = "Needs a reproduction"
+# body = "Thanks, {reporter}! Can you share the smallest steps that show it?"
+#
+# One repo's own rules.
+# [issues.triage.repo."my-org/service"]
+# maintainers = ["a-login"]
+# intake_label = "needs-triage"
+# needs_info_label = "needs-info"
+
 [changes]
 # More repos for `activity` and `landed`, beyond the repos of your PRs.
 # repos = ["cli/cli", "my-org/service"]

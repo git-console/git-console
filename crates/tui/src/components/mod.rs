@@ -36,6 +36,7 @@ pub mod search;
 pub mod status;
 mod tabs;
 pub(crate) mod text;
+pub mod triage;
 pub mod xray;
 pub mod xray_path;
 
@@ -596,6 +597,12 @@ pub trait Component {
     /// Show section `index`: the `:pr list --section` command. Only the
     /// list has sections.
     fn show_section(&mut self, _index: usize) -> Action {
+        Action::None
+    }
+
+    /// The editor that `Action::Edit` opened closed: what was written,
+    /// or why it failed.
+    fn edited(&mut self, _text: std::result::Result<String, String>) -> Action {
         Action::None
     }
 

@@ -34,6 +34,7 @@ use crate::{Error, ErrorCode, Result};
 
 mod issue_tabs;
 pub mod schedule;
+mod triage;
 
 pub use issue_tabs::ISSUES_LIMIT;
 
@@ -68,7 +69,10 @@ pub struct Setup {
     /// Warm two empty off-screen sections after the visible load.
     pub warm_sections: bool,
     /// The issues view's tabs (`[[issues.tabs]]`, NEX-422), in order.
+    /// The Triage tab comes after them (NEX-424).
     pub issue_tabs: Vec<crate::issues::Tab>,
+    /// `[issues.triage]` (NEX-424).
+    pub triage: crate::triage::TriageConfig,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -254,6 +258,26 @@ pub enum Update {
         id: ngt_proto::IssueId,
         message: String,
     },
+    /// The Triage tab as stored (NEX-424): after the view asks for it,
+    /// after each repo its sync stores, and after each decision.
+    TriageQueue(Arc<crate::triage::Queue>),
+    /// The cache could not read the Triage tab: why.
+    TriageFailed(String),
+    /// A decision was staged on these issues: each with the decision it
+    /// replaced, for undo.
+    TriageStaged(Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>),
+    /// The saved replies for a decision's comment: the config's, then
+    /// the viewer's on GitHub; `error`: why GitHub's were not read.
+    TriageReplies {
+        replies: Arc<Vec<crate::triage::Reply>>,
+        error: Option<String>,
+    },
+    /// The send's prepare step (`w`): every staged issue read again.
+    TriagePrepared(Arc<crate::triage::Batch>),
+    /// The prepare step or a send could not start: why. Nothing was sent.
+    TriageRefused(String),
+    /// A batch's writes as sent so far, and whether it ended.
+    TriageSent(Arc<crate::triage::Sent>),
     /// The issues an opened PR closes, as stored (NEX-422: the PR view's
     /// Fixes line), sent after its `Pr`.
     PrFixes {
@@ -717,6 +741,13 @@ impl Update {
             Self::IssuePreview { .. } => "IssuePreview",
             Self::IssuePreviewFailed { .. } => "IssuePreviewFailed",
             Self::PrFixes { .. } => "PrFixes",
+            Self::TriageQueue(_) => "TriageQueue",
+            Self::TriageFailed(_) => "TriageFailed",
+            Self::TriageStaged(_) => "TriageStaged",
+            Self::TriageReplies { .. } => "TriageReplies",
+            Self::TriagePrepared(_) => "TriagePrepared",
+            Self::TriageRefused(_) => "TriageRefused",
+            Self::TriageSent(_) => "TriageSent",
             Self::Reading(_) => "Reading",
             Self::Pr(_) => "Pr",
             Self::PrMissing(_) => "PrMissing",
@@ -1073,6 +1104,35 @@ pub enum Command {
     /// (NEX-422). Nothing is read from the host. Answered with
     /// `IssuePreview` or `IssuePreviewFailed`.
     IssuePreview(ngt_proto::IssueId),
+    /// Stage a triage decision on issues (NEX-424): nothing goes to
+    /// GitHub. Answered with `TriageStaged` and `TriageQueue`.
+    TriageStage { items: Vec<crate::triage::Stage> },
+    /// Take back the staged decisions of these issues and restore the
+    /// ones they replaced (undo). Answered with `TriageQueue`.
+    TriageUnstage {
+        items: Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>,
+    },
+    /// Snooze issues of the Triage tab until a time, each at its
+    /// activity (`triage::activity`). Answered with `TriageQueue`.
+    TriageSnooze {
+        items: Vec<(ngt_proto::IssueId, i64, String)>,
+    },
+    /// "Needs info" was sent on an issue (rule 2's local state).
+    TriageAsked(ngt_proto::IssueId),
+    /// The saved replies: the config's and the viewer's on GitHub (read
+    /// once a session). Answered with `TriageReplies`.
+    TriageReplies,
+    /// `w`: read every staged issue again (ADR 0019's prepare step).
+    /// Answered with `TriagePrepared` or `TriageRefused`.
+    TriagePrepare,
+    /// `y` in the send dialog: send the prepared batch once, one write at
+    /// a time, without the issues in `held` (changed since decided, not
+    /// kept). Answered with `TriageSent` after each issue, then the
+    /// queue.
+    TriageSend {
+        batch: Arc<crate::triage::Batch>,
+        held: Vec<ngt_proto::IssueId>,
+    },
     /// Snooze a PR in `:next` at `fingerprint` (`next::fingerprint`), or
     /// wake it with `None`. Answered with `Next`.
     Snooze {
@@ -2113,6 +2173,10 @@ enum Done<P> {
         std::result::Result<crate::issues::Synced, Failure>,
     ),
     Warmed(String, Result<()>),
+    /// The Triage tab's send (NEX-424): the prepare step's read for the
+    /// cache it read, and the batch as sent.
+    TriagePrepared(PathBuf, Result<crate::triage::send::Prepared>),
+    TriageSent(PathBuf, crate::triage::Sent),
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
@@ -2462,6 +2526,8 @@ struct Session<P> {
     sections: Vec<Section>,
     /// The issues view's tabs and their schedule (NEX-422).
     issue_tabs: issue_tabs::IssueTabs,
+    /// The Triage tab's config and its saved replies (NEX-424).
+    triage: triage::Triage,
     warm_enabled: bool,
     warm_account: Option<PathBuf>,
     warm_queue: std::collections::VecDeque<Section>,
@@ -7188,6 +7254,7 @@ pub async fn run<P, C, F>(
         scopes,
         warm_sections,
         issue_tabs,
+        triage,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -7196,6 +7263,7 @@ pub async fn run<P, C, F>(
     let mut s: Session<P> = Session {
         sections,
         issue_tabs: issue_tabs::IssueTabs::new(issue_tabs),
+        triage: triage::Triage::new(triage),
         warm_enabled: warm_sections,
         warm_account: None,
         warm_queue: std::collections::VecDeque::new(),
@@ -8015,6 +8083,11 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::IssuePreview(id)) => s.send_issue_preview(id).await,
+                Some(Command::TriageStage { items }) => s.triage_stage(items).await,
+                Some(Command::TriageUnstage { items }) => s.triage_unstage(items).await,
+                Some(Command::TriageSnooze { items }) => s.triage_snooze(items).await,
+                Some(Command::TriageAsked(id)) => s.triage_asked(id).await,
+                Some(Command::TriageReplies) => s.triage_replies().await,
                 Some(Command::Snooze { id, fingerprint }) => {
                     s.snooze(id, fingerprint).await;
                     s.send_next(next_pending.is_some(), false).await;
@@ -8261,6 +8334,32 @@ pub async fn run<P, C, F>(
                     ahead_queue.retain(|(queued, _)| *queued != id);
                     true
                 }
+                Some(Command::TriagePrepare) => {
+                    if write_pending.is_some() {
+                        s.send(Update::TriageRefused("another write is still running; nothing was sent".into())).await
+                    } else {
+                        match s.triage_prepare().await {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
+                Some(Command::TriageSend { batch, held }) => {
+                    if write_pending.is_some() {
+                        s.send(Update::TriageRefused("another write is still running; nothing was sent".into())).await
+                    } else {
+                        match s.triage_send(batch, held) {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
                 Some(Command::Prepare { target, kind }) => {
                     if write_pending.is_some() {
                         s.send(Session::<P>::write_failed(target, kind, "another write is still running".into())).await
@@ -8383,6 +8482,8 @@ pub async fn run<P, C, F>(
                     | Done::IssuesSynced(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
+                    | Done::TriagePrepared(..)
+                    | Done::TriageSent(..)
                     | Done::Warmed(..)
                     | Done::Prefetched(..)
                     | Done::PrefetchPlanned(..)
@@ -8399,6 +8500,8 @@ pub async fn run<P, C, F>(
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
                     Done::RerunPrepared(pr, cache, result) => s.rerun_prepared(pr, cache, result).await,
                     Done::Rerun(plan, outcome, refreshed) => s.rerun_done(plan, outcome, refreshed).await,
+                    Done::TriagePrepared(cache, result) => s.triage_prepared(cache, result).await,
+                    Done::TriageSent(cache, sent) => s.triage_sent(cache, sent).await,
                     _ => unreachable!("only writes run here"),
                 }
             },

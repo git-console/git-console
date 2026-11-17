@@ -1,0 +1,667 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "issues": {
+    "totalCount": 31,
+    "pageInfo": {
+     "hasNextPage": true,
+     "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xN1QxMTozMTo0MlrOg4Tutw=="
+    },
+    "nodes": [
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOKbIFZc6TuevM",
+      "number": 6349,
+      "title": "Request for `uv.lock` to support different index urls across different developer machines and CI environments",
+      "body": "<!--\r\nThank you for taking the time to report an issue! We're glad to have you involved with uv.\r\n\r\nIf you're filing a bug report, please consider including the following information:\r\n\r\n* A minimal code snippet that reproduces the bug.\r\n* The command you invoked (e.g., `uv pip sync requirements.txt",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2024-08-21T16:10:46Z",
+      "updatedAt": "2026-11-17T13:57:51Z",
+      "closedAt": null,
+      "author": {
+       "login": "humanzz",
+       "__typename": "User"
+      },
+      "authorAssociation": "NONE",
+      "repository": {
+       "databaseId": 699532645,
+       "id": "R_kgDOKbIFZQ",
+       "nameWithOwner": "astral-sh/uv",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 2,
+       "nodes": [
+        {
+         "name": "enhancement",
+         "color": "D4C5F9"
+        },
+        {
+         "name": "needs-design",
+         "color": "f7e98b"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 79
+      },
+      "reactions": {
+       "totalCount": 89
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "id": "PR_kwDOKbIFZc6Mh9KC",
+         "number": 11782,
+         "state": "CLOSED",
+         "isDraft": true,
+         "createdAt": "2025-02-25T20:38:15Z",
+         "mergedAt": null,
+         "reviewDecision": null,
+         "mergeCommit": null,
+         "author": {
+          "login": "jtfmumm",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         },
+         "statusCheckRollup": null
+        }
+       ]
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 1,
+       "totalBlocking": 1
+      },
+      "locked": false,
+      "viewerCanLabel": false,
+      "viewerCanClose": false,
+      "viewerCanAssign": false,
+      "said": {
+       "totalCount": 79,
+       "nodes": [
+        {
+         "id": "IC_kwDOKbIFZc8AAAABGVRrGw",
+         "author": {
+          "login": "axellpadilla",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-06-16T14:35:13Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABGV152w",
+         "author": {
+          "login": "ArcticLampyrid",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-06-16T15:35:06Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABGV31xw",
+         "author": {
+          "login": "ArcticLampyrid",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-06-16T15:38:27Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI4HwoQ",
+         "author": {
+          "login": "GroenteLepel",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-07-06T08:29:23Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI58dUA",
+         "author": {
+          "login": "zsol",
+          "__typename": "User"
+         },
+         "authorAssociation": "MEMBER",
+         "createdAt": "2026-07-06T12:08:58Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI73ogw",
+         "author": {
+          "login": "yaryna1499",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-07-06T15:30:43Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI8Uf4A",
+         "author": {
+          "login": "zsol",
+          "__typename": "User"
+         },
+         "authorAssociation": "MEMBER",
+         "createdAt": "2026-07-06T16:19:00Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI8w9nQ",
+         "author": {
+          "login": "yueyinqiu",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-07-06T17:06:09Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABR_xwmA",
+         "author": {
+          "login": "rakhimovv",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-09-02T00:54:18Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABnkLM4w",
+         "author": {
+          "login": "zsol",
+          "__typename": "User"
+         },
+         "authorAssociation": "MEMBER",
+         "createdAt": "2026-11-17T13:57:51Z",
+         "isMinimized": false
+        }
+       ]
+      },
+      "recent": {
+       "nodes": [
+        {
+         "id": "IC_kwDOKbIFZc8AAAABI8w9nQ",
+         "body": "@yaryna1499 `uv add` seems to do more than just update the lockfile; it actually installs the package onto the device. I'm a bit curious, in this case, the developer's device certainly won't have acce"
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABR_xwmA",
+         "body": "Adding a data point for the design validation above, since our deployment is exactly the shape described.\n\n**Setup.** An enterprise artifact-repository PyPI proxy (Artifactory), configured machine-wid"
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABnkLM4w",
+         "body": "Hello from the future. https://github.com/astral-sh/uv/pull/20790 has merged earlier today, which solves most common setups described here - specifically when proxy URLs can be mapped from upstream UR"
+        }
+       ]
+      },
+      "acts": {
+       "filteredCount": 5,
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2024-08-26T00:22:10Z",
+         "actor": {
+          "login": "charliermarsh",
+          "__typename": "User"
+         },
+         "label": {
+          "name": "wish"
+         }
+        },
+        {
+         "__typename": "AssignedEvent",
+         "createdAt": "2025-02-25T22:20:35Z",
+         "actor": {
+          "login": "jtfmumm",
+          "__typename": "User"
+         }
+        },
+        {
+         "__typename": "MarkedAsDuplicateEvent",
+         "createdAt": "2025-06-16T10:22:00Z",
+         "actor": {
+          "login": "konstin",
+          "__typename": "User"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2025-12-18T15:46:49Z",
+         "actor": {
+          "login": "konstin",
+          "__typename": "User"
+         },
+         "label": {
+          "name": "enhancement"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2025-12-18T15:46:49Z",
+         "actor": {
+          "login": "konstin",
+          "__typename": "User"
+         },
+         "label": {
+          "name": "needs-design"
+         }
+        }
+       ]
+      },
+      "viewerCanType": false,
+      "pendingSuggestions": []
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOKbIFZc7NNhkg",
+      "number": 15996,
+      "title": "Loop on `EINTR` on file lock acquisition",
+      "body": "> We should loop on `EINTR`, and probably in the blocking cases too, unless I'm missing something that already does that.\n\n_Originally posted by @geofft in https://github.com/astral-sh/uv/pull/15992#discussion_r2370330069_\n            ",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2025-09-22T21:48:16Z",
+      "updatedAt": "2026-11-17T12:27:09Z",
+      "closedAt": null,
+      "author": {
+       "login": "zanieb",
+       "__typename": "User"
+      },
+      "authorAssociation": "MEMBER",
+      "repository": {
+       "databaseId": 699532645,
+       "id": "R_kgDOKbIFZQ",
+       "nameWithOwner": "astral-sh/uv",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "name": "help wanted",
+         "color": "008672"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 5
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 4,
+       "nodes": [
+        {
+         "id": "PR_kwDOKbIFZc7a5d0E",
+         "number": 19388,
+         "state": "OPEN",
+         "isDraft": false,
+         "createdAt": "2026-05-13T00:29:54Z",
+         "mergedAt": null,
+         "reviewDecision": null,
+         "mergeCommit": null,
+         "author": {
+          "login": "RyanJamesStewart",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         },
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        },
+        {
+         "id": "PR_kwDOKbIFZc8AAAABCal32A",
+         "number": 21495,
+         "state": "OPEN",
+         "isDraft": false,
+         "createdAt": "2026-09-06T16:13:21Z",
+         "mergedAt": null,
+         "reviewDecision": null,
+         "mergeCommit": null,
+         "author": {
+          "login": "sagarithm",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         },
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        },
+        {
+         "id": "PR_kwDOKbIFZc8AAAABP0oy1g",
+         "number": 23277,
+         "state": "OPEN",
+         "isDraft": false,
+         "createdAt": "2026-11-17T12:27:01Z",
+         "mergedAt": null,
+         "reviewDecision": null,
+         "mergeCommit": null,
+         "author": {
+          "login": "Divyesh-k",
+          "__typename": "User"
+         },
+         "repository": {
+          "databaseId": 699532645,
+          "nameWithOwner": "astral-sh/uv"
+         },
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        }
+       ]
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      },
+      "locked": false,
+      "viewerCanLabel": false,
+      "viewerCanClose": false,
+      "viewerCanAssign": false,
+      "said": {
+       "totalCount": 5,
+       "nodes": [
+        {
+         "id": "IC_kwDOKbIFZc7F-5Kx",
+         "author": {
+          "login": "zanieb",
+          "__typename": "User"
+         },
+         "authorAssociation": "MEMBER",
+         "createdAt": "2025-09-22T21:48:33Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc7RsWOf",
+         "author": {
+          "login": "azanali-10xe",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2025-11-11T17:50:08Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABXIRiag",
+         "author": {
+          "login": "theworker02",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-09-26T14:41:18Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABXISn0w",
+         "author": {
+          "login": "theworker02",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-09-26T14:43:53Z",
+         "isMinimized": false
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABniJBTA",
+         "author": {
+          "login": "Divyesh-k",
+          "__typename": "User"
+         },
+         "authorAssociation": "NONE",
+         "createdAt": "2026-11-17T12:27:09Z",
+         "isMinimized": false
+        }
+       ]
+      },
+      "recent": {
+       "nodes": [
+        {
+         "id": "IC_kwDOKbIFZc8AAAABXIRiag",
+         "body": "I'd like to work on this \u2014 planning to add EINTR retry loops around exclusive/shared lock acquisition (including blocking paths) in uv's file-lock helpers, unless maintainers prefer a shared helper in"
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABXISn0w",
+         "body": "Withdrawing \u2014 I see open PRs already covering this (#21495, #19388). Thanks to those authors."
+        },
+        {
+         "id": "IC_kwDOKbIFZc8AAAABniJBTA",
+         "body": "Opened #23277, which retries the blocking lock call when it is interrupted by a signal (`EINTR`)."
+        }
+       ]
+      },
+      "acts": {
+       "filteredCount": 1,
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2025-09-22T21:48:39Z",
+         "actor": {
+          "login": "zanieb",
+          "__typename": "User"
+         },
+         "label": {
+          "name": "help wanted"
+         }
+        }
+       ]
+      },
+      "viewerCanType": false,
+      "pendingSuggestions": []
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOKbIFZc8AAAABgBR_1g",
+      "number": 23275,
+      "title": "proxy-index: path-independent artifact mapping (Artifactory layout), follow-up to #20790",
+      "body": "In #20790 (https://github.com/astral-sh/uv/pull/20790#issuecomment-5373154189) the filename-based fallback for proxies that change file paths was deferred to a follow-up PR. I couldn't find an issue tracking it, so here is one, with JFrog Artifactory as a second registry that needs it (the first was",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2026-11-17T11:44:37Z",
+      "updatedAt": "2026-11-17T11:44:37Z",
+      "closedAt": null,
+      "author": {
+       "login": "rakhimovv",
+       "__typename": "User"
+      },
+      "authorAssociation": "NONE",
+      "repository": {
+       "databaseId": 699532645,
+       "id": "R_kgDOKbIFZQ",
+       "nameWithOwner": "astral-sh/uv",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 0
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      },
+      "locked": false,
+      "viewerCanLabel": false,
+      "viewerCanClose": false,
+      "viewerCanAssign": false,
+      "said": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "recent": {
+       "nodes": []
+      },
+      "acts": {
+       "filteredCount": 0,
+       "nodes": []
+      },
+      "viewerCanType": false,
+      "pendingSuggestions": []
+     },
+     {
+      "__typename": "Issue",
+      "id": "I_kwDOKbIFZc6DhO63",
+      "number": 2658,
+      "title": "Dependency Dashboard",
+      "body": "> [!NOTE]\n> This PR body was truncated due to platform limits.\n\nThis issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.<br>[View this repository on the Mend.io Web Portal](https://developer",
+      "state": "OPEN",
+      "stateReason": null,
+      "createdAt": "2024-03-25T19:27:54Z",
+      "updatedAt": "2026-11-17T11:31:42Z",
+      "closedAt": null,
+      "author": {
+       "login": "renovate",
+       "__typename": "Bot"
+      },
+      "authorAssociation": "CONTRIBUTOR",
+      "repository": {
+       "databaseId": 699532645,
+       "id": "R_kgDOKbIFZQ",
+       "nameWithOwner": "astral-sh/uv",
+       "isPrivate": false
+      },
+      "issueType": null,
+      "labels": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "name": "internal",
+         "color": "153FC0"
+        }
+       ]
+      },
+      "assignedActors": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "comments": {
+       "totalCount": 0
+      },
+      "reactions": {
+       "totalCount": 0
+      },
+      "subIssuesSummary": {
+       "total": 0,
+       "completed": 0
+      },
+      "parent": null,
+      "duplicateOf": null,
+      "closedByPullRequestsReferences": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closeEvent": {
+       "nodes": []
+      },
+      "issueDependenciesSummary": {
+       "blockedBy": 0,
+       "totalBlockedBy": 0,
+       "blocking": 0,
+       "totalBlocking": 0
+      },
+      "locked": false,
+      "viewerCanLabel": false,
+      "viewerCanClose": false,
+      "viewerCanAssign": false,
+      "said": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "recent": {
+       "nodes": []
+      },
+      "acts": {
+       "filteredCount": 1,
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2024-03-25T19:28:52Z",
+         "actor": {
+          "login": "zanieb",
+          "__typename": "User"
+         },
+         "label": {
+          "name": "internal"
+         }
+        }
+       ]
+      },
+      "viewerCanType": false,
+      "pendingSuggestions": []
+     }
+    ]
+   }
+  }
+ }
+}

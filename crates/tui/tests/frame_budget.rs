@@ -5428,3 +5428,159 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
         ),
     );
 }
+
+/// NEX-424: the Triage tab with a full queue: 23 repos at their limit of
+/// 100 issues (`triage::REPO_LIMIT`), in every lane, each with ten
+/// comments read, a long description, tags and a staged decision on
+/// some. The queue's arrival, every key with the preview drawn, a mark,
+/// and a picker over the repo's labels.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_full_triage_queue_repaints_within_budget() {
+    use ngt_core::session::Update;
+    use ngt_core::triage::{Can, RepoState, Rules, Said, Staged, TriageFacts, Write};
+    use ngt_proto::{AuthorKind, IssueState};
+    use std::sync::Arc;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('I')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+    const DAY: i64 = 86_400_000;
+    let body = "Since v3.8.0 the PDF invoice no longer shows our EU VAT number. \
+                See https://example.com/a for the steps.\n"
+        .repeat(60);
+    let n = 23 * ngt_core::triage::REPO_LIMIT;
+    let rows: Vec<ngt_core::triage::Row> = (0..n)
+        .map(|i| {
+            let mut issue = full_issue(i);
+            let r = &mut issue.record;
+            r.state = IssueState::Open;
+            r.state_reason = None;
+            r.closed_at_ms = None;
+            r.closer = None;
+            r.author_association = if i % 9 == 0 { "FIRST_TIMER" } else { "NONE" }.into();
+            r.created_at_ms = queue::NOW - (1 + (i % 20) as i64) * DAY;
+            r.updated_at_ms = queue::NOW - (i % 20) as i64 * DAY / 2;
+            r.body = Some(body.clone());
+            let said: Vec<Said> = (0..10)
+                .map(|k| Said {
+                    node_id: format!("C_{i}_{k}"),
+                    login: Some(format!("user-{}", (i + k) % 50)),
+                    kind: if k % 4 == 0 {
+                        AuthorKind::Bot
+                    } else {
+                        AuthorKind::User
+                    },
+                    association: if (i + k) % 7 == 0 { "MEMBER" } else { "NONE" }.into(),
+                    at_ms: r.created_at_ms + k as i64 * 3_600_000,
+                    minimized: false,
+                })
+                .collect();
+            let facts = TriageFacts {
+                comments_total: 10 + (i % 3) as u64,
+                recent: said[7..]
+                    .iter()
+                    .map(|s| (s.node_id.clone(), "A long reply. ".repeat(40)))
+                    .collect(),
+                said,
+                acts: Vec::new(),
+                acts_total: 0,
+                suggestions: Some(Vec::new()),
+                can: Can::default(),
+                locked: false,
+            };
+            let rules = Rules {
+                window_ms: 30 * DAY,
+                ..Rules::default()
+            };
+            let judged = ngt_core::triage::judge(&issue.record, &facts, &rules, None, queue::NOW);
+            let tags = ngt_core::triage::tags(&issue.record, &facts);
+            ngt_core::triage::Row {
+                staged: (i % 13 == 0).then(|| Staged {
+                    issue: issue.id.clone(),
+                    seq: i as i64 + 1,
+                    decided_at_ms: queue::NOW,
+                    seen_updated: String::new(),
+                    writes: vec![Write::Lock],
+                    sending: false,
+                }),
+                issue,
+                facts,
+                judged,
+                tags,
+                similar: Vec::new(),
+                facts_at_ms: queue::NOW,
+            }
+        })
+        .collect();
+    let (lanes, on_reporter, snoozed) = ngt_core::triage::lanes(rows, &[], queue::NOW);
+    let repos: Vec<RepoState> = (1..=23)
+        .map(|r| RepoState {
+            full_name: format!("org/repo-{r}"),
+            repo_db_id: r,
+            private: false,
+            permission: Some("WRITE".into()),
+            triaged: true,
+            creation_policy: Some("ALL".into()),
+            sync: None,
+            stored: 100,
+            intake: None,
+            needs_info: None,
+            labels: (0..100).map(|l| format!("area: part {l}")).collect(),
+            labels_total: 140,
+            issue_types: Some(vec!["Bug".into(), "Feature".into()]),
+        })
+        .collect();
+    let q = ngt_core::triage::Queue {
+        lanes,
+        on_reporter,
+        snoozed,
+        repos,
+        unknown_repos: 0,
+        synced_at_ms: Some(queue::NOW),
+        sync: None,
+        warn_ms: 3 * DAY,
+        alert_ms: 7 * DAY,
+        window_ms: 30 * DAY,
+    };
+    let waiting = q.waiting();
+    assert!(waiting > 1000, "{waiting} rows wait");
+    let arrival = Update::TriageQueue(Arc::new(q));
+    within_budget(
+        "triage: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+        KeyCode::Char(' '),
+    ];
+    let times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("triage: key to frame", times);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("WHO SPOKE"), "{screen}");
+    assert!(screen.contains("DESCRIPTION"), "{screen}");
+    // The labels picker over 100 labels: open, move, close.
+    let picker: Vec<Duration> = (0..RUNS)
+        .flat_map(|_| [KeyCode::Char('l'), KeyCode::Char('j'), KeyCode::Esc])
+        .map(|k| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(k));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("triage: labels picker", picker);
+}

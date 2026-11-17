@@ -11553,3 +11553,891 @@ mod drift_store {
         );
     }
 }
+
+/// The Triage tab's batch send end to end (NEX-424): the real client, the
+/// write core and the cache against a fake GitHub. The issues come from
+/// a live read of astral-sh/uv (`triage_issues_uv.json`).
+mod triage_send {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::triage::{CloseWhy, Outcome, RepoAsk, Write};
+    use ngt_proto::{AccountId, Host, IssueId};
+    use std::sync::{Arc, Mutex};
+
+    const UV: u64 = 699_532_645;
+
+    fn issue_id(n: u64) -> IssueId {
+        IssueId {
+            host: Host::github_com(),
+            repo_db_id: UV,
+            number: n,
+        }
+    }
+
+    /// The issue's context as the write core reads it; `updated`: its
+    /// `updatedAt` now.
+    fn context(number: u64, node: &str, updated: &str) -> Value {
+        json!({
+            "viewer": { "login": "torben" },
+            "repository": {
+                "databaseId": UV, "id": "R_kgDOKbIFZQ", "nameWithOwner": "astral-sh/uv",
+                "isPrivate": false, "viewerPermission": "WRITE", "hasIssuesEnabled": true,
+                "isArchived": false, "owner": { "login": "astral-sh" },
+                "issue": {
+                    "id": node, "number": number, "state": "OPEN", "stateReason": null,
+                    "updatedAt": updated, "locked": false,
+                    "labels": { "totalCount": 0, "nodes": [] },
+                    "assignedActors": { "totalCount": 0, "nodes": [] }
+                }
+            }
+        })
+    }
+
+    /// A fake GitHub for the batch: the triage read, the write context
+    /// of each issue (#2658 changed since the decision), the mutations
+    /// (the close of #23275 answers 502: a lost answer), and no detail
+    /// read (the read after the send fails, which is reported).
+    async fn fake(server: &MockServer, mutations: Arc<Mutex<Vec<String>>>) -> Mock<'_> {
+        let page: Value =
+            serde_json::from_str(include_str!("fixtures/triage_issues_uv.json")).unwrap();
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let query = body["query"].as_str().unwrap_or_default();
+                    let vars = &body["variables"];
+                    let ok = |data: Value| {
+                        HttpMockResponse::builder()
+                            .status(200)
+                            .body(json!({ "data": data }).to_string())
+                            .build()
+                    };
+                    if query.starts_with("mutation") {
+                        let field = query
+                            .split('{')
+                            .nth(1)
+                            .and_then(|t| t.split('(').next())
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned();
+                        mutations.lock().unwrap().push(field.clone());
+                        return match field.as_str() {
+                            "closeIssue" => HttpMockResponse::builder().status(502).build(),
+                            "addComment" => ok(json!({ "addComment": { "commentEdge": { "node": { "id": "IC_new" } } } })),
+                            other => ok(json!({ other: { "issue": { "id": "x" } } })),
+                        };
+                    }
+                    if query.contains("issues(first:") {
+                        return ok(page["data"].clone());
+                    }
+                    if query.contains("viewer { login }") {
+                        let n = vars["number"].as_u64().unwrap();
+                        let (node, updated) = match n {
+                            23275 => ("I_kwDOKbIFZc8AAAABgBR_1g", "2026-11-17T11:44:37Z"),
+                            2658 => ("I_kwDOKbIFZc6DhO63", "2026-11-17T15:00:00Z"),
+                            _ => ("I_kwDOKbIFZc6TuevM", "2026-11-17T13:57:51Z"),
+                        };
+                        return ok(context(n, node, updated));
+                    }
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body(
+                            json!({ "data": { "node": null }, "errors": [{ "type": "NOT_FOUND", "message": "not here" }] })
+                                .to_string(),
+                        )
+                        .build()
+                });
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_stops_the_batch_and_nothing_is_sent_twice() {
+        let (server, gh) = setup().await;
+        let mutations = Arc::new(Mutex::new(Vec::new()));
+        let _mock = fake(&server, mutations.clone()).await;
+        let dir = std::env::temp_dir().join(format!("ngt-triage-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: AccountId {
+                host: Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "torben".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        // The triage read, stored as the tab stores it.
+        let ask = RepoAsk {
+            node_id: "R_kgDOKbIFZQ".into(),
+            full_name: "astral-sh/uv".into(),
+            intake: None,
+            limit: 100,
+        };
+        // The fake answers every page with the same issues: a walk that
+        // repeats stops, incomplete, and never loops.
+        let read = tokio::time::timeout(Duration::from_secs(10), gh.triage_issues(&ask))
+            .await
+            .expect("the walk stops")
+            .unwrap();
+        assert!(!read.complete, "a repeated page is no stable read");
+        assert_eq!(read.issues.len(), 4);
+        cache.record_triage_read(UV, 1, 2, read).await.unwrap();
+        // Three decisions, in this order: a reply and a close; a comment
+        // on an issue that changed since; a lock.
+        let close = vec![
+            Write::Comment {
+                body: "Thanks; this is not planned.".into(),
+                asks_info: false,
+            },
+            Write::Close {
+                why: CloseWhy::NotPlanned,
+                duplicate_of: None,
+            },
+        ];
+        for (n, seen, writes) in [
+            (23275, "2026-11-17T11:44:37Z", close),
+            (
+                2658,
+                "2026-11-17T11:31:42Z",
+                vec![Write::Comment {
+                    body: "Can you share the lock file?".into(),
+                    asks_info: true,
+                }],
+            ),
+            (6349, "2026-11-17T13:57:51Z", vec![Write::Lock]),
+        ] {
+            cache
+                .stage_triage(issue_id(n), seen.into(), writes, 10)
+                .await
+                .unwrap();
+        }
+        let staged = cache.triage_staged().await.unwrap();
+        let clock: ngt_core::session::Clock = || 1_790_000_000_000;
+        let prepared = ngt_core::triage::send::prepare(
+            &gh,
+            &cache,
+            staged,
+            &std::collections::HashMap::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        // Nothing went out while preparing.
+        assert!(mutations.lock().unwrap().is_empty());
+        let b = &prepared.batch;
+        assert_eq!(b.issues.len(), 3);
+        assert_eq!(
+            b.issues[0].lines,
+            [
+                "comment on astral-sh/uv#23275",
+                "close astral-sh/uv#23275 as not planned"
+            ]
+        );
+        assert!(b.issues[0].changed.is_none());
+        let changed = b.issues[1].changed.as_deref().unwrap();
+        assert!(changed.contains("updated on GitHub"), "{changed}");
+        assert_eq!(b.issues[2].lines, ["lock astral-sh/uv#6349 as spam"]);
+        // `y` without keeping the changed issue.
+        let held = vec![issue_id(2658)];
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let progress = move |s: &ngt_core::triage::Sent| log.lock().unwrap().push(s.issues.len());
+        let sent =
+            ngt_core::triage::send::send(&gh, &cache, &prepared.plans, &held, clock, &progress)
+                .await;
+        // The comment went; the close's answer was lost: never sent
+        // again, and the lock after it never went.
+        assert_eq!(*mutations.lock().unwrap(), ["addComment", "closeIssue"]);
+        let outcomes = |i: usize| -> Vec<&'static str> {
+            sent.issues[i].steps.iter().map(|(_, o)| o.word()).collect()
+        };
+        assert_eq!(outcomes(0), ["sent", "unknown"]);
+        assert_eq!(outcomes(1), ["not_sent"], "held");
+        assert_eq!(outcomes(2), ["not_sent"], "stopped");
+        assert!(matches!(&sent.issues[2].steps[0].1, Outcome::NotSent(m) if m.contains("stopped")));
+        assert!(sent.stopped.is_some() && sent.done);
+        assert!(
+            sent.issues[0].refresh_failed.is_some(),
+            "the read after the send failed"
+        );
+        assert!(
+            sent.issues[0].inverse.is_empty(),
+            "no inverse after a lost answer"
+        );
+        assert_eq!(*seen.lock().unwrap(), [1, 2, 3]);
+        // The decision that went out left the stage; the held one and the
+        // one not sent stay, to decide again.
+        let left: Vec<u64> = cache
+            .triage_staged()
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.issue.number)
+            .collect();
+        assert_eq!(left, [2658, 6349]);
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The Triage tab's read of one repo (NEX-424, review of #610): every
+/// open issue, newest update first, then, when that walk is cut, the
+/// walk of the intake label. Pages are cut from a live read of
+/// astral-sh/uv (`triage_issues_uv.json`).
+mod triage_walk {
+    use super::*;
+    use ngt_core::triage::{RepoAsk, RepoRead};
+
+    /// The fixture's issues, newest update first.
+    fn nodes() -> Vec<Value> {
+        let page: Value =
+            serde_json::from_str(include_str!("fixtures/triage_issues_uv.json")).unwrap();
+        page["data"]["node"]["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    /// One more issue with the intake label, older than the cut: only
+    /// the intake walk reads it.
+    fn old() -> Value {
+        let mut n = nodes()[3].clone();
+        n["id"] = json!("I_kwDOKbIFZc4AAAAA");
+        n["number"] = json!(1);
+        n["updatedAt"] = json!("2024-01-02T03:04:05Z");
+        n
+    }
+
+    fn page(nodes: Vec<Value>, next: Option<&str>) -> Value {
+        json!({ "node": { "__typename": "Repository", "issues": {
+            "totalCount": nodes.len(),
+            "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
+            "nodes": nodes
+        } } })
+    }
+
+    /// A fake whose walk of every open issue gives `all` and whose walk
+    /// of the intake label gives `intake`: each a list of (cursor asked,
+    /// page). Every request is counted.
+    async fn fake(
+        server: &MockServer,
+        all: Vec<(Value, Value)>,
+        intake: Vec<(Value, Value)>,
+    ) -> Mock<'_> {
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let vars = &body["variables"];
+                    assert!(vars.get("since").is_none(), "the read has no window");
+                    let walk = if vars["labels"].is_null() {
+                        &all
+                    } else {
+                        &intake
+                    };
+                    match walk.iter().find(|(after, _)| *after == vars["after"]) {
+                        Some((_, data)) => HttpMockResponse::builder()
+                            .status(200)
+                            .body(json!({ "data": data }).to_string())
+                            .build(),
+                        None => HttpMockResponse::builder().status(418).build(),
+                    }
+                });
+            })
+            .await
+    }
+
+    /// A limit of 4: the fixture's page fills it.
+    fn ask() -> RepoAsk {
+        RepoAsk {
+            node_id: "R_kgDOKbIFZQ".into(),
+            full_name: "astral-sh/uv".into(),
+            intake: Some("needs-triage".into()),
+            limit: 4,
+        }
+    }
+
+    fn numbers(read: &RepoRead) -> Vec<u64> {
+        read.issues.iter().map(|i| i.issue.number).collect()
+    }
+
+    /// The oldest update of the fixture's page: 2658's.
+    const OLDEST_MS: i64 = 1_794_915_102_000;
+
+    /// A walk that reads every open issue is complete: no intake walk.
+    #[tokio::test]
+    async fn every_open_issue_read_is_complete() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        let mock = fake(
+            &server,
+            vec![(Value::Null, page(n[..3].to_vec(), None))],
+            Vec::new(),
+        )
+        .await;
+        let read = gh.triage_issues(&ask()).await.unwrap();
+        assert!(read.complete);
+        assert_eq!(numbers(&read), [6349, 15996, 23275]);
+        assert_eq!(mock.calls_async().await, 1, "no walk of the intake label");
+    }
+
+    /// The intake walk's page holds only issues the first walk read: it
+    /// read every labelled issue, so the tab may prune labelled rows.
+    #[tokio::test]
+    async fn an_intake_page_the_first_walk_read_is_whole() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        fake(
+            &server,
+            vec![(Value::Null, page(n.clone(), Some("r2")))],
+            vec![(Value::Null, page(vec![n[0].clone(), n[2].clone()], None))],
+        )
+        .await;
+        let read = gh.triage_issues(&ask()).await.unwrap();
+        assert!(!read.complete, "cut at the limit");
+        assert_eq!(read.covers_after_ms, Some(OLDEST_MS));
+        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
+        assert_eq!(numbers(&read), [6349, 15996, 23275, 2658]);
+    }
+
+    /// No issue has the intake label: that walk is whole.
+    #[tokio::test]
+    async fn an_empty_intake_page_is_whole() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        fake(
+            &server,
+            vec![(Value::Null, page(n.clone(), Some("r2")))],
+            vec![(Value::Null, page(Vec::new(), None))],
+        )
+        .await;
+        let read = gh.triage_issues(&ask()).await.unwrap();
+        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
+        assert_eq!(read.issues.len(), 4);
+    }
+
+    /// The intake walk's first page holds only issues the first walk
+    /// read; its second page holds an older labelled issue: the walk goes
+    /// on and keeps it.
+    #[tokio::test]
+    async fn the_intake_walk_reads_past_a_page_of_recent_issues() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        fake(
+            &server,
+            vec![(Value::Null, page(n.clone(), Some("r2")))],
+            vec![
+                (
+                    Value::Null,
+                    page(vec![n[1].clone(), n[3].clone()], Some("i2")),
+                ),
+                (json!("i2"), page(vec![old()], None)),
+            ],
+        )
+        .await;
+        let read = gh.triage_issues(&ask()).await.unwrap();
+        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
+        assert_eq!(numbers(&read), [6349, 15996, 23275, 2658, 1]);
+    }
+
+    /// A walk whose next page repeats its own page is no stable read: it
+    /// stops, covers nothing, and never loops.
+    #[tokio::test]
+    async fn a_walk_that_repeats_its_own_page_covers_nothing() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        fake(
+            &server,
+            vec![
+                (Value::Null, page(n[..2].to_vec(), Some("r2"))),
+                (json!("r2"), page(n[..2].to_vec(), Some("r3"))),
+            ],
+            vec![(Value::Null, page(Vec::new(), None))],
+        )
+        .await;
+        let read = tokio::time::timeout(Duration::from_secs(10), gh.triage_issues(&ask()))
+            .await
+            .expect("the walk stops")
+            .unwrap();
+        assert!(!read.complete);
+        assert_eq!(read.covers_after_ms, None);
+        assert_eq!(read.issues.len(), 2);
+    }
+
+    /// An empty page that says more follow, again and again (a host that
+    /// does not move on): the walk stops, covers nothing, and never loops
+    /// (review of #610).
+    #[tokio::test]
+    async fn a_walk_of_empty_pages_that_never_end_stops() {
+        let (server, gh) = setup().await;
+        let n = nodes();
+        fake(
+            &server,
+            vec![
+                (Value::Null, page(n[..2].to_vec(), Some("r2"))),
+                (json!("r2"), page(Vec::new(), Some("r2"))),
+            ],
+            vec![(Value::Null, page(Vec::new(), None))],
+        )
+        .await;
+        let read = tokio::time::timeout(Duration::from_secs(10), gh.triage_issues(&ask()))
+            .await
+            .expect("the walk stops")
+            .unwrap();
+        assert!(!read.complete);
+        assert_eq!(read.covers_after_ms, None);
+        assert_eq!(read.issues.len(), 2);
+    }
+}
+
+/// The Triage tab's batch send against a fake GitHub with two repos
+/// (review of #610): the real client, the write core and the cache. The
+/// issues come from a live read of astral-sh/uv
+/// (`triage_issues_uv.json`); cli/cli's are copies of them.
+mod triage_batch {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::triage::send::Prepared;
+    use ngt_core::triage::{Outcome, RepoAsk, Sent, Write};
+    use ngt_proto::{AccountId, Host, IssueId};
+    use std::sync::{Arc, Mutex};
+
+    /// A repo: database ID, node ID, name.
+    type Repo = (u64, &'static str, &'static str);
+    /// A decision to stage: the repo, the issue number, the writes.
+    type Decision = (Repo, u64, Vec<Write>);
+
+    const UV: (u64, &str, &str) = (699_532_645, "R_kgDOKbIFZQ", "astral-sh/uv");
+    const CLI: (u64, &str, &str) = (212_613_049, "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=", "cli/cli");
+
+    /// The mutations the fake saw: the field and the issue node it names.
+    type Seen = Arc<Mutex<Vec<(String, String)>>>;
+    /// How the fake answers a mutation (field, issue node); `None`: it
+    /// applies, as GitHub does.
+    type Reply = Arc<dyn Fn(&str, &str) -> Option<HttpMockResponse> + Send + Sync>;
+
+    /// Each repo's issues: uv's from the fixture; cli/cli's two copies.
+    fn nodes(repo: (u64, &str, &str)) -> Vec<Value> {
+        let page: Value =
+            serde_json::from_str(include_str!("fixtures/triage_issues_uv.json")).unwrap();
+        let all = page["data"]["node"]["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        if repo.0 == UV.0 {
+            return all;
+        }
+        [(0, 101), (2, 102)]
+            .into_iter()
+            .map(|(i, number)| {
+                let mut n = all[i].clone();
+                n["id"] = json!(format!("I_cli_{number}"));
+                n["number"] = json!(number);
+                n["repository"] = json!({ "databaseId": repo.0, "id": repo.1,
+                    "nameWithOwner": repo.2, "isPrivate": false });
+                n
+            })
+            .collect()
+    }
+
+    fn page(repo: (u64, &str, &str)) -> Value {
+        let nodes = nodes(repo);
+        json!({ "node": { "__typename": "Repository", "issues": {
+            "totalCount": nodes.len(),
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": nodes
+        } } })
+    }
+
+    /// The issue's context as the write core reads it; `updated`: its
+    /// `updatedAt` now.
+    fn context(repo: (u64, &str, &str), number: u64, node: &str, updated: &str) -> Value {
+        let (owner, _) = repo.2.split_once('/').unwrap();
+        json!({
+            "viewer": { "login": "torben" },
+            "repository": {
+                "databaseId": repo.0, "id": repo.1, "nameWithOwner": repo.2,
+                "isPrivate": false, "viewerPermission": "WRITE", "hasIssuesEnabled": true,
+                "isArchived": false, "owner": { "login": owner },
+                "issue": {
+                    "id": node, "number": number, "state": "OPEN", "stateReason": null,
+                    "updatedAt": updated, "locked": false,
+                    "labels": { "totalCount": 0, "nodes": [] },
+                    "assignedActors": { "totalCount": 0, "nodes": [] }
+                }
+            }
+        })
+    }
+
+    /// A fake GitHub: both repos' triage reads, each issue's context (its
+    /// `updatedAt` from `moved`, else the read's), and the mutations
+    /// (`reply`). No detail read: the read after a send fails.
+    async fn fake(
+        server: &MockServer,
+        seen: Seen,
+        reply: Reply,
+        moved: Arc<Mutex<Vec<(u64, String)>>>,
+    ) -> Mock<'_> {
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let text = String::from_utf8_lossy(req.body_ref()).into_owned();
+                    let body: Value = serde_json::from_str(&text).unwrap();
+                    let query = body["query"].as_str().unwrap_or_default();
+                    let vars = &body["variables"];
+                    let ok = |data: Value| {
+                        HttpMockResponse::builder()
+                            .status(200)
+                            .body(json!({ "data": data }).to_string())
+                            .build()
+                    };
+                    let all: Vec<((u64, &str, &str), Value)> = [UV, CLI]
+                        .into_iter()
+                        .flat_map(|r| nodes(r).into_iter().map(move |n| (r, n)))
+                        .collect();
+                    if query.starts_with("mutation") {
+                        let field = query
+                            .split('{')
+                            .nth(1)
+                            .and_then(|t| t.split('(').next())
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned();
+                        let node = all
+                            .iter()
+                            .map(|(_, n)| n["id"].as_str().unwrap().to_owned())
+                            .find(|id| text.contains(&format!("\"{id}\"")))
+                            .unwrap_or_default();
+                        seen.lock().unwrap().push((field.clone(), node.clone()));
+                        return reply(&field, &node).unwrap_or_else(|| {
+                            ok(json!({ field: { "issue": { "id": node }, "clientMutationId": null } }))
+                        });
+                    }
+                    if query.contains("issues(first:") {
+                        let repo = if vars["id"] == json!(CLI.1) { CLI } else { UV };
+                        return ok(page(repo));
+                    }
+                    if query.contains("viewer { login }") {
+                        let number = vars["number"].as_u64().unwrap();
+                        let name = vars["name"].as_str().unwrap_or_default();
+                        let (repo, n) = all
+                            .iter()
+                            .find(|(r, n)| r.2.ends_with(&format!("/{name}")) && n["number"] == json!(number))
+                            .unwrap();
+                        let updated = moved
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .find(|(x, _)| *x == number)
+                            .map_or_else(|| n["updatedAt"].as_str().unwrap().to_owned(), |(_, u)| u.clone());
+                        return ok(context(*repo, number, n["id"].as_str().unwrap(), &updated));
+                    }
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body(
+                            json!({ "data": { "node": null }, "errors": [{ "type": "NOT_FOUND", "message": "not here" }] })
+                                .to_string(),
+                        )
+                        .build()
+                });
+            })
+            .await
+    }
+
+    fn owner() -> Owner {
+        Owner {
+            account: AccountId {
+                host: Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "torben".into(),
+            scopes: "repo".into(),
+        }
+    }
+
+    fn issue_id(repo: (u64, &str, &str), number: u64) -> IssueId {
+        IssueId {
+            host: Host::github_com(),
+            repo_db_id: repo.0,
+            number,
+        }
+    }
+
+    /// The bench: a cache with both repos' reads stored, and `decisions`
+    /// staged in order (repo, number, writes), as the user saw each issue.
+    struct Bench {
+        _server: MockServer,
+        gh: GitHub,
+        cache: Cache,
+        dir: std::path::PathBuf,
+        seen: Seen,
+        moved: Arc<Mutex<Vec<(u64, String)>>>,
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    async fn bench(name: &str, reply: Reply, decisions: Vec<Decision>) -> Bench {
+        let (server, gh) = setup().await;
+        let seen: Seen = Arc::default();
+        let moved: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
+        // The mock answers as long as the server runs.
+        fake(&server, seen.clone(), reply, moved.clone()).await;
+        let dir = std::env::temp_dir().join(format!("ngt-triage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::open(&dir, &owner()).unwrap();
+        for repo in [UV, CLI] {
+            let ask = RepoAsk {
+                node_id: repo.1.into(),
+                full_name: repo.2.into(),
+                intake: None,
+                limit: 100,
+            };
+            let read = gh.triage_issues(&ask).await.unwrap();
+            assert!(read.complete);
+            cache.record_triage_read(repo.0, 1, 2, read).await.unwrap();
+        }
+        for (i, (repo, n, writes)) in decisions.into_iter().enumerate() {
+            let updated = nodes(repo)
+                .iter()
+                .find(|x| x["number"] == json!(n))
+                .map(|x| x["updatedAt"].as_str().unwrap().to_owned())
+                .unwrap();
+            cache
+                .stage_triage(issue_id(repo, n), updated, writes, 10 + i as i64)
+                .await
+                .unwrap();
+        }
+        Bench {
+            _server: server,
+            gh,
+            cache,
+            dir,
+            seen,
+            moved,
+        }
+    }
+
+    const CLOCK: ngt_core::session::Clock = || 1_790_000_000_000;
+
+    async fn prepare(b: &Bench) -> Prepared {
+        let staged = b.cache.triage_staged().await.unwrap();
+        ngt_core::triage::send::prepare(
+            &b.gh,
+            &b.cache,
+            staged,
+            &std::collections::HashMap::new(),
+            CLOCK,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn send(b: &Bench, cache: &Cache, p: &Prepared) -> Sent {
+        ngt_core::triage::send::send(&b.gh, cache, &p.plans, &[], CLOCK, &|_| {}).await
+    }
+
+    fn outcomes(sent: &Sent, number: u64) -> Vec<&'static str> {
+        sent.issues
+            .iter()
+            .find(|i| i.id.number == number)
+            .unwrap()
+            .steps
+            .iter()
+            .map(|(_, o)| o.word())
+            .collect()
+    }
+
+    fn ok() -> Reply {
+        Arc::new(|_, _| None)
+    }
+
+    fn lock() -> Vec<Write> {
+        vec![Write::Lock]
+    }
+
+    /// Two sends of one batch on one cache file (two ngt; review of
+    /// #610): each decision is claimed once, so each write goes out once.
+    #[tokio::test]
+    async fn two_sends_on_one_cache_send_each_write_once() {
+        let b = bench(
+            "race",
+            ok(),
+            vec![(UV, 6349, lock()), (UV, 23275, lock()), (CLI, 101, lock())],
+        )
+        .await;
+        let p = prepare(&b).await;
+        assert_eq!(p.plans.len(), 3);
+        let other = Cache::open(&b.dir, &owner()).unwrap();
+        let (one, two) = tokio::join!(send(&b, &b.cache, &p), send(&b, &other, &p));
+        let mut seen = b.seen.lock().unwrap().clone();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                ("lockLockable".to_owned(), "I_cli_101".to_owned()),
+                ("lockLockable".to_owned(), "I_kwDOKbIFZc6TuevM".to_owned()),
+                (
+                    "lockLockable".to_owned(),
+                    "I_kwDOKbIFZc8AAAABgBR_1g".to_owned()
+                ),
+            ],
+            "each lock went out once"
+        );
+        for n in [6349, 23275, 101] {
+            let mut words = [outcomes(&one, n), outcomes(&two, n)];
+            words.sort();
+            assert_eq!(words, [vec!["not_sent"], vec!["sent"]], "#{n}");
+        }
+        assert!(b.cache.triage_staged().await.unwrap().is_empty());
+        drop(other);
+    }
+
+    async fn staged_numbers(b: &Bench) -> Vec<u64> {
+        let mut n: Vec<u64> = b
+            .cache
+            .triage_staged()
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.issue.number)
+            .collect();
+        n.sort_unstable();
+        n
+    }
+
+    /// GitHub refuses a write on uv for want of permission (review of
+    /// #610): uv's next issue is not tried, and says why; cli/cli's still
+    /// goes. Nothing of uv's applied, so both are staged again.
+    #[tokio::test]
+    async fn a_refused_write_skips_its_repo_and_another_repo_still_goes() {
+        let refuse: Reply = Arc::new(|_, node| {
+            (node == "I_kwDOKbIFZc6TuevM").then(|| {
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(
+                        json!({ "data": { "lockLockable": null }, "errors": [{
+                            "type": "FORBIDDEN",
+                            "message": "torben does not have the correct permissions to execute `LockLockable`"
+                        }] })
+                        .to_string(),
+                    )
+                    .build()
+            })
+        });
+        let b = bench(
+            "refused",
+            refuse,
+            vec![(UV, 6349, lock()), (UV, 23275, lock()), (CLI, 101, lock())],
+        )
+        .await;
+        let p = prepare(&b).await;
+        let sent = send(&b, &b.cache, &p).await;
+        assert_eq!(outcomes(&sent, 6349), ["failed"]);
+        assert_eq!(outcomes(&sent, 23275), ["not_sent"]);
+        let why = &sent.issues[1].steps[0].1;
+        assert!(
+            matches!(why, Outcome::NotSent(m) if m.contains("for want of permission")),
+            "{why:?}"
+        );
+        assert_eq!(outcomes(&sent, 101), ["sent"], "another repo still goes");
+        assert!(sent.stopped.is_none(), "the batch went on");
+        let seen: Vec<String> = b
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, n)| n.clone())
+            .collect();
+        assert_eq!(seen, ["I_kwDOKbIFZc6TuevM", "I_cli_101"]);
+        assert_eq!(staged_numbers(&b).await, [6349, 23275]);
+    }
+
+    /// A rate limit in the middle of a batch (review of #610): the issue
+    /// it hit and every one after are not sent, also in another repo; the
+    /// batch says it stopped. Nothing of them applied: they stay staged.
+    #[tokio::test]
+    async fn a_rate_limit_mid_batch_stops_the_rest() {
+        let limited: Reply = Arc::new(|_, node| {
+            (node == "I_kwDOKbIFZc8AAAABgBR_1g").then(|| {
+                HttpMockResponse::builder()
+                    .status(200)
+                    .header("x-ratelimit-remaining", "0")
+                    .header("x-ratelimit-reset", "1790000060")
+                    .body(
+                        json!({ "data": null, "errors": [{
+                            "type": "RATE_LIMITED",
+                            "message": "API rate limit exceeded for user ID 1."
+                        }] })
+                        .to_string(),
+                    )
+                    .build()
+            })
+        });
+        let b = bench(
+            "limited",
+            limited,
+            vec![(UV, 6349, lock()), (UV, 23275, lock()), (CLI, 101, lock())],
+        )
+        .await;
+        let p = prepare(&b).await;
+        let sent = send(&b, &b.cache, &p).await;
+        assert_eq!(outcomes(&sent, 6349), ["sent"]);
+        assert_eq!(outcomes(&sent, 23275), ["failed"]);
+        assert_eq!(outcomes(&sent, 101), ["not_sent"], "the batch stopped");
+        assert!(
+            sent.stopped
+                .as_deref()
+                .is_some_and(|s| s.contains("stopped"))
+        );
+        let seen: Vec<String> = b
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, n)| n.clone())
+            .collect();
+        assert_eq!(seen, ["I_kwDOKbIFZc6TuevM", "I_kwDOKbIFZc8AAAABgBR_1g"]);
+        assert_eq!(staged_numbers(&b).await, [101, 23275]);
+    }
+
+    /// The dialog stayed open while someone changed an issue (review of
+    /// #610): its `updatedAt`, read again just before its first write,
+    /// moved, so nothing of it is sent and it is staged again; the next
+    /// issue still goes.
+    #[tokio::test]
+    async fn an_issue_that_changed_while_the_dialog_showed_is_not_sent() {
+        let b = bench("moved", ok(), vec![(UV, 6349, lock()), (UV, 23275, lock())]).await;
+        let p = prepare(&b).await;
+        b.moved
+            .lock()
+            .unwrap()
+            .push((6349, "2026-11-17T18:00:00Z".into()));
+        let sent = send(&b, &b.cache, &p).await;
+        assert_eq!(outcomes(&sent, 6349), ["not_sent"]);
+        assert_eq!(outcomes(&sent, 23275), ["sent"]);
+        assert_eq!(
+            *b.seen.lock().unwrap(),
+            [(
+                "lockLockable".to_owned(),
+                "I_kwDOKbIFZc8AAAABgBR_1g".to_owned()
+            )]
+        );
+        let staged: Vec<u64> = b
+            .cache
+            .triage_staged()
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.issue.number)
+            .collect();
+        assert_eq!(staged, [6349], "staged again, to read and send again");
+    }
+}

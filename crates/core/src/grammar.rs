@@ -1005,10 +1005,11 @@ impl IssueCommand {
     /// The `<ISSUE>` argument of a command that names one issue, to fill
     /// in the repo of a bare number in the shell, as gh does (NEX-425).
     /// `issue list` names none: its `--repo` keeps one repo's rows of a
-    /// tab that spans repos, so the folder never narrows it.
+    /// tab that spans repos, so the folder never narrows it; nor does
+    /// `issue triage`, whose `--repo` is explicit.
     pub fn issue_arg_mut(&mut self) -> Option<&mut String> {
         Some(match self {
-            Self::List(_) => return None,
+            Self::List(_) | Self::Triage(_) => return None,
             Self::Show(a) => &mut a.issue,
             Self::Status(a) => &mut a.issue,
             Self::Comment(a) => &mut a.issue,
@@ -1273,6 +1274,10 @@ pub enum IssueCommand {
     /// One issue: its description and conversation.
     #[command(long_about = ISSUE_SHOW_HELP, after_long_help = EXAMPLES_ISSUE_SHOW)]
     Show(IssueShowArgs),
+    /// The triage queue: open issues in repos you can triage that wait
+    /// on a member, each with the rule that holds and its facts.
+    #[command(long_about = ISSUE_TRIAGE_HELP, after_long_help = EXAMPLES_ISSUE_TRIAGE)]
+    Triage(IssueTriageArgs),
     /// Is it fixed, and where: the issue's state, how it closed, the PRs
     /// that fix it and whether the fix shipped.
     #[command(long_about = ISSUE_STATUS_HELP, after_long_help = EXAMPLES_ISSUE_STATUS)]
@@ -1303,6 +1308,17 @@ const EXAMPLES_ISSUE_LIST: &str = "Examples:
 
   # The issues I reported in one repo
   ngt issue list --tab Reported --repo cli/cli";
+
+const ISSUE_TRIAGE_HELP: &str = "The triage queue (the issues view's Triage tab), from the cache.
+
+The repos are those of my world and `[issues.triage] repos`, less `skip`, where GitHub gives you triage permission or more and issues are on. An open issue waits on a member when no member spoke or acted since it opened, when the reporter answered a request for information, when someone who is not a member wrote after the last member (in the window, 30 days by default), when it has the repo's intake label, or when someone who is not a member reopened it. Each row names the rule that holds, who spoke last and when, and how long it waited. Facts that ngt did not read are `unknown` with a reason, never a guess. Staged decisions and snoozes are the TUI's: rows with them say so. Nothing is sent: an agent proposes writes with the write plan, and a person sends them.";
+
+const EXAMPLES_ISSUE_TRIAGE: &str = "Examples:
+  # What waits on a member in the repos I triage, read from GitHub first
+  ngt issue triage --sync
+
+  # One repo's queue
+  ngt issue triage --repo cli/cli";
 
 const EXAMPLES_ISSUE_SHOW: &str = "Examples:
   # An issue's description and newest comments, read from GitHub first
@@ -1390,6 +1406,13 @@ pub struct IssueListArgs {
     /// first tab.
     #[arg(long, value_name = "TITLE")]
     pub tab: Option<String>,
+    /// Only issues of this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct IssueTriageArgs {
     /// Only issues of this repo (owner/name).
     #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
@@ -1515,7 +1538,7 @@ impl IssueCommand {
             c
         };
         Some(match self {
-            Self::List(_) | Self::Show(_) | Self::Status(_) => return None,
+            Self::List(_) | Self::Show(_) | Self::Status(_) | Self::Triage(_) => return None,
             Self::Comment(a) => IssueWriteCall {
                 text: a.text.clone(),
                 ..call(&a.issue, Kind::Comment, &a.confirm)

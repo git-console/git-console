@@ -47,6 +47,8 @@ pub struct Source {
     pub config_not_found: Vec<(String, i64)>,
     /// The issue tabs: the config's, else the defaults (NEX-425).
     pub issue_tabs: Vec<ngt_core::issues::Tab>,
+    /// `[issues.triage]` (NEX-424): the triage queue's rules.
+    pub triage: ngt_core::triage::TriageConfig,
     /// What an issue write planned and did (NEX-425); `None` for other
     /// commands.
     pub issue_write: Option<ngt_core::issue_writes::Report>,

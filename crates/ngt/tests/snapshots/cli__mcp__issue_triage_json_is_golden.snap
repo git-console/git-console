@@ -1,0 +1,149 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: q
+---
+{
+  "end": {
+    "count": 2,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "assignees": [],
+      "can_close": false,
+      "can_label": false,
+      "comments_bot": 0,
+      "comments_member": 0,
+      "comments_other": 0,
+      "comments_reporter": 0,
+      "comments_total": 0,
+      "created_at_ms": "[time]",
+      "first_member_reply_at_ms": null,
+      "id": "issue:gh:699532645:23275",
+      "labels": [],
+      "lane": "new",
+      "last": null,
+      "last_at_ms": null,
+      "member_reply": "no",
+      "number": 23275,
+      "read_at_ms": "[time]",
+      "repo": "astral-sh/uv",
+      "reporter": "rakhimovv",
+      "reporter_kind": "user",
+      "rules": [
+        "new"
+      ],
+      "similar": [],
+      "staged": null,
+      "suggestions": [],
+      "tags": [
+        "1 link"
+      ],
+      "title": "proxy-index: path-independent artifact mapping (Artifactory layout), follow-up to #20790",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "issue",
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/astral-sh/uv/issues/23275",
+      "wait_level": "ok",
+      "waiting_since_ms": "[time]"
+    },
+    {
+      "assignees": [],
+      "can_close": false,
+      "can_label": false,
+      "comments_bot": 0,
+      "comments_member": 1,
+      "comments_other": 4,
+      "comments_reporter": 0,
+      "comments_total": 5,
+      "created_at_ms": "[time]",
+      "first_member_reply_at_ms": "[time]",
+      "id": "issue:gh:699532645:15996",
+      "labels": [
+        "help wanted"
+      ],
+      "lane": "questions",
+      "last": "other",
+      "last_at_ms": "[time]",
+      "member_reply": "yes",
+      "number": 15996,
+      "read_at_ms": "[time]",
+      "repo": "astral-sh/uv",
+      "reporter": "zanieb",
+      "reporter_kind": "user",
+      "rules": [
+        "question"
+      ],
+      "similar": [],
+      "staged": null,
+      "suggestions": [],
+      "tags": [
+        "1 link"
+      ],
+      "title": "Loop on `EINTR` on file lock acquisition",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "issue",
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/astral-sh/uv/issues/15996",
+      "wait_level": "alert",
+      "waiting_since_ms": "[time]"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "alert_days": 7,
+    "command": "issue triage",
+    "error": null,
+    "read_at_ms": "[time]",
+    "repo": null,
+    "repos": [
+      {
+        "complete": true,
+        "error": null,
+        "intake_label": null,
+        "needs_info_label": null,
+        "permission": "write",
+        "repo": "astral-sh/uv",
+        "synced_at_ms": "[time]",
+        "triaged": true
+      }
+    ],
+    "repos_unknown": 0,
+    "schema": 1,
+    "snoozed": 0,
+    "staged": 0,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "title",
+      "url",
+      "reporter",
+      "labels",
+      "assignees",
+      "tags",
+      "similar",
+      "suggestions",
+      "staged",
+      "repos.repo",
+      "repos.intake_label",
+      "repos.needs_info_label"
+    ],
+    "waiting": 2,
+    "waiting_on_reporter": 0,
+    "warn_days": 3,
+    "window_days": 30
+  }
+}

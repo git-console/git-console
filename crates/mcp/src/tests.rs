@@ -26,8 +26,11 @@ use super::*;
 /// 1,100 bytes, each trimmed to its needed arguments and `sync`) and the
 /// issue kinds of `pr_write_plan` (1,924 bytes; its argument texts no
 /// longer list kinds, `KIND_PARAMS` refuses a wrong one): 20,470 bytes
-/// before, 24,314 with them.
-const TOOLS_LIST_MAX_BYTES: usize = 24 * 1024;
+/// before, 24,314 with them. NEX-424 raised it to 26 KB for
+/// `triage_queue` (1,193 bytes, trimmed as `issues` is to `repo`,
+/// `limit` and `sync`): 25,507 bytes with it; its shorter description
+/// (review of #610) took 25 bytes off.
+const TOOLS_LIST_MAX_BYTES: usize = 26 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
@@ -39,8 +42,10 @@ const TOOLS_LIST_MAX_BYTES: usize = 24 * 1024;
 /// for `pr_show` and `xray_path` (17,888 before, 20,125 with them),
 /// then to 22 KB for `ci` and `ci_checks` (22,187 bytes). NEX-425
 /// raised it to 26 KB for the issue tools and the issue kinds of both
-/// write tools (`pr_write_send` 2,152 bytes): 26,467 bytes.
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 26 * 1024;
+/// write tools (`pr_write_send` 2,152 bytes): 26,467 bytes. NEX-424
+/// raised it to 28 KB for `triage_queue`, as the default form: 27,660
+/// bytes with it, 25 fewer after its shorter description.
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 28 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -317,6 +322,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "issues",
             "issue_show",
             "issue_status",
+            "triage_queue",
             "pr_write_plan"
         ]
     );

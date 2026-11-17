@@ -2587,6 +2587,44 @@ only when the stored field of its own direction is 0.
       and its age, and "automatically" for one GitHub made; it cleans
       the names first (`text::clean`).
 
+78. The Triage tab (schema step 78, NEX-424, `docs/specs/issues.md`).
+    - `triage_repos`: what the last triage read of a repo said: the
+      viewer's `viewerPermission` verbatim (NULL: GitHub gave none),
+      issues on, archived, `issueCreationPolicy` (NULL on a host
+      without it), the first 100 label names with GitHub's count, and
+      the enabled issue types (NULL on a host without them). A row is
+      replaced only by a read that started later.
+    - A repo's open issues are stored as an issue tab with the key
+      `triage:<repo_db_id>` (rule 74): the issues and their membership
+      in one transaction with the repo's sync state; a complete read
+      prunes; a partial one (at the 100-issue limit) prunes only the
+      rows it covers (updated after the oldest update it reached, or
+      with the intake label when every labelled issue was read); a
+      failed one stores the error and keeps every row. The tab's whole sync has
+      its own row, `issues:triage`.
+    - `issue_triage_facts`: one issue's who-spoke facts from the same
+      transaction: the newest 10 comments without text (who, kind,
+      association, when, hidden), GitHub's comment count, the text of
+      the newest 3 (never more than the comments read), the newest 20
+      events that can be a member's triage with GitHub's count, the
+      pending suggestions (NULL on a host without them), what the
+      viewer may do, and the lock. Facts of a read that started before
+      the stored ones never replace them.
+    - `issue_triage` (step 74) holds the viewer's staged decisions
+      (`writes_json`, the issue's `updatedAt` as the user saw it in
+      `fingerprint`, `seq` for the order) and snoozes (`until_ms`, the
+      issue's activity in `fingerprint`); `issue_triage_asked` when ngt
+      sent a "needs info" decision. All are keyed by the stable issue
+      ID, so a decision outlives a prune of the row. Step 78 builds the
+      table again with a third kind, `sending` (review of #610): a send
+      claims a staged decision before its first write (one `UPDATE`
+      matched on `seq` and `decided_at_ms`, so of two ngt on one cache
+      only one gets it), deletes it when a write went out (or may have),
+      and stages it again when none did. One left after a crash or a
+      quit shows as "may have gone out"; no batch takes it, and only a
+      new decision or a drop ends it.
+    - The queue (`triage::judge`) is computed when it is read, from
+      these rows, the config and the time: never stored.
 
 ### Background detail batches
 

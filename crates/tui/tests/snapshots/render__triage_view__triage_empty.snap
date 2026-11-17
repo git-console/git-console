@@ -1,0 +1,20 @@
+---
+source: crates/tui/tests/render.rs
+expression: "open_with(Harness::new(IconSet::Unicode), q).screen(100, 16)"
+---
+" ngt · issues                                                                         synced 1m ago "
+" 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 0]  ── 5 repos · oldest wait first ────────"
+"                                                                                                    "
+"   Nothing waits on you.                                                                            "
+"   5 repos · 3 waiting on a reporter · 2 snoozed · synced 1m ago                                    "
+"                                                                                                    "
+"   Next: Assigned (1), or :next for reviews.                                                        "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" : command · A activity · L landed · ctrl-e small or large header · S scope · esc back · ? all keys "

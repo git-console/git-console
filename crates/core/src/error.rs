@@ -239,7 +239,29 @@ pub fn damaged(e: &rusqlite::Error) -> bool {
 /// works, one organization keeps its data from it (`Error::is_org_denial`).
 pub const ORG_DENIAL: &str = "an organization ";
 
+/// How a `Host` error starts when the host refused a write because the
+/// viewer lacks permission (GitHub's `FORBIDDEN` on a mutation): the same
+/// write on the repo's other issues gets the same answer (review of
+/// #610). Nothing was applied.
+pub const NO_PERMISSION: &str = "no permission: ";
+
 impl Error {
+    /// The host refused a write for want of permission (`NO_PERMISSION`).
+    /// Every provider builds such a refusal with it, so
+    /// `is_no_permission` knows it.
+    pub fn no_permission(host: String, message: &str) -> Self {
+        Self::Host {
+            host,
+            message: format!("{NO_PERMISSION}{message}"),
+        }
+    }
+
+    /// The host refused a write for want of permission: built with
+    /// [`Error::no_permission`].
+    pub fn is_no_permission(&self) -> bool {
+        matches!(self, Self::Host { message, .. } if message.starts_with(NO_PERMISSION))
+    }
+
     /// A blocking task that did not finish, in fixed words (NEX-212): a
     /// `JoinError`'s text holds a panic's message, which can quote host
     /// text, and `log_text` logs `Internal` messages whole.

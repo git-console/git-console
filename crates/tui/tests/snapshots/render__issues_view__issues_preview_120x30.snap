@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
 " ngt · torben@github.com · issues                                                                         synced 1m ago "
-" [1 Assigned 9]  2 Reported 6   3 Mentioned ?   ── sort: updated ▾ ─────────────────────────────────────────────────────"
+" [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                        UPD │ Sessions drop after token refresh     "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under lo⋯  12m │ under load                            "
 " ◦ ◦ #9921   web-app     #9902 Settings page loses unsaved changes on tab⋯   1h │ ochre-labs/api-gateway#4788 · you ·   "

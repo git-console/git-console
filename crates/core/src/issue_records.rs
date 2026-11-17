@@ -81,6 +81,182 @@ pub const UNTRUSTED_ISSUE_WRITE: &[&str] = &[
 /// The most rows `issue list` reads from a tab.
 pub const LIST_MAX: usize = 2000;
 
+/// Host text in `issue triage` records.
+pub const UNTRUSTED_TRIAGE: &[&str] = &[
+    "repo",
+    "title",
+    "url",
+    "reporter",
+    "labels",
+    "assignees",
+    "tags",
+    "similar",
+    "suggestions",
+    "staged",
+    "repos.repo",
+    "repos.intake_label",
+    "repos.needs_info_label",
+];
+
+/// Rows `issue triage` prints at most.
+pub const TRIAGE_MAX: usize = 1000;
+
+/// The records of `ngt issue triage`: `meta`, the queue's rows in lane
+/// order (only `repo`'s with `--repo`; the first `limit`), `end`.
+pub fn triage_records(
+    account: &str,
+    q: &crate::triage::Queue,
+    repo: Option<&str>,
+    limit: Option<usize>,
+    now_ms: i64,
+    host: &Host,
+    config: &crate::triage::TriageConfig,
+) -> Vec<Value> {
+    use crate::records::TriageRecord as T;
+    use crate::triage::{FirstReply, Lane, Rule};
+    let lane_word = |l: Lane| match l {
+        Lane::ReporterReplied => "reporter_replied",
+        Lane::New => "new",
+        Lane::Questions => "questions",
+        Lane::Suggests => "suggests",
+        Lane::Staged => "staged",
+        Lane::Sending => "sending",
+    };
+    let rule_word = |r: Rule| match r {
+        Rule::New => "new",
+        Rule::ReporterReplied => "reporter_replied",
+        Rule::Question => "question",
+        Rule::Intake => "intake",
+        Rule::Reopened => "reopened",
+        Rule::MemberUnknown => "member_unknown",
+    };
+    let kept: Vec<(Lane, &crate::triage::Row)> = q
+        .lanes
+        .iter()
+        .flat_map(|(l, rows)| rows.iter().map(move |r| (*l, r)))
+        .filter(|(_, r)| repo.is_none_or(|n| r.issue.record.repo.full_name.eq_ignore_ascii_case(n)))
+        .collect();
+    let shown = limit.map_or(kept.len(), |n| n.min(kept.len()));
+    let rows: Vec<r::TriageRow> = kept[..shown]
+        .iter()
+        .map(|(lane, row)| {
+            let i = &row.issue.record;
+            let j = &row.judged;
+            let (member_reply, first) = match &j.first_reply {
+                FirstReply::Yes { at_ms, .. } => ("yes", Some(*at_ms)),
+                FirstReply::No => ("no", None),
+                FirstReply::NotKnown => ("unknown", None),
+            };
+            let wait_level = match j.wait_from_ms.map(|f| now_ms - f) {
+                None => "none",
+                Some(w) if w >= q.alert_ms => "alert",
+                Some(w) if w >= q.warn_ms => "warn",
+                Some(_) => "ok",
+            };
+            r::TriageRow {
+                id: row.issue.id.to_string(),
+                repo: clean(&i.repo.full_name),
+                number: i.number,
+                title: clean(&i.title),
+                url: url(host, &i.repo.full_name, i.number),
+                lane: lane_word(*lane),
+                rules: j.rules.iter().map(|r| rule_word(*r)).collect(),
+                waiting_since_ms: j.wait_from_ms,
+                wait_level,
+                reporter: i.author_login.as_deref().map(clean),
+                reporter_kind: kind_word(i.author_kind),
+                last: j.last.map(|(w, _)| w.word()),
+                last_at_ms: j.last.map(|(_, at)| at),
+                member_reply,
+                first_member_reply_at_ms: first,
+                comments_member: j.counts.member,
+                comments_reporter: j.counts.reporter,
+                comments_bot: j.counts.bot,
+                comments_other: j.counts.other,
+                comments_total: row.facts.comments_total,
+                labels: i.labels.iter().map(|l| clean(&l.name)).collect(),
+                assignees: i.assignees.iter().map(|a| clean(&a.login)).collect(),
+                tags: row.tags.iter().map(|t| clean(&t.words())).collect(),
+                similar: row
+                    .similar
+                    .iter()
+                    .map(|s| format!("{}#{}", clean(&s.full_name), s.number))
+                    .collect(),
+                suggestions: row.facts.suggestions.as_ref().map(|list| {
+                    list.iter()
+                        .map(|s| clean(&crate::triage::suggestion_words(s)))
+                        .collect()
+                }),
+                staged: row
+                    .staged
+                    .as_ref()
+                    .map(|s| s.writes.iter().map(|w| clean(&w.words())).collect()),
+                can_label: row.facts.can.label,
+                can_close: row.facts.can.close,
+                created_at_ms: i.created_at_ms,
+                updated_at_ms: i.updated_at_ms,
+                read_at_ms: row.facts_at_ms,
+                trust: trust_of(i),
+            }
+        })
+        .collect();
+    let repos = q
+        .repos
+        .iter()
+        .filter(|s| repo.is_none_or(|n| s.full_name.eq_ignore_ascii_case(n)))
+        .map(|s| r::TriageRepoMeta {
+            repo: clean(&s.full_name),
+            permission: s
+                .permission
+                .as_deref()
+                .map_or_else(|| "unknown".to_owned(), |p| clean(p).to_lowercase()),
+            triaged: s.triaged,
+            synced_at_ms: s.sync.as_ref().and_then(|x| x.last_synced_at_ms),
+            complete: s.sync.as_ref().and_then(|x| x.complete),
+            error: s
+                .sync
+                .as_ref()
+                .and_then(|x| x.last_error.as_ref())
+                .map(|e| e.code.clone()),
+            intake_label: s.intake.as_deref().map(clean),
+            needs_info_label: s.needs_info.as_deref().map(clean),
+        })
+        .collect();
+    let days = |d: Option<u32>, default: u32| d.unwrap_or(default);
+    let mut out = vec![value(T::Meta(r::TriageMeta {
+        schema: crate::agent::SCHEMA,
+        command: "issue triage",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        repo: repo.map(clean),
+        synced_at_ms: q.sync.as_ref().and_then(|s| s.last_synced_at_ms),
+        error: q
+            .sync
+            .as_ref()
+            .and_then(|s| s.last_error.as_ref())
+            .map(|e| e.code.clone()),
+        repos,
+        repos_unknown: q.unknown_repos,
+        waiting: q.waiting(),
+        staged: q.staged(),
+        waiting_on_reporter: q.on_reporter.len(),
+        snoozed: q.snoozed.len(),
+        warn_days: days(config.warn_days, crate::triage::WARN_DAYS),
+        alert_days: days(config.alert_days, crate::triage::ALERT_DAYS),
+        window_days: days(config.window_days, crate::triage::WINDOW_DAYS),
+        untrusted_fields: UNTRUSTED_TRIAGE,
+        trust: Trust::strictest(rows.iter().map(|r| r.trust)),
+    }))];
+    let count = rows.len();
+    out.extend(rows.into_iter().map(|r| value(T::Issue(Box::new(r)))));
+    out.push(value(T::End(r::OneEnd {
+        count,
+        more: kept.len() > shown,
+        next: None,
+    })));
+    out
+}
+
 /// The tab `issue list` names: `--tab` by its title (any case), else the
 /// first tab. A title not configured is a usage error that names the
 /// titles.

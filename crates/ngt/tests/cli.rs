@@ -4311,7 +4311,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            20,
+            21,
             "{list}"
         );
         let found = c.request(
@@ -4750,6 +4750,41 @@ mod mcp {
             | "issue_duplicate" | "issue_target" | "issue_search" => {
                 return issue_answer(kind, vars, s);
             }
+            // NEX-424: astral-sh/uv's real answers; the viewer can write
+            // there, and its open issues fit on one page.
+            "triage_repos" => {
+                let mut d = serde_json::from_str::<serde_json::Value>(include_str!(
+                    "../../github/tests/fixtures/triage_repos.json"
+                ))
+                .unwrap()["data"]
+                    .clone();
+                let uv = d["nodes"][0].clone();
+                let asked = vars["ids"].as_array().cloned().unwrap_or_default();
+                d["nodes"] = asked
+                    .iter()
+                    .map(|id| {
+                        if *id == uv["id"] {
+                            let mut r = uv.clone();
+                            r["viewerPermission"] = "WRITE".into();
+                            r
+                        } else {
+                            serde_json::Value::Null
+                        }
+                    })
+                    .collect();
+                d
+            }
+            "triage_issues" => {
+                let mut d = serde_json::from_str::<serde_json::Value>(include_str!(
+                    "../../github/tests/fixtures/triage_issues_uv.json"
+                ))
+                .unwrap()["data"]
+                    .clone();
+                d["node"]["issues"]["pageInfo"] =
+                    serde_json::json!({ "hasNextPage": false, "endCursor": null });
+                d["node"]["issues"]["totalCount"] = 4.into();
+                d
+            }
             _ => {
                 return (
                     404,
@@ -4764,29 +4799,31 @@ mod mcp {
 
     /// NEX-425: the kind of an issue request, by its query's own words.
     fn issue_kind(query: &str, vars: &serde_json::Value) -> Option<&'static str> {
-        Some(
-            if query.contains("...IssueRow") && query.contains("search(") {
-                "issue_search"
-            } else if query.contains("...IssueDetail") && vars.get("number").is_some() {
-                "issue"
-            } else if query.contains("...IssueDetail") {
-                "issue_node"
-            } else if query.contains("viewerPermission") && query.contains("issue(number") {
-                "issue_ctx"
-            } else if query.contains("label(name: $label)") {
-                "issue_label"
-            } else if query.contains("name: $name) { assignableUsers(") {
-                // The PR write context asks for `assignableUsers` too,
-                // under `node(id:)`.
-                "issue_assignable"
-            } else if query.contains("issue(number: $number) { id number repository") {
-                "issue_duplicate"
-            } else if query.contains("hasIssuesEnabled") {
-                "issue_target"
-            } else {
-                return None;
-            },
-        )
+        Some(if query.contains("...TriageRepo") {
+            "triage_repos"
+        } else if query.contains("...IssueTriage") {
+            "triage_issues"
+        } else if query.contains("...IssueRow") && query.contains("search(") {
+            "issue_search"
+        } else if query.contains("...IssueDetail") && vars.get("number").is_some() {
+            "issue"
+        } else if query.contains("...IssueDetail") {
+            "issue_node"
+        } else if query.contains("viewerPermission") && query.contains("issue(number") {
+            "issue_ctx"
+        } else if query.contains("label(name: $label)") {
+            "issue_label"
+        } else if query.contains("name: $name) { assignableUsers(") {
+            // The PR write context asks for `assignableUsers` too,
+            // under `node(id:)`.
+            "issue_assignable"
+        } else if query.contains("issue(number: $number) { id number repository") {
+            "issue_duplicate"
+        } else if query.contains("hasIssuesEnabled") {
+            "issue_target"
+        } else {
+            return None;
+        })
     }
 
     /// A GraphQL `NOT_FOUND`, as GitHub answers a name it has not.
@@ -6068,6 +6105,65 @@ mod mcp {
             .unwrap_or_else(|e| panic!("not JSON ({e}): {out:?}"));
         mask(&mut v);
         v
+    }
+
+    /// NEX-424: `issue triage --sync` reads the repos the config names,
+    /// then each one the viewer can triage, and prints the queue; its
+    /// records are golden. A failed read keeps the queue, and says so.
+    #[test]
+    fn the_triage_queue_is_golden_and_a_failed_read_keeps_it() {
+        let sb = Sandbox::new("issue-triage");
+        std::fs::write(
+            sb.root.join("config/config.toml"),
+            "[issues.triage]\nrepos = [\"astral-sh/uv\"]\n",
+        )
+        .unwrap();
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let run = |args: &[&str], env: &[(&str, &str)]| {
+            let mut a = vec!["issue"];
+            a.extend_from_slice(args);
+            a.push("--json");
+            sb.run(&a, env)
+        };
+        // A tab read stores astral-sh/uv, the repo the config names.
+        assert_eq!(run(&["list", "--sync"], &env).status.code(), Some(0));
+        let out = run(&["triage", "--sync"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let asked = gh.requests();
+        assert!(
+            asked.contains(&"triage_repos") && asked.contains(&"triage_issues"),
+            "{asked:?}"
+        );
+        assert!(!asked.contains(&"mutation"), "a read sends nothing");
+        let q = masked_times(&out);
+        insta::assert_json_snapshot!("issue_triage_json_is_golden", q);
+        assert_eq!(q["meta"]["repos"][0]["permission"], "write");
+        assert_eq!(q["meta"]["repos"][0]["triaged"], true);
+        assert!(
+            q["meta"]["untrusted_fields"]
+                .as_array()
+                .unwrap()
+                .contains(&"title".into())
+        );
+        let from_cache = masked_times(&run(&["triage"], &[]));
+        assert_eq!(from_cache["items"], q["items"], "from the cache");
+        // The repo's read fails: the rows stay, its error is named.
+        gh.fail_next(
+            "triage_issues",
+            502,
+            None,
+            serde_json::json!({ "message": "no" }),
+        );
+        let out = run(&["triage", "--sync"], &env);
+        assert_eq!(out.status.code(), Some(0), "one repo's failure: {out:?}");
+        let after = masked_times(&out);
+        assert_eq!(after["items"], q["items"], "the stored rows stay");
+        assert_eq!(after["meta"]["repos"][0]["error"], "host", "{after}");
+        for bad in [&["triage", "--after", "x"][..], &["triage", "--limit", "0"]] {
+            assert_eq!(run(bad, &[]).status.code(), Some(2), "{bad:?}");
+        }
     }
 
     /// NEX-425: `issue list`, `issue status` and `issue show` read the

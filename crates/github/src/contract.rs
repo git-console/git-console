@@ -30,6 +30,14 @@ struct Case {
 /// Fixtures the weekly job cannot replay, and why.
 const SKIPPED: &[(&str, &str)] = &[
     (
+        "triage_issues_uv.json",
+        "astral-sh/uv's open issues updated this month (NEX-424): the set changes daily; the parse tests and the CLI golden read its shape",
+    ),
+    (
+        "triage_repos.json",
+        "a batch with one node that does not exist (NEX-424): GitHub answers NOT_FOUND for the whole batch, which the replay cannot keep",
+    ),
+    (
         "drift_compare_bun_48955_stacked.json",
         "a stacked PR's base branch goes when that PR merges (NEX-387); the shape is replayed by drift_compare_bun_38458.json",
     ),

@@ -382,6 +382,33 @@ pub trait Provider {
         async { Err(Error::NotImplemented("issues")) }
     }
 
+    /// The Triage tab's facts of these repos (node IDs, at most
+    /// `triage` batch size), in order (NEX-424): the viewer's permission,
+    /// whether issues are on, the labels and the issue types. `None`: the
+    /// host has no such repo for the token.
+    fn triage_repos(
+        &self,
+        _node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Option<crate::triage::TriageRepo>>>> + Send {
+        async { Err(Error::NotImplemented("triage")) }
+    }
+
+    /// The viewer's saved replies on the host (NEX-424): title and text,
+    /// at most 100.
+    fn saved_replies(&self) -> impl Future<Output = Result<Vec<(String, String)>>> + Send {
+        async { Err(Error::NotImplemented("saved replies")) }
+    }
+
+    /// One repo's open issues for the Triage tab, with who spoke and
+    /// when (NEX-424): those updated since `ask.since_ms`, then those
+    /// with its intake label.
+    fn triage_issues(
+        &self,
+        _ask: &crate::triage::RepoAsk,
+    ) -> impl Future<Output = Result<crate::triage::RepoRead>> + Send {
+        async { Err(Error::NotImplemented("triage")) }
+    }
+
     /// One issue by the host's node ID, with its body, newest comments
     /// and timeline events (NEX-421). An issue that does not exist or that
     /// the token cannot see is `NotFound`. An ID from before a transfer
@@ -932,6 +959,24 @@ impl<P: Provider> Provider for Guarded<P> {
         paging: Paging<'_, crate::issues::IssueRecord>,
     ) -> impl Future<Output = Result<crate::issues::IssueSearch>> + Send {
         self.inner.search_issues_paged(query, paging)
+    }
+
+    fn triage_repos(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Option<crate::triage::TriageRepo>>>> + Send {
+        self.inner.triage_repos(node_ids)
+    }
+
+    fn triage_issues(
+        &self,
+        ask: &crate::triage::RepoAsk,
+    ) -> impl Future<Output = Result<crate::triage::RepoRead>> + Send {
+        self.inner.triage_issues(ask)
+    }
+
+    fn saved_replies(&self) -> impl Future<Output = Result<Vec<(String, String)>>> + Send {
+        self.inner.saved_replies()
     }
 
     fn issue_detail(

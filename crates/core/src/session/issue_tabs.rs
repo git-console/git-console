@@ -89,7 +89,9 @@ impl Running {
 }
 
 impl IssueTabs {
-    pub(super) fn new(tabs: Vec<Tab>) -> Self {
+    /// The tabs, then the Triage tab (NEX-424).
+    pub(super) fn new(mut tabs: Vec<Tab>) -> Self {
+        tabs.push(crate::triage::tab());
         Self {
             tabs,
             screen: Arc::new(AtomicUsize::new(NONE)),
@@ -103,7 +105,7 @@ impl IssueTabs {
         self.screen.store(on.unwrap_or(NONE), Ordering::Relaxed);
     }
 
-    fn queue(&mut self, tab: usize, ask: Ask) {
+    pub(super) fn queue(&mut self, tab: usize, ask: Ask) {
         // The running sync of the tab meets the ask: it read the host after
         // its own checks of the slot and the budget, which an ask of the
         // user's would pass too. A background read the user now waits for
@@ -206,6 +208,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some(tab) = self.issue_tabs.tabs.get(index) else {
             return true;
         };
+        if self.is_triage(index) {
+            return self.send_triage().await && self.send_issue_sizes().await;
+        }
         let Some((cache, _)) = self.shown.clone() else {
             return true;
         };
@@ -401,6 +406,28 @@ impl<P: Provider + Send + Sync> Session<P> {
             claimed: Arc::default(),
         };
         self.issue_claim = Some((cache.clone(), tab.scope(), showing.claimed.clone()));
+        if tab.key == crate::triage::TAB_KEY {
+            let config = self.triage.config.clone();
+            return Some(Box::pin(async move {
+                let sync = crate::provider::as_walk(
+                    &walk,
+                    crate::triage::sync(
+                        &*provider,
+                        &cache,
+                        &config,
+                        clock,
+                        failures,
+                        asked,
+                        Some(&showing),
+                    ),
+                );
+                let result = match turn {
+                    Some(turn) => crate::provider::as_user_at(turn, sync).await,
+                    None => sync.await,
+                };
+                Done::IssuesSynced(cache.path().to_owned(), index, result)
+            }));
+        }
         Some(Box::pin(async move {
             let sync = crate::provider::as_walk(
                 &walk,
@@ -432,6 +459,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         if shown.path() != cache || self.issue_tabs.on != Some(index) {
             return true;
+        }
+        if self.is_triage(index) {
+            return self.send_triage().await;
         }
         let Some(tab) = self.issue_tabs.tabs.get(index) else {
             return true;
@@ -498,6 +528,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     pub(super) async fn issues_reconnected(&mut self, same_account: bool) -> bool {
         if !same_account {
             self.issue_tabs.forget();
+            self.triage.forget();
         }
         match self.issue_tabs.on {
             Some(on) => {

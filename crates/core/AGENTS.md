@@ -935,3 +935,24 @@ actionable.
   the name order; the `.git` search stops at another user's `.git` and
   at `GIT_CEILING_DIRECTORIES`. Tests pass the owner check as a closure
   (`from_checkout_owned`): a test cannot make a file of another user.
+
+- The Triage tab (NEX-424, `triage.rs`, `cache/triage.rs`): a repo's
+  read is an issue tab with the key `triage:<repo_db_id>`
+  (`issues::record_tab_with` stores its facts in the same
+  transaction), so pruning, holds and failures follow rule 74. The
+  queue is judged when read, never stored. GitHub's timeline events
+  have no `authorAssociation`: a person's label, assign, type or
+  milestone event counts as a member's unless the person is the
+  reporter (template labels show as the reporter's own). A walk of a
+  connection must stop when a page adds nothing new: deduplication
+  alone made the e2e fake (which repeats its page) loop for ever. Judge
+  "nothing new" against the walk's own issues: against both walks, the
+  intake walk was never complete and the tab never pruned (review of
+  #610). The read has no window (rules 1, 2, 4, 5 have none); a read cut
+  at `REPO_LIMIT` prunes only the rows it covers (`prune_covered`).
+- Triage writes go through `issue_writes` (`send_steps`,
+  `plan_triage`): never a second send loop. A decision of which
+  anything went out leaves the stage, also after a lost answer. A send
+  claims each decision first (`Cache::claim_triage`, kind `sending`)
+  and gives it back after (`release_triage`); a claim left by a crash
+  shows in its own lane and no batch takes it (review of #610).

@@ -41,6 +41,7 @@ pub fn start(
     let alerts = loaded.config.alerts.kinds().0;
     let scopes = loaded.scopes.clone();
     let issue_tabs = loaded.issue_tabs.clone();
+    let triage = loaded.config.issues.triage.clone();
     move |updates, commands| {
         tokio::spawn(async move {
             let (preload, last_host) = {
@@ -81,6 +82,7 @@ pub fn start(
                 scopes,
                 warm_sections: true,
                 issue_tabs,
+                triage,
             };
             session::run(
                 preload,
@@ -110,7 +112,7 @@ pub async fn source(
     (selector, gh_host): (Option<Selector>, Option<Host>),
     sections: Vec<Section>,
     repos: Vec<String>,
-    issue_tabs: Vec<ngt_core::issues::Tab>,
+    (issue_tabs, triage): (Vec<ngt_core::issues::Tab>, ngt_core::triage::TriageConfig),
     read_only: bool,
     fetch: ngt_cli::Fetch,
     progress: bool,
@@ -218,6 +220,26 @@ pub async fn source(
                         ngt_core::time::now_ms,
                     )
                     .await?,
+                );
+            }
+            ngt_cli::Fetch::Triage => {
+                // As the TUI's tab: holds, the slot, the backoff; a read
+                // that cannot run prints what is stored, and `meta` says
+                // how old it is.
+                let synced = ngt_core::triage::sync(
+                    &c.provider,
+                    &c.cache,
+                    &triage,
+                    ngt_core::time::now_ms,
+                    0,
+                    ngt_core::issues::Asked::user(),
+                    None,
+                )
+                .await
+                .map_err(|f| f.error)?;
+                tracing::info!(
+                    stored = matches!(synced, ngt_core::issues::Synced::Stored(_)),
+                    "the triage queue synced for a command"
                 );
             }
             ngt_cli::Fetch::IssueList(args) => {
@@ -439,6 +461,7 @@ pub async fn source(
         config_repos: repos,
         config_not_found,
         issue_tabs,
+        triage,
         issue_write,
         repo_from: None,
     })

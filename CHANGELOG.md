@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The issues view's Triage tab (NEX-424): open issues in the repos you
+  can triage that wait on a member, built from who spoke last: REPORTER
+  REPLIED, NEW (no member spoke or acted, the intake label, a reopen by
+  someone else), QUESTIONS (someone wrote after the last member) and
+  GITHUB SUGGESTS, oldest wait first, with WAITING ON REPORTER and
+  SNOOZED folded below. WAIT warns from 3 days and alerts from 7. A key
+  decides at once (`a` accept, `l` labels, `@` assign, `i` needs info,
+  `=` duplicate, `x` close, `c` comment, `t` transfer, `!` spam, `z`
+  snooze; Space marks; `u` undoes): the decision is staged in the cache,
+  and `w` reads every staged issue again and sends the batch after one
+  confirm, each write once; an issue that changed since you decided is
+  held. A member reply ngt did not read says "not known", never "none".
+  Each repo's newest 100 open issues are read, at any age (and the
+  newest 100 with the intake label); a repo read in part says so.
+  `ngt issue triage` and the MCP tool `triage_queue` print the queue as
+  records. Config: `[issues.triage]`.
 - A bare issue number works in the shell too, as in gh (NEX-425):
   `ngt issue status 12`, `ngt issue show 12` and the issue writes take
   the repo as a bare PR number does (`GH_REPO`, else the git remote of

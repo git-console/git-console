@@ -645,8 +645,7 @@ const TOOLS: &[ToolDef] = &[
         open_world: true,
         sends: false,
     },
-    // NEX-425: issues. `triage_queue` comes with the triage queue
-    // (NEX-424).
+    // NEX-425: issues; `triage_queue` NEX-424.
     ToolDef {
         name: "issues",
         title: "Issue tab",
@@ -693,6 +692,29 @@ const TOOLS: &[ToolDef] = &[
         command: &["issue", "status"],
         params: &[ISSUE, SYNC],
         records: &["issue status"],
+        open_world: true,
+        sends: false,
+    },
+    ToolDef {
+        name: "triage_queue",
+        title: "Triage queue",
+        description: "Open issues that wait on a member in repos you triage, oldest first, with the rule and who spoke last.",
+        command: &["issue", "triage"],
+        params: &[
+            REPO,
+            param(
+                "limit",
+                Kind::Int {
+                    min: 1,
+                    max: ISSUES_LIMIT.1,
+                    default: ISSUES_LIMIT.0,
+                },
+                Place::Flag("--limit"),
+                "At most this many issues.",
+            ),
+            SYNC,
+        ],
+        records: &["issue triage"],
         open_world: true,
         sends: false,
     },

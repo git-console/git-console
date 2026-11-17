@@ -193,7 +193,10 @@ fn run(
             ));
         }
         let (repos, sections) = (loaded.config.changes.repos.clone(), loaded.sections.clone());
-        let tabs = loaded.issue_tabs.clone();
+        let tabs = (
+            loaded.issue_tabs.clone(),
+            loaded.config.issues.triage.clone(),
+        );
         let allow_writes = mcp.allow_writes;
         tracing::info!(read_only, allow_writes, "MCP server started");
         if allow_writes && read_only {
@@ -284,7 +287,10 @@ fn run(
             }
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
-            let tabs = loaded.issue_tabs.clone();
+            let tabs = (
+                loaded.issue_tabs.clone(),
+                loaded.config.issues.triage.clone(),
+            );
             let progress = output::sync_progress(out, std::io::stderr().is_terminal());
             let printed = block_on(ngt_cli::run(cli, out, |fetch| {
                 session::source(

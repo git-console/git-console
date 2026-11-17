@@ -159,6 +159,104 @@ pub async fn list(
     Ok(lines.join("\n"))
 }
 
+/// `ngt issue triage`: the triage queue as stored (NEX-424).
+pub async fn triage(
+    args: &ngt_core::grammar::IssueTriageArgs,
+    limit: Option<usize>,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let (repos, unknown) =
+        ngt_core::triage::shown_repos(&src.cache, &src.triage, src.now_ms).await?;
+    let q = src
+        .cache
+        .triage_queue(ngt_core::cache::QueueAsk {
+            repos,
+            unknown,
+            config: src.triage.clone(),
+            viewer: Some(src.cache.login().to_owned()),
+            now_ms: src.now_ms,
+        })
+        .await?;
+    let host = src.cache.account().host.clone();
+    let records = ir::triage_records(
+        &src.account,
+        &q,
+        args.repo.as_deref(),
+        limit,
+        src.now_ms,
+        &host,
+        &src.triage,
+    );
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let meta = &records[0];
+    let synced = meta["synced_at_ms"]
+        .as_i64()
+        .map_or("never synced".to_owned(), |at| {
+            format!("synced {}", ngt_core::time::ago(src.now_ms, at))
+        });
+    let triaged = meta["repos"]
+        .as_array()
+        .map_or(0, |r| r.iter().filter(|x| x["triaged"] == true).count());
+    let mut lines = vec![format!(
+        "triage · {} · {triaged} repos · {synced}",
+        src.account
+    )];
+    let mut lane = String::new();
+    for r in &records[1..records.len() - 1] {
+        let this = text(r, "lane");
+        if this != lane {
+            lines.push(format!("{}:", this.replace('_', " ").to_uppercase()));
+            lane = this;
+        }
+        let wait = r["waiting_since_ms"].as_i64().map_or("-".to_owned(), |at| {
+            ngt_core::time::ago(src.now_ms, at).replace(" ago", "")
+        });
+        let why: Vec<String> = r["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(r["tags"].as_array().into_iter().flatten())
+            .filter_map(|v| {
+                v.as_str()
+                    .map(|s| ngt_core::text::clean(&s.replace('_', " ")))
+            })
+            .collect();
+        lines.push(format!(
+            "  {wait:>4}  {}#{}  {}  ({})",
+            text(r, "repo"),
+            r["number"],
+            text(r, "title"),
+            why.join(" · ")
+        ));
+    }
+    if records.len() == 2 {
+        lines.push(if triaged == 0 {
+            "no repo here that you can triage; add one under [issues.triage] repos, or add \
+             --sync to read the repos' permissions"
+                .into()
+        } else {
+            "nothing waits on you".into()
+        });
+        // A read cut at the limit: older issues are not known.
+        let cut = meta["repos"].as_array().map_or(0, |r| {
+            r.iter()
+                .filter(|x| x["triaged"] == true && x["complete"] == false)
+                .count()
+        });
+        if triaged > 0 && cut > 0 {
+            lines.push(format!(
+                "{cut} repo(s) read in part: the newest {} open issues each; older ones are not \
+                 known",
+                ngt_core::triage::REPO_LIMIT
+            ));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
 /// `ngt issue status`: the fix chain from the stored issue.
 pub async fn status(
     target: &ngt_core::grammar::IssueTarget,

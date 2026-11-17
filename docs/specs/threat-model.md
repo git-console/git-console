@@ -456,6 +456,16 @@ Controls:
   `trust`; bodies are cleaned, cut (8 KB, comments 4 KB) and their
   hidden text left out and counted as in `pr show`. The reads never
   run a write. Tests `issue_reads_are_golden_and_a_failed_sync_keeps_the_cache`.
+- The Triage tab, `issue triage` and the MCP tool `triage_queue`
+  (NEX-424) bring the newest comments' text, label names, logins and
+  GitHub's suggestion rationales of every open issue in the repos the
+  viewer triages: the widest place issue text reaches, and on public
+  repos anyone writes it. The TUI cleans every field before it draws
+  it (`text::clean`, and ratatui drops control characters as well);
+  the records name them
+  in `meta.untrusted_fields`. A saved reply's `{reporter}`, `{repo}`
+  and `{duplicate}` are filled with cleaned names only. The tool reads;
+  it never stages or sends.
 - Agent mode (`output::agent` in `crates/cli/src/output.rs`) gives JSON
   on a terminal and no TUI. A confirmed write from an agent also needs a
   person's opt-in (T4).
@@ -559,6 +569,36 @@ Controls:
   `a_lost_answer_is_unknown_and_the_plan_goes_stale`,
   `a_swapped_text_or_label_set_is_held_back`,
   `issue_writes_need_allow_writes_and_a_person`.
+- Triage writes (NEX-424): the Triage tab stages decisions in the
+  cache (no host write), and `w` sends them through the same write
+  core (`issue_writes`): the prepare step reads every staged issue
+  again and plans each write against it; an issue whose `updatedAt`
+  moved since the decision is held unless the user keeps it, and one
+  whose `updatedAt` moved after the dialog showed (read again just
+  before its first write) is not sent; one
+  dialog lists every write, default No; each step is sent once, one
+  at a time. The send takes only the batch the session prepared for
+  the account on screen. A lost answer, a rate limit or a refused token
+  stops the rest of the batch, and a decision of which anything went
+  out leaves the stage, so ngt never sends it twice by itself; a
+  write refused for want of permission stops the rest of its repo, and
+  another refused write only its issue. Each decision is claimed in the
+  cache before its first write (one `UPDATE` on its place and time), so
+  two ngt on one cache never both send it; a send that stops between a
+  write and its end leaves the claim, which shows as "may have gone
+  out" and is never sent again without a new decision. New steps: set the type
+  (`updateIssueIssueType`), hide a comment (`minimizeComment`; GitHub
+  cannot hide an issue's own description), lock and unlock
+  (`lockLockable`, `unlockLockable`). A transfer from the tab shows the
+  write core's audience lines in the dialog. Read-only mode refuses
+  `w` in the view and `provider::Guarded` refuses each step; the TUI
+  never runs in agent mode. Tests
+  `a_lost_answer_stops_the_batch_and_nothing_is_sent_twice`,
+  `two_sends_on_one_cache_send_each_write_once`,
+  `a_claimed_decision_is_never_sent_again_by_itself`,
+  `a_refused_write_skips_its_repo_and_another_repo_still_goes`,
+  `a_rate_limit_mid_batch_stops_the_rest`,
+  `the_send_dialog`, `read_only_never_sends`.
 - Agent mode (founder, 2026-10-24, NEX-230): a CLI write with `--confirm`
   from an agent is refused with `read_only` (8), before anything is read,
   unless a person set `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =

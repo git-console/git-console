@@ -42,6 +42,8 @@ pub struct IssuesConfig {
     /// `[[issues.tabs]]`: when present, exactly these tabs in this order;
     /// they replace the default tabs, as sections do.
     pub tabs: Option<Vec<SectionConfig>>,
+    /// `[issues.triage]` (NEX-424): the Triage tab.
+    pub triage: crate::triage::TriageConfig,
 }
 
 /// One `[[scopes]]` entry.
@@ -834,6 +836,9 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
     }
     let scopes = scopes(&config.scopes, &mut problems);
     let issue_tabs = issue_tabs(&config, &mut problems);
+    for p in config.issues.triage.problems() {
+        problems.push((vec![key("issues"), key("triage")], p));
+    }
     if !problems.is_empty() {
         return Err(located(text, problems));
     }
@@ -1015,6 +1020,7 @@ mod tests {
     fn opened_example() -> String {
         let key = |rest: &str| {
             rest.starts_with("[[")
+                || rest.starts_with("[issues.triage.repo.")
                 || rest.split_once(" = ").is_some_and(|(k, _)| {
                     !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
                 })
@@ -1052,6 +1058,26 @@ mod tests {
             }],
             issues: IssuesConfig {
                 tabs: Some(vec![section]),
+                triage: crate::triage::TriageConfig {
+                    repos: vec!["my-org/service".into()],
+                    skip: vec!["my-org/sandbox".into()],
+                    warn_days: Some(3),
+                    alert_days: Some(7),
+                    window_days: Some(30),
+                    repo: [(
+                        "my-org/service".to_owned(),
+                        crate::triage::RepoRules {
+                            maintainers: vec!["m".into()],
+                            intake_label: Some("needs-triage".into()),
+                            needs_info_label: Some("needs-info".into()),
+                        },
+                    )]
+                    .into(),
+                    replies: vec![crate::triage::ReplyConfig {
+                        title: "t".into(),
+                        body: "b".into(),
+                    }],
+                },
             },
         };
         // Each key as a path; a list is read at its first entry.

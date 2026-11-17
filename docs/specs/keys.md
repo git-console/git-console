@@ -119,6 +119,30 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | Esc | clear the filter, then back |
 | `p`, `J` `K` | the preview on or off, scroll it |
 
+### The Triage tab (NEX-424, `docs/specs/issues.md` "Triage")
+
+Each key stages a decision at once: the row moves to STAGED with its
+writes in words and the cursor goes to the next row. Nothing goes to
+GitHub until `w`. With marked rows (Space), a key decides for each.
+
+| Key | Meaning |
+| --- | --- |
+| `a` | accept: a type and labels from a picker (Space toggles, Enter stages); removes the repo's intake label |
+| `l` | labels: add and remove (the issue's labels start checked) |
+| `@` | assign: you first, then members who replied in this repo, or type a login |
+| `i` | needs info: a saved reply (the config's, then yours on GitHub), your editor, or the repo's "needs info" label only |
+| `=` | duplicate of: similar stored issues first, or type a number or `owner/repo#n`; Tab turns the comment "Duplicate of #n." on or off |
+| `x` | close as done or as not planned, with an optional reply |
+| `c` | comment: a saved reply or your editor |
+| `t` | transfer to a repo of the same owner that you triage (sent only after the confirm, which names who can read it there) |
+| `!` | spam or slop: hide the reporter's comments as spam or low quality, close as not planned, lock as spam (each a choice) |
+| `z` | snooze: 1 day, 3 days, a week, or a date; it comes back early on activity that is not a bot's |
+| Space | mark the row |
+| `u` | undo the last decision staged here; after a send, stage the inverse of the last sent one |
+| `w` | send: every staged issue is read again, then one dialog lists each write; an issue that changed since you decided is held (`k` keeps it, `d` drops it); `y` sends, anything else does not |
+| Enter | on a staged row: its writes (`d` drops one, `D` all); on a row that may have gone out (a send stopped after a write): its writes, `D` drops it after you checked GitHub; else the browser |
+| `o`, `y`, `r`, `p`, `J` `K`, Tab, `1`-`9` | as in the other tabs |
+
 ## Letters by view
 
 A letter can mean different things in different views. This table lists

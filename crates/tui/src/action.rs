@@ -47,6 +47,9 @@ pub enum Action {
     Send(Command),
     /// Ctrl-Z: give the terminal back to the shell until `fg`.
     Suspend,
+    /// Open `$EDITOR` with this text; the view on top gets what was
+    /// written (`Component::edited`), as a write's text does (ADR 0019).
+    Edit(String),
 }
 
 impl std::fmt::Debug for Action {
@@ -67,6 +70,7 @@ impl std::fmt::Debug for Action {
             Self::Find(..) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",
+            Self::Edit(_) => "Edit",
         })
     }
 }

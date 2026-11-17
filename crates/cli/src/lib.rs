@@ -177,7 +177,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
             &["ndjson", "sync"]
         }
         ["pr", "threads"] => &["after", "ndjson", "sync"],
-        ["issue", "list"] => &["limit", "ndjson", "sync"],
+        ["issue", "list" | "triage"] => &["limit", "ndjson", "sync"],
         ["issue", "show" | "status"] => &["ndjson", "sync"],
         // The issue writes.
         ["issue", _] => &["ndjson"],
@@ -196,6 +196,7 @@ fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
         ("limit", ["next"] | ["pr", "list"] | ["issue", "list"]) => {
             "Only the first N rows, 1 to 2000"
         }
+        ("limit", ["issue", "triage"]) => "Only the first N rows, 1 to 1000",
         ("limit", ["search"]) => "At most N PRs, up to 200",
         ("limit", ["xray", "pr"]) => "At most N commits per page, 1 to 250",
         ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
@@ -337,6 +338,8 @@ pub enum Fetch {
     List(ngt_core::grammar::PrListArgs),
     /// The issue tab `issue list` names (`--sync`, NEX-425).
     IssueList(ngt_core::grammar::IssueListArgs),
+    /// The triage queue (`issue triage --sync`, NEX-424).
+    Triage,
     /// One issue's detail (`issue show|status --sync`, NEX-425).
     Issue(ngt_core::grammar::IssueTarget),
     /// Plan an issue write, and send it with the dry run's `plan_id`
@@ -614,9 +617,32 @@ where
     }
     let issue_read = matches!(
         command,
-        Command::Issue(IssueCommand::List(_) | IssueCommand::Show(_) | IssueCommand::Status(_))
+        Command::Issue(
+            IssueCommand::List(_)
+                | IssueCommand::Show(_)
+                | IssueCommand::Status(_)
+                | IssueCommand::Triage(_)
+        )
     );
-    if let Command::Issue(IssueCommand::List(_)) = command {
+    if let Command::Issue(IssueCommand::Triage(_)) = command {
+        if cli.feed.after.is_some() || cli.feed.fields.is_some() {
+            return Err(Error::Usage(
+                "`issue triage` prints the queue from the top: --limit N cuts it; it takes \
+                 --sync, --json and --ndjson, and none of --after or --fields"
+                    .into(),
+            ));
+        }
+        if cli
+            .feed
+            .limit
+            .is_some_and(|n| !(1..=ngt_core::issue_records::TRIAGE_MAX).contains(&n))
+        {
+            return Err(Error::Usage(format!(
+                "`issue triage --limit` takes 1 to {} rows",
+                ngt_core::issue_records::TRIAGE_MAX
+            )));
+        }
+    } else if let Command::Issue(IssueCommand::List(_)) = command {
         if cli.feed.after.is_some() || cli.feed.fields.is_some() {
             return Err(Error::Usage(
                 "`issue list` prints a tab from the top: --limit N cuts it; it takes --sync, \
@@ -871,6 +897,17 @@ where
             })
             .await?;
             issues::list(args, cli.feed.limit, out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::Issue(IssueCommand::Triage(args)) => {
+            let src = source(if cli.feed.sync {
+                Fetch::Triage
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            issues::triage(args, cli.feed.limit, out, &src)
                 .await
                 .map(Printed::from)
         }
@@ -1151,6 +1188,7 @@ mod tests {
         (&["issue", "list"], &["limit", "ndjson", "sync"]),
         (&["issue", "show", "o/r#1"], &["ndjson", "sync"]),
         (&["issue", "status", "o/r#1"], &["ndjson", "sync"]),
+        (&["issue", "triage"], &["limit", "ndjson", "sync"]),
         (&["issue", "comment", "o/r#1"], &["ndjson"]),
         (&["issue", "label", "o/r#1"], &["ndjson"]),
         (&["issue", "assign", "o/r#1"], &["ndjson"]),

@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt · issues                                                ✗ failed · 20m ago "
-" [1 Assigned 9]  2 Reported 6   3 Mentioned ?   ── sort: updated ▾ ─────────────"
+" [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ "
 " ! sync failed 3m ago: rate limited by github.com · showing data from 20m ago   "
 " S FIX       REPO            # TITLE                                        UPD "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under lo⋯  12m "

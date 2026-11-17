@@ -46,6 +46,11 @@ pub const DUPLICATE: &str = "query ($owner: String!, $name: String!, $number: In
   repository(owner: $owner, name: $name) { issue(number: $number) { id number repository { nameWithOwner } } }
 }";
 
+/// The repo's issue types, for the Triage tab's accept (NEX-424).
+pub const TYPES: &str = "query ($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueTypes(first: 25) { nodes { id name isEnabled } } }
+}";
+
 /// The repo a transfer goes to.
 pub const TARGET: &str = "query ($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -162,6 +167,26 @@ struct NameWithOwner {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypesData {
+    repository: Option<TypesRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TypesRepo {
+    issue_types: Option<List<GqlType>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlType {
+    id: String,
+    name: String,
+    is_enabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct TargetData {
     repository: Option<GqlRepo>,
 }
@@ -240,6 +265,7 @@ pub fn to_context(host: &Host, number: u64, data: ContextData) -> Result<Context
         users_cut: Vec::new(),
         duplicate: None,
         target: None,
+        issue_type: None,
     })
 }
 
@@ -322,6 +348,24 @@ pub async fn context(client: &crate::Client, ask: &Ask) -> Result<Context> {
             number: d.number,
         }));
     }
+    if let Some(kind) = &ask.issue_type {
+        let answer = client
+            .graphql::<TypesData>(TYPES, serde_json::json!({ "owner": owner, "name": name }))
+            .await?;
+        let found = answer
+            .data
+            .repository
+            .and_then(|r| r.issue_types)
+            .into_iter()
+            .flat_map(|l| l.nodes)
+            .flatten()
+            .find(|t| t.is_enabled != Some(false) && t.name.eq_ignore_ascii_case(kind))
+            .map(|t| Named {
+                id: t.id,
+                name: t.name,
+            });
+        ctx.issue_type = Some(found);
+    }
     if let Some(to) = &ask.transfer_to {
         let (o, n) = owner_name(to)?;
         let read = client
@@ -399,6 +443,39 @@ pub fn mutation(issue: &str, step: &Step) -> (&'static str, serde_json::Value, &
             }",
             json!({ "id": issue, "repo": to.node_id }),
             "transferIssue",
+        ),
+        Step::SetType(t) => (
+            "mutation ($id: ID!, $type: ID) {
+              updateIssueIssueType(input: {issueId: $id, issueTypeId: $type}) { issue { id } }
+            }",
+            json!({ "id": issue, "type": t.id }),
+            "updateIssueIssueType",
+        ),
+        // The subject is the comment, never the issue: GitHub cannot
+        // hide an issue's description.
+        Step::Minimize {
+            comment,
+            classifier,
+        } => (
+            "mutation ($id: ID!, $classifier: ReportedContentClassifiers!) {
+              minimizeComment(input: {subjectId: $id, classifier: $classifier}) { minimizedComment { isMinimized } }
+            }",
+            json!({ "id": comment, "classifier": classifier.host() }),
+            "minimizeComment",
+        ),
+        Step::Lock => (
+            "mutation ($id: ID!) {
+              lockLockable(input: {lockableId: $id, lockReason: SPAM}) { lockedRecord { locked } }
+            }",
+            json!({ "id": issue }),
+            "lockLockable",
+        ),
+        Step::Unlock => (
+            "mutation ($id: ID!) {
+              unlockLockable(input: {lockableId: $id}) { unlockedRecord { locked } }
+            }",
+            json!({ "id": issue }),
+            "unlockLockable",
         ),
     }
 }

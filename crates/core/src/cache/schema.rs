@@ -2233,6 +2233,82 @@ ALTER TABLE pr_checks ADD COLUMN attempt INTEGER
   CHECK (attempt IS NULL OR (attempt >= 1 AND kind = 'run'));
 ALTER TABLE pr_checks ADD COLUMN description TEXT;
 "#,
+    // Step 78 (NEX-424): the Triage tab. `triage_repos`: what the last
+    // read of a repo's triage facts said (the viewer's permission
+    // verbatim, NULL when GitHub gave none; who may open issues, NULL on
+    // a host without it; the first 100 labels and GitHub's count; the
+    // issue types, NULL on a host without them). `issue_triage_facts`:
+    // one issue's who-spoke facts from the last triage read (the newest
+    // comments without text, the text of the newest three, the newest
+    // triage events, GitHub's pending suggestions, NULL on a host
+    // without them, what the viewer may do). `issue_triage_asked`: ngt
+    // sent a "needs info" decision (rule 2's local state). The issues
+    // themselves and their membership (`triage:<repo_db_id>`) use the
+    // tables of step 74; staged decisions and snoozes `issue_triage`.
+    // `issue_triage` takes a third kind, `sending` (review of #610): a
+    // decision the send claimed before its first write. It leaves when
+    // the send ends; one left after a crash or a quit may have gone out,
+    // and is never sent again by itself. SQLite cannot change a CHECK:
+    // the table is built again, with every row.
+    r#"
+CREATE TABLE issue_triage_new (
+  issue_id      TEXT NOT NULL CHECK (issue_id GLOB 'issue:*'),
+  kind          TEXT NOT NULL CHECK (kind IN ('snooze', 'staged', 'sending')),
+  seq           INTEGER NOT NULL UNIQUE CHECK (seq > 0),
+  decided_at_ms INTEGER NOT NULL,
+  until_ms      INTEGER,
+  fingerprint   TEXT CHECK (fingerprint IS NULL OR fingerprint <> ''),
+  writes_json   TEXT CHECK (writes_json IS NULL OR (json_valid(writes_json)
+    AND json_type(writes_json) = 'array' AND json_array_length(writes_json) > 0)),
+  PRIMARY KEY (issue_id, kind),
+  CHECK ((kind = 'snooze') = (until_ms IS NOT NULL)),
+  CHECK ((kind IN ('staged', 'sending')) = (writes_json IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+INSERT INTO issue_triage_new (issue_id, kind, seq, decided_at_ms, until_ms, fingerprint,
+                              writes_json)
+  SELECT issue_id, kind, seq, decided_at_ms, until_ms, fingerprint, writes_json
+  FROM issue_triage;
+DROP TABLE issue_triage;
+ALTER TABLE issue_triage_new RENAME TO issue_triage;
+
+CREATE TABLE triage_repos (
+  repo_db_id      INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  fetched_at_ms   INTEGER NOT NULL,
+  permission      TEXT CHECK (permission IS NULL OR permission <> ''),
+  has_issues      INTEGER NOT NULL CHECK (has_issues IN (0, 1)),
+  archived        INTEGER NOT NULL CHECK (archived IN (0, 1)),
+  creation_policy TEXT CHECK (creation_policy IS NULL OR creation_policy <> ''),
+  labels_json     TEXT NOT NULL
+    CHECK (json_valid(labels_json) AND json_type(labels_json) = 'array'),
+  labels_total    INTEGER NOT NULL CHECK (labels_total >= json_array_length(labels_json)),
+  types_json      TEXT
+    CHECK (types_json IS NULL OR (json_valid(types_json) AND json_type(types_json) = 'array'))
+) STRICT;
+
+CREATE TABLE issue_triage_facts (
+  issue_pk         INTEGER PRIMARY KEY REFERENCES issues (pk) ON DELETE CASCADE,
+  fetched_at_ms    INTEGER NOT NULL,
+  said_json        TEXT NOT NULL
+    CHECK (json_valid(said_json) AND json_type(said_json) = 'array'),
+  comments_total   INTEGER NOT NULL CHECK (comments_total >= json_array_length(said_json)),
+  recent_json      TEXT NOT NULL
+    CHECK (json_valid(recent_json) AND json_type(recent_json) = 'array'
+           AND json_array_length(recent_json) <= json_array_length(said_json)),
+  acts_json        TEXT NOT NULL
+    CHECK (json_valid(acts_json) AND json_type(acts_json) = 'array'),
+  acts_total       INTEGER NOT NULL CHECK (acts_total >= json_array_length(acts_json)),
+  suggestions_json TEXT CHECK (suggestions_json IS NULL
+    OR (json_valid(suggestions_json) AND json_type(suggestions_json) = 'array')),
+  can_json         TEXT NOT NULL
+    CHECK (json_valid(can_json) AND json_type(can_json) = 'object'),
+  locked           INTEGER NOT NULL CHECK (locked IN (0, 1))
+) STRICT;
+
+CREATE TABLE issue_triage_asked (
+  issue_id    TEXT PRIMARY KEY CHECK (issue_id GLOB 'issue:*'),
+  asked_at_ms INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

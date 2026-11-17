@@ -1,0 +1,320 @@
+{
+ "data": {
+  "nodes": [
+   {
+    "__typename": "Repository",
+    "databaseId": 699532645,
+    "id": "R_kgDOKbIFZQ",
+    "nameWithOwner": "astral-sh/uv",
+    "isPrivate": false,
+    "isArchived": false,
+    "viewerPermission": "READ",
+    "hasIssuesEnabled": true,
+    "labels": {
+     "totalCount": 87,
+     "nodes": [
+      {
+       "name": "area:authentication"
+      },
+      {
+       "name": "area:benchmarks"
+      },
+      {
+       "name": "area:build-backend"
+      },
+      {
+       "name": "area:cache"
+      },
+      {
+       "name": "area:cli"
+      },
+      {
+       "name": "area:configuration"
+      },
+      {
+       "name": "area:cpython"
+      },
+      {
+       "name": "area:environments"
+      },
+      {
+       "name": "area:error-messages"
+      },
+      {
+       "name": "area:installer"
+      },
+      {
+       "name": "area:integrations"
+      },
+      {
+       "name": "area:json-output"
+      },
+      {
+       "name": "area:linux"
+      },
+      {
+       "name": "area:lock"
+      },
+      {
+       "name": "area:macos"
+      },
+      {
+       "name": "area:musl"
+      },
+      {
+       "name": "area:network"
+      },
+      {
+       "name": "area:projects"
+      },
+      {
+       "name": "area:pypy"
+      },
+      {
+       "name": "area:registry"
+      },
+      {
+       "name": "area:resolver"
+      },
+      {
+       "name": "area:rustlib"
+      },
+      {
+       "name": "area:scripts"
+      },
+      {
+       "name": "area:sources"
+      },
+      {
+       "name": "area:tracing"
+      },
+      {
+       "name": "area:uv-audit"
+      },
+      {
+       "name": "area:uv-check"
+      },
+      {
+       "name": "area:uv-format"
+      },
+      {
+       "name": "area:uv-pip"
+      },
+      {
+       "name": "area:uv-publish"
+      },
+      {
+       "name": "area:uv-python"
+      },
+      {
+       "name": "area:uv-tool"
+      },
+      {
+       "name": "area:windows"
+      },
+      {
+       "name": "area:workspaces"
+      },
+      {
+       "name": "bot:ai-policy-close"
+      },
+      {
+       "name": "bot:ai-policy-comment"
+      },
+      {
+       "name": "bot:needs-mre-comment"
+      },
+      {
+       "name": "bot:promote"
+      },
+      {
+       "name": "bot:rebase"
+      },
+      {
+       "name": "breaking"
+      },
+      {
+       "name": "bug"
+      },
+      {
+       "name": "bugfix"
+      },
+      {
+       "name": "build:docker"
+      },
+      {
+       "name": "build:push-docker"
+      },
+      {
+       "name": "build:release"
+      },
+      {
+       "name": "build:skip"
+      },
+      {
+       "name": "build:skip-docker"
+      },
+      {
+       "name": "build:skip-release"
+      },
+      {
+       "name": "build:windows-trampoline"
+      },
+      {
+       "name": "codex"
+      },
+      {
+       "name": "compatibility"
+      },
+      {
+       "name": "coverage"
+      },
+      {
+       "name": "dependencies"
+      },
+      {
+       "name": "do-not-merge"
+      },
+      {
+       "name": "documentation"
+      },
+      {
+       "name": "duplicate"
+      },
+      {
+       "name": "enhancement"
+      },
+      {
+       "name": "ep-2026-sprints"
+      },
+      {
+       "name": "external"
+      },
+      {
+       "name": "good first issue"
+      },
+      {
+       "name": "great writeup"
+      },
+      {
+       "name": "help wanted"
+      },
+      {
+       "name": "internal"
+      },
+      {
+       "name": "internal:automations"
+      },
+      {
+       "name": "internal:ci"
+      },
+      {
+       "name": "internal:ci-flake"
+      },
+      {
+       "name": "internal:releases"
+      },
+      {
+       "name": "internal:testing"
+      },
+      {
+       "name": "needs-decision"
+      },
+      {
+       "name": "needs-design"
+      },
+      {
+       "name": "needs-mre"
+      },
+      {
+       "name": "performance"
+      },
+      {
+       "name": "preview"
+      },
+      {
+       "name": "project:maintainer-followups"
+      },
+      {
+       "name": "question"
+      },
+      {
+       "name": "security"
+      },
+      {
+       "name": "show-and-tell"
+      },
+      {
+       "name": "test:benchmarks"
+      },
+      {
+       "name": "test:extended"
+      },
+      {
+       "name": "test:integration"
+      },
+      {
+       "name": "test:macos"
+      },
+      {
+       "name": "test:skip"
+      },
+      {
+       "name": "test:smoke"
+      },
+      {
+       "name": "test:system"
+      },
+      {
+       "name": "tracking"
+      },
+      {
+       "name": "wish"
+      },
+      {
+       "name": "wontfix"
+      }
+     ]
+    },
+    "issueTypes": {
+     "nodes": [
+      {
+       "name": "Task",
+       "isEnabled": true
+      },
+      {
+       "name": "Bug",
+       "isEnabled": true
+      },
+      {
+       "name": "Feature",
+       "isEnabled": true
+      },
+      {
+       "name": "Milestone",
+       "isEnabled": true
+      }
+     ]
+    },
+    "issueCreationPolicy": "ALL"
+   },
+   null
+  ]
+ },
+ "errors": [
+  {
+   "type": "NOT_FOUND",
+   "path": [
+    "nodes",
+    1
+   ],
+   "locations": [
+    {
+     "line": 2,
+     "column": 3
+    }
+   ],
+   "message": "Could not resolve to a node with the global id of 'R_kgDOAAAAAA'."
+  }
+ ]
+}

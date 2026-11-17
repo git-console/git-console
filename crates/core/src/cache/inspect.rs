@@ -88,6 +88,10 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("issue_details", "fetched_at_ms"),
     ("issue_members", "last_seen_ms"),
     ("issue_triage", "decided_at_ms"),
+    // The Triage tab (schema step 78, NEX-424).
+    ("triage_repos", "fetched_at_ms"),
+    ("issue_triage_facts", "fetched_at_ms"),
+    ("issue_triage_asked", "asked_at_ms"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

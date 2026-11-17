@@ -287,6 +287,36 @@ view is on screen; the others sync once when the view opens, so each
 tab counts its issues. A rate limit on a tab holds every tab and
 section of the account, and the other way round.
 
+## `[issues.triage]`
+
+The issues view's Triage tab (NEX-424, `docs/specs/issues.md`
+"Triage"). No key is needed: without them the tab reads my world.
+
+| Key | Meaning |
+| --- | --- |
+| `repos` | Repos to add (`owner/name`), also outside my world. A repo GitHub does not find is left out, and the log says so |
+| `skip` | Repos to leave out |
+| `warn_days`, `alert_days` | WAIT warns from this many days (3) and alerts from this many (7). 1 to 3650; `alert_days` not below `warn_days` |
+| `window_days` | Rule 3's window (30): someone who is not a member wrote after the last member, and the issue was updated in the last N days. The read itself has no window: it reads the newest 100 open issues a repo, and the newest 100 with the intake label |
+| `[issues.triage.repo."owner/name"]` | One repo's rules: `maintainers` (logins that count as members: a private org member can show as `CONTRIBUTOR` or `NONE`), `intake_label` and `needs_info_label` (when the repo's labels do not show them; ngt looks for `needs-triage`, `triage-needed`, `status: needs triage` and similar, and for `needs-info`, `info-needed`, `more-info-needed`, `needs:response` and similar) |
+| `[[issues.triage.replies]]` | Saved replies for `i`, `x`, `c`: `title` and `body`. `{reporter}`, `{repo}` and `{duplicate}` are filled with cleaned names. GitHub's saved replies come after them |
+
+```toml
+[issues.triage]
+repos = ["ochre-labs/billing"]
+skip = ["ochre-labs/sandbox"]
+warn_days = 3
+alert_days = 7
+
+[issues.triage.repo."ochre-labs/billing"]
+maintainers = ["lena-ochre"]
+intake_label = "triage"
+
+[[issues.triage.replies]]
+title = "Needs a reproduction"
+body = "Thanks, {reporter}! Can you share the smallest steps that show it?"
+```
+
 ## `[aliases]`
 
 Short names for `:` command-bar lines (NEX-42). The first word of a bar line

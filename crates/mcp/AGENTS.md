@@ -60,3 +60,10 @@ actionable.
   `pr_write_send` as kinds, with their own target argument (`issue`),
   never as new tools; `KIND_PARAMS` refuses an argument a kind does
   not take, and a tool's `pr` is optional there.
+- `triage_queue` (NEX-424) raised the caps to 26 KB and 28 KB (25,507
+  and 27,660 bytes): one read tool of 1,193 bytes, trimmed as `issues`
+  is to `repo`, `limit` and `sync`. It runs `issue triage`, whose
+  records `ngt schema` names `issue triage`. The review of #610 cut its
+  description by 25 bytes (25,480 and 27,631 by the snapshots' compact
+  JSON); the title is in `title` and `annotations.title` for every
+  tool, so a cut there is one for all tools.

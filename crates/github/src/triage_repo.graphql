@@ -1,0 +1,8 @@
+# A repo's triage facts (NEX-424): whether the viewer can triage, whether
+# it takes issues, who may open them, its labels (for the intake and
+# "needs info" labels, and the label picker) and its issue types.
+fragment TriageRepo on Repository {
+  databaseId id nameWithOwner isPrivate isArchived viewerPermission hasIssuesEnabled
+  labels(first: 100, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name } }
+  issueTypes(first: 25) { nodes { name isEnabled } }
+}

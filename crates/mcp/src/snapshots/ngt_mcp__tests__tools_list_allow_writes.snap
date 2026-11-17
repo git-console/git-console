@@ -1913,6 +1913,108 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
+        "title": "Triage queue"
+      },
+      "description": "Open issues that wait on a member in repos you triage, oldest first, with the rule and who spoke last.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 30,
+            "description": "At most this many issues.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Only this repo (owner/name).",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "triage_queue",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "issue"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Triage queue"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
         "title": "Plan a write"
       },
       "description": "What a review write, a CI re-run or an issue write would send, with its plan_id. A dry run: it reads GitHub and sends nothing.",

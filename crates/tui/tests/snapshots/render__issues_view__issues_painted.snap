@@ -4,7 +4,7 @@ expression: "diff_view::painted(&h, 80, 24)"
 ---
  ngt · issues                                                     synced 1m ago
 ccccc
- 1 Assigned 9   2 Reported 6   3 Mentioned ?   ── sort updated ▾ ───────────────
+ 1 Assigned 9   2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort updated ▾ ──
 ...........cc
  S FIX       REPO            # TITLE                                        UPD
 ›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under lo⋯  12m

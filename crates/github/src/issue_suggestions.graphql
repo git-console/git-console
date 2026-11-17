@@ -1,0 +1,18 @@
+# GitHub's pending suggestions for an issue and whether the viewer may
+# set its type or assign it (github.com and GHE.com, NEX-424;
+# GHES has neither `viewerCanType` nor `viewerCanAssign`). GitHub gives a
+# rationale, no confidence (introspection, 2026-11-17).
+fragment IssueSuggestions on Issue {
+  viewerCanType viewerCanAssign
+  pendingSuggestions {
+    __typename
+    ... on PendingLabelSuggestion { createdAt rationale label { name } }
+    ... on PendingTypeSuggestion { createdAt rationale issueType { name } }
+    ... on PendingAssigneeSuggestion {
+      createdAt rationale
+      assignee { __typename ... on Actor { login } }
+    }
+    ... on PendingCloseSuggestion { createdAt rationale stateReason }
+    ... on PendingFieldSuggestion { createdAt rationale suggestedValue }
+  }
+}

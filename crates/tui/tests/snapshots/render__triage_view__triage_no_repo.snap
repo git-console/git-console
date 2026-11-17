@@ -1,0 +1,20 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt · issues                                                                         synced 1m ago "
+" 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 0]  ── oldest wait first ──────────────────"
+"                                                                                                    "
+"   No repo here that you can triage.                                                                "
+"   ngt looked at 5 repos: GitHub gives you less than triage permission there.                       "
+"                                                                                                    "
+"   Add a repo you triage to config.toml:                                                            "
+"   [issues.triage]  repos = ["owner/name"]                                                          "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" : command · A activity · L landed · ctrl-e small or large header · S scope · esc back · ? all keys "

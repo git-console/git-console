@@ -374,6 +374,24 @@ pub(super) fn record_tab(
     host: &Host,
     fetch: &TabFetch,
 ) -> Result<FetchResult> {
+    record_tab_with(conn, host, fetch, &mut |_, _, _, _| Ok(()), &mut |_, _| {
+        Ok(0)
+    })
+}
+
+/// `record_tab`, and `each` is called in the same transaction for every
+/// issue of the read: its place in the read, its row's key, and whether
+/// this read's facts are the row's now (not older than the stored ones).
+/// `cut` is called for a read that is not complete and not outdated,
+/// with the keys of the rows it read: it drops the members the read
+/// covers without returning them, and says how many.
+pub(super) fn record_tab_with(
+    conn: &mut Connection,
+    host: &Host,
+    fetch: &TabFetch,
+    each: &mut dyn FnMut(&Connection, usize, i64, bool) -> Result<()>,
+    cut: &mut dyn FnMut(&Connection, &[i64]) -> Result<usize>,
+) -> Result<FetchResult> {
     let started = fetch.started_ms;
     let scope = tab_scope(&fetch.tab_key);
     let search = &fetch.search;
@@ -397,13 +415,15 @@ pub(super) fn record_tab(
         ..FetchResult::default()
     };
     let mut seen = Vec::with_capacity(search.issues.len());
-    for issue in &search.issues {
+    for (i, issue) in search.issues.iter().enumerate() {
         let (pk, change) = upsert_issue(&tx, host, issue, started)?;
+        let current = !matches!(change, Change::SkippedOlder);
         match change {
             Change::Inserted => result.inserted += 1,
             Change::Updated => result.updated += 1,
             Change::SkippedOlder => result.skipped_older += 1,
         }
+        each(&tx, i, pk, current)?;
         seen.push(pk);
     }
     if !outdated {
@@ -420,6 +440,8 @@ pub(super) fn record_tab(
                     params![fetch.tab_key, seen_json],
                 )
                 .map_err(|e| Error::cache("remove issue tab members", e))?;
+        } else {
+            result.members_removed = cut(&tx, &seen)?;
         }
         tx.execute(
             "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
@@ -721,7 +743,7 @@ fn parse_json<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> Result<
 /// `body`: read each issue's body; without it the record's body is
 /// `None` (not read). A list shows no body: a big body costs a read that
 /// does not select it (core AGENTS.md, NEX-422).
-fn read_issues(
+pub(super) fn read_issues(
     conn: &Connection,
     host: &Host,
     tail: &str,

@@ -59,6 +59,7 @@ pub mod text;
 pub mod threads;
 pub mod time;
 pub mod timing;
+pub mod triage;
 pub mod update;
 pub mod verify;
 pub mod watch;

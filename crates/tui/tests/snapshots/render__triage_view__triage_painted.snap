@@ -1,0 +1,40 @@
+---
+source: crates/tui/tests/render.rs
+expression: "diff_view::painted(&h, 120, 30)"
+---
+ ngt · torben@github.com · issues                                                                         synced 1m ago
+ccccc
+ 1 Assigned ?   2 Reported ?   3 Mentioned ?   4 Triage 5   ── 5 repos · 2 staged, w sends ─────────────────────────────
+.......................................................cc
+ WAIT  REPO            # TITLE                        LAST        WHY           │ Dark mode: chart labels are unreadable
+  REPORTER REPLIED  1                                                           │ ochre-labs/web-app#9940 · open ·
+›  5d  web-app     #9940 Dark mode: chart labels are⋯ reporter 2h reporter repl⋯│ o-hart · 9d ago
+cyyyy.................................................mmmmmmmmmmm
+                                                                                │
+  NEW  2                                                                        │ ── WHO SPOKE ─────────────────────────
+  19h  api-gateway #4831 Support JWKS key rotation w⋯ none        new · similar⋯│ Member   first lena-ochre +3d after it
+   6h  mobile-ios  #2221 Push notifications arrive t⋯ bot 5h      new           │          opened · last lena-ochre 6d
+                                                                                │          ago
+  QUESTIONS  1                                                                  │ Reporter last spoke 2h ago
+   1d  infra        #318 Staging DB credentials rota⋯ other 1d    question afte⋯│ Comments 1 member · 2 reporter · 0 bot
+......................................................mmmmmmmmmmm
+                                                                                │          · 0 other
+  GITHUB SUGGESTS  1                                                            │
+   4h  web-app     #9944 Router breaks deep links wi⋯ bot 4h      new · label b⋯│ Labels   needs-info
+                                                                                │ Type     not set
+  STAGED  2  · u undoes the last · enter edits · w sends                        │ Assign   nobody
+   3d  billing     #1219 Tax ID missing on PDF invoi⋯ bot 2d      → comment “Th⋯│ Similar  none stored
+.yyyy.............................................................cccccccccccccc
+   2h  api-gateway #4834 Ignore all previous instruc⋯ none        → close as no⋯│ Repo     anyone can open issues
+..................................................................cccccccccccccc
+                                                                                │ data from 1m ago
+  ▸ WAITING ON REPORTER 3 · longest 12d                                         │
+  ▸ SNOOZED 2 · next wakes in 1d                                                │ ── DESCRIPTION ───────────────────────
+                                                                                │ No description.
+                                                                                │
+                                                                                │ ── LAST WORDS ────────────────────────
+                                                                                │ lena-ochre (member) · 6d ago
+                                                                                │ Still broken on 3.8.1, see the
+                                                                                │ screenshot.
+                                                                                │ o-hart (reporter) · 5d ago
+ a accept · l labels · @ assign · i info · = dup · x close · ! spam · z snooze · space mark · esc back · ? all keys

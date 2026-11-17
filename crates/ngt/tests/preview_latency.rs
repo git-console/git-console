@@ -504,6 +504,7 @@ async fn run(sc: Scenario) -> Outcome {
                 scopes: Vec::new(),
                 warm_sections: false,
                 issue_tabs: Vec::new(),
+                triage: Default::default(),
             },
             move |_rebuild| {
                 let provider = provider.lock().unwrap().take();

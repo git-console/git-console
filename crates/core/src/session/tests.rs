@@ -1459,6 +1459,7 @@ impl Run {
             scopes: Vec::new(),
             warm_sections: WARM.with(Cell::get),
             issue_tabs: crate::issues::Tab::defaults(),
+            triage: crate::triage::TriageConfig::default(),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -21600,7 +21601,8 @@ async fn an_issue_tab_shows_page_by_page() {
     // The other tabs, read in the background, are stored once.
     run.until(|u| {
         matches!(u, Update::IssueTabSizes(s)
-            if s.iter().all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
+            if s.iter().filter(|z| z.key != crate::triage::TAB_KEY)
+                .all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
     })
     .await;
     assert_eq!(
@@ -22118,7 +22120,8 @@ async fn issue_tabs_sync_while_the_view_shows_them() {
     // The other two tabs sync once, so every tab counts its issues.
     run.until(|u| {
         matches!(u, Update::IssueTabSizes(s)
-            if s.iter().all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
+            if s.iter().filter(|z| z.key != crate::triage::TAB_KEY)
+                .all(|z| z.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some())))
     })
     .await;
     assert_eq!(state.issue_queries.lock().unwrap().len(), 3);

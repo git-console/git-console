@@ -825,3 +825,12 @@ actionable.
   it last in `GLOBAL` at priority 9, as `S` and `I`: it takes only free
   cells. Check the changed snapshots by their words (a diff whose only
   new words are the key and its label, or `MORE`), not one by one.
+
+- ratatui's buffer drops control and bidi characters itself: a render
+  test cannot see whether a view called `text::clean` (NEX-424 probe).
+  Test cleaning on the records or the lines a view builds, not on the
+  screen.
+- The issues view's Triage tab (`components/triage.rs`) changes the
+  view's keymap while it is on screen (`IssuesView::keymap`); its
+  dialogs take every key and set `typing`, so the footer leaves its
+  hints to the dialog's border.

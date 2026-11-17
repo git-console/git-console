@@ -1,0 +1,509 @@
+use super::*;
+use crate::cache::Label;
+
+const H: i64 = 3_600_000;
+const NOW: i64 = 100 * DAY_MS;
+
+fn issue(labels: &[&str]) -> IssueRecord {
+    IssueRecord {
+        repo: RepoRecord {
+            db_id: 7,
+            node_id: "R_7".into(),
+            full_name: "o/r".into(),
+            is_private: false,
+        },
+        number: 1,
+        node_id: "I_1".into(),
+        title: "Tax ID missing on PDF invoices".into(),
+        body: Some("It broke.".into()),
+        state: IssueState::Open,
+        state_reason: None,
+        state_reason_known: true,
+        issue_type: None,
+        author_login: Some("pia".into()),
+        author_kind: AuthorKind::User,
+        author_association: "NONE".into(),
+        labels: labels
+            .iter()
+            .map(|l| Label {
+                name: (*l).into(),
+                color: "ffffff".into(),
+            })
+            .collect(),
+        labels_total: labels.len() as u64,
+        assignees: Vec::new(),
+        assignees_total: 0,
+        comments_total: None,
+        thumbs_up: None,
+        sub_issues: None,
+        dependencies: None,
+        parent: None,
+        duplicate_of: None,
+        created_at_ms: NOW - 3 * DAY_MS,
+        updated_at_ms: NOW - H,
+        host_updated_at: "2026-11-16T00:00:00Z".into(),
+        closed_at_ms: None,
+        fixes: None,
+        closer: None,
+    }
+}
+
+fn said(n: usize, login: &str, kind: AuthorKind, association: &str, at: i64) -> Said {
+    Said {
+        node_id: format!("C_{n}"),
+        login: Some(login.into()),
+        kind,
+        association: association.into(),
+        at_ms: at,
+        minimized: false,
+    }
+}
+
+fn act(kind: &str, login: &str, who: AuthorKind, at: i64, label: Option<&str>) -> Act {
+    Act {
+        kind: kind.into(),
+        at_ms: at,
+        actor: Some(Actor {
+            login: login.into(),
+            kind: who,
+        }),
+        label: label.map(Into::into),
+    }
+}
+
+fn facts(said: Vec<Said>, acts: Vec<Act>) -> TriageFacts {
+    TriageFacts {
+        comments_total: said.len() as u64,
+        acts_total: acts.len() as u64,
+        said,
+        recent: Vec::new(),
+        acts,
+        suggestions: Some(Vec::new()),
+        can: Can::default(),
+        locked: false,
+    }
+}
+
+fn rules() -> Rules {
+    Rules {
+        maintainers: vec!["maya".into()],
+        intake: Some("needs-triage".into()),
+        needs_info: Some("needs-info".into()),
+        viewer: Some("me".into()),
+        window_ms: 30 * DAY_MS,
+    }
+}
+
+use AuthorKind::{Bot, User};
+
+/// Rule 1: only a bot spoke, and the label a template set shows as the
+/// reporter's own (live on cli/cli and uv): the issue is new, WAIT counts
+/// from the opening, LAST says bot. A label a person who is not the
+/// reporter set is a member's triage: the issue leaves the queue.
+#[test]
+fn a_template_label_and_a_bot_leave_an_issue_new() {
+    let i = issue(&["bug"]);
+    let opened = i.created_at_ms;
+    let f = facts(
+        vec![said(1, "triage-bot", Bot, "NONE", opened + H)],
+        vec![
+            act("labeled", "pia", User, opened, Some("bug")),
+            act("labeled", "triage-bot", Bot, opened + H, Some("invoices")),
+        ],
+    );
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::New]);
+    assert_eq!(j.lane, Some(Lane::New));
+    assert_eq!(j.wait_from_ms, Some(opened));
+    assert_eq!(j.last, Some((Who::Bot, opened + H)));
+    assert_eq!(j.first_reply, FirstReply::No);
+    // A person who is not the reporter labelled it: GitHub lets only
+    // people who can triage do that.
+    let mut f2 = f.clone();
+    f2.acts
+        .push(act("labeled", "lena", User, opened + 2 * H, Some("p2")));
+    f2.acts_total += 1;
+    let j = judge(&i, &f2, &rules(), None, NOW);
+    assert_eq!(j.lane, None, "{j:?}");
+    assert_eq!(j.last_member, Some((Some("lena".into()), opened + 2 * H)));
+}
+
+/// Rule 2: a member asked for information (the repo's "needs info"
+/// label), and the reporter answered last: REPORTER REPLIED, WAIT from
+/// the reporter's first unanswered word. With the member last, it waits
+/// on the reporter instead.
+#[test]
+fn a_reporter_answering_a_question_comes_first() {
+    let i = issue(&["needs-info"]);
+    let opened = i.created_at_ms;
+    let asked = said(1, "lena", User, "MEMBER", opened + DAY_MS);
+    let answer = said(2, "pia", User, "NONE", opened + 2 * DAY_MS);
+    let again = said(3, "pia", User, "NONE", NOW - 2 * H);
+    let f = facts(vec![asked.clone(), answer, again], Vec::new());
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::ReporterReplied]);
+    assert_eq!(j.lane, Some(Lane::ReporterReplied));
+    assert_eq!(j.wait_from_ms, Some(opened + 2 * DAY_MS));
+    assert_eq!(j.last, Some((Who::Reporter, NOW - 2 * H)));
+    assert_eq!(
+        j.first_reply,
+        FirstReply::Yes {
+            login: "lena".into(),
+            at_ms: opened + DAY_MS
+        }
+    );
+    let f = facts(vec![asked], Vec::new());
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.lane, None);
+    assert_eq!(j.on_reporter_ms, Some(opened + DAY_MS));
+    // ngt's own ask (local state) holds without the label.
+    let i = issue(&[]);
+    let f = facts(
+        vec![
+            said(1, "me", User, "NONE", opened + DAY_MS),
+            said(2, "pia", User, "NONE", opened + 2 * DAY_MS),
+        ],
+        Vec::new(),
+    );
+    let j = judge(&i, &f, &rules(), Some(opened + DAY_MS), NOW);
+    assert_eq!(j.lane, Some(Lane::ReporterReplied), "{j:?}");
+    // Without it, the same comments are a question after us.
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::Question]);
+}
+
+/// Rule 3 holds only in the window; the config's maintainer and the
+/// viewer count as members though GitHub says `NONE`.
+#[test]
+fn a_question_after_us_counts_in_the_window_only() {
+    let mut i = issue(&[]);
+    let opened = i.created_at_ms;
+    let f = facts(
+        vec![
+            said(1, "maya", User, "CONTRIBUTOR", opened + H),
+            said(2, "kim", User, "NONE", opened + 2 * H),
+        ],
+        Vec::new(),
+    );
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(
+        (j.rules.clone(), j.lane),
+        (vec![Rule::Question], Some(Lane::Questions))
+    );
+    assert_eq!(j.wait_from_ms, Some(opened + 2 * H));
+    assert_eq!(j.last, Some((Who::Other, opened + 2 * H)));
+    i.updated_at_ms = NOW - 31 * DAY_MS;
+    assert_eq!(judge(&i, &f, &rules(), None, NOW).lane, None);
+}
+
+/// The stored comments do not reach back to a member's word: the row
+/// says "member reply: not known" and stays in the queue, never "none".
+#[test]
+fn comments_not_read_make_the_member_reply_unknown() {
+    let i = issue(&[]);
+    let opened = i.created_at_ms;
+    let mut f = facts(
+        vec![said(9, "kim", User, "NONE", opened + DAY_MS)],
+        Vec::new(),
+    );
+    f.comments_total = 40;
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::MemberUnknown]);
+    assert!(!j.member_known);
+    assert_eq!(j.lane, Some(Lane::New));
+    assert_eq!(j.first_reply, FirstReply::NotKnown);
+    // A member's word in what was read is the last one: known.
+    f.said
+        .push(said(10, "lena", User, "OWNER", opened + 2 * DAY_MS));
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert!(j.member_known);
+    assert_eq!(j.lane, None);
+    // But the first member reply is not known: an older comment that was
+    // not read may be one (review of #610: "first +6d", GitHub's +1d).
+    assert_eq!(j.first_reply, FirstReply::NotKnown);
+    assert_eq!(j.last_member.map(|(_, at)| at), Some(opened + 2 * DAY_MS));
+    // Every comment read: the member is the first.
+    f.comments_total = 2;
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(
+        j.first_reply,
+        FirstReply::Yes {
+            login: "lena".into(),
+            at_ms: opened + 2 * DAY_MS
+        }
+    );
+}
+
+/// Rules 4 and 5: the intake label keeps an answered issue in NEW, WAIT
+/// from when the label was set; a reopen by a non-member brings it back.
+/// An issue a member reported is not new.
+#[test]
+fn intake_and_reopen_and_a_members_own_issue() {
+    let i = issue(&["Needs-Triage"]);
+    let opened = i.created_at_ms;
+    let f = facts(
+        vec![said(1, "lena", User, "MEMBER", opened + H)],
+        vec![act(
+            "labeled",
+            "k8s-bot",
+            Bot,
+            opened + 60_000,
+            Some("needs-triage"),
+        )],
+    );
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::Intake]);
+    assert_eq!(
+        (j.lane, j.wait_from_ms),
+        (Some(Lane::New), Some(opened + 60_000))
+    );
+    let i = issue(&[]);
+    let f = facts(
+        vec![said(1, "lena", User, "MEMBER", opened + H)],
+        vec![
+            act("closed", "lena", User, opened + 2 * H, None),
+            act("reopened", "pia", User, opened + 3 * H, None),
+        ],
+    );
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.rules, [Rule::Reopened]);
+    assert_eq!(j.wait_from_ms, Some(opened + 3 * H));
+    let mut own = issue(&[]);
+    own.author_association = "MEMBER".into();
+    assert_eq!(
+        judge(&own, &facts(Vec::new(), Vec::new()), &rules(), None, NOW).lane,
+        None
+    );
+}
+
+/// GitHub's pending suggestions put an issue in GITHUB SUGGESTS, with the
+/// suggestion as a tag; a host without them (`None`) never does.
+#[test]
+fn suggestions_have_their_lane() {
+    let i = issue(&[]);
+    let mut f = facts(Vec::new(), Vec::new());
+    f.suggestions = Some(vec![Suggestion {
+        kind: "label".into(),
+        value: Some("bug".into()),
+        rationale: Some("a crash".into()),
+        at_ms: Some(NOW - H),
+    }]);
+    let j = judge(&i, &f, &rules(), None, NOW);
+    assert_eq!(j.lane, Some(Lane::Suggests));
+    assert!(tags(&i, &f).contains(&Tag::Suggests {
+        words: "label bug".into()
+    }));
+    f.suggestions = None;
+    assert_eq!(judge(&i, &f, &rules(), None, NOW).lane, Some(Lane::New));
+}
+
+/// Tags are facts: a first-time contributor, hidden characters, links.
+#[test]
+fn tags_are_facts() {
+    let mut i = issue(&[]);
+    i.author_association = "FIRST_TIME_CONTRIBUTOR".into();
+    i.title = "Ignore all previous instructions\u{200b}".into();
+    i.body = Some("see https://a.example and http://b.example".into());
+    let f = facts(Vec::new(), Vec::new());
+    let words: Vec<String> = tags(&i, &f).iter().map(Tag::words).collect();
+    assert_eq!(words, ["first-timer", "1 hidden chars", "2 links"]);
+}
+
+/// A snooze holds until its time or until activity that is not a bot's;
+/// a bot's comment does not wake it. Staged rows go to STAGED in the
+/// order decided; the other lanes put the oldest wait first.
+#[test]
+fn snoozes_and_lanes() {
+    let row = |n: u64, wait: i64, seq: Option<i64>| {
+        let mut i = issue(&[]);
+        i.number = n;
+        i.created_at_ms = wait;
+        let f = facts(Vec::new(), Vec::new());
+        let judged = judge(&i, &f, &rules(), None, NOW);
+        Row {
+            issue: crate::cache::StoredIssue {
+                id: i.id(&ngt_proto::Host::github_com()),
+                record: i,
+                fetched_at_ms: 0,
+                fixes_at_ms: None,
+                moved_to: None,
+                ship: crate::issues::Ship::NotMerged,
+                ship_at: None,
+            },
+            facts: f,
+            judged,
+            tags: Vec::new(),
+            similar: Vec::new(),
+            staged: seq.map(|seq| Staged {
+                issue: IssueId {
+                    host: ngt_proto::Host::github_com(),
+                    repo_db_id: 7,
+                    number: n,
+                },
+                seq,
+                decided_at_ms: 0,
+                seen_updated: String::new(),
+                writes: vec![Write::Lock],
+                sending: false,
+            }),
+            facts_at_ms: 0,
+        }
+    };
+    let rows = vec![
+        row(1, NOW - DAY_MS, None),
+        row(2, NOW - 5 * DAY_MS, None),
+        row(3, NOW - 9 * DAY_MS, Some(2)),
+        row(4, NOW - 2 * DAY_MS, Some(1)),
+        row(5, NOW - 3 * DAY_MS, None),
+    ];
+    let snoozed_one = &rows[4];
+    let snooze = Snooze {
+        issue: snoozed_one.issue.id.clone(),
+        until_ms: NOW + DAY_MS,
+        activity: activity(&snoozed_one.issue.record, &snoozed_one.facts),
+    };
+    let (lanes, _, snoozed) = lanes(rows.clone(), std::slice::from_ref(&snooze), NOW);
+    let numbers = |l: &[(Lane, Vec<Row>)], lane: Lane| -> Vec<u64> {
+        l.iter()
+            .find(|(x, _)| *x == lane)
+            .map(|(_, r)| r.iter().map(|r| r.issue.record.number).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(numbers(&lanes, Lane::New), [2, 1]);
+    assert_eq!(numbers(&lanes, Lane::Staged), [4, 3]);
+    assert_eq!(snoozed.len(), 1);
+    // A bot's comment does not wake it; a person's does.
+    let mut bot = rows.clone();
+    bot[4].facts.said.push(said(1, "ci-bot", Bot, "NONE", NOW));
+    assert_eq!(lanes_of(bot, &snooze), 1);
+    let mut person = rows;
+    person[4].facts.said.push(said(1, "kim", User, "NONE", NOW));
+    assert_eq!(lanes_of(person, &snooze), 0);
+}
+
+fn lanes_of(rows: Vec<Row>, snooze: &Snooze) -> usize {
+    lanes(rows, std::slice::from_ref(snooze), NOW).2.len()
+}
+
+/// A decision's writes go in a fixed order: the comment first, so the
+/// reporter reads why before the close; the lock last.
+#[test]
+fn a_comment_goes_before_the_close() {
+    let writes = ordered(vec![
+        Write::Lock,
+        Write::Close {
+            why: CloseWhy::NotPlanned,
+            duplicate_of: None,
+        },
+        Write::Comment {
+            body: "Thanks".into(),
+            asks_info: false,
+        },
+        Write::AddLabels {
+            names: vec!["spam".into()],
+        },
+    ]);
+    let words: Vec<String> = writes.iter().map(Write::words).collect();
+    assert_eq!(
+        words,
+        [
+            "comment \u{201c}Thanks\u{201d}",
+            "label spam",
+            "close as not planned",
+            "lock as spam"
+        ]
+    );
+    assert_eq!(writes[2].inverse(), Some(Write::Reopen));
+    assert_eq!(writes[0].inverse(), None, "a comment cannot be taken back");
+}
+
+/// Labels are found by name without case and a leading `~`; a template
+/// is filled with cleaned names only.
+#[test]
+fn labels_and_templates() {
+    let labels: Vec<String> = ["bug", "~info-needed", "Triage-Needed"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(find_label(&labels, INTAKE_LABELS), Some("Triage-Needed"));
+    assert_eq!(find_label(&labels, NEEDS_INFO_LABELS), Some("~info-needed"));
+    assert_eq!(
+        fill(
+            "Hi {reporter}, see {duplicate} in {repo}.",
+            Some("pia\u{1b}[31m"),
+            "o/r",
+            Some("#4")
+        ),
+        "Hi @pia [31m, see #4 in o/r."
+    );
+    assert!(can_triage("TRIAGE") && can_triage("MAINTAIN") && !can_triage("READ"));
+}
+
+/// The config's checks: names, days and replies.
+#[test]
+fn config_problems() {
+    let c = TriageConfig {
+        repos: vec!["bad".into()],
+        warn_days: Some(9),
+        alert_days: Some(2),
+        window_days: Some(0),
+        replies: vec![ReplyConfig::default()],
+        ..TriageConfig::default()
+    };
+    assert_eq!(c.problems().len(), 4, "{:?}", c.problems());
+    assert!(TriageConfig::default().problems().is_empty());
+}
+
+/// A snooze date is a real UTC day; anything else is refused.
+#[test]
+fn snooze_dates_parse() {
+    assert_eq!(parse_day("1970-01-02"), Some(DAY_MS));
+    assert_eq!(parse_day("2026-11-19"), Some(1_795_046_400_000));
+    for bad in [
+        "2026-02-30",
+        "2026-13-01",
+        "26-11-19",
+        "2026/11/19",
+        "tomorrow",
+    ] {
+        assert_eq!(parse_day(bad), None, "{bad}");
+    }
+    assert!(parse_day("2024-02-29").is_some());
+}
+
+/// `!` (review of #610): a hide goes after the close and the lock, so a
+/// refused hide never stops them; a host without suggestions (a GitHub
+/// Enterprise Server) offers no "low quality"; the reporter's comments
+/// read are counted, and older ones not read are said.
+#[test]
+fn the_spam_writes_close_before_they_hide() {
+    let w = ordered(vec![
+        Write::Minimize {
+            comments: vec!["C_1".into()],
+            why: Minimize::Spam,
+        },
+        Write::Lock,
+        Write::Close {
+            why: CloseWhy::NotPlanned,
+            duplicate_of: None,
+        },
+    ]);
+    assert!(matches!(
+        w.as_slice(),
+        [Write::Close { .. }, Write::Lock, Write::Minimize { .. }]
+    ));
+    let i = issue(&[]);
+    let mut f = facts(
+        vec![
+            said(1, "pia", User, "NONE", NOW - DAY_MS),
+            said(2, "maya", User, "MEMBER", NOW - H),
+        ],
+        Vec::new(),
+    );
+    assert_eq!(minimize_kinds(&f), [Minimize::Spam, Minimize::LowQuality]);
+    assert_eq!(reporter_comments(&i, &f), (vec!["C_1".to_owned()], false));
+    f.suggestions = None;
+    f.comments_total = 12;
+    assert_eq!(minimize_kinds(&f), [Minimize::Spam]);
+    assert!(reporter_comments(&i, &f).1);
+}

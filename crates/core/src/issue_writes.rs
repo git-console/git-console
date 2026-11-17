@@ -117,6 +117,9 @@ pub struct Ask {
     pub duplicate_of: Option<(String, u64)>,
     /// The repo a transfer goes to.
     pub transfer_to: Option<String>,
+    /// An issue type to look up in the issue's repo (the Triage tab's
+    /// accept, NEX-424).
+    pub issue_type: Option<String>,
 }
 
 /// A repo as the prepare step read it.
@@ -190,6 +193,9 @@ pub struct Context {
     pub duplicate: Option<Option<DuplicateFacts>>,
     /// The repo a transfer goes to; inner `None`: not found.
     pub target: Option<Option<RepoFacts>>,
+    /// The issue type asked for, by its name; inner `None`: the repo has
+    /// no enabled type of that name (NEX-424).
+    pub issue_type: Option<Option<Named>>,
 }
 
 /// One mutation of a write.
@@ -210,6 +216,17 @@ pub enum Step {
     Transfer {
         to: RepoFacts,
     },
+    /// Set the issue's type (the Triage tab's accept, NEX-424).
+    SetType(Named),
+    /// Hide one comment (the Triage tab's `!`, NEX-424). GitHub cannot
+    /// hide an issue's description: only comments are `Minimizable`.
+    Minimize {
+        comment: String,
+        classifier: crate::triage::Minimize,
+    },
+    /// Lock the conversation as spam, or unlock it (NEX-424).
+    Lock,
+    Unlock,
 }
 
 impl Step {
@@ -224,6 +241,10 @@ impl Step {
             Self::Close { .. } => "closeIssue",
             Self::Reopen => "reopenIssue",
             Self::Transfer { .. } => "transferIssue",
+            Self::SetType(_) => "updateIssueIssueType",
+            Self::Minimize { .. } => "minimizeComment",
+            Self::Lock => "lockLockable",
+            Self::Unlock => "unlockLockable",
         }
     }
 
@@ -247,6 +268,13 @@ impl Step {
             ),
             Self::Reopen => "reopen".into(),
             Self::Transfer { to } => format!("transfer {}", to.node_id),
+            Self::SetType(t) => format!("type {}", t.id),
+            Self::Minimize {
+                comment,
+                classifier,
+            } => format!("minimize {comment} {}", classifier.host()),
+            Self::Lock => "lock".into(),
+            Self::Unlock => "unlock".into(),
         }
     }
 }
@@ -398,6 +426,7 @@ pub fn ask(full_name: &str, number: u64, req: &Request) -> Result<Ask> {
         logins: Vec::new(),
         duplicate_of: None,
         transfer_to: None,
+        issue_type: None,
     };
     match kind {
         Kind::Label | Kind::Assign if add.is_empty() && remove.is_empty() => {
@@ -1002,47 +1031,140 @@ pub async fn run<P: Provider>(
         return Ok(report);
     };
     check(given, &report.plan_id)?;
+    let (outcomes, failed) = send_steps(
+        provider,
+        &ctx.issue.node_id,
+        &report.planned.steps,
+        report.planned.kind.command(),
+    )
+    .await;
+    if let Some(e) = failed {
+        // Nothing applied yet: the error is the command's.
+        if matches!(outcomes.first(), Some(Outcome::Failed(_))) {
+            tracing::info!(
+                kind = report.planned.kind.command(),
+                code = e.code().as_str(),
+                "issue write refused"
+            );
+            reread(provider, cache, &ctx, &issue_id, clock).await;
+            return Err(e);
+        }
+        if !e.may_have_applied() {
+            report.stopped = Some(e.code());
+        }
+    }
+    report.outcomes = outcomes.into_iter().map(Some).collect();
+    report.moved_to = reread(provider, cache, &ctx, &issue_id, clock).await;
+    Ok(report)
+}
+
+/// Send a write's steps on issue `node_id`, each once, one at a time
+/// (ADR 0019): never a retry. A lost answer stops the rest (the step may
+/// have happened); a refused step stops the rest too. Returns each
+/// step's outcome and the error that stopped them, if one did. `what`:
+/// the write's kind, for the log (never host text).
+pub async fn send_steps<P: Provider>(
+    provider: &P,
+    node_id: &str,
+    steps: &[Step],
+    what: &str,
+) -> (Vec<Outcome>, Option<Error>) {
+    let mut out = Vec::with_capacity(steps.len());
     let mut stop: Option<String> = None;
-    for (i, step) in report.planned.steps.iter().enumerate() {
+    let mut failed = None;
+    for step in steps {
         let outcome = match &stop {
             Some(why) => Outcome::NotSent(why.clone()),
-            None => match provider.issue_write(&ctx.issue.node_id, step).await {
+            None => match provider.issue_write(node_id, step).await {
                 Ok(()) => Outcome::Sent,
                 Err(e) if e.may_have_applied() => {
                     stop = Some("not sent: the answer to the step before was lost".into());
-                    Outcome::Unknown(format!(
+                    let o = Outcome::Unknown(format!(
                         "the answer was lost ({e}); the step may have happened: read the \
                          issue before you try again"
-                    ))
-                }
-                // Nothing applied yet: the error is the command's.
-                Err(e) if i == 0 => {
-                    tracing::info!(
-                        kind = report.planned.kind.command(),
-                        code = e.code().as_str(),
-                        "issue write refused"
-                    );
-                    reread(provider, cache, &ctx, &issue_id, clock).await;
-                    return Err(e);
+                    ));
+                    failed = Some(e);
+                    o
                 }
                 Err(e) => {
                     stop = Some(format!("not sent after a failed step: {e}"));
-                    report.stopped = Some(e.code());
-                    Outcome::Failed(e.to_string())
+                    let o = Outcome::Failed(e.to_string());
+                    failed = Some(e);
+                    o
                 }
             },
         };
         // The kind only: a failure's text is the host's (ADR 0008).
         tracing::info!(
-            kind = report.planned.kind.command(),
+            kind = what,
             step = step.mutation(),
             outcome = outcome.word(),
             "issue write step"
         );
-        report.outcomes[i] = Some(outcome);
+        out.push(outcome);
     }
-    report.moved_to = reread(provider, cache, &ctx, &issue_id, clock).await;
-    Ok(report)
+    (out, failed)
+}
+
+/// The steps of a Triage tab write that the CLI's kinds do not have
+/// (NEX-424): set the type, hide comments, lock or unlock. Each with
+/// what it does in words. Refused as `build` refuses: nothing is sent.
+pub fn plan_triage(
+    write: &crate::triage::Write,
+    ctx: &Context,
+) -> Result<(Vec<Step>, Vec<String>)> {
+    use crate::text::clean;
+    use crate::triage::Write;
+    let at = issue_ref(ctx);
+    let can = can_triage(ctx.repo.viewer_permission.as_deref());
+    if can == Some(false) {
+        return Err(refused(format!(
+            "your permission on {} is {}: GitHub refuses this write unless you can triage",
+            clean(&ctx.repo.full_name),
+            permission_word(ctx.repo.viewer_permission.as_deref())
+        )));
+    }
+    Ok(match write {
+        Write::SetType { name } => match &ctx.issue_type {
+            Some(Some(t)) => (
+                vec![Step::SetType(t.clone())],
+                vec![format!("set the type of {at} to {}", clean(&t.name))],
+            ),
+            _ => {
+                return Err(refused(format!(
+                    "{} has no issue type `{}`",
+                    clean(&ctx.repo.full_name),
+                    clean(name)
+                )));
+            }
+        },
+        Write::Minimize { comments, why } => (
+            comments
+                .iter()
+                .map(|c| Step::Minimize {
+                    comment: c.clone(),
+                    classifier: *why,
+                })
+                .collect(),
+            comments
+                .iter()
+                .map(|_| format!("hide a comment of the reporter on {at} {}", why.words()))
+                .collect(),
+        ),
+        Write::Lock if ctx.issue.locked => {
+            return Err(refused(format!("{at} is locked already")));
+        }
+        Write::Lock => (vec![Step::Lock], vec![format!("lock {at} as spam")]),
+        Write::Unlock if !ctx.issue.locked => {
+            return Err(refused(format!("{at} is not locked")));
+        }
+        Write::Unlock => (vec![Step::Unlock], vec![format!("unlock {at}")]),
+        _ => {
+            return Err(Error::Internal(
+                "a triage write the CLI's kinds plan".into(),
+            ));
+        }
+    })
 }
 
 /// Read the issue again after a write and store it; a failed read keeps
@@ -1124,6 +1246,7 @@ mod tests {
             users_cut: Vec::new(),
             duplicate: None,
             target: None,
+            issue_type: None,
         }
     }
 

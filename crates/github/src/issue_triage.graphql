@@ -1,0 +1,33 @@
+# One issue's triage facts (NEX-424, docs/specs/issues.md "Triage"):
+# who wrote the newest comments and when (no text), the text of the
+# newest three, and the newest events that can be a member's triage.
+# Timeline events carry no `authorAssociation`: core counts a person's
+# event as a member's when the person is not the reporter.
+fragment IssueTriage on Issue {
+  locked viewerCanLabel viewerCanClose
+  said: comments(last: 10) {
+    totalCount
+    nodes { id author { login __typename } authorAssociation createdAt isMinimized }
+  }
+  recent: comments(last: 3) { nodes { id body } }
+  acts: timelineItems(
+    last: 20
+    itemTypes: [LABELED_EVENT, ASSIGNED_EVENT, ISSUE_TYPE_ADDED_EVENT, ISSUE_TYPE_CHANGED_EVENT,
+                MILESTONED_EVENT, CLOSED_EVENT, REOPENED_EVENT, TRANSFERRED_EVENT,
+                MARKED_AS_DUPLICATE_EVENT]
+  ) {
+    filteredCount
+    nodes {
+      __typename
+      ... on LabeledEvent { createdAt actor { login __typename } label { name } }
+      ... on AssignedEvent { createdAt actor { login __typename } }
+      ... on IssueTypeAddedEvent { createdAt actor { login __typename } }
+      ... on IssueTypeChangedEvent { createdAt actor { login __typename } }
+      ... on MilestonedEvent { createdAt actor { login __typename } }
+      ... on ClosedEvent { createdAt actor { login __typename } }
+      ... on ReopenedEvent { createdAt actor { login __typename } }
+      ... on TransferredEvent { createdAt actor { login __typename } }
+      ... on MarkedAsDuplicateEvent { createdAt actor { login __typename } }
+    }
+  }
+}

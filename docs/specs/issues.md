@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). `triage_queue` comes with the triage queue (NEX-424). Not yet: the issue view (NEX-423), Triage.
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). Triage (NEX-424: the tab, decide fast and send once, `ngt issue triage` and the MCP tool `triage_queue`; see "Built (NEX-424)" below). Not yet: the issue view (NEX-423).
 
 ## Why
 
@@ -365,8 +365,9 @@ A key decides at once; nothing goes to GitHub until the user sends.
    `y` sends.
 4. **Send once, one at a time.** Each write is sent once, never retried.
    A row shows `sending`, then the host's answer. A failure puts the row
-   back with the error. A permission or rate-limit error stops the rest,
-   and the dialog says which writes were not sent.
+   back with the error. A rate-limit error stops the rest, a permission
+   error the rest of its repo, and the dialog says which writes were not
+   sent.
 5. **After.** Each sent decision offers its inverse (reopen, remove the
    label, unmark the duplicate) as a new staged decision.
 
@@ -403,6 +404,100 @@ template never takes host text the preview does not show.
   names it. A repo not read yet counts `?`.
 - No repo can be triaged: the tab says why (permission) and how to add
   one in the config.
+
+### Built (NEX-424)
+
+What the build settled, and where it differs from the text above, with
+the evidence:
+
+- **Reads.** The tab reads each repo's own `issues` connection, never a
+  search: every open issue, newest update first, at most 100 a repo
+  (`triage::REPO_LIMIT`). The read has no window: rules 1, 2, 4 and 5
+  have none, and a 30-day window hid every older issue no member ever
+  answered while the read said it was complete (review of #610:
+  sharkdp/hexyl had 22 open issues, 1 updated in 30 days, 6 with no
+  comment at all). When that read is cut, a second walk reads the
+  newest 100 open issues with the intake label (cli/cli had 168 open
+  `needs-triage` issues, 2026-11-17). A cut read drops only the rows it
+  covers: a row stored as updated after the oldest update the read
+  reached (it closed, moved or was deleted), and a row with the intake
+  label when every labelled issue was read; every other row stays, and
+  the empty state and `repos[].complete` say the repo was read in part.
+  Per issue: the newest 10 comments (who, association, kind, when), the
+  text of the newest 3, the newest 20 events that can be triage, and
+  the pending suggestions. 25 issues with these facts were 157 to 229
+  KB, 2 points with `rateLimit` asked and about 3 s, with or without
+  the window (cli/cli, astral-sh/uv, 2026-11-17). Cost: a busy repo
+  already filled the 100 within 30 days (cli/cli had 140 open issues
+  updated in 30 days, astral-sh/uv 123): 4 pages, as before. A quiet
+  repo reads up to 4 pages where the window read 1. The repos' facts
+  (permission, issues on, labels, types, `issueCreationPolicy`) are one
+  `nodes` read per 50 repos. A repo's read fails or succeeds alone.
+- **Who is who, for events.** Timeline events carry no
+  `authorAssociation`. GitHub lets only people who can triage set a
+  label, an assignee, a type or a milestone, so an event by a person
+  who is not the reporter counts as a member's. Labels an issue
+  template sets show as the reporter's own (live on cli/cli and uv:
+  `bug` labelled by the reporter at the opening second), so they never
+  count. A member's own issue is not new. The viewer counts as a member
+  of a repo it triages.
+- **First member reply** is known only when every comment was read:
+  the first member among the newest 10 is not the first (review of
+  #610: a row said +6d, GitHub's first member reply was +1d). Else the
+  preview says "first: not known" with the last member, and the records
+  say `member_reply: unknown`.
+- **WAIT** counts from the first word no member answered (the opening
+  counts), as the mockup's REPORTER REPLIED row shows (5d, the reporter
+  last spoke 2h ago); else from a reopen, the intake label's event or
+  the suggestion. A row with none of these has no WAIT.
+- **GITHUB SUGGESTS** takes an issue with pending suggestions out of
+  NEW and QUESTIONS (the mockup); REPORTER REPLIED stays first. GitHub
+  gives a rationale, no confidence (introspection, 2026-11-17): the
+  preview shows the rationale, never a percentage.
+- **Tags.** `first issue` is `first-timer`: GitHub's association
+  (`FIRST_TIMER`, `FIRST_TIME_CONTRIBUTOR`) says the author never
+  committed there; whether it is their first issue is not read. `no
+  template` is not built (a follow-up). `similar #n` and the `=` picker
+  come from the cache's search index (titles that share two words or
+  more, same repo), not from GitHub's semantic search (a follow-up).
+- **`@`** offers you, then members who replied in the repo, then any
+  login; GitHub's `suggestedActors` is not read (a follow-up).
+- **`!`** hides the reporter's comments: GitHub cannot hide an issue's
+  own description (`Minimizable` is comments, reviews and review
+  comments only; introspection, 2026-11-17). The picker says so, counts
+  the reporter's comments it hides (those read, not hidden yet), and
+  says when older comments were not read: the reporter's among them
+  stay. A GitHub Enterprise Server
+  (3.19 to 3.22) has no `LOW_QUALITY` classifier: there the picker
+  offers only spam. The hide is sent after the close and the lock, so a
+  refused hide stops only itself.
+- **Enter on a staged row** lists its writes: `d` drops one, `D` all.
+  It does not reopen the picker.
+- **Send.** The prepare step is the write core's (`issue_writes`,
+  NEX-425), one context read per issue; a changed issue is read whole
+  once more to say what changed. Just before an issue's first write,
+  its `updatedAt` is read again (1 point): one that changed while the
+  dialog showed is not sent and is staged again (review of #610; the
+  CLI's `--confirm` reads again at send time too). A lost answer, a
+  rate limit or a refused token stops the rest. A write GitHub refuses
+  for want of permission (its `FORBIDDEN`, which it gives per repo), or
+  an organization's denial, stops the rest of that repo's issues: they
+  are not tried, the dialog says why, and they stay staged; another
+  repo's writes still go (review of #610). Another refusal stops only
+  its issue. Before an issue's first write its decision is
+  claimed in the cache (kind `sending`, matched on its place and time):
+  a second ngt on the same cache, or a stale plan, gets nothing, so a
+  decision goes out once. A decision of which anything went out leaves
+  the stage, also after a lost answer, so ngt never sends it twice; one
+  of which nothing went out is staged again, to edit or send again. A
+  send that stops between a write and its end (a crash, a quit) leaves
+  the claim: the row shows in MAY HAVE GONE OUT · CHECK GITHUB, never as
+  staged; no batch takes it, and `k` cannot keep it. Enter lists its
+  writes, `D` drops it, and a new decision replaces it. After a send,
+  `u` stages the inverse of the last sent decision (a comment and a
+  transfer have none).
+- **Local state.** "Needs info" sent from `i` is stored
+  (`issue_triage_asked`), so rule 2 holds without the repo's label.
 
 ### Agents
 

@@ -1083,6 +1083,15 @@ fn decode<T: DeserializeOwned>(
                 what: host_text(&first.message),
             });
         }
+        if asked == Asked::Mutation && first.kind.as_deref() == Some("FORBIDDEN") {
+            // The viewer may not do this here ("does not have the correct
+            // permissions to execute"): nothing applied, and the repo's
+            // other issues get the same answer (review of #610).
+            return Err(Error::no_permission(
+                host.to_string(),
+                &host_text(&first.message),
+            ));
+        }
         if asked == Asked::Mutation && first.kind.as_deref() == Some("UNPROCESSABLE") {
             // GitHub refused the write as it is: a stale head, a merge
             // method or queue the repo does not have, a merged PR

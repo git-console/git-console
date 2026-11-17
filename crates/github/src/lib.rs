@@ -30,6 +30,7 @@ pub mod search;
 pub mod since;
 pub mod states;
 mod time;
+pub mod triage;
 pub mod viewed;
 pub mod write;
 
@@ -58,6 +59,10 @@ pub(crate) struct Queries {
     /// The next page of a commit's checks (NEX-406): GHES 3.19 to 3.21
     /// have no `runAttempt`.
     pub checks_page: &'static str,
+    /// The Triage tab's repo facts and issue pages (NEX-424): GHES has no
+    /// `issueCreationPolicy` and no suggestions.
+    pub triage_repos: &'static str,
+    pub triage_issues: &'static str,
     /// The host has native stacks: the queries ask for them.
     pub stacks: bool,
 }
@@ -73,6 +78,8 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     issue_detail: issues::DETAIL,
     issue_by_number: issues::BY_NUMBER,
     checks_page: checks::PAGE,
+    triage_repos: triage::REPOS,
+    triage_issues: triage::ISSUES,
     stacks: true,
 };
 
@@ -87,6 +94,8 @@ pub(crate) static NO_STACKS: Queries = Queries {
     issue_detail: issues::DETAIL_NO_DEPS,
     issue_by_number: issues::BY_NUMBER_NO_DEPS,
     checks_page: checks::PAGE_SERVER,
+    triage_repos: triage::REPOS_SERVER,
+    triage_issues: triage::ISSUES_SERVER,
     stacks: false,
 };
 
@@ -757,6 +766,24 @@ impl Provider for GitHub {
         paging: Paging<'_, ngt_core::issues::IssueRecord>,
     ) -> Result<ngt_core::issues::IssueSearch> {
         issues::search(self, query, paging).await
+    }
+
+    async fn triage_repos(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<Option<ngt_core::triage::TriageRepo>>> {
+        triage::repos(&self.client, self.queries.triage_repos, node_ids).await
+    }
+
+    async fn saved_replies(&self) -> Result<Vec<(String, String)>> {
+        triage::saved_replies(&self.client).await
+    }
+
+    async fn triage_issues(
+        &self,
+        ask: &ngt_core::triage::RepoAsk,
+    ) -> Result<ngt_core::triage::RepoRead> {
+        triage::issues(&self.client, self.queries.triage_issues, ask).await
     }
 
     async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {

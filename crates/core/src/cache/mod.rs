@@ -11,6 +11,7 @@ mod issue_cli;
 mod issues;
 mod read;
 mod schema;
+mod triage;
 mod write;
 
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use read::{
     PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize, SectionView, SyncError,
     SyncStatus,
 };
+pub use triage::{QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
     FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
@@ -371,6 +373,133 @@ impl Cache {
     ) -> Result<bool> {
         let host = self.account.host.clone();
         self.call(move |conn| issues::record_tab_page(conn, &host, &tab_key, started_ms, &issues))
+            .await
+    }
+
+    /// Store the Triage tab's facts of a batch of repos (rule 78).
+    pub async fn record_triage_repos(
+        &self,
+        repos: Vec<crate::triage::TriageRepo>,
+        started_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| triage::record_repos(conn, &repos, started_ms))
+            .await
+    }
+
+    /// Store one repo's triage read in one transaction (rule 78).
+    pub async fn record_triage_read(
+        &self,
+        repo_db_id: u64,
+        started_ms: i64,
+        finished_ms: i64,
+        read: crate::triage::RepoRead,
+    ) -> Result<FetchResult> {
+        let host = self.account.host.clone();
+        self.call(move |conn| {
+            triage::record_read(conn, &host, repo_db_id, started_ms, finished_ms, &read)
+        })
+        .await
+    }
+
+    /// The Triage tab as stored (NEX-424).
+    pub async fn triage_queue(&self, ask: QueueAsk) -> Result<crate::triage::Queue> {
+        let host = self.account.host.clone();
+        self.read(move |conn| triage::queue(conn, &host, &ask))
+            .await
+    }
+
+    /// Every staged triage decision, in the order decided.
+    pub async fn triage_staged(&self) -> Result<Vec<crate::triage::Staged>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| triage::staged(conn, &host)).await
+    }
+
+    /// Stage a triage decision on an issue; returns the one it replaced.
+    pub async fn stage_triage(
+        &self,
+        id: ngt_proto::IssueId,
+        seen_updated: String,
+        writes: Vec<crate::triage::Write>,
+        now_ms: i64,
+    ) -> Result<Option<crate::triage::Staged>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| triage::stage(conn, &host, &id, &seen_updated, &writes, now_ms))
+            .await
+    }
+
+    /// Take back an issue's staged decision, and restore `restore`.
+    pub async fn unstage_triage(
+        &self,
+        id: ngt_proto::IssueId,
+        restore: Option<crate::triage::Staged>,
+    ) -> Result<()> {
+        self.call(move |conn| triage::unstage(conn, &id, restore.as_ref()))
+            .await
+    }
+
+    /// Claim a staged decision for a send, before its first write
+    /// (`triage::claim`): `false` when it is not staged as planned any
+    /// more.
+    pub async fn claim_triage(
+        &self,
+        id: ngt_proto::IssueId,
+        seq: i64,
+        decided_at_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |conn| triage::claim(conn, &id, seq, decided_at_ms))
+            .await
+    }
+
+    /// The send of a claimed decision ended (`triage::release`).
+    pub async fn release_triage(
+        &self,
+        id: ngt_proto::IssueId,
+        seq: i64,
+        applied: bool,
+    ) -> Result<()> {
+        self.call(move |conn| triage::release(conn, &id, seq, applied))
+            .await
+    }
+
+    /// Snooze an issue of the Triage tab until a time, or end its snooze.
+    pub async fn snooze_triage(
+        &self,
+        id: ngt_proto::IssueId,
+        until: Option<(i64, String)>,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| triage::snooze(conn, &id, until, now_ms))
+            .await
+    }
+
+    /// ngt sent a "needs info" decision on an issue.
+    pub async fn record_triage_ask(&self, id: ngt_proto::IssueId, at_ms: i64) -> Result<()> {
+        self.call(move |conn| triage::asked(conn, &id, at_ms)).await
+    }
+
+    /// Repos by ID with their node IDs and names, those the cache holds.
+    pub async fn repo_nodes(&self, ids: Vec<u64>) -> Result<Vec<(u64, String, String)>> {
+        self.read(move |conn| triage::repo_nodes(conn, &ids)).await
+    }
+
+    /// One repo's stored triage facts.
+    pub async fn triage_repo(
+        &self,
+        id: u64,
+        config: crate::triage::TriageConfig,
+    ) -> Result<Option<crate::triage::TriageRepo>> {
+        self.read(move |conn| triage::triage_repo(conn, id, &config))
+            .await
+    }
+
+    /// Stored issues of the issue's repo with a similar title.
+    pub async fn similar_issues(
+        &self,
+        id: ngt_proto::IssueId,
+        title: String,
+    ) -> Result<Vec<crate::triage::Similar>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| triage::similar(conn, &host, &id, &title))
             .await
     }
 

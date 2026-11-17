@@ -3206,6 +3206,144 @@ pub struct XrayPathCoChange {
     pub trust: Trust,
 }
 
+// `ngt issue triage` and MCP `triage_queue` (NEX-424)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TriageRecord {
+    Meta(TriageMeta),
+    Issue(Box<TriageRow>),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TriageMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `--repo`, or `null`.
+    pub repo: Option<String>,
+    /// The tab's last whole sync; `null`: never synced.
+    pub synced_at_ms: Option<i64>,
+    /// The error code of the tab's last failed sync.
+    pub error: Option<String>,
+    /// The repos the queue looked at: my world and `[issues.triage]
+    /// repos`, less `skip`.
+    pub repos: Vec<TriageRepoMeta>,
+    /// Config repos ngt has not found or read yet: their issues are not
+    /// known.
+    pub repos_unknown: usize,
+    /// Rows that wait on a member (every lane but `staged`).
+    pub waiting: usize,
+    /// Rows with a decision staged in the TUI, not sent yet.
+    pub staged: usize,
+    /// Issues that wait on their reporter (a member asked last).
+    pub waiting_on_reporter: usize,
+    /// Issues snoozed in the TUI until a time or new activity.
+    pub snoozed: usize,
+    pub warn_days: u32,
+    pub alert_days: u32,
+    pub window_days: u32,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One repo the queue looked at.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TriageRepoMeta {
+    pub repo: String,
+    /// GitHub's `viewerPermission`, lower case; `unknown`: not read yet,
+    /// or GitHub gave none.
+    pub permission: String,
+    /// The viewer can triage here and issues are on: its issues are in
+    /// the queue.
+    pub triaged: bool,
+    /// The repo's last good triage read; `null`: never.
+    pub synced_at_ms: Option<i64>,
+    /// Whether that read saw every open issue. It reads the newest 100 a
+    /// repo (and the newest 100 with the intake label); `false`: older
+    /// issues are not known, and "nothing waits" holds only for those
+    /// read.
+    pub complete: Option<bool>,
+    /// The error code of its last failed read: its rows are from the
+    /// last good one.
+    pub error: Option<String>,
+    /// The intake and "needs info" labels ngt uses; `null`: none.
+    pub intake_label: Option<String>,
+    pub needs_info_label: Option<String>,
+}
+
+/// One issue of the queue.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TriageRow {
+    /// The stable ID (`issue:gh:<repo_id>:<number>`).
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `reporter_replied`, `new`, `questions`, `suggests`, `staged`, or
+    /// `sending`: a send claimed the TUI's decision and did not end (a
+    /// crash, a quit, or another ngt sends it now); its writes may have
+    /// gone out: read the issue on GitHub. ngt never sends it again by
+    /// itself.
+    pub lane: &'static str,
+    /// The rules that hold: `new`, `reporter_replied`, `question`,
+    /// `intake`, `reopened`, `member_unknown` (the read does not reach
+    /// back to the last member action).
+    pub rules: Vec<&'static str>,
+    /// WAIT starts here: the first word no member answered; `null`:
+    /// nothing waits (an intake label after an answer, a suggestion).
+    pub waiting_since_ms: Option<i64>,
+    /// `none`, `ok`, `warn` (from `warn_days`) or `alert` (from
+    /// `alert_days`).
+    pub wait_level: &'static str,
+    pub reporter: Option<String>,
+    /// `user`, `bot` or `unknown`.
+    pub reporter_kind: &'static str,
+    /// Who wrote the newest comment: `member`, `reporter`, `bot`,
+    /// `other`; `null`: no comment.
+    pub last: Option<&'static str>,
+    pub last_at_ms: Option<i64>,
+    /// `yes` (with `first_member_reply_at_ms`; every comment was read),
+    /// `no` (every comment was read), or `unknown` (older comments were
+    /// not read: also when a member is among those read, since an older
+    /// reply may come first).
+    pub member_reply: &'static str,
+    pub first_member_reply_at_ms: Option<i64>,
+    /// The comments read (the newest 10), by who wrote them, and
+    /// GitHub's count of all.
+    pub comments_member: u64,
+    pub comments_reporter: u64,
+    pub comments_bot: u64,
+    pub comments_other: u64,
+    pub comments_total: u64,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    /// Facts as words: `first-timer`, `N hidden chars`, `N links`,
+    /// `similar #n`, a GitHub suggestion. Never a score.
+    pub tags: Vec<String>,
+    /// Stored issues of the same repo with a similar title
+    /// (`owner/repo#n`): hints, never "duplicate".
+    pub similar: Vec<String>,
+    /// GitHub's pending suggestions, in words; `null`: the host has none
+    /// (GitHub Enterprise Server).
+    pub suggestions: Option<Vec<String>>,
+    /// The TUI's staged decision, in words, not sent yet (in the lane
+    /// `sending`: one that may have gone out); `null`: none.
+    pub staged: Option<Vec<String>>,
+    /// What the viewer may do (`viewerCanLabel`, `viewerCanClose`);
+    /// `null`: GitHub did not say.
+    pub can_label: Option<bool>,
+    pub can_close: Option<bool>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    /// When ngt read the row's triage facts.
+    pub read_at_ms: i64,
+    pub trust: Trust,
+}
+
 // `ngt issue list|show|status` and the issue writes (NEX-425)
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -3696,6 +3834,7 @@ pub const COMMANDS: &[&str] = &[
     "issue list",
     "issue show",
     "issue status",
+    "issue triage",
     "issue write",
 ];
 
@@ -3781,6 +3920,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "issue list" => generator().into_root_schema_for::<IssueListRecord>(),
         "issue show" => generator().into_root_schema_for::<IssueShowRecord>(),
         "issue status" => generator().into_root_schema_for::<IssueStatusRecord>(),
+        "issue triage" => generator().into_root_schema_for::<TriageRecord>(),
         "issue write" => generator().into_root_schema_for::<IssueWriteRecord>(),
         c if ISSUE_WRITE_COMMANDS.contains(&c) => {
             generator().into_root_schema_for::<IssueWriteRecord>()

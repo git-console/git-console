@@ -123,6 +123,11 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
             "issue_comments_page",
             crate::issues::COMMENTS_PAGE.into(),
         ),
+        (All, "saved_replies", crate::triage::SAVED_REPLIES.into()),
+        (Cloud, "triage_repos", WITH_STACKS.triage_repos.into()),
+        (Server, "triage_repos", NO_STACKS.triage_repos.into()),
+        (Cloud, "triage_issues", WITH_STACKS.triage_issues.into()),
+        (Server, "triage_issues", NO_STACKS.triage_issues.into()),
         (All, "pr_rollups", crate::links::ROLLUPS.into()),
         (All, "states", crate::states::STATES.into()),
         (All, "file_lists", crate::file_lists::QUERY.into()),
@@ -178,6 +183,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
             crate::issue_write::DUPLICATE.into(),
         ),
         (All, "issue_write_target", crate::issue_write::TARGET.into()),
+        (All, "issue_write_types", crate::issue_write::TYPES.into()),
         (All, "path_facts", crate::paths::FACTS.into()),
         (All, "path_merged_files", crate::paths::MERGED_FILES.into()),
     ];
@@ -262,6 +268,11 @@ mod tests {
         ("issue_write.rs", "ASSIGNABLE", "issue_write_assignable"),
         ("issue_write.rs", "DUPLICATE", "issue_write_duplicate"),
         ("issue_write.rs", "TARGET", "issue_write_target"),
+        ("issue_write.rs", "TYPES", "issue_write_types"),
+        // `triage::repos` and `triage::issues` send their host's
+        // `triage_repos` and `triage_issues` (NEX-424).
+        ("triage.rs", "document", "triage_repos"),
+        ("triage.rs", "SAVED_REPLIES", "saved_replies"),
         // `write::mutation`: every mutation literal of `write.rs`.
         ("lib.rs", "query", "write_mergePullRequest"),
         // `by_ids` is called only with `self.queries.by_ids`.
