@@ -83,6 +83,15 @@ Controls:
   (`client.rs`, `latest_release_tag`). Its words come from the parsed
   version and a fixed URL, never from the release's text
   (`crates/core/src/update.rs`).
+- To pick the update command, the update check reads the dist
+  installer's receipt (`<config home>/ngt/ngt-receipt.json`, NEX-432),
+  a local file any process of the user can write. It reads at most
+  64 KiB, off the render path. The receipt only picks one of two fixed
+  commands, built from `RELEASES_REPO` and the parsed version: no text
+  from it is shown, logged or run. A receipt that does not parse, or
+  names another repo, version or folder than the running binary's or
+  the installer's folder now, gives the release page
+  (`update::Channel::find`).
 
 Limits: an environment token goes to the session's host, as with gh.
 The header's text copy is freed without being zeroed, so a core dump or

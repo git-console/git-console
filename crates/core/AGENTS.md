@@ -985,3 +985,14 @@ actionable.
   or after the row's: two host times, never ngt's clock. The issue row
   read takes every column `SELECT_ISSUE` lists: a fixed count (40) once
   dropped `moved_to` when step 80 added a column.
+- dist 0.33's shell and PowerShell installers write a receipt
+  (`<config home>/ngt/ngt-receipt.json`) even with
+  `install-updater = false`; only `NGT_DISABLE_UPDATE=1` or
+  `NGT_UNMANAGED_INSTALL` skip it (NEX-432). Both write the same JSON,
+  so on Windows it cannot tell them apart. To read what the installers
+  do, run `dist build --artifacts=global --tag v0.0.0` (local only)
+  and read `target/distrib/ngt-installer.{sh,ps1}`. With the `target`
+  link of mbx broken, dist fails ("File exists"): run it in a scratch
+  `git archive` copy with one commit. An installer never reads its old
+  receipt: it installs to `NGT_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
+  `CARGO_HOME` or `~/.cargo` as set now (review of #615).

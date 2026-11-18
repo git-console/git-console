@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The update notice gives installer users their update command
+  (NEX-432): the shell installer's `curl … | sh` line on macOS and
+  Linux, the PowerShell line on Windows. ngt knows the installer only
+  from the receipt it wrote for this binary, version and folder, and
+  only when the installer would install to that folder again now; any
+  other install, such as a `cargo install` or an archive copy of
+  another version over the same path, still gets the release page.
 - The header says when ngt rebuilt the cache as it started (NEX-431):
   after a downgrade, `cache rebuilt for this version; reading GitHub`;
   after a change of token scopes, `cache rebuilt for new scopes; reading

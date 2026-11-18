@@ -16,7 +16,7 @@ use ngt_proto::{AccountId, Host};
 
 use crate::{Error, Result};
 
-const APP: &str = "ngt";
+pub(crate) const APP: &str = "ngt";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {

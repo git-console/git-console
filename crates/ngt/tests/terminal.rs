@@ -1952,6 +1952,59 @@ fn a_homebrew_install_is_told_to_brew_upgrade() {
     assert!(find(&bytes, b"Update: brew upgrade ngt").is_some());
 }
 
+/// NEX-432: the shell installer put ngt in its default folder
+/// (`~/.cargo/bin`) and wrote its receipt to `~/.config/ngt`. The notice
+/// gives the installer's command, which installs there again.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore NGT_DEBUG_RELEASES_URL"
+)]
+fn a_shell_installer_install_is_told_its_command() {
+    let _serial = serial();
+    let sb = Sandbox::new("update-installer");
+    let prefix = sb.root.join(".cargo");
+    let exe = prefix.join("bin/ngt");
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_ngt"), &exe).unwrap();
+    // As dist 0.33's `ngt-installer.sh` writes it (HOME is the sandbox).
+    // One slug, so that `rename.py --repo` changes it.
+    let (owner, name) = "torbenlabs97/next-gen-tui".split_once('/').unwrap();
+    let receipt = format!(
+        "{{\"binaries\":[\"ngt\"],\"binary_aliases\":{{}},\"cdylibs\":[],\"cstaticlibs\":[],\
+         \"install_layout\":\"cargo-home\",\"install_prefix\":\"{}\",\"modify_path\":true,\
+         \"provider\":{{\"source\":\"cargo-dist\",\"version\":\"0.33.0\"}},\
+         \"source\":{{\"app_name\":\"ngt\",\"name\":\"{name}\",\"owner\":\"{owner}\",\
+         \"release_type\":\"github\"}},\"version\":\"{}\"}}",
+        prefix.display(),
+        env!("CARGO_PKG_VERSION")
+    );
+    std::fs::create_dir_all(sb.root.join(".config/ngt")).unwrap();
+    std::fs::write(sb.root.join(".config/ngt/ngt-receipt.json"), receipt).unwrap();
+    let (url, _) = release_server("v9.9.9");
+    let env = [
+        ("NGT_DEBUG_RELEASES_URL", url.as_str()),
+        ("NGT_NO_UPDATE_NOTIFIER", ""),
+    ];
+    let mut pty = Pty::spawn_program(&exe, &sb, &[], &env);
+    // A fresh copy is scanned on its first start on macOS (about 1 s).
+    assert!(
+        pty.until(Duration::from_secs(20), |s| row(s, 0)
+            .contains("ngt 9.9.9 is out; quit to see the update command")),
+        "{}",
+        pty.screen.screen().contents()
+    );
+    let (_, bytes) = pty.quit();
+    // The pty turns the line end into CR LF.
+    let command = "Update with the installer:\r\ncurl --proto '=https' --tlsv1.2 -LsSf \
+                   https://github.com/torbenlabs97/next-gen-tui/releases/download/v9.9.9/ngt-installer.sh | sh";
+    assert!(
+        find(&bytes, command.as_bytes()).is_some(),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+}
+
 /// A fake GitHub on a loopback port for a debug build
 /// (`NGT_DEBUG_GITHUB_URL`, NEX-174), as `FakeGitHub` in `cli.rs`: the
 /// viewer, and the compare's first query with the head `gone` answered

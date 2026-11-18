@@ -748,10 +748,18 @@ pub async fn check_for_update(
                 return None;
             }
             // macOS gives the path as started, often Homebrew's symlink
-            // in `bin`; its target is in the Cellar.
+            // in `bin`; its target is in the Cellar. An installer's
+            // receipt names the path it installed to (NEX-432).
             let channel = std::env::current_exe()
                 .and_then(std::fs::canonicalize)
-                .map_or(Channel::Release, |e| Channel::of(&e));
+                .map_or(Channel::Release, |e| {
+                    Channel::find(
+                        &e,
+                        |k| std::env::var_os(k),
+                        cfg!(windows),
+                        env!("CARGO_PKG_VERSION"),
+                    )
+                });
             let api = debug_releases_url().unwrap_or_else(|| "https://api.github.com".to_owned());
             let releases = ngt_github::client::Releases::new(&api, &ngt_github::Pacing::default());
             Some((last, channel, releases))

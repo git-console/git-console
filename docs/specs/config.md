@@ -615,9 +615,42 @@ in `<state dir>/update-check.json`; a start within 24 hours sends nothing.
 A failed check also waits a day.
 
 A newer release shows in the header for a few seconds (never over a
-failure), and as a line on the terminal after the TUI quits. Homebrew
-installs get `brew upgrade ngt`; others get the release page. Pre-releases
-are never offered. ngt never updates itself.
+failure), and as a line on the terminal after the TUI quits. Pre-releases
+are never offered. ngt never updates itself. The words follow how ngt
+was installed (NEX-432):
+
+| Install | ngt knows it from | After quit |
+|---|---|---|
+| Homebrew | the binary is below a `Cellar` | `brew upgrade ngt` |
+| Shell installer (macOS, Linux) | the installer's receipt | `curl --proto '=https' --tlsv1.2 -LsSf https://github.com/torbenlabs97/next-gen-tui/releases/download/v<new>/ngt-installer.sh \| sh` |
+| An installer on Windows | the installer's receipt | `powershell -ExecutionPolicy Bypass -c "irm https://github.com/torbenlabs97/next-gen-tui/releases/download/v<new>/ngt-installer.ps1 \| iex"` |
+| Anything else, or ngt cannot tell | | the release page |
+
+These are the commands that the release notes give. The header says
+"quit to see the update command" for an installer, as the command does
+not fit in 80 columns.
+
+The receipt is the file the installer writes:
+`${XDG_CONFIG_HOME:-~/.config}/ngt/ngt-receipt.json`, or
+`%LOCALAPPDATA%\ngt\ngt-receipt.json` on Windows (`%XDG_CONFIG_HOME%`
+first, if set). It counts only if it names ngt's repository, the
+running version, and the folder the running binary is in. So a
+`cargo install` or an archive copy of another version over the same
+path, an older receipt, or an install with `NGT_DISABLE_UPDATE=1` or
+`NGT_UNMANAGED_INSTALL` (no receipt) gets the release page. Both
+installers write the same receipt, so on Windows ngt cannot tell them
+apart; it gives the PowerShell command, which works on every Windows.
+
+The command installs where the installer would install now:
+`NGT_INSTALL_DIR`, else `CARGO_DIST_FORCE_INSTALL_DIR`, else
+`CARGO_HOME`, else `~/.cargo` (`%USERPROFILE%\.cargo` on Windows). It
+never reads the old receipt, and ngt never puts a folder from the
+receipt into the command. So the command is given only when that folder
+is the receipt's folder. An install to another folder (for example with
+`NGT_INSTALL_DIR=/opt/ngt`, or with a `CARGO_HOME` that is not set now)
+gets the release page: the command would install a second copy, and
+this one would keep running. Set the same variable again, and the
+command is given.
 
 Off with `NGT_NO_UPDATE_NOTIFIER` or `DO_NOT_TRACK` (any value but empty
 or `0`), and in CI (`CI`, `BUILD_NUMBER` or `RUN_ID` set). The CLI, JSON,
