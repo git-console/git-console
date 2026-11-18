@@ -46,7 +46,9 @@ tool copies the matching section into the GitHub release notes.
   or a PR asks your review), and issues where someone asked you since
   your last reply. From stored facts only; what ngt could not tell is
   counted, never a guess. `z` snoozes an issue row; Enter opens the
-  issue. `ngt next` and MCP `next` print them as `issue` records.
+  issue. `ngt next` and MCP `next` print them as `issue` records,
+  labelled with the strictest trust of the issue's repo and each repo
+  in `fixes` (#621).
 - Landed's release heads name the issues each release fixed, from the
   stored closing links, or say "not known" (NEX-426).
 - Issue types and issue fields (NEX-426): the issue row's tags end with
@@ -85,7 +87,9 @@ tool copies the matching section into the GitHub release notes.
   Each repo's newest 100 open issues are read, at any age (and the
   newest 100 with the intake label); a repo read in part says so.
   `ngt issue triage` and the MCP tool `triage_queue` print the queue as
-  records. Config: `[issues.triage]`.
+  records; a row whose staged write names another repo (a transfer or
+  a duplicate) takes that repo's trust label when it is stricter (#621).
+  Config: `[issues.triage]`.
 - A bare issue number works in the shell too, as in gh (NEX-425):
   `ngt issue status 12`, `ngt issue show 12` and the issue writes take
   the repo as a bare PR number does (`GH_REPO`, else the git remote of
@@ -101,7 +105,12 @@ tool copies the matching section into the GitHub release notes.
   merged fix on an open issue (`merged_open`), no ship claim for an
   issue closed as not planned or as a duplicate (`not_claimed`), and a
   fix in another repo with that repo's release. A fact ngt does not
-  know is `"unknown"` with a reason field. The writes `ngt issue comment`,
+  know is `"unknown"` with a reason field. A record that names a PR or
+  issue of another repo (`fix_pr`, `ship_pr`, `closed_by_pr`,
+  `duplicate_of`, `fixes[].pr`, a write's duplicate) takes the strictest
+  trust label of the issue's repo and each repo it names: a public issue
+  closed by a PR of a private repo is `private`, and one of a repo ngt
+  does not store is `unknown` (#621). The writes `ngt issue comment`,
   `label`, `assign`, `close` (with `--reason` and `--duplicate-of`),
   `reopen` and `transfer` print a plan and send only with
   `--confirm <plan_id>`, once, and only when the issue did not change
@@ -614,7 +623,9 @@ tool copies the matching section into the GitHub release notes.
   by bots`. Enter on it lists them with their CI, review, author and
   age; Enter opens one. ngt reads the issues after a sync, 1 point per
   25 PRs, and again every 30 minutes. `ngt next --json` has them in a
-  new `duplicates` field.
+  new `duplicates` field. A duplicate from another repo makes the row's
+  trust label that repo's when it is stricter (`private`, or `unknown`
+  for a repo ngt does not store), and `meta.trust` counts it (#621).
 - The PR view shows the PR's life under its facts (NEX-263): a time
   line from when it opened to its merge, close or now, with a mark for
   the first review, the latest change request and approval, and the

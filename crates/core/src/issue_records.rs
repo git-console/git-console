@@ -10,7 +10,7 @@ use crate::cache::{Cache, StoredIssue, StoredIssueDetail};
 use crate::grammar::IssueTarget;
 use crate::issues::{ClosedBy, Fix, FixPr, IssueRecord, Ship, Standing, Tab};
 use crate::provider::Provider;
-use crate::records::{self as r, Confidentiality, OrUnknown, Trust, value};
+use crate::records::{self as r, Confidentiality, OrUnknown, Trust, Visibility, value};
 use crate::text::clean;
 use crate::{Error, Result};
 
@@ -110,7 +110,7 @@ pub fn triage_records(
     repo: Option<&str>,
     limit: Option<usize>,
     now_ms: i64,
-    host: &Host,
+    (host, vis): (&Host, &Visibility),
     config: &crate::triage::TriageConfig,
 ) -> Vec<Value> {
     use crate::records::TriageRecord as T;
@@ -197,7 +197,7 @@ pub fn triage_records(
                 created_at_ms: i.created_at_ms,
                 updated_at_ms: i.updated_at_ms,
                 read_at_ms: row.facts_at_ms,
-                trust: trust_of(i),
+                trust: trust_of(i, vis, staged_repos(row).iter().map(String::as_str)),
             }
         })
         .collect();
@@ -296,12 +296,52 @@ fn url(host: &Host, full_name: &str, number: u64) -> String {
     )
 }
 
-fn trust_of(record: &IssueRecord) -> Trust {
+/// The label of the issue's own repo.
+fn own_trust(record: &IssueRecord) -> Trust {
     Trust::host_text(if record.repo.is_private {
         Confidentiality::Private
     } else {
         Confidentiality::Public
     })
+}
+
+/// The label of a record about the issue that also names items of these
+/// repos (#621): the strictest of the issue's repo and each of them. A
+/// repo ngt does not store is `unknown`.
+fn trust_of<'a>(
+    record: &IssueRecord,
+    vis: &Visibility,
+    repos: impl IntoIterator<Item = &'a str>,
+) -> Trust {
+    let own = record.repo.full_name.as_str();
+    Trust::strictest([
+        own_trust(record),
+        vis.host_text(repos.into_iter().filter(|repo| *repo != own)),
+    ])
+}
+
+/// The repos a triage row's staged writes name: a transfer's target and
+/// a duplicate's repo. A duplicate that does not parse as
+/// `owner/name#n` stays as typed: no stored repo has that name, so its
+/// label is `unknown`.
+fn staged_repos(row: &crate::triage::Row) -> Vec<String> {
+    use crate::grammar::IssueTarget;
+    use crate::triage::Write;
+    let writes = row.staged.as_ref().map_or(&[][..], |s| &s.writes[..]);
+    writes
+        .iter()
+        .filter_map(|w| match w {
+            Write::Transfer { to } => Some(to.clone()),
+            Write::Close {
+                duplicate_of: Some(d),
+                ..
+            } => Some(match IssueTarget::parse(d) {
+                Ok(IssueTarget::Ref { full_name, .. }) => full_name,
+                _ => d.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 fn state_word(s: IssueState) -> &'static str {
@@ -338,6 +378,12 @@ fn pr_ref(pr: &FixPr) -> String {
 /// `unknown` with the reason, and that PR. A PR ngt did not read can
 /// come first unless one read merged: then the fix is not known.
 pub fn fix_of(record: &IssueRecord) -> (&'static str, Option<&'static str>, Option<String>) {
+    let (fix, unknown, pr) = fix_with_pr(record);
+    (fix, unknown, pr.map(pr_ref))
+}
+
+/// `fix_of` with the PR it shows.
+fn fix_with_pr(record: &IssueRecord) -> (&'static str, Option<&'static str>, Option<&FixPr>) {
     let fixes = record.fixes.as_ref();
     match (crate::issues::fix_of(fixes), fixes) {
         (Fix::NotRead, _) => ("unknown", Some("not_read"), None),
@@ -345,7 +391,7 @@ pub fn fix_of(record: &IssueRecord) -> (&'static str, Option<&'static str>, Opti
         (Fix::Unread { .. } | Fix::Pr { sure: false, .. }, _) => {
             ("unknown", Some("more_than_read"), None)
         }
-        (Fix::Pr { at, state, .. }, Some(f)) => (state.key(), None, f.prs.get(at).map(pr_ref)),
+        (Fix::Pr { at, state, .. }, Some(f)) => (state.key(), None, f.prs.get(at)),
         (Fix::Pr { .. }, None) => ("unknown", Some("not_read"), None),
     }
 }
@@ -356,7 +402,7 @@ pub fn fix_of(record: &IssueRecord) -> (&'static str, Option<&'static str>, Opti
 /// the view shows no tag for it (`Ship::tagged`).
 pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
     let i = &stored.record;
-    let pr = stored.ship_at.and_then(|at| i.fixes.as_ref()?.prs.get(at));
+    let pr = ship_pr(stored);
     let claimed = stored.ship.tagged(Standing::of(i));
     let (ship, unknown, release, prerelease) = match &stored.ship {
         Ship::NoFix => ("no_fix", None, None, None),
@@ -386,10 +432,20 @@ pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
     }
 }
 
-fn row(stored: &StoredIssue, host: &Host) -> r::IssueRow {
+/// The PR whose ship `ship_of` gives.
+fn ship_pr(stored: &StoredIssue) -> Option<&FixPr> {
+    stored
+        .ship_at
+        .and_then(|at| stored.record.fixes.as_ref()?.prs.get(at))
+}
+
+fn row(stored: &StoredIssue, host: &Host, vis: &Visibility) -> r::IssueRow {
     let i = &stored.record;
     let (reason, reason_unknown) = state_reason(i);
-    let (fix, fix_unknown, fix_pr) = fix_of(i);
+    let (fix, fix_unknown, fix_pr) = fix_with_pr(i);
+    // `fix_pr` and `ship_pr` can be PRs of other repos.
+    let named = fix_pr.into_iter().chain(ship_pr(stored));
+    let trust = trust_of(i, vis, named.map(|p| p.repo.full_name.as_str()));
     let comments = i
         .comments_total
         .map_or(OrUnknown::UNKNOWN, OrUnknown::Known);
@@ -413,7 +469,7 @@ fn row(stored: &StoredIssue, host: &Host) -> r::IssueRow {
         comments,
         fix,
         fix_unknown,
-        fix_pr,
+        fix_pr: fix_pr.map(pr_ref),
         fixes_total_unknown: not_read(&fixes_total),
         fixes_total,
         ship: ship_of(stored),
@@ -422,7 +478,7 @@ fn row(stored: &StoredIssue, host: &Host) -> r::IssueRow {
         updated_at_ms: i.updated_at_ms,
         closed_at_ms: i.closed_at_ms,
         read_at_ms: stored.fetched_at_ms,
-        trust: trust_of(i),
+        trust,
     }
 }
 
@@ -435,7 +491,7 @@ pub fn issue_list_records(
     view: &crate::cache::IssueTabView,
     limit: Option<usize>,
     now_ms: i64,
-    host: &Host,
+    (host, vis): (&Host, &Visibility),
 ) -> Vec<Value> {
     use crate::records::IssueListRecord as L;
     let kept: Vec<&StoredIssue> = view
@@ -444,7 +500,7 @@ pub fn issue_list_records(
         .filter(|i| repo.is_none_or(|r| i.record.repo.full_name.eq_ignore_ascii_case(r)))
         .collect();
     let shown = limit.map_or(kept.len(), |n| n.min(kept.len()));
-    let rows: Vec<r::IssueRow> = kept[..shown].iter().map(|i| row(i, host)).collect();
+    let rows: Vec<r::IssueRow> = kept[..shown].iter().map(|i| row(i, host, vis)).collect();
     let sync = view.sync.as_ref();
     let mut out = vec![value(L::Meta(r::IssueListMeta {
         schema: crate::agent::SCHEMA,
@@ -605,10 +661,10 @@ pub fn issue_status_records(
     stored: &StoredIssue,
     now_ms: i64,
     host: &Host,
+    vis: &Visibility,
 ) -> Vec<Value> {
     use crate::records::IssueStatusRecord as S;
     let i = &stored.record;
-    let trust = trust_of(i);
     let (reason, reason_unknown) = state_reason(i);
     let (fix, fix_unknown, fix_pr) = fix_of(i);
     let link = |l: &crate::issues::IssueLink| format!("{}#{}", clean(&l.full_name), l.number);
@@ -627,6 +683,21 @@ pub fn issue_status_records(
         }
     };
     let prs = i.fixes.as_ref().map_or(&[][..], |f| &f.prs[..]);
+    // Every repo the status names: the closing PR's, each fix PR's (they
+    // hold `fix_pr` and `ship_pr`) and the duplicate's (#621).
+    let closer_pr = match i.closer.as_ref().map(|c| &c.by) {
+        Some(ClosedBy::Pr { pr }) => Some(pr.full_name.as_str()),
+        _ => None,
+    };
+    let duplicate = i.duplicate_of.as_ref().and_then(Option::as_ref);
+    let trust = trust_of(
+        i,
+        vis,
+        prs.iter()
+            .map(|p| p.repo.full_name.as_str())
+            .chain(closer_pr)
+            .chain(duplicate.map(|d| d.full_name.as_str())),
+    );
     let fixes = prs
         .iter()
         .map(|p| r::IssueFix {
@@ -641,7 +712,7 @@ pub fn issue_status_records(
             ci_unknown: ci_word(p).1,
             review: review_word(p).0,
             review_unknown: review_word(p).1,
-            trust,
+            trust: trust_of(i, vis, [p.repo.full_name.as_str()]),
         })
         .collect();
     let status = r::IssueStatus {
@@ -713,7 +784,8 @@ pub fn issue_show_records(
     use crate::records::IssueShowRecord as S;
     use crate::threads::{BODY_MAX, hides_markup};
     let i = &stored.record;
-    let trust = trust_of(i);
+    // The issue, its body and comments name no item of another repo.
+    let trust = own_trust(i);
     let (reason, reason_unknown) = state_reason(i);
     let comments_total = detail
         .map(|d| d.comments_total)
@@ -851,6 +923,7 @@ pub fn issue_write_records(
     account: &str,
     report: &crate::issue_writes::Report,
     now_ms: i64,
+    vis: &Visibility,
 ) -> Vec<Value> {
     use crate::issue_writes::{Outcome, Step};
     use crate::records::IssueWriteRecord as W;
@@ -861,11 +934,20 @@ pub fn issue_write_records(
             Confidentiality::Public
         }
     };
+    let p = &report.planned;
+    // A duplicate in another repo carries that repo's name (#621).
+    let own = report.issue.rsplit_once('#').map_or("", |(name, _)| name);
+    let duplicate = p.steps.iter().find_map(|s| match s {
+        Step::Close {
+            duplicate: Some(d), ..
+        } => Some(d.full_name.as_str()),
+        _ => None,
+    });
     let trust = Trust::strictest(
         std::iter::once(Trust::host_text(level(report.repo_private)))
-            .chain(report.to_private.map(|p| Trust::host_text(level(p)))),
+            .chain(report.to_private.map(|p| Trust::host_text(level(p))))
+            .chain([vis.host_text(duplicate.filter(|d| *d != own))]),
     );
-    let p = &report.planned;
     let names = |pick: fn(&Step) -> Option<&Vec<crate::issue_writes::Named>>| {
         p.steps
             .iter()
@@ -1042,6 +1124,190 @@ mod tests {
             ci_known: true,
             author_login: None,
             author_kind: AuthorKind::User,
+        }
+    }
+
+    fn stored(record: IssueRecord) -> StoredIssue {
+        StoredIssue {
+            id: record.id(&Host::github_com()),
+            record,
+            fetched_at_ms: 1,
+            fixes_at_ms: Some(1),
+            moved_to: None,
+            ship: Ship::NotReleased,
+            ship_at: Some(0),
+        }
+    }
+
+    fn in_repo(pr: FixPr, db_id: u64, full_name: &str) -> FixPr {
+        FixPr {
+            repo: IssueLinkRepo {
+                db_id,
+                full_name: full_name.into(),
+            },
+            ..pr
+        }
+    }
+
+    fn trust(c: Confidentiality) -> Value {
+        serde_json::to_value(Trust::host_text(c)).unwrap()
+    }
+
+    /// The repos ngt stores: the issue's own (public), a private one and
+    /// a public one. `x/gone` is not stored.
+    fn vis() -> Visibility {
+        Visibility {
+            by_id: [(1, false), (2, true), (3, false)].into(),
+            by_name: [
+                ("o/r".to_owned(), false),
+                ("o/secret".to_owned(), true),
+                ("o/lib".to_owned(), false),
+            ]
+            .into(),
+        }
+    }
+
+    /// #621: an `issue list` row names its fix PR and its ship PR. A PR of
+    /// a private repo makes the public issue's row private, and the meta
+    /// too; a PR of a repo ngt does not store makes it `unknown`. A PR of
+    /// the issue's own repo keeps the issue's label.
+    #[test]
+    fn a_list_row_takes_the_label_of_each_repo_it_names() {
+        use Confidentiality::{Private, Public, Unknown};
+        let tab = Tab::new("Assigned", "assignee:@me").unwrap();
+        let records = |fix: FixPr| {
+            let mut i = issue(
+                IssueState::Closed,
+                Some(Fixes {
+                    total: 1,
+                    prs: vec![fix],
+                }),
+                None,
+            );
+            i.closed_at_ms = Some(1);
+            let view = crate::cache::IssueTabView {
+                sync: None,
+                issues: vec![stored(i)],
+            };
+            issue_list_records(
+                "me",
+                &tab,
+                None,
+                &view,
+                None,
+                5,
+                (&Host::github_com(), &vis()),
+            )
+        };
+        let merged = || pr(4, PrState::Merged, Some(1));
+        for (fix, label) in [
+            (merged(), Public),
+            (in_repo(merged(), 3, "o/lib"), Public),
+            (in_repo(merged(), 2, "o/secret"), Private),
+            (in_repo(merged(), 9, "x/gone"), Unknown),
+        ] {
+            let name = fix.repo.full_name.clone();
+            let r = records(fix);
+            assert_eq!(r[1]["fix_pr"], format!("{name}#4"));
+            assert_eq!(r[1]["ship_pr"], format!("{name}#4"));
+            assert_eq!(r[1]["trust"], trust(label), "{name}");
+            assert_eq!(r[0]["trust"], trust(label), "{name}");
+        }
+    }
+
+    /// #621: `issue status` names the closing PR, each fix PR and the
+    /// duplicate. The status and the meta take the strictest of them;
+    /// each `fixes` entry takes its own PR's repo.
+    #[test]
+    fn a_status_takes_the_label_of_each_repo_it_names() {
+        use Confidentiality::{Private, Public, Unknown};
+        let status =
+            |i: IssueRecord| issue_status_records("me", &stored(i), 5, &Host::github_com(), &vis());
+        let link = |db_id, name: &str| crate::issues::IssueLink {
+            repo_db_id: db_id,
+            full_name: name.into(),
+            number: 3,
+        };
+        // A fix PR of the own repo and one of a private repo.
+        let fixes = Some(Fixes {
+            total: 2,
+            prs: vec![
+                pr(4, PrState::Merged, Some(1)),
+                in_repo(pr(5, PrState::Open, None), 2, "o/secret"),
+            ],
+        });
+        let r = status(issue(IssueState::Open, fixes, None));
+        assert_eq!(r[1]["fixes"][0]["trust"], trust(Public));
+        assert_eq!(r[1]["fixes"][1]["pr"], "o/secret#5");
+        assert_eq!(r[1]["fixes"][1]["trust"], trust(Private));
+        assert_eq!(r[1]["trust"], trust(Private));
+        assert_eq!(r[0]["trust"], trust(Private));
+        // Closed by a PR of a private repo.
+        let mut i = issue(
+            IssueState::Closed,
+            Some(Fixes {
+                total: 0,
+                prs: vec![],
+            }),
+            Some(ClosedBy::Pr {
+                pr: link(2, "o/secret"),
+            }),
+        );
+        i.closed_at_ms = Some(1);
+        let r = status(i.clone());
+        assert_eq!(r[1]["closed_by_pr"], "o/secret#3");
+        assert_eq!(r[1]["trust"], trust(Private));
+        assert_eq!(r[0]["trust"], trust(Private));
+        // A duplicate of an issue in a repo ngt does not store.
+        i.closer = None;
+        i.duplicate_of = Some(Some(link(9, "x/gone")));
+        let r = status(i.clone());
+        assert_eq!(r[1]["duplicate_of"], "x/gone#3");
+        assert_eq!(r[1]["trust"], trust(Unknown));
+        assert_eq!(r[0]["trust"], trust(Unknown));
+        // Only the own repo: the issue's label.
+        i.duplicate_of = Some(Some(link(1, "o/r")));
+        assert_eq!(status(i)[0]["trust"], trust(Public));
+    }
+
+    /// #621: a close as a duplicate of an issue in a private repo names
+    /// that repo: the write's records are private.
+    #[test]
+    fn a_write_takes_the_label_of_the_duplicate_repo() {
+        use crate::issue_writes::{CloseReason, DuplicateFacts, Kind, Planned, Report, Step};
+        use Confidentiality::{Private, Public, Unknown};
+        let report = |duplicate: &str| Report {
+            issue: "o/r#7".into(),
+            issue_id: issue(IssueState::Open, None, None).id(&Host::github_com()),
+            repo_private: false,
+            to_private: None,
+            updated_at: "2026-11-16T00:00:00Z".into(),
+            state: IssueState::Open,
+            planned: Planned {
+                kind: Kind::Close,
+                steps: vec![Step::Close {
+                    reason: CloseReason::Duplicate,
+                    duplicate: Some(DuplicateFacts {
+                        node_id: "I_3".into(),
+                        full_name: duplicate.into(),
+                        number: 3,
+                    }),
+                }],
+                lines: vec![],
+                skipped: vec![],
+                body: None,
+                spaces_replaced: 0,
+            },
+            plan_id: "p".into(),
+            outcomes: vec![None],
+            stopped: None,
+            moved_to: None,
+        };
+        for (duplicate, label) in [("o/r", Public), ("o/secret", Private), ("x/gone", Unknown)] {
+            let r = issue_write_records("me", &report(duplicate), 5, &vis());
+            assert_eq!(r[1]["duplicate_of"], format!("{duplicate}#3"));
+            assert_eq!(r[0]["trust"], trust(label), "{duplicate}");
+            assert_eq!(r[1]["trust"], trust(label), "{duplicate}");
         }
     }
 

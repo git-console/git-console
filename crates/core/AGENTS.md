@@ -1030,3 +1030,9 @@ actionable.
   in the facts' reach, which is wider than the rows (`--since last`,
   the row cap): never print a release from `fixed` alone. A record that
   names another repo (an issue in `fixes`) takes that repo's trust too.
+  Use `Visibility::host_text(repos)` with every repo the record names
+  (#621), and build `meta.trust` from the rows' own labels, never from
+  each row's repo alone: `next_meta` once missed the duplicates'
+  repos. An issue's own repo takes `record.repo.is_private`; leave it
+  out of the names, or a test `Visibility` without it makes it
+  `unknown`.

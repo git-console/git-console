@@ -160,9 +160,10 @@ Controls:
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through
-  `clean`, and a row with a duplicate from another repo is labelled at
-  least `unknown` confidentiality: ngt does not hold that repo's
-  visibility. Enter opens such a PR only through `Find`, by repo and
+  `clean`, and a row with a duplicate from another repo takes the
+  strictest label of its repo and the duplicate's: `private` for a
+  stored private repo, `unknown` for one ngt does not store (#621);
+  `meta.trust` counts it. Enter opens such a PR only through `Find`, by repo and
   number, never by a URL from the host. Test
   `every_record_shape_is_golden` (an escape in a duplicate's title).
 - `W` in the diff (NEX-258) folds only changes whose sole difference is
@@ -435,6 +436,20 @@ Controls:
   `the_confirmation_says_how_many_odd_spaces_became_plain`.
 - `meta.untrusted_fields` names the fields with host text. Each row has
   `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
+  A record that names an item of another repo holds that repo's name:
+  a public issue closed by a PR of a private repo names the private
+  repo. Such a record takes the strictest label of its own repo and
+  each repo it names (`Visibility::host_text`, #621), and `meta.trust`
+  counts it: issue `fix_pr`, `ship_pr`, `closed_by_pr`, `duplicate_of`
+  and `fixes[].pr`, a triage row's staged transfer or duplicate, the
+  duplicate of an issue write, YOUR ISSUES `fixes`, `next`
+  `duplicates` and a release's `fixes`. A repo ngt does not store is
+  `unknown`, never `public`. Tests
+  `a_list_row_takes_the_label_of_each_repo_it_names`,
+  `a_status_takes_the_label_of_each_repo_it_names`,
+  `a_write_takes_the_label_of_the_duplicate_repo`,
+  `a_staged_write_to_another_repo_takes_its_label`,
+  `next_rows_take_the_label_of_each_repo_they_name`.
   Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
   HTML comments or `<details>` (`crates/core/src/threads.rs:18`, `:151`).
 - `pr show` and `agent-context` (NEX-236) bring PR bodies, reviews,

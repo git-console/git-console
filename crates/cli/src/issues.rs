@@ -114,6 +114,7 @@ pub async fn list(
     let tab = ir::list_tab(args, &src.issue_tabs)?;
     let view = src.cache.issue_tab(tab.key.clone(), ir::LIST_MAX).await?;
     let host = src.cache.account().host.clone();
+    let vis = src.cache.visibility().await?;
     let records = ir::issue_list_records(
         &src.account,
         &tab,
@@ -121,7 +122,7 @@ pub async fn list(
         &view,
         limit,
         src.now_ms,
-        &host,
+        (&host, &vis),
     );
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
@@ -179,13 +180,14 @@ pub async fn triage(
         })
         .await?;
     let host = src.cache.account().host.clone();
+    let vis = src.cache.visibility().await?;
     let records = ir::triage_records(
         &src.account,
         &q,
         args.repo.as_deref(),
         limit,
         src.now_ms,
-        &host,
+        (&host, &vis),
         &src.triage,
     );
     if out != OutputMode::Human {
@@ -265,7 +267,8 @@ pub async fn status(
 ) -> Result<String> {
     let stored = ir::stored(&src.cache, target).await?;
     let host = src.cache.account().host.clone();
-    let mut records = ir::issue_status_records(&src.account, &stored, src.now_ms, &host);
+    let vis = src.cache.visibility().await?;
+    let mut records = ir::issue_status_records(&src.account, &stored, src.now_ms, &host, &vis);
     crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
@@ -394,8 +397,13 @@ pub async fn show(
 }
 
 /// An issue write's records, or its lines for people.
-pub fn write(report: &ngt_core::issue_writes::Report, out: OutputMode, src: &Source) -> String {
-    let mut records = ir::issue_write_records(&src.account, report, src.now_ms);
+pub fn write(
+    report: &ngt_core::issue_writes::Report,
+    out: OutputMode,
+    src: &Source,
+    vis: &ngt_core::records::Visibility,
+) -> String {
+    let mut records = ir::issue_write_records(&src.account, report, src.now_ms, vis);
     crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return records_out(&records, out == OutputMode::Ndjson);

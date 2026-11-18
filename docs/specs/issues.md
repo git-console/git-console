@@ -765,7 +765,8 @@ in a shell; adding it to MCP later is additive.
   shows no tag for, because the issue was closed as not planned or as
   a duplicate, is `not_claimed`; `reverted` and `merged_open` are as
   the preview says them; `ship_pr` names the PR whose merge decides,
-  so a fix in another repo names that repo. `docs/specs/cli.md` lists
+  so a fix in another repo names that repo, and the record takes that
+  repo's trust label too (#621). `docs/specs/cli.md` lists
   every value. A test reads one store through both and compares them
   (`issue_ships_say_what_the_issues_view_says`).
 

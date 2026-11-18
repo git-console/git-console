@@ -508,3 +508,82 @@ fn the_spam_writes_close_before_they_hide() {
     assert_eq!(minimize_kinds(&f), [Minimize::Spam]);
     assert!(reporter_comments(&i, &f).1);
 }
+
+/// #621: a staged write names another repo (a transfer's target, a
+/// duplicate's repo): the row and the meta take that repo's label, also
+/// when ngt does not store it (`unknown`).
+#[test]
+fn a_staged_write_to_another_repo_takes_its_label() {
+    use crate::records::{Confidentiality, Trust, Visibility};
+    let vis = Visibility {
+        by_name: [("o/r".to_owned(), false), ("o/secret".to_owned(), true)].into(),
+        ..Visibility::default()
+    };
+    let records = |writes: Vec<Write>| {
+        let i = issue(&[]);
+        let f = facts(Vec::new(), Vec::new());
+        let judged = judge(&i, &f, &rules(), None, NOW);
+        let row = Row {
+            issue: crate::cache::StoredIssue {
+                id: i.id(&ngt_proto::Host::github_com()),
+                record: i,
+                fetched_at_ms: 0,
+                fixes_at_ms: None,
+                moved_to: None,
+                ship: crate::issues::Ship::NotMerged,
+                ship_at: None,
+            },
+            facts: f,
+            judged,
+            tags: Vec::new(),
+            similar: Vec::new(),
+            staged: Some(Staged {
+                issue: IssueId {
+                    host: ngt_proto::Host::github_com(),
+                    repo_db_id: 7,
+                    number: 1,
+                },
+                seq: 1,
+                decided_at_ms: 0,
+                seen_updated: String::new(),
+                writes,
+                sending: false,
+            }),
+            facts_at_ms: 0,
+        };
+        let q = Queue {
+            lanes: vec![(Lane::Staged, vec![row])],
+            ..Queue::default()
+        };
+        crate::issue_records::triage_records(
+            "me",
+            &q,
+            None,
+            None,
+            NOW,
+            (&ngt_proto::Host::github_com(), &vis),
+            &TriageConfig::default(),
+        )
+    };
+    let label = |c| serde_json::to_value(Trust::host_text(c)).unwrap();
+    let close = |of: &str| Write::Close {
+        why: CloseWhy::Duplicate,
+        duplicate_of: Some(of.into()),
+    };
+    for (writes, c) in [
+        (vec![Write::Lock], Confidentiality::Public),
+        (vec![close("o/r#2")], Confidentiality::Public),
+        (
+            vec![Write::Transfer {
+                to: "o/secret".into(),
+            }],
+            Confidentiality::Private,
+        ),
+        (vec![close("o/secret#2")], Confidentiality::Private),
+        (vec![close("x/gone#2")], Confidentiality::Unknown),
+    ] {
+        let r = records(writes.clone());
+        assert_eq!(r[1]["trust"], label(c), "{writes:?}");
+        assert_eq!(r[0]["trust"], label(c), "{writes:?}");
+    }
+}

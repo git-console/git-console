@@ -659,10 +659,8 @@ fn release_head(
         // An issue of another repo carries that repo's name: the record is
         // as private as the most private of them, and not known for a
         // repo ngt does not store (#614).
-        trust: Trust::strictest(
-            std::iter::once(p.repo.as_str())
-                .chain(issues.iter().map(|(repo, _)| repo.as_str()))
-                .map(|repo| Trust::host_text(vis.of_name(repo))),
+        trust: vis.host_text(
+            std::iter::once(p.repo.as_str()).chain(issues.iter().map(|(repo, _)| repo.as_str())),
         ),
     }
 }
@@ -1120,15 +1118,12 @@ pub fn next_meta(
     snoozes: &crate::next::snooze::Snoozes,
 ) -> Value {
     use crate::next::{IssueSource, Source};
+    // As each row's label: a row can name other repos (#621).
     let trust = Trust::strictest(
         q.rows
             .iter()
-            .map(|row| Trust::host_text(vis.of_id(row.pr.id.repo_db_id)))
-            .chain(
-                q.issues
-                    .iter()
-                    .map(|row| Trust::host_text(vis.of_id(row.issue.id.repo_db_id))),
-            ),
+            .map(|row| duplicates_trust(&row.pr, vis))
+            .chain(q.issues.iter().map(|row| next_issue_trust(row, vis))),
     );
     let source = |name: &'static str, sync: &Option<crate::cache::SyncStatus>| r::NextSource {
         source: name,
@@ -1344,24 +1339,39 @@ fn duplicates_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<Vec<r
     )
 }
 
-/// A `:next` row's label: its repo's, and at least "unknown" when a
-/// duplicate is from another repo, whose visibility ngt does not hold.
+/// A `:next` row's label: its repo's, and the label of each other repo
+/// a duplicate names (#621). A repo ngt does not store is `unknown`.
 fn duplicates_trust(pr: &crate::cache::PrSummary, vis: &Visibility) -> Trust {
-    let own = Trust::host_text(vis.of_id(pr.id.repo_db_id));
-    let foreign = pr
+    let own = &pr.pr_ref.full_name;
+    let links = pr
         .details
         .as_ref()
         .and_then(|d| d.links.as_ref())
-        .is_some_and(|(links, _)| {
-            links.groups().any(|i| {
-                i.repo != pr.pr_ref.full_name || i.prs.iter().any(|p| p.repo != pr.pr_ref.full_name)
-            })
-        });
-    if foreign {
-        Trust::strictest([own, Trust::host_text(r::Confidentiality::Unknown)])
-    } else {
-        own
-    }
+        .map(|(links, _)| links);
+    let named = links.into_iter().flat_map(|links| {
+        links.groups().flat_map(|i| {
+            std::iter::once(i.repo.as_str()).chain(i.prs.iter().map(|p| p.repo.as_str()))
+        })
+    });
+    Trust::strictest([
+        Trust::host_text(vis.of_id(pr.id.repo_db_id)),
+        vis.host_text(named.filter(|repo| repo != own)),
+    ])
+}
+
+/// A YOUR ISSUES row's label: its repo's, and the label of each other
+/// repo whose PR is in `fixes` (#621).
+fn next_issue_trust(row: &crate::next::IssueRow, vis: &Visibility) -> Trust {
+    let own = &row.issue.record.repo.full_name;
+    Trust::strictest([
+        Trust::host_text(vis.of_id(row.issue.id.repo_db_id)),
+        vis.host_text(
+            row.fixes
+                .iter()
+                .map(|f| f.repo.as_str())
+                .filter(|repo| repo != own),
+        ),
+    ])
 }
 
 /// Where the PR changes, from its file list for the head (NEX-173).
@@ -1551,7 +1561,7 @@ pub fn next_issue(
             &i.id.host,
         ),
         snoozed: crate::next::issues::holds(snoozes, row),
-        trust: Trust::host_text(vis.of_id(i.id.repo_db_id)),
+        trust: next_issue_trust(row, vis),
     })))
 }
 
@@ -5112,6 +5122,102 @@ mod golden {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+        }
+    }
+
+    /// #621: a `:next` row that names another repo takes that repo's
+    /// label, and the meta counts it: a YOUR ISSUES row by its fix PRs'
+    /// repos, a PR row by its duplicates' repos. A repo ngt does not
+    /// store is `unknown`; a stored private one is `private`.
+    #[test]
+    fn next_rows_take_the_label_of_each_repo_they_name() {
+        use crate::next::issues::{FixNeed, FixReason};
+        use crate::next::{IssueRow, NextQueue, NextRow};
+        use r::Confidentiality::{Private, Public, Unknown};
+        let vis = Visibility {
+            by_id: [(1, false), (2, true)].into(),
+            by_name: [("o/r".to_owned(), false), ("o/secret".to_owned(), true)].into(),
+        };
+        let snoozes = crate::next::snooze::Snoozes::default();
+        let label = |c| serde_json::to_value(Trust::host_text(c)).unwrap();
+        for (repo, c) in [("o/r", Public), ("o/secret", Private), ("x/gone", Unknown)] {
+            let row = IssueRow {
+                issue: golden_issue(),
+                fixes: vec![FixReason {
+                    need: FixNeed::CiFailed,
+                    repo_db_id: 9,
+                    repo: repo.into(),
+                    number: 8,
+                }],
+                asked: None,
+            };
+            assert_eq!(
+                next_issue(&row, &vis, &snoozes)["trust"],
+                label(c),
+                "{repo}"
+            );
+            let q = NextQueue {
+                issues: vec![row],
+                ..NextQueue::default()
+            };
+            assert_eq!(
+                next_meta("me", &q, 10, &vis, &snoozes)["trust"],
+                label(c),
+                "{repo}"
+            );
+        }
+        for (repo, c) in [("o/r", Public), ("o/secret", Private), ("x/gone", Unknown)] {
+            use crate::links::{Issue, LinkingPr, Links};
+            let mut pr = summary(7, true);
+            let linking = |number| LinkingPr {
+                node_id: format!("PR_{number}"),
+                repo: "o/r".into(),
+                number,
+                title: "Also a fix".into(),
+                author: None,
+                author_kind: ngt_proto::AuthorKind::User,
+                draft: false,
+                created_at_ms: 3,
+                review: None,
+                ci: None,
+            };
+            // Two open PRs close one issue of `repo`: a group.
+            pr.details.as_mut().expect("details").links = Some((
+                Links {
+                    issues: vec![Issue {
+                        repo: repo.into(),
+                        number: 4,
+                        prs: vec![linking(7), linking(8)],
+                        more: false,
+                    }],
+                    more_issues: false,
+                },
+                6,
+            ));
+            let row = NextRow {
+                pr,
+                reasons: vec![Reason::ReviewRequested],
+                facts_at_ms: None,
+                not_seen_since_ms: None,
+                gates: vec![],
+                looked: None,
+                stale: false,
+                reply_mark: None,
+            };
+            assert_eq!(
+                next_row(&row, 10, &vis, &snoozes)["trust"],
+                label(c),
+                "{repo}"
+            );
+            let q = NextQueue {
+                rows: vec![row],
+                ..NextQueue::default()
+            };
+            assert_eq!(
+                next_meta("me", &q, 10, &vis, &snoozes)["trust"],
+                label(c),
+                "{repo}"
+            );
         }
     }
 

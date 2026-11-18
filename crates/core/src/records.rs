@@ -113,6 +113,18 @@ impl Visibility {
     pub fn of_name(&self, full_name: &str) -> Confidentiality {
         Self::level(self.by_name.get(full_name).copied())
     }
+
+    /// The label of host text that names these repos: the strictest of
+    /// their labels (#621). A record that names an item of another repo
+    /// carries that repo's name, so it is as private as the most private
+    /// of them; a repo ngt does not store is `unknown`.
+    pub fn host_text<'a>(&self, repos: impl IntoIterator<Item = &'a str>) -> Trust {
+        Trust::strictest(
+            repos
+                .into_iter()
+                .map(|repo| Trust::host_text(self.of_name(repo))),
+        )
+    }
 }
 
 // `ngt activity`

@@ -610,8 +610,14 @@ where
         let Some(report) = &src.issue_write else {
             return Err(Error::Internal("the issue write was not planned".into()));
         };
+        // The write may be sent already: its result must print. A failed
+        // read only makes a duplicate's repo `unknown` (#621).
+        let vis = src.cache.visibility().await.unwrap_or_else(|e| {
+            tracing::warn!(code = ?e.code(), "repo visibility not read for an issue write");
+            ngt_core::records::Visibility::default()
+        });
         return Ok(Printed {
-            text: issues::write(report, out, &src),
+            text: issues::write(report, out, &src, &vis),
             status: report.exit_status(),
         });
     }

@@ -1116,6 +1116,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `public` from the repo's stored visibility (an internal repo is
   private), and `unknown` when ngt did not store the repo (or it was
   renamed since) or the record spans repos (`sync` sections and world).
+  A record that names an item of another repo carries that repo's name,
+  so its label is the strictest of its own repo and each repo it names
+  (#621): an issue's `fix_pr`, `ship_pr`, `closed_by_pr`,
+  `duplicate_of` and each `fixes[].pr` (`issue list`, `issue status`,
+  the issue writes), a triage row's staged transfer or duplicate, a
+  YOUR ISSUES row's `fixes`, a `next` PR's `duplicates`, and a
+  release's `fixes`. A public issue closed by a PR of a private repo is
+  `private`; of a repo ngt does not store, `unknown`. Each `fixes`
+  entry of `issue status` takes its own PR's repo.
   `meta.trust` is the strictest label of the rows (untrusted over
   trusted; private over unknown over public; no rows: `trusted`,
   `public`); for `pr status` and `ci rerun` it also counts the PR's own
