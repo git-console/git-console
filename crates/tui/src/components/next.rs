@@ -560,17 +560,23 @@ fn issue_why(row: &IssueRow) -> Vec<(String, Tone)> {
         });
     }
     if let Some(a) = &row.asked {
-        let first = a.by.first().map_or_else(
-            || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
-            |(login, kind)| super::text::author_label(login.as_deref(), *kind).0,
-        );
-        let who = match a.by.len() {
-            0 | 1 => first,
-            n => format!("{first} and {} more", n - 1),
-        };
-        out.push((format!("{who} mentioned you"), Tone::Lane));
+        out.push((asked_words(a), Tone::Lane));
     }
     out
+}
+
+/// Who asked me, in words (NEX-426; PR rows NEX-372): `lena mentioned
+/// you`, a bot as `(name)`, `lena and 2 more mentioned you`.
+fn asked_words(a: &ngt_core::next::asks::Asked) -> String {
+    let first = a.by.first().map_or_else(
+        || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+        |(login, kind)| super::text::author_label(login.as_deref(), *kind).0,
+    );
+    let who = match a.by.len() {
+        0 | 1 => first,
+        n => format!("{first} and {} more", n - 1),
+    };
+    format!("{who} mentioned you")
 }
 
 /// `issue_why`'s width, with ` · ` between its parts.
@@ -1271,12 +1277,19 @@ impl NextView {
                 t.muted,
             ));
         }
+        // NEX-372: since when a word asks me.
+        if let Some(a) = row.asked() {
+            queue.push(Span::styled(
+                format!(" · asked you {}", crate::format::ago(now, a.first_ms)),
+                t.muted,
+            ));
+        }
         lines.extend(fact("Lane", queue, cols, t));
         if self.snoozed {
             lines.extend(fact(
                 "Snoozed",
                 vec![Span::styled(
-                    "until its head, CI or review changes, or a new reply waits · z wakes it",
+                    "until head, CI or review change, or a new reply or ask · z wakes it",
                     t.muted,
                 )],
                 cols,
@@ -1301,8 +1314,9 @@ impl NextView {
         // Merge facts older than a refresh (NEX-126), or threads
         // (NEX-343).
         if let Some(at) = row.old_facts(now) {
-            // Only threads behind it: no merge reason, and replies.
-            let merge = row.replies().is_none()
+            // Only threads or words behind it: no merge reason, and
+            // replies or a word that asks me (NEX-372).
+            let merge = (row.replies().is_none() && row.asked().is_none())
                 || row.reasons.iter().any(|r| {
                     matches!(
                         r,
@@ -1317,6 +1331,8 @@ impl NextView {
                         crate::format::ago(now, at),
                         if merge {
                             "the merge state"
+                        } else if row.replies().is_none() {
+                            "its comments"
                         } else {
                             "its threads"
                         }
@@ -1389,6 +1405,7 @@ impl NextView {
                 Reason::InMergeQueue(q) => format!("in merge queue #{}", q.position),
                 Reason::ReadyToMerge => "ready to merge".to_owned(),
                 Reason::Replies(w) => replies_words(*w),
+                Reason::Asked(a) => asked_words(a),
             })
             .collect::<Vec<_>>()
             .join(" · ")
@@ -1926,6 +1943,7 @@ impl NextView {
                 (u.state_not_known, "CI or review"),
                 (u.review_not_known, "your review"),
                 (u.threads_not_read, "threads"),
+                (u.asks_not_known, "asks"),
             ]
             .into_iter()
             .filter(|(n, _)| *n > 0)
@@ -1935,7 +1953,9 @@ impl NextView {
                 format!(" · {} not known ({})", u.prs, what.join(", ")),
                 t.warn,
             ));
-            if (u.merge_not_read > 0 || u.threads_not_read > 0)
+            // A cut list stays cut after a sync (NEX-372).
+            let asks_unread = u.asks_not_known.saturating_sub(u.asks_cut);
+            if (u.merge_not_read > 0 || u.threads_not_read > 0 || asks_unread > 0)
                 && self.rate_held(ctx.now_ms).is_none()
                 && q.issue_unknown.issues == 0
             {

@@ -7,6 +7,26 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` returns a PR when someone asks you on it (NEX-372): a
+  conversation comment or a review's text that names `@you` outside
+  code, written by another account after your last comment or review
+  on the PR, and not hidden. The row goes in RETURNED TO YOU (or, with
+  a stronger reason, keeps its lane) and says who asked: `lena
+  mentioned you`, a bot `(copilot) mentioned you`. Words read before
+  the PR's last update are "not known" (`asks`), never "no". `ngt next
+  --json` gives the reason `asked` (with `asked_by`, `asked_by_bots`
+  and `since_ms`) and `meta.unknown.asks_not_known`. The built-in
+  search for others' PRs now also finds PRs you only commented on
+  (`(commenter:@me OR reviewed-by:@me) -author:@me`): one search, not
+  two, but it reads every page (1 point for each 25 PRs), so its cost
+  grows with the union. It needs GitHub's advanced search (GHES 3.19
+  and later); on an older host its failure is stored and the rest of
+  `:next` still syncs. A PR whose last 50 comments or reviews hold no
+  word of yours is "not known" (`asks_cut`), and no sync is offered for
+  it. The PR detail reads the last 50 reviews with their text, at no
+  extra rate-limit point, and keeps a digest of the rule, so `:next`
+  never parses whole conversations. A newer word that asks you wakes a
+  snooze; snoozes taken before this change hold.
 - `ngt landed` and MCP `landed` print a `release` record for each
   release head among the rows (#614), with the issues the release fixed
   by the TUI's rule: `fixes` (`owner/name#n` each, or `"unknown"` when

@@ -1277,7 +1277,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   where someone asked me since my last reply; NEX-426, its rules in
   `docs/specs/issues.md`, "The `:next` issue lane"),
   YOUR MOVE (changes requested, CI failed, or a blocker you can fix),
-  RETURNED TO YOU (review threads wait on your reply, NEX-343),
+  RETURNED TO YOU (review threads wait on your reply, NEX-343, or a
+  comment asks you since your last word, NEX-372),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
   MERGING (in the merge queue), READY TO MERGE. A lane's head is faint
   capitals with its count (the accent for WAITING ON ME); a lane with
@@ -1305,8 +1306,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (`waits 17h`, founder 2026-11-01), and WAITING ON ME's head says
   `· oldest waits 17h`; a re-review, or a request time not known, keeps
   the PR's age (cache rule 51). A row in RETURNED TO YOU says how long
-  the oldest reply waits (`waits 2d`), its lane is sorted by that, the
-  oldest first, and its head says `· oldest waits 2d` (NEX-343). AGE reads `12m`, as the list's
+  the oldest reply waits (`waits 2d`), or since the first word that
+  asks me, the older of the two (NEX-372); its lane is sorted by that,
+  the oldest first, and its head says `· oldest waits 2d` (NEX-343). AGE reads `12m`, as the list's
   (founder 2026-11-02), and the tabs `[1 Waiting on me 6]  2 Snoozed 1`,
   as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
@@ -1317,15 +1319,59 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (`review::waits_on_me`, the PR view's rule): open, held whole, and
   another account wrote the last sent comment; my pending comments do
   not count. On my PR every thread counts; on another's PR (the
-  reviewed-by-me search), only a thread I wrote in. A thread GitHub cut
+  search for PRs I reviewed or commented on), only a thread I wrote in.
+  A thread GitHub cut
   is not known, never "no". A bot's thread counts too (Copilot,
   CodeRabbit), by the host's account type. The lane takes a row only
   when no reason of the lanes before it holds; it comes before WORKING,
   MERGING and READY TO MERGE. In another lane the threads show as a
   second reason. WHY says `1 thread waits on you` or `3 threads wait on
   you, 1 from a bot`; the preview's Lane line adds `· oldest reply 2d
-  ago`. Conversation comments and review bodies stay out: GitHub has no
-  "answered" state for them, so a rule would guess.
+  ago`.
+  Words that ask me (NEX-372, option A, 2026-11-18): a conversation
+  comment or a review's text that names `@me` outside code, written by
+  another account after my last word on the PR (my last comment or
+  review; a reply in a thread is a review), and not hidden. It is the
+  issue lane's rule (`next::asks`). The PR's description is no word. A
+  bot's word counts, by the host's account type. The words are the
+  detail's last 50 comments and last 50 sent reviews with their text;
+  the rule runs when the detail is written, and `:next` reads its
+  answer (cache rule 83). They count only when the detail was read at
+  or after the PR's last update. Else, or with no reviews' text stored
+  (a read from before NEX-372), the PR is "not known" (`asks` in the
+  header, `· r syncs`): a sync reads it. When a list GitHub cut holds
+  no word of mine (more than 50 comments or 50 reviews since my last
+  word), the PR is "not known" too, never "no", but a sync cannot tell
+  more while the list stays cut: the header counts it without offering
+  `r`, and JSON says `asks_cut`. The reason code is `asked`; it goes in
+  the lane as threads do, and in another lane it is a second reason.
+  WHY says `lena mentioned you`, `lena and 2 more mentioned you`, or a
+  bot's `(copilot) mentioned you`; the preview's Lane line adds `·
+  asked you 2d ago`. A PR whose words ask me is read again at each full
+  sync (within the 20 details of others' PRs), so its facts stay fresh
+  and a hidden asking word leaves. Any other later comment ("LGTM", a
+  bot's report), and a review's text that does not name me, stay out: a
+  rule for them would guess.
+  Known limits of the rule, in both lanes (YOUR ISSUES too): a word
+  counts at the time it was written, so a comment edited after my last
+  word to add `@me` asks nothing; `@me` in a quote of someone else, or
+  inside an HTML comment, asks me (ngt leaves out only code). On a PR,
+  GitHub lists reviews by when they were started: when the reviews are
+  cut, a review started before every held one and sent later is not
+  seen.
+  The built-in search for others' PRs is `(commenter:@me OR
+  reviewed-by:@me) -author:@me`: one search, not two, but it reads
+  every page, 1 point for each 25 PRs, so its cost grows with the union
+  (Kobzol: 1 page to 5; workingjubilee: 3 to 6). It needs GitHub's
+  `ISSUE_ADVANCED` search: GHES 3.19 is the floor for this lane
+  (github.com, GHE.com and GHES 3.19 to 3.22 have it; schemas of
+  2026-11-18). On an older host the basic search would answer 0 rows
+  with no error, so ngt refuses the query there with an error that says
+  the host does not support it. That failure is stored with the search,
+  and the rest of the `:next` sync goes on. A PR I only commented on
+  gives no re-review and no thread reason (a thread comment makes a
+  review, so such PRs are already in `reviewed-by:`); only `asked` can
+  show it.
   YOUR ISSUES (NEX-426) holds issues, after WAITING ON ME (the issues
   mockup's lane frame). Its rows start with the issue's S and FIX
   glyphs, as the issues view's Flow row, in place of CI and review;
@@ -1360,9 +1406,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   tell, each once, in warn, with what it could not tell in brackets
   (`1 not known (merge, CI or review)`, also `your review`, and
   `threads` when a PR's threads were not read since its last update,
-  NEX-343), then `· r syncs` when a merge state or threads were not
-  read: CI or a review GitHub did not give stays unknown after a
-  sync. While a stored rate limit holds
+  NEX-343; `asks`: words not read since the PR's last update, or a list
+  GitHub cut, NEX-372), then `· r syncs` when a merge state, threads or
+  words were not
+  read: CI or a review GitHub did not give, and a list GitHub cut, stay
+  unknown after a sync. While a stored rate limit holds
   the searches, `r` is not offered, and an empty queue says `Rate
   limited: wait 1m.`
   A row whose issue other open PRs also close has a line under it per

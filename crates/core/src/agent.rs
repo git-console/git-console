@@ -1100,6 +1100,7 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
     "title",
     "author",
     "asked_by",
+    "reasons.asked_by",
     "fixes.repo",
     "blockers",
     "waiting_error",
@@ -1167,6 +1168,8 @@ pub fn next_meta(
             state_not_known: q.unknown.state_not_known,
             review_not_known: q.unknown.review_not_known,
             threads_not_read: q.unknown.threads_not_read,
+            asks_not_known: q.unknown.asks_not_known,
+            asks_cut: q.unknown.asks_cut,
             prs: q.unknown.prs,
         },
         issue_sources: q
@@ -1243,6 +1246,16 @@ pub fn next_row(
                     threads: w.threads,
                     bots: w.bots,
                     since_ms: w.since_ms,
+                },
+                Reason::Asked(a) => r::Reason::Asked {
+                    code: reason.code(),
+                    asked_by: a
+                        .by
+                        .iter()
+                        .map(|(login, _)| login.as_deref().map(clean))
+                        .collect(),
+                    asked_by_bots: a.bots(),
+                    since_ms: a.first_ms,
                 },
                 _ => r::Reason::Code {
                     code: reason.code(),
@@ -5203,6 +5216,7 @@ mod golden {
                 looked: None,
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             };
             assert_eq!(
                 next_row(&row, 10, &vis, &snoozes)["trust"],
@@ -5659,6 +5673,7 @@ mod golden {
             description: None,
         };
         PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: Some(Some(ngt_proto::CiState::Failure)),
             fetched_at_ms: 9,
@@ -6483,18 +6498,31 @@ mod golden {
                         bots: 1,
                         since_ms: 4,
                     }),
+                    // NEX-372: a person, a bot and a word with no account.
+                    Reason::Asked(crate::next::asks::Asked {
+                        first_ms: 3,
+                        newest_ms: 4,
+                        by: vec![
+                            (Some("lena".into()), ngt_proto::AuthorKind::User),
+                            (Some("copilot".into()), ngt_proto::AuthorKind::Bot),
+                            (None, ngt_proto::AuthorKind::Unknown),
+                        ],
+                    }),
                 ],
                 facts_at_ms: Some(5),
                 not_seen_since_ms: Some(4),
                 looked: None,
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             }],
             unknown: Unknown {
                 merge_not_read: 1,
                 state_not_known: 2,
                 review_not_known: 3,
                 threads_not_read: 0,
+                asks_not_known: 0,
+                asks_cut: 0,
                 prs: 4,
             },
             sources: vec![
@@ -6693,6 +6721,7 @@ mod golden {
             let mut journey = merged.clone();
             journey.summary.created_at_ms = 3;
             journey.detail = Some(PrDetailView {
+                asks: None,
                 ci_state: None,
                 fetched_at_ms: 9,
                 pr_updated_at_ms: None,
@@ -7222,6 +7251,7 @@ mod golden {
                 description: None,
             };
             let detail = PrDetailView {
+                asks: None,
                 base_oid: None,
                 ci_state: Some(Some(CiState::Failure)),
                 fetched_at_ms: 9,
@@ -7395,6 +7425,7 @@ mod golden {
             };
             let mut with = view.clone();
             with.detail = Some(PrDetailView {
+                asks: None,
                 base_oid: None,
                 ci_state: None,
                 fetched_at_ms: 9,

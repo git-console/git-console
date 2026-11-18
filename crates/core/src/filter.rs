@@ -1270,6 +1270,7 @@ impl Fields for crate::next::NextRow {
                     Reason::InMergeQueue(_) => "queue",
                     Reason::ReadyToMerge => "ready",
                     Reason::Replies(_) => "replies",
+                    Reason::Asked(_) => "asked",
                 }
             })),
             _ => self.pr.value(field, value, now_ms),
@@ -3101,6 +3102,7 @@ mod tests {
                 looked: None,
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             }
         };
         let rows = vec![

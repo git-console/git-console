@@ -706,7 +706,14 @@ mod search_type {
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Usage, "{err}");
-        assert!(err.to_string().contains("OR or parentheses"), "{err}");
+        // NEX-372: it says the host does not support the search, which
+        // fits `:next`'s built-in search as well as a section's query.
+        assert!(
+            err.to_string()
+                .starts_with("this host does not support a search with OR or parentheses"),
+            "{err}"
+        );
+        assert!(!err.to_string().contains("change the section"), "{err}");
         mock1.assert_async().await;
         mock2.assert_calls_async(2).await;
     }

@@ -170,6 +170,8 @@ expression: v
     },
     "type": "meta",
     "unknown": {
+      "asks_cut": 0,
+      "asks_not_known": 0,
       "merge_not_read": 0,
       "prs": 0,
       "review_not_known": 0,
@@ -181,6 +183,7 @@ expression: v
       "title",
       "author",
       "asked_by",
+      "reasons.asked_by",
       "fixes.repo",
       "blockers",
       "waiting_error",

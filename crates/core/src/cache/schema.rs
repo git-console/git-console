@@ -2438,6 +2438,29 @@ CREATE TRIGGER pr_base_change_left_stays BEFORE UPDATE ON pr_base_change_left BE
   SELECT RAISE(ABORT, 'a commit that left is written once');
 END;
 "#,
+    // Step 83 (NEX-372): what a PR's words say about the account,
+    // written with the detail, so `:next` reads no whole conversation.
+    // `asks_json`: `{me, state, first, newest, by}`. `me`: the login the
+    // rule ran for. `state`: `asked` (a word names `@me` after my last
+    // word), `no`, or `cut` (a list GitHub cut holds no word of mine).
+    // `first` and `newest`: when the first and the newest asking word
+    // were written (host times); `by`: who asked, `[{author, kind}]`,
+    // host text. Only `asked` has them. NULL: the reviews' text was not
+    // read (a read from before NEX-372); `:next` reads the PR again.
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN asks_json TEXT CHECK (asks_json IS NULL OR (
+  json_valid(asks_json)
+  AND json_type(asks_json, '$.me') IS 'text'
+  AND json_extract(asks_json, '$.state') IN ('asked', 'no', 'cut')
+  AND (json_extract(asks_json, '$.state') = 'asked') = (
+    json_type(asks_json, '$.first') IS 'integer'
+    AND json_type(asks_json, '$.newest') IS 'integer'
+    AND json_type(asks_json, '$.by') IS 'array'
+    AND json_array_length(asks_json, '$.by') > 0
+  )
+  AND (json_extract(asks_json, '$.state') <> 'asked'
+       OR json_extract(asks_json, '$.first') <= json_extract(asks_json, '$.newest'))));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

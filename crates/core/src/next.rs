@@ -6,13 +6,15 @@
 //! and the queue counts what it could not tell. Order, others first:
 //! review requested; re-review; mine with changes requested or failing
 //! CI; mine blocked by something I can act on; review threads that wait
-//! on my reply (NEX-343); mine ready to merge or in the merge queue. A PR
+//! on my reply (NEX-343), or a comment that asks me since my last word
+//! (NEX-372); mine ready to merge or in the merge queue. A PR
 //! of mine that waits only on others (reviews to come, checks that run)
 //! is not in the queue. The rows show in lanes (`Lane`); within a lane,
 //! the order of `derive` (NEX-341).
 
 use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
 
+pub mod asks;
 pub mod issues;
 use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::review::{Opinions, ReviewNow};
@@ -26,9 +28,10 @@ pub const STALE_MS: i64 = 5 * 60 * 1000;
 /// Most details a `:next` sync reads: my open PRs, 1 point each.
 pub const DETAILS: usize = 30;
 
-/// Most details of others' PRs I reviewed that a `:next` sync reads for
-/// their threads (NEX-343), 1 point each: only PRs that changed since
-/// their last read, or with a thread that waits on me.
+/// Most details of others' PRs I reviewed or commented on that a `:next`
+/// sync reads for their threads (NEX-343) and words (NEX-372), 1 point
+/// each: only PRs that changed since their last read, with a thread that
+/// waits on me, or with no reviews' text stored.
 pub const REVIEWED_DETAILS: usize = 20;
 
 /// A PR that waits on my review and had no activity for this long is
@@ -42,7 +45,11 @@ pub enum Source {
     ReviewRequested,
     /// My open PRs.
     Mine,
-    /// Others' open PRs I reviewed: new commits ask for a re-review.
+    /// Others' open PRs I reviewed or commented on (NEX-372): new
+    /// commits ask for a re-review, and their threads and comments can
+    /// wait on me. One search, not two; but it reads every page (1 point
+    /// for each 25 PRs), so its cost grows with the union. It needs
+    /// GitHub's advanced search (GHES 3.19 and later).
     Reviewed,
 }
 
@@ -59,8 +66,8 @@ impl Source {
             ),
             Source::Mine => ("Next: mine", "is:pr is:open author:@me archived:false"),
             Source::Reviewed => (
-                "Next: reviewed by me",
-                "is:pr is:open reviewed-by:@me -author:@me archived:false",
+                "Next: reviewed or commented by me",
+                "is:pr is:open (commenter:@me OR reviewed-by:@me) -author:@me archived:false",
             ),
         };
         Section::new(title, query).expect("a valid built-in section")
@@ -70,6 +77,8 @@ impl Source {
 /// `:next`'s sync, for the TUI and `ngt next --sync`: the three built-in
 /// searches, then the details of my PRs (at most `DETAILS`), so their
 /// merge facts are fresh. A failed search stops the sync with its error,
+/// except the search for others' PRs (NEX-372): its failure is stored
+/// with its section and the sync goes on, unless it stops every request;
 /// and so does a rate limit or a refused token during the details: every
 /// next request would fail too (NEX-126). Another failed detail is logged;
 /// its PR keeps its stored facts, which then show their age.
@@ -101,9 +110,24 @@ async fn searches_and_details<P: crate::provider::Provider>(
     details: bool,
 ) -> crate::Result<()> {
     for source in Source::ALL {
-        crate::session::sync_section(provider, cache, &source.section(), configured, clock, 0)
-            .await
-            .map_err(|f| f.error)?;
+        let synced =
+            crate::session::sync_section(provider, cache, &source.section(), configured, clock, 0)
+                .await;
+        match synced {
+            Ok(()) => {}
+            // The search for others' PRs stands apart (NEX-372): a host
+            // without GitHub's advanced search refuses it every round
+            // (GHES 3.18 and older). `sync_section` stored the failure
+            // with its section; the other searches and the details go on.
+            Err(f) if source == Source::Reviewed && !f.error.stops_all() => {
+                tracing::warn!(
+                    code = f.error.code().as_str(),
+                    "next: the search for PRs I reviewed or commented on failed: {}",
+                    f.error.log_text()
+                );
+            }
+            Err(f) => return Err(f.error),
+        }
     }
     // Alerts read only the searches (NEX-132): 3 points a round, and a
     // point for each 25 review requests, changes since my review or
@@ -124,8 +148,8 @@ async fn searches_and_details<P: crate::provider::Provider>(
             ),
         }
     }
-    // Others' PRs I reviewed: their threads, for replies that wait on
-    // me (NEX-343).
+    // Others' PRs I reviewed or commented on: their threads, for replies
+    // that wait on me (NEX-343), and their words (NEX-372).
     let reviewed = replies_to_read(&inputs, cache.login());
     for pr in reviewed.iter().take(REVIEWED_DETAILS) {
         let read = crate::agent::read_pr(
@@ -229,10 +253,13 @@ async fn sync_issues<P: crate::provider::Provider>(
     }
 }
 
-/// Others' PRs I reviewed whose threads a sync reads (NEX-343): no
-/// detail stored, a detail older than the PR's last update, or stored
-/// threads that wait on me (a resolve does not always move the update,
-/// so those are read again). In the search's order.
+/// Others' PRs I reviewed or commented on whose detail a sync reads
+/// (NEX-343, NEX-372): no detail stored, a detail older than the PR's
+/// last update, a detail with no digest of its words for me (read
+/// before NEX-372, or for another login), stored threads that wait on
+/// me, or stored words that ask me. A resolve, or a maintainer who
+/// hides the asking comment, does not always move the update, so those
+/// are read again; so the row's facts stay fresh. In the search's order.
 pub fn replies_to_read<'a>(inputs: &'a Inputs, me: &str) -> Vec<&'a PrSummary> {
     let mine: std::collections::HashSet<_> = inputs.mine.iter().map(|p| &p.id).collect();
     inputs
@@ -243,12 +270,24 @@ pub fn replies_to_read<'a>(inputs: &'a Inputs, me: &str) -> Vec<&'a PrSummary> {
             None => true,
             Some(d) => {
                 !read_since_update(d, p)
+                    || words_of(d, me).is_none_or(|s| matches!(s, asks::AskState::Asked(_)))
                     || thread_facts(d, me, p.author_login.as_deref())
                         .waiting
                         .is_some()
             }
         })
         .collect()
+}
+
+/// What the stored words of `d` say about `me` (NEX-372): the digest the
+/// write kept. `None`: not read for `me` (no reviews' text, or another
+/// login: a renamed account). `NotKnown`: a list GitHub cut holds no
+/// word of mine.
+fn words_of<'a>(d: &'a PrDetailView, me: &str) -> Option<&'a asks::AskState> {
+    d.asks
+        .as_ref()
+        .filter(|a| a.me.eq_ignore_ascii_case(me))
+        .map(|a| &a.state)
 }
 
 /// The detail was read at or after the PR's last update the cache holds:
@@ -279,6 +318,9 @@ pub enum Reason {
     /// Review threads wait on my reply (NEX-343): on my PR, or on
     /// another's PR in a thread I wrote in.
     Replies(Replies),
+    /// A comment or a review's text names me since my last word on the
+    /// PR (NEX-372, `asks::of_conversation`).
+    Asked(asks::Asked),
 }
 
 /// Review threads that wait on my reply (NEX-343), by
@@ -361,6 +403,7 @@ impl Reason {
             Reason::InMergeQueue(_) => "in_merge_queue",
             Reason::ReadyToMerge => "ready_to_merge",
             Reason::Replies(_) => "threads_wait_on_me",
+            Reason::Asked(_) => "asked",
         }
     }
 
@@ -372,7 +415,7 @@ impl Reason {
             Reason::ChangesRequestedOnMine | Reason::CiFailedOnMine => 3,
             Reason::Blocked(_) => 4,
             Reason::InMergeQueue(_) | Reason::ReadyToMerge => 5,
-            Reason::Replies(_) => 6,
+            Reason::Replies(_) | Reason::Asked(_) => 6,
         }
     }
 }
@@ -391,8 +434,9 @@ pub enum Lane {
     YourIssues,
     /// My PR: changes requested, CI failed, or a blocker I can fix.
     YourMove,
-    /// Review threads wait on my reply, and no reason above holds
-    /// (NEX-343, Graphite's "Returned to you").
+    /// Review threads wait on my reply, or a comment asks me, and no
+    /// reason above holds (NEX-343, NEX-372, Graphite's "Returned to
+    /// you").
     Returned,
     /// Nothing to ask of anyone now: a draft that only being a draft
     /// blocks (founder, 2026-11-01).
@@ -413,14 +457,15 @@ impl Lane {
         Lane::ReadyToMerge,
     ];
 
-    /// The lane of a row with these reasons. Threads that wait on me
-    /// come before working, merging and ready to merge: someone waits on
-    /// my answer (NEX-343).
+    /// The lane of a row with these reasons. Threads that wait on me, and
+    /// a comment that asks me, come before working, merging and ready to
+    /// merge: someone waits on my answer (NEX-343, NEX-372).
     pub fn of(reasons: &[Reason]) -> Self {
-        let replies = reasons.iter().any(|r| matches!(r, Reason::Replies(_)));
+        let returned = |r: &&Reason| matches!(r, Reason::Replies(_) | Reason::Asked(_));
+        let replies = reasons.iter().any(|r| returned(&r));
         let group = reasons
             .iter()
-            .filter(|r| !matches!(r, Reason::Replies(_)))
+            .filter(|r| !returned(r))
             .map(Reason::group)
             .min()
             .unwrap_or(u8::MAX);
@@ -565,6 +610,10 @@ pub struct NextRow {
     /// 0 for none), for the snooze (NEX-343). `None`: the threads are
     /// not held whole, or not read.
     pub reply_mark: Option<u64>,
+    /// When the newest word that asks me was written (`asks::Asked::
+    /// newest_ms`, 0 for none), for the snooze (NEX-372). `None`: not
+    /// known whether a word asks me.
+    pub ask_mark: Option<i64>,
 }
 
 impl NextRow {
@@ -610,12 +659,23 @@ impl NextRow {
     }
 
     /// How long the row waits on me (NEX-343): when my review was asked;
-    /// in RETURNED TO YOU, when the oldest reply that waits was written.
+    /// in RETURNED TO YOU, when the oldest reply that waits was written,
+    /// or the first word that asks me (NEX-372), the older of the two.
     pub fn waits_since_ms(&self) -> Option<i64> {
         if self.lane() == Lane::Returned {
-            return self.replies().map(|r| r.since_ms);
+            let replies = self.replies().map(|r| r.since_ms);
+            let asked = self.asked().map(|a| a.first_ms);
+            return replies.into_iter().chain(asked).min();
         }
         self.asked_at_ms()
+    }
+
+    /// The words that ask me, if a reason says so (NEX-372).
+    pub fn asked(&self) -> Option<&asks::Asked> {
+        self.reasons.iter().find_map(|r| match r {
+            Reason::Asked(a) => Some(a),
+            _ => None,
+        })
     }
 
     /// The threads that wait on my reply, if a reason says so.
@@ -626,16 +686,21 @@ impl NextRow {
         })
     }
 
-    /// The row's state as snooze sees it: the PR's `fingerprint`, and
-    /// when its threads are known the newest comment that waits on me
-    /// (`|replies=<id>`, NEX-343). A snooze wakes when a newer comment
-    /// waits (`snooze::holds_row`).
+    /// The row's state as snooze sees it: the PR's `fingerprint`; when
+    /// its threads are known, the newest comment that waits on me
+    /// (`|replies=<id>`, NEX-343); and when its words are known, when the
+    /// newest word that asks me was written (`|asked=<ms>`, 0 for none,
+    /// NEX-372). A snooze wakes when a newer comment waits or a newer
+    /// word asks (`snooze::holds_row`).
     pub fn fingerprint(&self) -> String {
-        let base = fingerprint(&self.pr);
-        match self.reply_mark {
-            Some(n) => format!("{base}|{REPLIES}{n}"),
-            None => base,
+        let mut out = fingerprint(&self.pr);
+        if let Some(n) = self.reply_mark {
+            out.push_str(&format!("|{REPLIES}{n}"));
         }
+        if let Some(at) = self.ask_mark {
+            out.push_str(&format!("|{ASKED}{at}"));
+        }
+        out
     }
 
     /// The read time of its merge facts, when they are older than
@@ -669,6 +734,15 @@ pub struct Unknown {
     /// since their last update, or not all held (NEX-343): a reply may
     /// wait on me.
     pub threads_not_read: usize,
+    /// My PRs and others' PRs I reviewed or commented on whose words do
+    /// not tell whether someone asked me since my last word (NEX-372):
+    /// not read since the PR's last update, no reviews' text stored, or
+    /// a list GitHub cut holds no word of mine.
+    pub asks_not_known: usize,
+    /// Of `asks_not_known`, the PRs whose words were read since their
+    /// last update but a list GitHub cut holds no word of mine: a sync
+    /// does not tell more (NEX-372).
+    pub asks_cut: usize,
     /// The PRs in any of the counts above, each once (NEX-342): one PR
     /// can have its merge state not read and its CI not known.
     pub prs: usize,
@@ -788,6 +862,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 gates: Vec::new(),
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             });
             rows.len() - 1
         }
@@ -807,6 +882,27 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         marks.insert(pr.id.clone(), f.whole.then_some(f.newest));
         let waiting = f.waiting.map(|r| (r, d.fetched_at_ms));
         Some((waiting, !f.whole || !read_since_update(d, pr)))
+    };
+    // NEX-372: each PR's newest word that asks me, for the snooze.
+    let mut ask_marks: HashMap<ngt_proto::PrId, i64> = HashMap::new();
+    // Whether a word of `pr` asks me, from the digest of words read at
+    // or after its last update, with their read time, and whether "not
+    // known" is a cut list that a sync cannot help. `None`: no login.
+    let mut asked = |pr: &PrSummary| {
+        let me = me?;
+        let Some(d) = inputs.details.get(&pr.id) else {
+            return Some((asks::AskState::NotKnown, None, false));
+        };
+        let (state, cut) = match words_of(d, me) {
+            Some(s) if read_since_update(d, pr) => (s.clone(), *s == asks::AskState::NotKnown),
+            _ => (asks::AskState::NotKnown, false),
+        };
+        match &state {
+            asks::AskState::Asked(a) => ask_marks.insert(pr.id.clone(), a.newest_ms),
+            asks::AskState::No => ask_marks.insert(pr.id.clone(), 0),
+            asks::AskState::NotKnown => None,
+        };
+        Some((state, Some(d.fetched_at_ms), cut))
     };
     for pr in inputs
         .review_requested
@@ -846,6 +942,19 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             }
             unknown.threads_not_read += usize::from(threads_unknown);
             not_known |= threads_unknown;
+        }
+        match asked(pr) {
+            Some((asks::AskState::Asked(a), read_at, _)) => {
+                let i = add(pr, Reason::Asked(a), &mut rows);
+                rows[i].facts_at_ms = rows[i].facts_at_ms.or(read_at);
+                mark_unseen(&mut rows[i], &inputs.syncs, Source::Reviewed, pr);
+            }
+            Some((asks::AskState::NotKnown, _, cut)) => {
+                unknown.asks_not_known += 1;
+                unknown.asks_cut += usize::from(cut);
+                not_known = true;
+            }
+            Some((asks::AskState::No, ..)) | None => {}
         }
         unknown.prs += usize::from(not_known);
     }
@@ -921,7 +1030,21 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             threads_unknown = unknown_threads;
         }
         unknown.threads_not_read += usize::from(threads_unknown);
-        unknown.prs += usize::from(not_known || merge_not_read || threads_unknown);
+        // A word that asks me on my PR (NEX-372).
+        let mut asks_unknown = false;
+        match asked(pr) {
+            Some((asks::AskState::Asked(a), read_at, _)) => {
+                own.push(Reason::Asked(a));
+                replies_at = replies_at.or(read_at);
+            }
+            Some((asks::AskState::NotKnown, _, cut)) => {
+                asks_unknown = true;
+                unknown.asks_cut += usize::from(cut);
+            }
+            Some((asks::AskState::No, ..)) | None => {}
+        }
+        unknown.asks_not_known += usize::from(asks_unknown);
+        unknown.prs += usize::from(not_known || merge_not_read || threads_unknown || asks_unknown);
         // A merge reason rests on the stored detail of this head: say
         // how old it is (NEX-126).
         let facts_at_ms = own
@@ -938,7 +1061,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                     .map(|x| x.fetched_at_ms)
             })
             .flatten()
-            // The threads' read time, when they give a reason (NEX-343).
+            // The threads' or words' read time, when they give a reason
+            // (NEX-343, NEX-372).
             .or(replies_at);
         for reason in own {
             let i = add(pr, reason, &mut rows);
@@ -950,6 +1074,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     }
     for row in &mut rows {
         row.reply_mark = marks.get(&row.pr.id).copied().flatten();
+        row.ask_mark = ask_marks.get(&row.pr.id).copied();
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
@@ -1082,9 +1207,11 @@ pub fn fingerprint(pr: &PrSummary) -> String {
     )
 }
 
-/// The prefix of a fingerprint's replies part (NEX-343). No other part
-/// holds `=`.
+/// The prefix of a fingerprint's replies part (NEX-343). No part of
+/// `fingerprint` holds `=`.
 const REPLIES: &str = "replies=";
+/// The prefix of a fingerprint's asked part (NEX-372).
+const ASKED: &str = "asked=";
 
 /// Snoozed PRs, one file per account in the state directory: the cache
 /// can be rebuilt, the snoozes cannot. PR ID to the fingerprint it was
@@ -1178,39 +1305,63 @@ pub mod snooze {
     pub fn holds(snoozes: &Snoozes, pr: &crate::cache::PrSummary) -> bool {
         snoozes
             .get(&pr.id.to_string())
-            .is_some_and(|at| holds_at(split_mark(at).0, pr))
+            .is_some_and(|at| holds_at(split_marks(at).0, pr))
     }
 
-    /// `holds` for a `:next` row, with its replies (NEX-343): a snooze
-    /// also wakes when a comment newer than the newest it was snoozed at
-    /// waits on me. A reply of mine or a resolve wakes nothing. A snooze
-    /// taken without the part (before NEX-343, or with the threads not
-    /// known), or a row whose threads are not known now, compares the
-    /// PR alone, as `holds`.
+    /// `holds` for a `:next` row, with its replies (NEX-343) and the
+    /// words that ask me (NEX-372): a snooze also wakes when a comment
+    /// newer than the newest it was snoozed at waits on me, or a word
+    /// newer than the newest one that asked me then asks me now. A reply
+    /// of mine, a resolve or a word of mine wakes nothing. A part the
+    /// snooze was taken without (before NEX-343 or NEX-372, or with that
+    /// fact not known), or that the row does not know now, is not
+    /// compared: such a snooze compares the rest, as `holds`.
     pub fn holds_row(snoozes: &Snoozes, row: &super::NextRow) -> bool {
         let Some(at) = snoozes.get(&row.pr.id.to_string()) else {
             return false;
         };
-        let (base, then) = split_mark(at);
+        let (base, then) = split_marks(at);
         holds_at(base, &row.pr)
-            && match (then, row.reply_mark) {
+            && match (then.replies, row.reply_mark) {
+                (Some(then), Some(now)) => now <= then,
+                _ => true,
+            }
+            && match (then.asked, row.ask_mark) {
                 (Some(then), Some(now)) => now <= then,
                 _ => true,
             }
     }
 
-    /// A stored fingerprint without its replies part, and that part.
-    fn split_mark(at: &str) -> (&str, Option<u64>) {
-        match at.rsplit_once('|') {
-            Some((base, part)) => match part
-                .strip_prefix(super::REPLIES)
-                .and_then(|n| n.parse().ok())
-            {
-                Some(n) => (base, Some(n)),
-                None => (at, None),
-            },
-            None => (at, None),
+    /// The parts a `:next` row adds to the PR's fingerprint.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Marks {
+        replies: Option<u64>,
+        asked: Option<i64>,
+    }
+
+    /// A stored fingerprint without its row parts (`|replies=`,
+    /// `|asked=`), and those parts. No part of the PR's own fingerprint
+    /// holds `=`, so the row parts start at the first part with one.
+    fn split_marks(at: &str) -> (&str, Marks) {
+        let mut marks = Marks::default();
+        let found = [super::REPLIES, super::ASKED]
+            .into_iter()
+            .filter_map(|p| at.find(&format!("|{p}")))
+            .min();
+        let Some(start) = found else {
+            return (at, marks);
+        };
+        for part in at[start + 1..].split('|') {
+            if let Some(n) = part.strip_prefix(super::REPLIES) {
+                marks.replies = n.parse().ok();
+            } else if let Some(n) = part.strip_prefix(super::ASKED) {
+                marks.asked = n.parse().ok();
+            } else {
+                // Not a fingerprint of this form: compare it whole.
+                return (at, Marks::default());
+            }
         }
+        (&at[..start], marks)
     }
 
     /// Whether the snooze `at` (without its replies part) holds `pr`.
@@ -1537,6 +1688,7 @@ mod tests {
                     looked: None,
                     stale: false,
                     reply_mark: None,
+                    ask_mark: None,
                 })
                 .collect(),
             unknown: Unknown::default(),
@@ -1695,6 +1847,7 @@ mod tests {
                 looked: None,
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             }
         };
         let queue = Reason::InMergeQueue(QueueEntry {
@@ -1753,6 +1906,7 @@ mod tests {
                 looked: None,
                 stale: false,
                 reply_mark: None,
+                ask_mark: None,
             }
         };
         let mut rows = vec![
@@ -1791,6 +1945,8 @@ mod tests {
                 state_not_known: 2,
                 review_not_known: 1,
                 threads_not_read: 0,
+                asks_not_known: 0,
+                asks_cut: 0,
                 prs: 3,
             }
         );
@@ -2026,6 +2182,92 @@ mod tests {
         assert_ne!(
             fingerprint(&pr(1, "ccc", Some(CiState::Pending))),
             fingerprint(&b)
+        );
+    }
+
+    fn words_asked(first_ms: i64, newest_ms: i64) -> asks::Asked {
+        asks::Asked {
+            first_ms,
+            newest_ms,
+            by: vec![(Some("lena".into()), ngt_proto::AuthorKind::User)],
+        }
+    }
+
+    /// NEX-372: a word that asks me goes to RETURNED TO YOU as threads do:
+    /// alone, or after ready to merge, working or merging; a stronger
+    /// reason keeps its lane. In RETURNED TO YOU the row waits since the
+    /// older of the oldest reply and the first word that asks me.
+    #[test]
+    fn a_word_that_asks_me_is_returned_unless_a_stronger_reason_holds() {
+        let asked = Reason::Asked(words_asked(40, 50));
+        assert_eq!(Lane::of(std::slice::from_ref(&asked)), Lane::Returned);
+        assert_eq!(
+            Lane::of(&[Reason::ReadyToMerge, asked.clone()]),
+            Lane::Returned
+        );
+        assert_eq!(
+            Lane::of(&[Reason::CiFailedOnMine, asked.clone()]),
+            Lane::YourMove
+        );
+        assert_eq!(
+            Lane::of(&[Reason::ReReview, asked.clone()]),
+            Lane::WaitingOnMe
+        );
+        let mut row = queue(vec![pr(1, "aaa", None)], true).rows.remove(0);
+        row.reasons = vec![
+            Reason::Replies(Replies {
+                threads: 1,
+                bots: 0,
+                since_ms: 60,
+            }),
+            asked,
+        ];
+        assert_eq!(row.waits_since_ms(), Some(40));
+        assert_eq!(row.group(), 6);
+    }
+
+    /// NEX-372: a snooze wakes when a word newer than the newest one that
+    /// asked me then asks me now. A snooze taken without the part (before
+    /// NEX-372, or with the words not known) holds a PR that a word asks
+    /// now, so no stored snooze wakes from this change; a row whose words
+    /// are not known now compares the rest.
+    #[test]
+    fn a_newer_word_that_asks_me_wakes_a_snooze_and_old_snoozes_hold() {
+        let mut row = queue(vec![pr(1, "aaa", None)], true).rows.remove(0);
+        let id = row.pr.id.to_string();
+        let base = fingerprint(&row.pr);
+        let holds = |at: String, row: &NextRow| {
+            snooze::holds_row(&snooze::Snoozes::from([(id.clone(), at)]), row)
+        };
+        // Asked now, at 50.
+        row.reasons.push(Reason::Asked(words_asked(40, 50)));
+        row.reply_mark = Some(3);
+        row.ask_mark = Some(50);
+        assert_eq!(row.fingerprint(), format!("{base}|replies=3|asked=50"));
+        // Snoozes from before NEX-343 and NEX-372 hold.
+        assert!(holds(base.clone(), &row), "before NEX-343");
+        assert!(holds(format!("{base}|replies=3"), &row), "before NEX-372");
+        // Snoozed when nothing asked me, or an older word: it wakes.
+        assert!(!holds(format!("{base}|replies=3|asked=0"), &row));
+        assert!(!holds(format!("{base}|asked=49"), &row));
+        // Snoozed at this word: it holds; a newer reply still wakes it.
+        assert!(holds(format!("{base}|replies=3|asked=50"), &row));
+        assert!(holds(row.fingerprint(), &row));
+        assert!(!holds(format!("{base}|replies=2|asked=50"), &row));
+        // The words not known now: the rest decides.
+        row.ask_mark = None;
+        assert!(holds(format!("{base}|replies=3|asked=0"), &row));
+        // A new head still wakes it.
+        assert!(!holds(format!("other{base}|asked=50"), &row));
+    }
+
+    /// NEX-372: the built-in search for others' PRs finds those I
+    /// reviewed and those I only commented on, in one search.
+    #[test]
+    fn the_reviewed_search_finds_prs_i_only_commented_on() {
+        assert_eq!(
+            Source::Reviewed.section().search_query(),
+            "is:pr is:open (commenter:@me OR reviewed-by:@me) -author:@me archived:false sort:updated-desc"
         );
     }
 

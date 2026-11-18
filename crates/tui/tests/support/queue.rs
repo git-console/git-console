@@ -265,6 +265,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
             })
             .collect(),
         total: 50,
+        reviews: None,
     };
     let mut summary = pr(0);
     let mut row = pr(1).details;
@@ -285,6 +286,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             life: None,
@@ -434,6 +436,7 @@ fn every_thread_of(
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(body)),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             life: None,

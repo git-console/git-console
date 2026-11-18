@@ -1336,6 +1336,17 @@ only when the stored field of its own direction is 0.
       bot, body, time, hidden and why) oldest first, and the host's
       count. One detail read replaces it. NULL: not asked (a snapshot
       from before this step), which is not "no comments".
+    - Since NEX-372 it also holds `reviews` (no schema step for them: the
+      column holds any object; the digest `:next` reads is rule 83): `{total, items}`, the PR's last 50 sent
+      reviews with their text (`reviews(last: 50)`), oldest first, each
+      `{author, kind, state, body, at, minimized}` (`at`: GitHub's
+      `submittedAt`). A pending review (only its writer sees it) is
+      left out of the items and of `total`. No `reviews` key: not asked
+      (a read from before NEX-372), which is not "no reviews". `:next`'s
+      `asked` reads them with the comments; the read code refuses an
+      item with a field missing. The detail query stays at 1 point
+      (dry run, cli/cli#13899, 2026-11-18), and a batch of 20 at 23
+      points, as before.
     - `review_comments.is_minimized` and `minimized_reason`: NULL when
       stored before this step (not known). A reason only on a hidden
       comment.
@@ -1853,7 +1864,9 @@ only when the stored field of its own direction is 0.
     - The journey's facts are in `life_json.journey` (rule 71).
 53. What changed since my latest review (schema step 53, NEX-261;
     founder 2026-11-02: commits and force pushes since, and dismissals).
-    - After a sync of the review-requested or the reviewed-by-me search,
+    - After a sync of the review-requested or the reviewed-by-me search
+      (since NEX-372: PRs I reviewed or commented on; a PR with no
+      review of mine is never due),
       its open rows whose head is not the commit of my latest review are
       read when due: never read, or read for another head, review or
       update, or read after now (a backward clock step). Most recently
@@ -2762,6 +2775,26 @@ only when the stored field of its own direction is 0.
       stored before is not known. Its stored read has no branch either,
       so the first base change after the upgrade is not known; the next
       read stores the branch.
+83. What a PR's words say about the account (schema step 83,
+    NEX-372).
+    - `pr_detail_state.asks_json`: `:next`'s rule (`next::asks`) over the
+      stored comments and reviews' text, run for the cache's login when
+      the detail is written, in the same statement as
+      `conversation_json`. `{me, state}`, and with `state` `asked` also
+      `first`, `newest` (host times of the first and the newest asking
+      word) and `by` (`[{author, kind}]`, host text, at least one). `me`:
+      the login the rule ran for; another login now (a renamed account)
+      reads as not read. `state`: `asked`, `no`, or `cut` (a list GitHub
+      cut holds no word of mine: a new read cannot tell more while it
+      stays cut). CHECKs refuse an unknown state, a missing `me`, an
+      `asked` without `first`, `newest` or a non-empty `by`, `first`
+      after `newest`, and those fields on another state.
+    - NULL: the reviews' text was not read (a read from before NEX-372);
+      `:next` reads the PR again.
+    - `:next` reads only this column, never `conversation_json`: for 150
+      PRs of 100 words each (about 6 MB), parsing the conversations took
+      11.5 ms of the cache thread on each read; the digest takes about
+      1 ms (release, 2026-11-18).
 
 ### Background detail batches
 

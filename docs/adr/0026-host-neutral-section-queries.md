@@ -9,7 +9,9 @@ Core speaks GitHub's search language:
 - `session::Section` adds `is:pr` and `sort:updated-desc` to every query
   (`crates/core/src/session/mod.rs`, `normalize` and `search_query`).
 - The default sections and `:next`'s three searches are GitHub queries
-  (`review-requested:@me`, `author:@me`, `reviewed-by:@me -author:@me`).
+  (`review-requested:@me`, `author:@me`, `reviewed-by:@me -author:@me`;
+  since NEX-372 the third is `(commenter:@me OR reviewed-by:@me)
+  -author:@me`).
 - `Provider::search_prs` takes that raw string.
 - Some words for users name GitHub: `error.rs` points at
   githubstatus.com; `review.rs` and `merge.rs` say "GitHub".

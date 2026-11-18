@@ -1104,6 +1104,15 @@ pub struct NextUnknown {
     /// since their last update, or not all held: a reply may wait on me
     /// (NEX-343).
     pub threads_not_read: usize,
+    /// My PRs and others' PRs I reviewed or commented on whose comments
+    /// and reviews' text do not tell whether someone asked me since my
+    /// last word (NEX-372): not read since the PR's last update, or a list
+    /// GitHub cut holds no word of mine.
+    pub asks_not_known: usize,
+    /// Of `asks_not_known`, the PRs whose words were read since their
+    /// last update but a list GitHub cut (the last 50 comments or the
+    /// last 50 reviews) holds no word of mine: a sync does not tell more.
+    pub asks_cut: usize,
     /// The PRs in any of the counts above, each once (NEX-342).
     pub prs: usize,
 }
@@ -1132,6 +1141,19 @@ pub enum Reason {
         /// account type).
         bots: u64,
         /// When GitHub sent the oldest of their last comments.
+        since_ms: i64,
+    },
+    /// `asked` (NEX-372): a conversation comment or a review's text names
+    /// me (`@login`, outside code) after my last word on the PR, written
+    /// by another account and not hidden.
+    Asked {
+        code: &'static str,
+        /// Who asked, oldest first, each login once. `null`: GitHub gave
+        /// no account for that word.
+        asked_by: Vec<Option<String>>,
+        /// Of `asked_by`, the bots, by the host's account type.
+        asked_by_bots: usize,
+        /// When the first word that asks me was written.
         since_ms: i64,
     },
     Code {
@@ -1171,11 +1193,13 @@ pub struct NextPr {
     pub author_kind: &'static str,
     pub draft: bool,
     /// 1 review requested … 5 ready to merge, 6 threads that wait on me
-    /// (NEX-343); the first reason decides.
+    /// (NEX-343) or a word that asks me (`asked`, NEX-372); the first
+    /// reason decides.
     pub group: u8,
     /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,
-    /// `returned_to_you` (review threads wait on my reply, and no reason
-    /// of the lanes before holds, NEX-343), `working` (a draft only being
+    /// `returned_to_you` (review threads wait on my reply, or a comment or
+    /// a review's text asks me since my last word, and no reason of the
+    /// lanes before holds; NEX-343, NEX-372), `working` (a draft only being
     /// a draft blocks), `merging` (in the merge queue), `ready_to_merge`.
     /// The rows come in lane order.
     pub lane: &'static str,
@@ -1214,14 +1238,17 @@ pub struct NextPr {
     pub checked_at_ms: Option<i64>,
     /// Since when the row waits on me, the TUI's `waits` (NEX-345): when
     /// my review was asked; in `returned_to_you`, when GitHub sent the
-    /// oldest reply that waits on me. `null`: neither, or not known (a
+    /// oldest reply that waits on me or the first word that asks me was
+    /// written, the older of the two (NEX-372). `null`: neither, or not
+    /// known (a
     /// re-review, my own PR, or the request's time was not read).
     pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
     /// When the PR's detail behind a merge reason (`blocked`,
-    /// `in_merge_queue`, `ready_to_merge`) or `threads_wait_on_me`
-    /// (NEX-343) was read; `null` without such a reason (NEX-126).
+    /// `in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`
+    /// (NEX-343) or `asked` (NEX-372) was read; `null` without such a
+    /// reason (NEX-126).
     pub facts_read_at_ms: Option<i64>,
     /// Those facts are more than 5 minutes old: a refresh failed, or the
     /// PR is past the 30 details a sync reads. Merge state, queue, checks

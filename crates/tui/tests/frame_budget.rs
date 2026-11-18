@@ -3250,6 +3250,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             life: None,
@@ -3504,6 +3505,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         })
         .collect();
     let detail = PrDetailView {
+        asks: None,
         base_oid: None,
         ci_state: None,
         life: None,
@@ -3733,6 +3735,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
             since_review: None,
             landing: None,
             detail: Some(ngt_core::cache::PrDetailView {
+                asks: None,
                 base_oid: None,
                 ci_state: None,
                 life: None,
@@ -4024,6 +4027,7 @@ fn open_full_next(
             looked: None,
             stale: false,
             reply_mark: None,
+            ask_mark: None,
         })
         .collect();
     std::sync::Arc::new(Shown {
@@ -4119,6 +4123,7 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
             })
             .collect(),
         total: 80,
+        reviews: None,
     };
     // The session's worker parses it; timed here for ADR 0027.
     let start = Instant::now();
@@ -4517,6 +4522,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         overlap: None,
     };
     let mut detail = ngt_core::cache::PrDetailView {
+        asks: None,
         base_oid: None,
         ci_state: None,
         life: None,
@@ -4877,6 +4883,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         doc: doc.clone(),
         node_id: format!("PR_{n}"),
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             life: None,
@@ -4972,6 +4979,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         code: Default::default(),
         doc,
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             life: None,

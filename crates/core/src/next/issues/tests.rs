@@ -130,6 +130,7 @@ fn pr_row(number: u64, reasons: Vec<Reason>) -> NextRow {
         looked: None,
         stale: false,
         reply_mark: None,
+        ask_mark: None,
     }
 }
 
@@ -158,32 +159,6 @@ fn needs(rows: &[IssueRow], number: u64) -> Vec<(FixNeed, u64)> {
         .find(|r| r.issue.record.number == number)
         .map(|r| r.fixes.iter().map(|f| (f.need, f.number)).collect())
         .unwrap_or_default()
-}
-
-/// A mention counts as GitHub links one: outside code, with the login
-/// whole, any case; never inside an email, a path or a longer login.
-#[test]
-fn a_mention_is_a_whole_login_outside_code() {
-    assert!(mentions("@torben can you look?", ME));
-    assert!(mentions("cc @Torben.", ME));
-    assert!(mentions("(@torben)", ME));
-    assert!(mentions("line one\nping @torben", ME));
-    assert!(!mentions("@torbenlabs", ME), "a longer login");
-    assert!(!mentions("@torben-x", ME));
-    assert!(!mentions("@torben_x", ME));
-    assert!(!mentions("mail x@torben", ME), "an email");
-    assert!(!mentions("org/@torben", ME), "a path");
-    assert!(!mentions("run `ngt @torben`", ME), "inline code");
-    assert!(!mentions("run ``a ` @torben``", ME), "a double span");
-    assert!(mentions("an open ` tick @torben", ME), "no close: text");
-    assert!(!mentions("```\n@torben\n```", ME), "a fence");
-    assert!(!mentions("~~~sh\n@torben\n~~~", ME), "a tilde fence");
-    assert!(mentions("```\ncode\n```\n@torben", ME), "after the fence");
-    assert!(
-        !mentions("````\n```\n@torben\n````", ME),
-        "a shorter run inside"
-    );
-    assert!(!mentions("@torben", ""));
 }
 
 /// Someone asked me: a word after my last word that names me. The wait

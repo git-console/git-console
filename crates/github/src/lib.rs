@@ -335,8 +335,10 @@ impl GitHub {
         }
         if search::is_boolean(query) {
             return Err(Error::Usage(
-                "this host's search does not read OR or parentheses; \
-                 change the section's query"
+                "this host does not support a search with OR or parentheses \
+                 (GitHub Enterprise Server 3.18 or older): `:next` cannot find \
+                 the PRs you reviewed or commented on, and a section's query \
+                 must not use them"
                     .into(),
             ));
         }

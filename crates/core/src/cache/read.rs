@@ -523,11 +523,16 @@ pub struct PrDetailView {
     /// `None`: not asked, or not in a stack.
     pub stack_layers: Option<crate::stack::Layers>,
     /// The conversation's last comments (NEX-161). `None`: not asked (a
-    /// snapshot from before NEX-161), which is not "no comments".
+    /// snapshot from before NEX-161), which is not "no comments"; also
+    /// not read by `next_inputs`, which reads `asks` instead (NEX-372).
     pub conversation: Option<super::write::Conversation>,
     /// The PR's life line facts (NEX-263). `None`: not asked (a snapshot
     /// from before NEX-263).
     pub life: Option<crate::life::Life>,
+    /// Whether a word asks the account, as the write found it (NEX-372,
+    /// `next::asks::Digest`). `None`: the reviews' text was not read (a
+    /// snapshot from before NEX-372).
+    pub asks: Option<crate::next::asks::Digest>,
 }
 
 impl PrDetailView {
@@ -1646,7 +1651,13 @@ pub(super) fn next_inputs(
             )
             .optional()
             .map_err(|e| Error::cache("read a PR's key", e))?;
-        if let Some(detail) = pk.map(|pk| pr_detail(&tx, pk)).transpose()?.flatten() {
+        // The words' digest only (NEX-372): parsing every conversation
+        // cost 11 ms for 150 PRs of 100 words.
+        let detail = pk
+            .map(|pk| pr_detail_with(&tx, pk, Words::DigestOnly))
+            .transpose()?
+            .flatten();
+        if let Some(detail) = detail {
             inputs.details.insert(pr.id.clone(), detail);
         }
     }
@@ -3952,21 +3963,34 @@ pub(super) fn since_due(
 }
 
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
+    pr_detail_with(conn, pk, Words::Read)
+}
+
+/// Whether a detail read parses the conversation (NEX-372): `:next`
+/// reads only the digest of its words (`asks_json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Words {
+    Read,
+    DigestOnly,
+}
+
+fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
         (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
-        (life_json, ci_state, base_oid),
+        (life_json, ci_state, base_oid, asks_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json, opinions_json, conversation_json, life_json,
-                    ci_state, base_oid
+                    pr_updated_at_ms, stack_json, opinions_json,
+                    CASE WHEN ?2 THEN conversation_json END, life_json,
+                    ci_state, base_oid, asks_json
              FROM pr_detail_state WHERE pr_pk = ?1",
-            [pk],
+            params![pk, words == Words::Read],
             |r| {
                 Ok((
                     (
@@ -3995,6 +4019,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(16)?,
                         r.get::<_, Option<String>>(17)?,
                         r.get::<_, Option<String>>(18)?,
+                        r.get::<_, Option<String>>(19)?,
                     ),
                 ))
             },
@@ -4027,6 +4052,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         })
         .transpose()?;
     let conversation = conversation_json.map(|j| conversation(&j)).transpose()?;
+    let asks = asks_json.map(|j| asks(&j)).transpose()?;
     let life = life_json
         .map(|j| {
             let bad = |what: &str| corrupt("life line", what);
@@ -4218,7 +4244,39 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
         conversation,
         life,
+        asks,
     }))
+}
+
+/// `:next`'s digest as `asks_json` stores it (NEX-372).
+fn asks(j: &str) -> Result<crate::next::asks::Digest> {
+    use crate::next::asks::{AskState, Asked, Digest};
+    let bad = |what: &str| corrupt("asks", what);
+    let v: serde_json::Value = serde_json::from_str(j).map_err(|_| bad("JSON"))?;
+    let state = match v["state"].as_str() {
+        Some("asked") => AskState::Asked(Asked {
+            first_ms: v["first"].as_i64().ok_or_else(|| bad("first"))?,
+            newest_ms: v["newest"].as_i64().ok_or_else(|| bad("newest"))?,
+            by: v["by"]
+                .as_array()
+                .ok_or_else(|| bad("by"))?
+                .iter()
+                .map(|b| {
+                    Ok((
+                        b["author"].as_str().map(str::to_owned),
+                        json_kind(&b["kind"]).ok_or_else(|| bad("kind"))?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        Some("no") => AskState::No,
+        Some("cut") => AskState::NotKnown,
+        _ => return Err(bad("state")),
+    };
+    Ok(Digest {
+        me: v["me"].as_str().ok_or_else(|| bad("me"))?.to_owned(),
+        state,
+    })
 }
 
 /// A conversation as `conversation_json` stores it.
@@ -4241,9 +4299,40 @@ fn conversation(j: &str) -> Result<super::write::Conversation> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    // NEX-372: a read from before it has no `reviews`: not asked.
+    let reviews = match v.get("reviews") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(r) => Some(super::write::ReviewWords {
+            reviews: r["items"]
+                .as_array()
+                .ok_or_else(|| bad("reviews"))?
+                .iter()
+                .map(|w| {
+                    Ok(super::write::ReviewWord {
+                        author_login: w["author"].as_str().map(str::to_owned),
+                        author_kind: json_kind(&w["kind"]).ok_or_else(|| bad("review kind"))?,
+                        state: w["state"]
+                            .as_str()
+                            .ok_or_else(|| bad("review state"))?
+                            .to_owned(),
+                        body: w["body"]
+                            .as_str()
+                            .ok_or_else(|| bad("review body"))?
+                            .to_owned(),
+                        submitted_at_ms: w["at"].as_i64().ok_or_else(|| bad("review time"))?,
+                        minimized: w["minimized"]
+                            .as_bool()
+                            .ok_or_else(|| bad("review minimized"))?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
+            total: r["total"].as_u64().ok_or_else(|| bad("reviews total"))?,
+        }),
+    };
     Ok(super::write::Conversation {
         comments,
         total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+        reviews,
     })
 }
 

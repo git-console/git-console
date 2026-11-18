@@ -4173,6 +4173,7 @@ mod tests {
 
     fn pr_view(reviews: Vec<ReviewRecord>) -> ngt_core::cache::PrView {
         let detail = Detail {
+            asks: None,
             base_oid: None,
             ci_state: None,
             fetched_at_ms: NOW,
@@ -4200,6 +4201,7 @@ mod tests {
             conversation: Some(ngt_core::cache::Conversation {
                 comments: vec![comment(1, 59_000), comment(2, 600_000)],
                 total: 2,
+                reviews: None,
             }),
             life: None,
         };

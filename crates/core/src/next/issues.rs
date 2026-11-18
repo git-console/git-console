@@ -5,8 +5,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ngt_proto::{AuthorKind, CiState, IssueId, IssueState, PrState, ReviewDecision};
+use ngt_proto::{CiState, IssueId, IssueState, PrState, ReviewDecision};
 
+pub use super::asks::{AskState, Asked};
+use super::asks::{Word, ask_state};
 use super::{NextRow, Reason};
 use crate::cache::{StoredIssue, StoredIssueDetail, SyncStatus};
 use crate::issues::{FixPr, Tab};
@@ -72,19 +74,6 @@ pub struct FixReason {
     /// `owner/name` at the read, host text.
     pub repo: String,
     pub number: u64,
-}
-
-/// Words that asked me after my last word.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Asked {
-    /// When the first of them was written: how long it waits on me.
-    pub first_ms: i64,
-    /// When the newest was written: a newer one wakes a snooze.
-    pub newest_ms: i64,
-    /// Who asked, oldest first: login and kind (host text). A login
-    /// shows once; `None` (GitHub gave no account) is never merged with
-    /// another, nor with a real `ghost`.
-    pub by: Vec<(Option<String>, AuthorKind)>,
 }
 
 /// One row of YOUR ISSUES.
@@ -187,39 +176,29 @@ fn current(d: &StoredIssueDetail, i: &StoredIssue) -> bool {
         .is_some_and(|u| u >= i.record.updated_at_ms)
 }
 
-/// Whether someone asked me, from one issue's stored words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AskState {
-    Asked(Asked),
-    No,
-    NotKnown,
-}
-
 /// The rule "someone asked me since my last reply" (`docs/specs/
-/// issues.md`) over the issue's description and its stored comments.
+/// issues.md`, `asks::ask_state`) over the issue's description and its
+/// stored comments.
 pub fn asked(issue: &StoredIssue, detail: Option<&StoredIssueDetail>, me: &str) -> AskState {
     let Some(d) = detail.filter(|d| current(d, issue)) else {
         return AskState::NotKnown;
     };
     let r = &issue.record;
-    let mine = |login: Option<&str>| login.is_some_and(|l| l.eq_ignore_ascii_case(me));
     // The words in order: the description (the reporter's, at the
     // opening; only when the read reaches it), then the comments read.
-    struct Word<'a> {
-        login: Option<&'a str>,
-        kind: AuthorKind,
-        at_ms: i64,
-        text: &'a str,
-        hidden: bool,
-    }
     let mut words: Vec<Word<'_>> = Vec::new();
     let body = r.body.as_deref();
     if !d.older {
+        // The description is not read when the tab read gave none: its
+        // words are not known then.
+        let Some(body) = body else {
+            return AskState::NotKnown;
+        };
         words.push(Word {
             login: r.author_login.as_deref(),
             kind: r.author_kind,
             at_ms: r.created_at_ms,
-            text: body.unwrap_or_default(),
+            text: body,
             hidden: false,
         });
     }
@@ -230,135 +209,7 @@ pub fn asked(issue: &StoredIssue, detail: Option<&StoredIssueDetail>, me: &str) 
         text: &c.body,
         hidden: c.is_minimized,
     }));
-    // The description is not read when the tab read gave none: its words
-    // are not known then.
-    if !d.older && body.is_none() {
-        return AskState::NotKnown;
-    }
-    let last_mine = words.iter().rposition(|w| mine(w.login));
-    let after = last_mine.map_or(0, |i| i + 1);
-    let asks: Vec<&Word<'_>> = words[after..]
-        .iter()
-        .filter(|w| !w.hidden && !mine(w.login) && mentions(w.text, me))
-        .collect();
-    if let (Some(first), Some(newest)) = (asks.first(), asks.last()) {
-        let mut by: Vec<(Option<String>, AuthorKind)> = Vec::new();
-        for w in &asks {
-            let seen = w.login.is_some_and(|login| {
-                by.iter()
-                    .any(|(l, _)| l.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(login)))
-            });
-            if !seen {
-                by.push((w.login.map(str::to_owned), w.kind));
-            }
-        }
-        return AskState::Asked(Asked {
-            first_ms: first.at_ms,
-            newest_ms: newest.at_ms,
-            by,
-        });
-    }
-    // No word read asks me after my last one. Known when my last word is
-    // among those read, or every word was read.
-    if last_mine.is_some() || !d.older {
-        AskState::No
-    } else {
-        AskState::NotKnown
-    }
-}
-
-/// Whether `text` names `@login` outside code, as GitHub links a mention:
-/// no letter, digit, `-`, `_` or `/` right before the `@`, and no letter,
-/// digit, `-` or `_` right after the login. Case does not matter.
-pub fn mentions(text: &str, login: &str) -> bool {
-    if login.is_empty() {
-        return false;
-    }
-    let mut fence: Option<(char, usize)> = None;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        let run = |c: char| trimmed.chars().take_while(|x| *x == c).count();
-        let opens = [('`', run('`')), ('~', run('~'))]
-            .into_iter()
-            .find(|(_, n)| *n >= 3);
-        match (fence, opens) {
-            (Some((c, n)), Some((o, m))) if o == c && m >= n => {
-                fence = None;
-                continue;
-            }
-            (Some(_), _) => continue,
-            (None, Some(open)) => {
-                fence = Some(open);
-                continue;
-            }
-            (None, None) => {}
-        }
-        if mention_in_line(&outside_code(line), login) {
-            return true;
-        }
-    }
-    false
-}
-
-/// A line without its inline code spans: a run of backticks opens one,
-/// and the next run of the same length closes it. An open span with no
-/// close is text, as in CommonMark.
-fn outside_code(line: &str) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] != '`' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let n = chars[i..].iter().take_while(|c| **c == '`').count();
-        // The closing run of exactly `n` backticks.
-        let mut j = i + n;
-        let mut close = None;
-        while j < chars.len() {
-            if chars[j] == '`' {
-                let m = chars[j..].iter().take_while(|c| **c == '`').count();
-                if m == n {
-                    close = Some(j);
-                    break;
-                }
-                j += m;
-            } else {
-                j += 1;
-            }
-        }
-        match close {
-            Some(j) => {
-                out.push(' ');
-                i = j + n;
-            }
-            None => {
-                out.extend(&chars[i..i + n]);
-                i += n;
-            }
-        }
-    }
-    out
-}
-
-fn mention_in_line(line: &str, login: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    let lower = line.to_ascii_lowercase();
-    let want = format!("@{}", login.to_ascii_lowercase());
-    let mut from = 0;
-    while let Some(at) = lower[from..].find(&want) {
-        let start = from + at;
-        let end = start + want.len();
-        let before = lower[..start].chars().next_back();
-        let after = lower[end..].chars().next();
-        if before.is_none_or(|c| !word(c) && c != '/') && after.is_none_or(|c| !word(c)) {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    ask_state(&words, me, !d.older)
 }
 
 /// The PR rows of the queue by PR, for the fix rules: a PR in my PRs'

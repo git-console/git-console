@@ -5246,6 +5246,7 @@ mod tests {
                                     looked: None,
                                     stale: false,
                                     reply_mark: None,
+                                    ask_mark: None,
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],
@@ -5441,6 +5442,7 @@ mod tests {
                 since_review: None,
                 landing: None,
                 detail: Some(Detail {
+                    asks: None,
                     base_oid: None,
                     ci_state: None,
                     life: None,

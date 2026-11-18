@@ -50,6 +50,15 @@ fragment Detail on PullRequest {
       isMinimized minimizedReason
     }
   }
+  # The reviews' text (NEX-372): a review can ask me, and any review of
+  # mine (a reply in a thread too) is my last word. A pending review has
+  # no `submittedAt`; only its writer sees it.
+  reviewWords: reviews(last: 50) {
+    totalCount
+    nodes {
+      author { login __typename } state body submittedAt isMinimized
+    }
+  }
   reviewDecision
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName

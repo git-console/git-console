@@ -271,6 +271,19 @@ pub async fn search(
 
 /// The PRs that wait on me (NEX-64), others first; with `limit`, only
 /// the first rows (NEX-230: an MCP result must stay small).
+/// Whether `ngt next --sync` can tell more (NEX-372): a search that never
+/// ran or failed, a merge state, threads (NEX-343) or words not read, or
+/// old facts. CI or reviews GitHub did not give, and a list GitHub cut,
+/// stay unknown after a sync.
+fn sync_helps(u: &ngt_core::next::Unknown, never: usize, old: usize, failed: usize) -> bool {
+    never > 0
+        || u.merge_not_read > 0
+        || u.threads_not_read > 0
+        || u.asks_not_known > u.asks_cut
+        || old > 0
+        || failed > 0
+}
+
 pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result<String> {
     use ngt_core::next::snooze;
     use ngt_core::text::clean;
@@ -420,10 +433,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         {
             notes.push("waiting workflows not read: CI may be wrong".into());
         }
-        // A sync helps only a search that never ran, a merge state or
-        // threads not read (NEX-343), or old facts; CI or reviews GitHub
-        // did not give stay unknown.
-        if never > 0 || u.merge_not_read > 0 || u.threads_not_read > 0 || old > 0 || failed > 0 {
+        if sync_helps(u, never, old, failed) {
             notes.push("run with --sync".into());
         }
         // YOUR ISSUES (NEX-426).
@@ -2537,6 +2547,25 @@ mod tests {
 
     const NOW: i64 = 1_790_000_000_000;
     const HOUR: i64 = 3_600_000;
+
+    /// NEX-372 (review of #619): a list GitHub cut stays cut after a
+    /// sync, so a PR not known only for that is no reason to say "run
+    /// with --sync"; words not read since the PR's update are.
+    #[test]
+    fn a_cut_list_is_no_reason_to_sync() {
+        let cut = ngt_core::next::Unknown {
+            asks_not_known: 2,
+            asks_cut: 2,
+            prs: 2,
+            ..Default::default()
+        };
+        assert!(!sync_helps(&cut, 0, 0, 0));
+        let unread = ngt_core::next::Unknown {
+            asks_cut: 1,
+            ..cut.clone()
+        };
+        assert!(sync_helps(&unread, 0, 0, 0));
+    }
 
     /// NEX-224: one line per step of `ngt sync`, the title cleaned.
     #[test]

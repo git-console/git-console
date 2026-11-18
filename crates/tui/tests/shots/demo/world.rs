@@ -857,6 +857,7 @@ fn detail(p: &Pr) -> PrDetailView {
         .cloned()
         .collect();
     PrDetailView {
+        asks: None,
         fetched_at_ms: NOW - 25_000,
         pr_updated_at_ms: Some(NOW - p.upd),
         checks_at_ms: NOW - 25_000,
@@ -909,6 +910,7 @@ fn detail(p: &Pr) -> PrDetailView {
         stack_layers: None,
         conversation: Some(Conversation {
             total: conversation.len() as u64,
+            reviews: None,
             comments: conversation,
         }),
         life: Some(ngt_core::life::Life {

@@ -34,7 +34,7 @@ pub use triage::{QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
     FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
-    ReviewRecord, SectionFetch, Size, ThreadRecord,
+    ReviewRecord, ReviewWord, ReviewWords, SectionFetch, Size, ThreadRecord,
 };
 
 use std::path::{Path, PathBuf};
@@ -670,7 +670,8 @@ impl Cache {
     /// Store one PR detail fetch that started at `started_ms`.
     pub async fn record_pr_detail(&self, started_ms: i64, detail: PrDetailRecord) -> Result<()> {
         let host = self.account.host.clone();
-        self.call(move |conn| write::record_pr_detail(conn, &host, started_ms, &detail))
+        let me = self.login.clone();
+        self.call(move |conn| write::record_pr_detail(conn, &host, started_ms, &detail, &me))
             .await
     }
 

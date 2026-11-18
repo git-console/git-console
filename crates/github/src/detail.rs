@@ -10,7 +10,7 @@
 
 use ngt_core::cache::{
     CommentRecord, Conversation, ConversationComment, Opinionated, PrDetailRecord, ReviewRecord,
-    ThreadRecord,
+    ReviewWord, ReviewWords, ThreadRecord,
 };
 use ngt_core::{Error, Result};
 use ngt_proto::{Host, PrState};
@@ -176,6 +176,8 @@ struct Extra {
     stack: Option<GqlStack>,
     /// NEX-161. Without `nodes`: not asked (an answer shape from before).
     comments: Option<ConversationPage>,
+    /// NEX-372. Missing: not asked (an answer shape from before).
+    review_words: Option<ReviewWordsPage>,
     /// NEX-263: the life line. Missing: not asked (a shape from before).
     merged_at: Option<String>,
     closed_at: Option<String>,
@@ -285,8 +287,56 @@ struct GqlConversationComment {
     minimized_reason: Option<String>,
 }
 
-/// The conversation's comments, oldest first. `None`: not asked.
-fn conversation(page: ConversationPage) -> Result<Option<Conversation>, &'static str> {
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewWordsPage {
+    total_count: u64,
+    nodes: Vec<Option<GqlReviewWord>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlReviewWord {
+    author: Option<Author>,
+    state: String,
+    body: String,
+    submitted_at: Option<String>,
+    is_minimized: bool,
+}
+
+/// The reviews with their text, oldest first (NEX-372). A pending review
+/// is no word: it leaves the list and the count. A sent review with no
+/// time fails the read, as other times do.
+fn review_words(page: ReviewWordsPage) -> Result<ReviewWords, &'static str> {
+    let mut pending = 0;
+    let mut reviews = Vec::new();
+    for r in page.nodes.into_iter().flatten() {
+        if r.state == "PENDING" {
+            pending += 1;
+            continue;
+        }
+        let at = r.submitted_at.as_deref().ok_or("review time")?;
+        reviews.push(ReviewWord {
+            author_kind: search::author_kind(r.author.as_ref().map(|a| a.typename.as_str())),
+            author_login: r.author.map(|a| a.login),
+            state: r.state,
+            body: r.body,
+            submitted_at_ms: parse_ms(at).ok_or("review time")?,
+            minimized: r.is_minimized,
+        });
+    }
+    Ok(ReviewWords {
+        reviews,
+        total: page.total_count.saturating_sub(pending),
+    })
+}
+
+/// The conversation's comments, oldest first, and the reviews' text when
+/// asked. `None`: not asked.
+fn conversation(
+    page: ConversationPage,
+    reviews: Option<ReviewWordsPage>,
+) -> Result<Option<Conversation>, &'static str> {
     let Some(nodes) = page.nodes else {
         return Ok(None);
     };
@@ -308,6 +358,7 @@ fn conversation(page: ConversationPage) -> Result<Option<Conversation>, &'static
     Ok(Some(Conversation {
         comments,
         total: page.total_count,
+        reviews: reviews.map(review_words).transpose()?,
     }))
 }
 
@@ -815,7 +866,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
         });
     let conversation = extra
         .comments
-        .map(conversation)
+        .map(|c| conversation(c, extra.review_words))
         .transpose()
         .map_err(bad)?
         .flatten();
@@ -2438,6 +2489,136 @@ mod conversation_tests {
         let line = MergeLine::of(&stored("merge-alone", conversation()).await);
         assert_eq!(line.in_stack, Some(false));
         assert!(merge_how(&ctx(line)).is_ok());
+    }
+
+    /// NEX-372: the reviews' text, from a real answer (cli/cli#13899,
+    /// public, saved 2026-11-18), and `:next`'s `asked` rule over it.
+    /// BagToad's last word is a comment; pokui and imkp1 named
+    /// `@BagToad` after it. imkp1 wrote the last word. Before imkp1's
+    /// first comment, BagToad's review text named `@imkp1`; a hidden
+    /// comment that names imkp1 later asks nothing.
+    #[test]
+    fn the_reviews_text_is_read_and_a_mention_after_my_last_word_asks_me() {
+        use ngt_core::next::asks::{AskState, of_conversation};
+        let d = record(include_str!(
+            "../tests/fixtures/pr_detail_cli_13899_asked.json"
+        ));
+        let c = d.conversation.clone().expect("asked");
+        let r = c.reviews.as_ref().expect("the reviews' text was asked");
+        assert_eq!((r.reviews.len(), r.total), (3, 3));
+        let kinds: Vec<(&str, ngt_proto::AuthorKind, &str)> = r
+            .reviews
+            .iter()
+            .map(|w| {
+                (
+                    w.author_login.as_deref().unwrap(),
+                    w.author_kind,
+                    w.state.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("BagToad", ngt_proto::AuthorKind::User, "CHANGES_REQUESTED"),
+                (
+                    "copilot-pull-request-reviewer",
+                    ngt_proto::AuthorKind::Bot,
+                    "COMMENTED"
+                ),
+                ("imkp1", ngt_proto::AuthorKind::User, "COMMENTED"),
+            ]
+        );
+        assert!(r.reviews[0].body.contains("@imkp1"));
+        assert!(r.reviews[2].body.is_empty(), "a reply in a thread");
+
+        let AskState::Asked(a) = of_conversation(&c, "BagToad") else {
+            panic!("pokui and imkp1 asked BagToad");
+        };
+        let who: Vec<Option<&str>> = a.by.iter().map(|(l, _)| l.as_deref()).collect();
+        assert_eq!(who, [Some("pokui"), Some("imkp1")]);
+        assert_eq!(a.first_ms, parse_ms("2026-09-01T16:54:13Z").unwrap());
+        assert_eq!(a.newest_ms, parse_ms("2026-09-01T16:56:01Z").unwrap());
+        assert_eq!(of_conversation(&c, "imkp1"), AskState::No, "the last word");
+        assert_eq!(of_conversation(&c, "octocat"), AskState::No, "never named");
+
+        // The PR on 2026-07-17 at 06:00: the review text asked imkp1, and
+        // imkp1 answered at 05:21; the hidden comment after asks nothing.
+        let at = |c: &mut ngt_core::cache::Conversation, t: &str| {
+            let t = parse_ms(t).unwrap();
+            c.comments.retain(|w| w.created_at_ms < t);
+            c.total = c.comments.len() as u64;
+            let r = c.reviews.as_mut().unwrap();
+            r.reviews.retain(|w| w.submitted_at_ms < t);
+            r.total = r.reviews.len() as u64;
+        };
+        let mut then = c.clone();
+        at(&mut then, "2026-07-17T06:00:00Z");
+        assert_eq!(of_conversation(&then, "imkp1"), AskState::No);
+        let mut before = c.clone();
+        at(&mut before, "2026-07-17T05:21:51Z");
+        let AskState::Asked(a) = of_conversation(&before, "imkp1") else {
+            panic!("the review text asked imkp1");
+        };
+        assert_eq!(
+            a.by,
+            [(Some("BagToad".into()), ngt_proto::AuthorKind::User)]
+        );
+        // GitHub cut the comments: the words before the oldest comment
+        // held are not known, and none of them is mine.
+        let mut cut = c.clone();
+        cut.comments
+            .retain(|w| w.author_login.as_deref() != Some("BagToad"));
+        cut.comments.drain(..cut.comments.len() - 2);
+        assert_eq!(
+            of_conversation(&cut, "BagToad"),
+            AskState::Asked(a_late(&c))
+        );
+        assert_eq!(of_conversation(&cut, "octocat"), AskState::NotKnown);
+        // A read from before NEX-372: not known.
+        let old = ngt_core::cache::Conversation {
+            reviews: None,
+            ..c.clone()
+        };
+        assert_eq!(of_conversation(&old, "octocat"), AskState::NotKnown);
+    }
+
+    /// NEX-372: a pending review (only its writer sees it, with no
+    /// `submittedAt`) is no word: it leaves the list and the count. A
+    /// sent review with no time fails the read.
+    #[test]
+    fn a_pending_review_is_no_word() {
+        let page = |nodes: serde_json::Value| -> ReviewWordsPage {
+            serde_json::from_value(serde_json::json!({ "totalCount": 3, "nodes": nodes })).unwrap()
+        };
+        let node = |state: &str, at: Option<&str>| {
+            serde_json::json!({
+                "author": { "login": "me", "__typename": "User" },
+                "state": state, "body": "", "submittedAt": at, "isMinimized": false,
+            })
+        };
+        let words = review_words(page(serde_json::json!([
+            node("COMMENTED", Some("2026-11-01T10:00:00Z")),
+            node("APPROVED", Some("2026-11-02T10:00:00Z")),
+            node("PENDING", None),
+        ])))
+        .unwrap();
+        assert_eq!((words.reviews.len(), words.total), (2, 2));
+        let bad = review_words(page(serde_json::json!([node("COMMENTED", None)])));
+        assert_eq!(bad.unwrap_err(), "review time");
+    }
+
+    /// What the last two comments of cli/cli#13899 ask BagToad.
+    fn a_late(c: &ngt_core::cache::Conversation) -> ngt_core::next::asks::Asked {
+        let last: Vec<_> = c.comments.iter().rev().take(2).rev().collect();
+        ngt_core::next::asks::Asked {
+            first_ms: last[0].created_at_ms,
+            newest_ms: last[1].created_at_ms,
+            by: last
+                .iter()
+                .map(|w| (w.author_login.clone(), w.author_kind))
+                .collect(),
+        }
     }
 
     #[test]

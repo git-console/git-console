@@ -1170,6 +1170,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             stack_layers: None,
@@ -2328,6 +2329,7 @@ fn a_conversation_comments_hidden_code_is_marked() {
             minimized_reason: None,
         }],
         total: 1,
+        reviews: None,
     });
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     h.press(KeyCode::Enter);
@@ -2442,6 +2444,7 @@ mod since_you_looked {
                 said(32, "torben", "Thanks, looking now.", 5 * MIN),
             ],
             total: 3,
+            reviews: None,
         });
         v
     }
@@ -19832,6 +19835,7 @@ mod next_view {
             looked: None,
             stale: false,
             reply_mark: None,
+            ask_mark: None,
         }
     }
 
@@ -19890,6 +19894,8 @@ mod next_view {
                     state_not_known: 1,
                     review_not_known: 0,
                     threads_not_read: 0,
+                    asks_not_known: 0,
+                    asks_cut: 0,
                     prs: 1,
                 },
                 sources: Source::ALL
@@ -20899,6 +20905,134 @@ mod next_view {
     #[test]
     fn next_returned_ascii_80x24() {
         insta::assert_snapshot!(with_returned(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-372: a comment that asks me since my last word returns a PR:
+    /// my PR, where lena and one more asked me; another's PR, where a
+    /// bot's review asked me (the bot in brackets, as the issue lane says
+    /// it). The header counts a PR whose words do not tell.
+    fn asked_shown() -> Shown {
+        use ngt_core::next::asks::Asked;
+        use ngt_proto::AuthorKind;
+        let mut s = shown();
+        let asked = |number: u64, title: &str, author: &str, by, first_ms| {
+            let mut r = row(
+                pr(
+                    "org/api-gateway",
+                    number,
+                    title,
+                    Some(author),
+                    HOUR,
+                    Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+                ),
+                vec![Reason::Asked(Asked {
+                    first_ms,
+                    newest_ms: NOW - HOUR,
+                    by,
+                })],
+            );
+            r.facts_at_ms = Some(NOW - MIN);
+            r.ask_mark = Some(NOW - HOUR);
+            r
+        };
+        let user = |l: &str| (Some(l.to_owned()), AuthorKind::User);
+        s.queue.rows.insert(
+            4,
+            asked(
+                4830,
+                "Retry webhook delivery with backoff",
+                "me",
+                vec![user("lena"), user("max")],
+                NOW - 2 * DAY,
+            ),
+        );
+        s.queue.rows.insert(
+            5,
+            asked(
+                4791,
+                "Cache the JWKS keys per issuer",
+                "jdoe",
+                vec![(Some("copilot".to_owned()), AuthorKind::Bot)],
+                NOW - 5 * HOUR,
+            ),
+        );
+        s.queue.unknown.asks_not_known = 1;
+        s.queue.unknown.prs = 2;
+        s
+    }
+
+    fn with_asked(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, asked_shown(), false, None);
+        h
+    }
+
+    #[test]
+    fn next_asked_80x24() {
+        insta::assert_snapshot!(with_asked(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// The cursor on my PR that asks me: the preview says who asked and
+    /// since when.
+    #[test]
+    fn next_asked_200x50() {
+        let mut h = with_asked(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn next_asked_ascii_80x24() {
+        insta::assert_snapshot!(with_asked(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// A list GitHub cut stays cut after a sync (review of #619): the
+    /// header counts the PR but does not offer `r` for it; words not read
+    /// since the PR's update do.
+    #[test]
+    fn next_offers_no_sync_for_a_cut_list() {
+        let header = |cut: usize| {
+            let mut s = asked_shown();
+            s.queue.unknown = ngt_core::next::Unknown {
+                asks_not_known: 1,
+                asks_cut: cut,
+                prs: 1,
+                ..Default::default()
+            };
+            let mut h = opened(IconSet::Unicode);
+            answered(&mut h, s, false, None);
+            let screen = h.screen(200, 50);
+            screen
+                .lines()
+                .find(|l| l.contains("Waiting on me"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let cut = header(1);
+        assert!(cut.contains("1 not known (asks)"), "{cut}");
+        assert!(!cut.contains("r syncs"), "{cut}");
+        let unread = header(0);
+        assert!(unread.contains("1 not known (asks) · r syncs"), "{unread}");
+    }
+
+    /// Old words say so in the preview (NEX-372): its comments, not its
+    /// threads, may have changed.
+    #[test]
+    fn next_asked_old_words_say_so() {
+        let mut shown = asked_shown();
+        shown.queue.rows[4].facts_at_ms = Some(NOW - 2 * HOUR);
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, shown, false, None);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Facts   read 2h ago: its comments may have changed"),
+            "{screen}"
+        );
     }
 
     /// NEX-341 (founder 2026-11-10): two requests with no activity for
@@ -23362,6 +23496,7 @@ mod readable_pr {
                 said(13, "lena-s", "LGTM after the lock fix.", 10 * MIN),
             ],
             total: 3,
+            reviews: None,
         });
         view
     }
@@ -34741,7 +34876,7 @@ mod row_preview {
         let p = pane(&h.screen(200, 50));
         assert!(
             p.contains(
-                " Snoozed until its head, CI or review changes, or a new reply waits · z wakes it"
+                " Snoozed until head, CI or review change, or a new reply or ask · z wakes it"
             ),
             "{p}"
         );
@@ -35763,6 +35898,7 @@ mod change_tints {
         first.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
             comments: Vec::new(),
             total: 0,
+            reviews: None,
         });
         let mut h = Harness::themed(Theme::new(IconSet::Ascii, false)).with(normal());
         h.press(KeyCode::Enter);
@@ -35780,6 +35916,7 @@ mod change_tints {
                 minimized_reason: None,
             }],
             total: 1,
+            reviews: None,
         });
         h.app.update(&Update::Pr(Box::new(next)));
         let screen = h.screen(120, 60);

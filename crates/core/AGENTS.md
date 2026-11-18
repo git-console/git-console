@@ -756,6 +756,20 @@ actionable.
   On 30 cli/cli PRs no thread comment was newer than the PR's
   `updatedAt`: a detail read at or after the update holds the latest
   threads. A resolve may not move it, so a row that waits is read again.
+- `:next`'s `asked` (NEX-372) and YOUR ISSUES' `asked` share one rule,
+  `next::asks` (`ask_state`, `mentions`); never copy it. A PR's words
+  are its stored comments and its reviews' text (`Conversation::
+  reviews`, inside `conversation_json`), counted only when the detail
+  was read at or after the PR's update. The write runs the rule for the
+  cache's login and keeps the answer in `asks_json` (rule 83);
+  `next_inputs` reads that digest and never parses conversations
+  (`Words::DigestOnly`): 150 PRs of 100 words cost 11.5 ms of the cache
+  thread parsed, about 1 ms as a digest. A detail written without
+  `record_pr_detail`'s login has no digest. The row's snooze fingerprint
+  adds `|asked=<newest ms>` (0 for none) only when the words are known;
+  `snooze::holds_row` compares a part only when the snooze and the row
+  both have it. `mentions` looks for `@login` with no copy first (150
+  PRs of 100 words: 69 ms without it, 5 ms with it, release).
 - Core's test build starts each new cache file as a copy of one cache
   the test process migrated once (`cache/seed.rs`, NEX-360). A
   migration from empty takes 86 ms (each `ALTER TABLE` parses the whole

@@ -425,6 +425,7 @@ mod board_tests {
 
     fn queued(head: &str, position: u32) -> PrDetailView {
         PrDetailView {
+            asks: None,
             base_oid: None,
             ci_state: None,
             fetched_at_ms: NOW - 5,

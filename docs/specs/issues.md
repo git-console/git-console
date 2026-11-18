@@ -357,6 +357,11 @@ right before the `@`. My last word is my newest comment, or the
 description when I reported the issue. The issue asked me when a word
 that asks me comes after my last word; the wait counts from the first
 such word. A bot's word counts too, and the row says it is a bot's.
+PR rows of `:next` use the same rule (`next::asks`, NEX-372), and its
+known limits hold here too (`docs/specs/design.md`, "Known limits of
+the rule"): a word counts at the time it was written, so a comment
+edited later to add `@me` asks nothing, and `@me` in a quote or an
+HTML comment asks me.
 The rule is known only when the detail was read at or after the
 issue's stored last update, and either my last word is among the
 words read, or every comment was read, or a word that asks me is among

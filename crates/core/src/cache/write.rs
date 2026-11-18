@@ -231,6 +231,39 @@ pub struct Conversation {
     pub comments: Vec<ConversationComment>,
     /// More than `comments.len()` when the list was cut.
     pub total: u64,
+    /// The PR's last reviews with their text (NEX-372). `None`: not
+    /// asked (a read from before NEX-372), which is not "no reviews".
+    pub reviews: Option<ReviewWords>,
+}
+
+/// One sent review of a PR with its text (NEX-372), for `:next`'s
+/// `asked`: a review's text can ask me, and any review of mine is my
+/// word (a reply in a thread is a review too). Host text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewWord {
+    /// `None`: GitHub gave no account.
+    pub author_login: Option<String>,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`,
+    /// verbatim.
+    pub state: String,
+    /// The review's text; empty for most replies in a thread.
+    pub body: String,
+    /// When GitHub sent it (host time).
+    pub submitted_at_ms: i64,
+    /// GitHub hid ("minimized") it; the text stays.
+    pub minimized: bool,
+}
+
+/// A PR's last sent reviews, oldest first (GitHub's `reviews(last:
+/// 50)`). A pending review (only its writer sees it) is not a word: it
+/// is left out of the list and of the count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewWords {
+    pub reviews: Vec<ReviewWord>,
+    /// More than `reviews.len()` when the list was cut.
+    pub total: u64,
 }
 
 /// One review thread on a file line.
@@ -990,6 +1023,7 @@ pub(super) fn record_pr_detail(
     host: &Host,
     started: i64,
     d: &PrDetailRecord,
+    me: &str,
 ) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1039,6 +1073,12 @@ pub(super) fn record_pr_detail(
         .to_string()
     });
     let conversation = d.conversation.as_ref().map(conversation_json);
+    // NEX-372: `:next`'s rule over the words, for the cache's account.
+    let asks = d
+        .conversation
+        .as_ref()
+        .and_then(|c| crate::next::asks::digest(c, me))
+        .map(|a| asks_json(&a));
     let life = d.life.as_ref().map(|l| {
         let mut v = serde_json::json!({
             "merged": l.merged_at_ms, "closed": l.closed_at_ms, "total": l.reviews_total,
@@ -1054,15 +1094,17 @@ pub(super) fn record_pr_detail(
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
                                       merge_json, pr_updated_at_ms, stack_json, opinions_json,
-                                      conversation_json, life_json, ci_state, base_oid)
+                                      conversation_json, life_json, ci_state, base_oid,
+                                      asks_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18)
+                 ?17, ?18, ?19)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
            stack_json = excluded.stack_json,
            opinions_json = excluded.opinions_json,
            conversation_json = excluded.conversation_json,
+           asks_json = excluded.asks_json,
            life_json = excluded.life_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
@@ -1098,6 +1140,7 @@ pub(super) fn record_pr_detail(
             ci_state.unwrap_or_default(),
             // The base these commits follow (NEX-382).
             d.base_oid,
+            asks,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -1667,6 +1710,30 @@ fn journey_json(j: &crate::life::JourneyFacts) -> serde_json::Value {
     })
 }
 
+/// `:next`'s digest as `pr_detail_state.asks_json` stores it (NEX-372).
+fn asks_json(a: &crate::next::asks::Digest) -> String {
+    use crate::next::asks::AskState;
+    let mut v = serde_json::json!({ "me": a.me });
+    match &a.state {
+        AskState::Asked(x) => {
+            v["state"] = "asked".into();
+            v["first"] = x.first_ms.into();
+            v["newest"] = x.newest_ms.into();
+            v["by"] =
+                x.by.iter()
+                    .map(|(login, kind)| {
+                        serde_json::json!({
+                            "author": login, "kind": kind_param(login.as_deref(), *kind),
+                        })
+                    })
+                    .collect();
+        }
+        AskState::No => v["state"] = "no".into(),
+        AskState::NotKnown => v["state"] = "cut".into(),
+    }
+    v.to_string()
+}
+
 /// A conversation as `pr_detail_state.conversation_json` stores it.
 fn conversation_json(c: &Conversation) -> String {
     let comments: Vec<serde_json::Value> = c
@@ -1681,7 +1748,24 @@ fn conversation_json(c: &Conversation) -> String {
             })
         })
         .collect();
-    serde_json::json!({ "total": c.total, "comments": comments }).to_string()
+    let mut out = serde_json::json!({ "total": c.total, "comments": comments });
+    // NEX-372: no key when not asked, so an older read stays "not asked".
+    if let Some(r) = &c.reviews {
+        let items: Vec<serde_json::Value> = r
+            .reviews
+            .iter()
+            .map(|w| {
+                serde_json::json!({
+                    "author": w.author_login,
+                    "kind": kind_param(w.author_login.as_deref(), w.author_kind),
+                    "state": w.state, "body": w.body, "at": w.submitted_at_ms,
+                    "minimized": w.minimized,
+                })
+            })
+            .collect();
+        out["reviews"] = serde_json::json!({ "total": r.total, "items": items });
+    }
+    out.to_string()
 }
 
 /// A stack's layers as `pr_detail_state.stack_json` stores them.

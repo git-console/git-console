@@ -380,6 +380,12 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_node_66524_minimized_thread.json"],
             replay: by_number("nodejs", "node", 66524),
         },
+        // NEX-372: the reviews' text (a person's, a bot's and a thread
+        // reply's), and comments that name people after their last word.
+        Case {
+            fixtures: &["pr_detail_cli_13899_asked.json"],
+            replay: by_number("cli", "cli", 13899),
+        },
         // #411: the threads after the first 100. The cursor names the
         // 100th thread by its creation time and ID; it holds while that
         // thread does.

@@ -8938,7 +8938,7 @@
               "description": "Each issue the PR closes that other open PRs close too (NEX-261),\nin GitHub's order; `[]`: none. `unknown`: not read since the PR's\nlast update."
             },
             "facts_read_at_ms": {
-              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`) or `threads_wait_on_me`\n(NEX-343) was read; `null` without such a reason (NEX-126).",
+              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`\n(NEX-343) or `asked` (NEX-372) was read; `null` without such a\nreason (NEX-126).",
               "format": "int64",
               "type": [
                 "integer",
@@ -8953,7 +8953,7 @@
               "type": "array"
             },
             "group": {
-              "description": "1 review requested … 5 ready to merge, 6 threads that wait on me\n(NEX-343); the first reason decides.",
+              "description": "1 review requested … 5 ready to merge, 6 threads that wait on me\n(NEX-343) or a word that asks me (`asked`, NEX-372); the first\nreason decides.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -8963,7 +8963,7 @@
               "type": "string"
             },
             "lane": {
-              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,\n`returned_to_you` (review threads wait on my reply, and no reason\nof the lanes before holds, NEX-343), `working` (a draft only being\na draft blocks), `merging` (in the merge queue), `ready_to_merge`.\nThe rows come in lane order.",
+              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,\n`returned_to_you` (review threads wait on my reply, or a comment or\na review's text asks me since my last word, and no reason of the\nlanes before holds; NEX-343, NEX-372), `working` (a draft only being\na draft blocks), `merging` (in the merge queue), `ready_to_merge`.\nThe rows come in lane order.",
               "type": "string"
             },
             "mergeable": {
@@ -9041,7 +9041,7 @@
               ]
             },
             "waits_since_ms": {
-              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when GitHub sent the\noldest reply that waits on me. `null`: neither, or not known (a\nre-review, my own PR, or the request's time was not read).",
+              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when GitHub sent the\noldest reply that waits on me or the first word that asks me was\nwritten, the older of the two (NEX-372). `null`: neither, or not\nknown (a\nre-review, my own PR, or the request's time was not read).",
               "format": "int64",
               "type": [
                 "integer",
@@ -9154,6 +9154,18 @@
         },
         "NextUnknown": {
           "properties": {
+            "asks_cut": {
+              "description": "Of `asks_not_known`, the PRs whose words were read since their\nlast update but a list GitHub cut (the last 50 comments or the\nlast 50 reviews) holds no word of mine: a sync does not tell more.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "asks_not_known": {
+              "description": "My PRs and others' PRs I reviewed or commented on whose comments\nand reviews' text do not tell whether someone asked me since my\nlast word (NEX-372): not read since the PR's last update, or a list\nGitHub cut holds no word of mine.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "merge_not_read": {
               "format": "uint",
               "minimum": 0,
@@ -9187,6 +9199,8 @@
             "state_not_known",
             "review_not_known",
             "threads_not_read",
+            "asks_not_known",
+            "asks_cut",
             "prs"
           ],
           "type": "object"
@@ -9332,6 +9346,42 @@
                 "code",
                 "threads",
                 "bots",
+                "since_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`asked` (NEX-372): a conversation comment or a review's text names\nme (`@login`, outside code) after my last word on the PR, written\nby another account and not hidden.",
+              "properties": {
+                "asked_by": {
+                  "description": "Who asked, oldest first, each login once. `null`: GitHub gave\nno account for that word.",
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": "array"
+                },
+                "asked_by_bots": {
+                  "description": "Of `asked_by`, the bots, by the host's account type.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "since_ms": {
+                  "description": "When the first word that asks me was written.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "asked_by",
+                "asked_by_bots",
                 "since_ms"
               ],
               "type": "object"

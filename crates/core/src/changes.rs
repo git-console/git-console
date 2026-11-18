@@ -663,6 +663,7 @@ mod tests {
 
     fn detail_read() -> PrDetailView {
         PrDetailView {
+            asks: None,
             base_oid: None,
             fetched_at_ms: NOW,
             pr_updated_at_ms: None,
@@ -692,6 +693,7 @@ mod tests {
             conversation: Some(crate::cache::Conversation {
                 comments: vec![comment(1, NOW - 10)],
                 total: 1,
+                reviews: None,
             }),
             life: Some(crate::life::Life {
                 merged_at_ms: None,
@@ -880,6 +882,7 @@ mod tests {
         was.conversation = Some(crate::cache::Conversation {
             comments: Vec::new(),
             total: 0,
+            reviews: None,
         });
         let mut now = detail_read();
         now.life
@@ -892,6 +895,7 @@ mod tests {
         now.conversation = Some(crate::cache::Conversation {
             comments: vec![comment(7, NOW - 1)],
             total: 1,
+            reviews: None,
         });
         assert_eq!(
             facts((&p, &was), (&p, &now)),

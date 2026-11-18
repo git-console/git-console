@@ -16081,6 +16081,66 @@ async fn a_failed_issue_search_keeps_the_next_sync_good() {
     assert!(mentioned.last_error.is_none() && mentioned.last_synced_at_ms.is_some());
 }
 
+/// NEX-372 (review of #619): a host without GitHub's advanced search
+/// refuses the search for PRs I reviewed or commented on every round. That
+/// failure is stored with its section, and the sync goes on: my PRs'
+/// details are read and the sync is good. A failed search of my PRs still
+/// stops it.
+#[tokio::test(start_paused = true)]
+async fn a_refused_reviewed_search_keeps_the_next_sync_going() {
+    fresh_clock();
+    let refused = || {
+        Err(Error::Usage(
+            "this host does not support a search with OR or parentheses".into(),
+        ))
+    };
+    let dir = Dir::new("next-reviewed-refused");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    // Review requested: none; mine: one PR; reviewed: refused.
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(vec![]), found(vec![pr(1)]), refused()]);
+    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "my PR's detail"
+    );
+    let inputs = cache.next_inputs(10).await.unwrap();
+    let sync = |source: crate::next::Source| {
+        inputs
+            .syncs
+            .iter()
+            .find(|(s, _)| *s == source)
+            .and_then(|(_, s)| s.clone())
+    };
+    let reviewed = sync(crate::next::Source::Reviewed).expect("the failure is stored");
+    assert!(
+        reviewed
+            .last_error
+            .as_ref()
+            .is_some_and(|e| e.message.contains("does not support")),
+        "{reviewed:?}"
+    );
+    assert!(sync(crate::next::Source::Mine).is_some_and(|s| s.last_error.is_none()));
+
+    // The search of my PRs failing still fails the sync.
+    let dir = Dir::new("next-mine-refused");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(vec![]), refused()]);
+    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    assert!(result.is_err(), "{result:?}");
+}
+
 /// NEX-343: a full `:next` sync reads the details of others' PRs I
 /// reviewed that it has no threads for, for replies that wait on me. A
 /// failed read is logged and the next one goes; a rate limit stops the

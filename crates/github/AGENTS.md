@@ -563,3 +563,10 @@ actionable.
   `graphql_partial` and `Option` nodes, as `links.rs` does (NEX-143);
   plain `graphql` turns one hidden issue into an `Error::Auth` for the
   whole batch.
+
+- A review's text (NEX-372, live 2026-11-18): `PullRequestReview` is
+  `Minimizable` (`isMinimized`). A pending review has no `submittedAt`
+  and only its writer sees it. `reviews(last: 50)` with `body` added
+  to the detail costs no point (1 for one PR, 23 for a batch of 20, 58
+  for 50, before and after; dry run on cli/cli). A reply in a thread
+  is a review with an empty body.

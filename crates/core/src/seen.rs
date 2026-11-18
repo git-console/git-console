@@ -575,6 +575,7 @@ mod tests {
     /// A detail fetched at `fetched_at_ms` with nothing in it.
     fn detail(fetched_at_ms: i64) -> crate::cache::PrDetailView {
         crate::cache::PrDetailView {
+            asks: None,
             base_oid: None,
             fetched_at_ms,
             pr_updated_at_ms: None,
@@ -627,6 +628,7 @@ mod tests {
             minimized_reason: None,
         };
         let mut d = PrDetailView {
+            asks: None,
             reviews: vec![review(Some(90)), review(None)],
             threads: vec![ThreadRecord {
                 node_id: "T".into(),
@@ -685,6 +687,7 @@ mod tests {
         d.conversation = Some(Conversation {
             comments: (0..50).map(|i| said("me", 120 + i)).collect(),
             total: 51,
+            reviews: None,
         });
         let got = news(&visit, &d, Some("me"));
         assert_eq!(

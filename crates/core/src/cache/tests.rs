@@ -25,19 +25,31 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 82 (NEX-427): no base branch name with a version read,
-/// no commits that left a PR at a base change. Run it first in a test that sets `user_version` to 81. The
-/// other `UNDO_` texts undo it too.
+/// Undoes step 83 (NEX-372): no digest of a PR's words. Run it first
+/// in a test that sets `user_version` to 82. The other `UNDO_` texts
+/// undo it too, except those that only follow another one (`UNDO_69`,
+/// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
+/// EXISTS`.
+const UNDO_83: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
+";
+
+/// Undoes steps 83 and 82 (NEX-372, NEX-427): no digest of a PR's
+/// words, no base branch name with a version read, no commits that left
+/// a PR at a base change. Run it first in a test that sets
+/// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 ";
 
-/// Undoes steps 82 and 81 (NEX-427, #613): no commits that left a PR at
-/// a base change, no closing links of landed PRs. Run it first in a
-/// test that sets `user_version` to 80. The other `UNDO_` texts undo it
-/// too.
+/// Undoes steps 83 to 81 (NEX-372, NEX-427, #613): no digest of a PR's
+/// words, no commits that left a PR at a base change, no closing links
+/// of landed PRs. Run it first in a test that sets `user_version` to 80.
+/// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
@@ -48,6 +60,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -58,6 +71,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -70,6 +84,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -83,6 +98,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -100,6 +116,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -143,6 +160,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -194,6 +212,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
@@ -4705,6 +4724,7 @@ async fn step_45_keeps_who_wrote_each_row() {
         d.conversation = Some(Conversation {
             comments: vec![said(Some("cli-triage"), Bot), said(None, Unknown)],
             total: 2,
+            reviews: None,
         });
         d.pr = with_ci(pr(1, 1, "a", 10), None, None);
         d.pr.details.as_mut().unwrap().opinions = Some(Some(Opinions {
@@ -9169,6 +9189,8 @@ mod next {
         for (p, th) in [(waits, th), (quiet, thread("T_22", false, &[7]))] {
             let mut d = detail(vec![], vec![th]);
             d.pr = p;
+            // Read with the words (NEX-372): no word asks me.
+            d.conversation = Some(said(vec![], vec![]));
             cache.record_pr_detail(200, d).await.unwrap();
         }
         let inputs = cache.next_inputs(100).await.unwrap();
@@ -9183,6 +9205,297 @@ mod next {
         assert_eq!(codes(&q), [(21, vec!["threads_wait_on_me"])]);
         assert_eq!(q.rows[0].facts_at_ms, Some(200));
         assert_eq!(q.unknown.threads_not_read, 1, "#23");
+    }
+
+    /// A conversation read whole, with its reviews' text (NEX-372).
+    fn said(comments: Vec<ConversationComment>, reviews: Vec<ReviewWord>) -> Conversation {
+        Conversation {
+            total: comments.len() as u64,
+            comments,
+            reviews: Some(ReviewWords {
+                total: reviews.len() as u64,
+                reviews,
+            }),
+        }
+    }
+
+    fn comment(id: u64, who: &str, at: i64, body: &str) -> ConversationComment {
+        ConversationComment {
+            db_id: id,
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: body.into(),
+            created_at_ms: at,
+            minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    fn review(who: &str, kind: ngt_proto::AuthorKind, at: i64, body: &str) -> ReviewWord {
+        ReviewWord {
+            author_login: Some(who.into()),
+            author_kind: kind,
+            state: "COMMENTED".into(),
+            body: body.into(),
+            submitted_at_ms: at,
+            minimized: false,
+        }
+    }
+
+    /// NEX-372: a comment or a review's text that names me after my last
+    /// word on the PR puts it in RETURNED TO YOU, stored and read back as
+    /// the queue reads it: on a PR I only commented on (no review of mine
+    /// is a known fact), with a bot's review, and on my own PR. My later
+    /// review (a reply in a thread too), a hidden word and a mention in
+    /// code ask nothing. Words read before the PR's last update, or a read
+    /// with no reviews' text, are not known; the next sync reads them.
+    #[tokio::test]
+    async fn a_word_that_asks_me_returns_the_pr() {
+        use ngt_proto::AuthorKind::{Bot, User};
+        let dir = Dir::new("next-asked");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let commented = |n: u64, updated: i64| {
+            let mut p = reviewed_row(n, updated, None);
+            // The search said: no review of mine.
+            p.details.as_mut().unwrap().my_review = Some(None);
+            p
+        };
+        let mine_asked = row(41, 10, Some(CiState::Failure), None);
+        let words = [
+            // A person asks me after my comment.
+            (
+                commented(31, 10),
+                said(
+                    vec![
+                        comment(1, "user1", 5, "I think so."),
+                        comment(2, "lena", 7, "@user1 can you look?"),
+                    ],
+                    vec![],
+                ),
+            ),
+            // A bot's review asks me after my comment.
+            (
+                commented(32, 10),
+                said(
+                    vec![comment(3, "user1", 5, "Done.")],
+                    vec![review("copilot", Bot, 8, "@USER1 please check")],
+                ),
+            ),
+            // My later reply in a thread answers it.
+            (
+                commented(33, 10),
+                said(
+                    vec![comment(4, "lena", 5, "@user1 ping")],
+                    vec![review("user1", User, 6, "")],
+                ),
+            ),
+            // Hidden, and in code: no ask.
+            (
+                commented(34, 10),
+                said(
+                    vec![
+                        ConversationComment {
+                            minimized: true,
+                            minimized_reason: Some("OFF_TOPIC".into()),
+                            ..comment(5, "spam", 5, "@user1 buy")
+                        },
+                        comment(6, "lena", 6, "run `ngt @user1`"),
+                    ],
+                    vec![],
+                ),
+            ),
+            // Read before the PR's last update.
+            (
+                commented(35, 5),
+                said(vec![comment(7, "lena", 4, "@user1 hi")], vec![]),
+            ),
+            // Read before NEX-372: no reviews' text.
+            (
+                commented(36, 10),
+                Conversation {
+                    reviews: None,
+                    ..said(vec![comment(8, "lena", 4, "@user1 hi")], vec![])
+                },
+            ),
+            (
+                mine_asked.clone(),
+                said(vec![comment(9, "max", 3, "@user1 why red?")], vec![]),
+            ),
+            // GitHub cut the comments, and none held is mine: a sync
+            // cannot tell more (review of #619).
+            (
+                commented(37, 10),
+                Conversation {
+                    total: 60,
+                    ..said(vec![comment(10, "lena", 9, "thanks")], vec![])
+                },
+            ),
+        ];
+        for (p, c) in words {
+            let mut d = detail(vec![], vec![]);
+            d.pr = p;
+            d.conversation = Some(c);
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+        // The search ran after the reads: #35 changed since.
+        let reviewed = vec![
+            commented(31, 10),
+            commented(32, 10),
+            commented(33, 10),
+            commented(34, 10),
+            commented(35, 10),
+            commented(36, 10),
+            commented(37, 10),
+        ];
+        store(&cache, Source::Reviewed, reviewed).await;
+        store(&cache, Source::Mine, vec![mine_asked]).await;
+        let inputs = cache.next_inputs(100).await.unwrap();
+        let mut reads: Vec<u64> = crate::next::replies_to_read(&inputs, "user1")
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        reads.sort_unstable();
+        // #31 and #32 ask me: read again each sync, so their facts stay
+        // fresh and a hidden asking word is seen (review of #619). A cut
+        // list (#37) is not read again: it stays cut.
+        assert_eq!(reads, [31, 32, 35, 36]);
+        let q = derive(inputs, NOW);
+        let mut got = codes(&q);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                (31, vec!["asked"]),
+                (32, vec!["asked"]),
+                (41, vec!["ci_failed_on_mine", "asked"]),
+            ]
+        );
+        let row = |n: u64| q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+        assert_eq!(row(31).lane(), crate::next::Lane::Returned);
+        assert_eq!(row(41).lane(), crate::next::Lane::YourMove);
+        let asked = row(31).asked().unwrap();
+        assert_eq!(asked.by, [(Some("lena".to_owned()), User)]);
+        assert_eq!((asked.first_ms, asked.newest_ms), (7, 7));
+        assert_eq!(row(32).asked().unwrap().bots(), 1);
+        assert_eq!(row(31).waits_since_ms(), Some(7));
+        assert_eq!(row(31).facts_at_ms, Some(200));
+        assert!(row(31).fingerprint().ends_with("|replies=0|asked=7"));
+        assert_eq!(q.unknown.review_not_known, 0, "no review of mine is known");
+        assert_eq!(q.unknown.asks_not_known, 3, "#35, #36 and #37");
+        assert_eq!(q.unknown.asks_cut, 1, "#37: a sync does not help");
+        // #41 is mine with no merge facts read: one PR, counted once.
+        assert_eq!(q.unknown.prs, 4);
+    }
+
+    /// NEX-372: the digest of a PR's words is written with its detail,
+    /// and the schema refuses one the code should never write: an
+    /// `asked` with nobody who asked, a state it does not know, or no
+    /// login it was read for.
+    #[tokio::test]
+    async fn the_words_digest_is_stored_and_the_schema_guards_it() {
+        let dir = Dir::new("next-asks-digest");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            let mut d = detail(vec![], vec![]);
+            d.conversation = Some(said(
+                vec![comment(1, "lena", 7, "@user1 can you look?")],
+                vec![],
+            ));
+            cache.record_pr_detail(200, d).await.unwrap();
+            cache.path().to_owned()
+        };
+        let conn = Connection::open(&path).unwrap();
+        let stored: String = conn
+            .query_row("SELECT asks_json FROM pr_detail_state", [], |r| r.get(0))
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            (v["me"].as_str(), v["state"].as_str(), v["first"].as_i64()),
+            (Some("user1"), Some("asked"), Some(7))
+        );
+        for bad in [
+            r#"{"me":"user1","state":"asked","first":1,"newest":1,"by":[]}"#,
+            r#"{"me":"user1","state":"asked"}"#,
+            r#"{"me":"user1","state":"asked","first":2,"newest":1,"by":[{}]}"#,
+            r#"{"me":"user1","state":"maybe"}"#,
+            r#"{"state":"no"}"#,
+            r#"{"me":"user1","state":"no","first":1,"newest":1,"by":[{}]}"#,
+        ] {
+            let refused = conn.execute("UPDATE pr_detail_state SET asks_json = ?1", [bad]);
+            assert!(refused.is_err(), "{bad}");
+        }
+        for good in [
+            r#"{"me":"user1","state":"no"}"#,
+            r#"{"me":"user1","state":"cut"}"#,
+        ] {
+            conn.execute("UPDATE pr_detail_state SET asks_json = ?1", [good])
+                .unwrap();
+        }
+    }
+
+    /// NEX-372: the step upgrades a cache in place. A stored detail keeps
+    /// its row with no digest of its words: `:next` says "not known",
+    /// never "no", and the next sync reads the PR again.
+    #[tokio::test]
+    async fn the_asks_step_upgrades_in_place() {
+        let dir = Dir::new("next-asks-upgrade");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            let p = reviewed_row(51, 10, None);
+            let mut d = detail(vec![], vec![]);
+            d.pr = p.clone();
+            d.conversation = Some(said(vec![comment(1, "lena", 7, "@user1 ?")], vec![]));
+            cache.record_pr_detail(200, d).await.unwrap();
+            store(&cache, Source::Reviewed, vec![p]).await;
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_83).unwrap();
+        conn.execute_batch("PRAGMA user_version = 82;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let inputs = cache.next_inputs(100).await.unwrap();
+        let reads: Vec<u64> = crate::next::replies_to_read(&inputs, "user1")
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        assert_eq!(reads, [51]);
+        let q = derive(inputs, NOW);
+        assert!(codes(&q).is_empty(), "{:?}", codes(&q));
+        assert_eq!(q.unknown.asks_not_known, 1);
+        assert_eq!(q.unknown.asks_cut, 0, "a sync reads it");
+    }
+
+    /// NEX-372: a digest written for another login (the account was
+    /// renamed) is not this login's: "not known", and read again.
+    #[tokio::test]
+    async fn a_renamed_account_reads_its_words_again() {
+        let dir = Dir::new("next-asks-renamed");
+        {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            let p = reviewed_row(52, 10, None);
+            let mut d = detail(vec![], vec![]);
+            d.pr = p.clone();
+            d.conversation = Some(said(vec![comment(1, "lena", 7, "@user1 ?")], vec![]));
+            cache.record_pr_detail(200, d).await.unwrap();
+            store(&cache, Source::Reviewed, vec![p]).await;
+        }
+        let renamed = Owner {
+            login: "newname".into(),
+            ..owner(1, "repo")
+        };
+        let cache = Cache::open(&dir.0, &renamed).unwrap();
+        let inputs = cache.next_inputs(100).await.unwrap();
+        assert_eq!(inputs.me.as_deref(), Some("newname"));
+        let reads: Vec<u64> = crate::next::replies_to_read(&inputs, "newname")
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        assert_eq!(reads, [52]);
+        let q = derive(inputs, NOW);
+        assert!(codes(&q).is_empty(), "{:?}", codes(&q));
+        assert_eq!(q.unknown.asks_not_known, 1);
     }
 
     fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
