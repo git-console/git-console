@@ -1407,6 +1407,55 @@ async fn an_incompatible_cache_is_rebuilt() {
     assert!(Cache::open(&dir.0, &owner(1, "repo")).is_ok());
 }
 
+/// NEX-431: an open says when it rebuilt the cache, so the TUI can say
+/// why the lists are empty: a newer ngt's cache after a downgrade, or
+/// new token scopes. A first open, a usual open and an upgrade keep the
+/// rows and say nothing.
+#[tokio::test]
+async fn an_open_says_when_it_rebuilt_the_cache() {
+    let dir = Dir::new("says-rebuilt");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(c.rebuilt(), None, "a first open");
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(c.rebuilt(), None, "a usual open");
+    drop(c);
+    wait_until_closed(&path);
+
+    // The cache as the release before the last step left it.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_80).unwrap();
+    conn.pragma_update(None, "user_version", 79).unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(c.rebuilt(), None, "an upgrade");
+    assert_eq!(keys(&c, "s").await, vec![(1, 1)], "an upgrade keeps rows");
+    drop(c);
+    wait_until_closed(&path);
+
+    // A newer ngt's cache: this one cannot write its newer rules.
+    let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 999).unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Version));
+    assert!(keys(&c, "s").await.is_empty());
+    // The next open finds the rebuilt cache as it is.
+    let again = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(again.rebuilt(), None);
+    drop((c, again));
+    wait_until_closed(&path);
+
+    let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Owner), "new token scopes");
+}
+
 /// NEX-108: a rebuild empties the file in place; it never deletes a file
 /// another process has open. NEX-125: a handle opened before the rebuild
 /// (another process, or the TUI's preload before it connects) then refuses

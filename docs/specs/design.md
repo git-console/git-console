@@ -372,6 +372,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
      hosts never looks the same.
   5. A message, then the breadcrumb, by their own rules. The badge
      never shortens them. A long message hides it until the next key.
+     A message at start must fit whole at 80 columns, about 50 cells
+     (the cache rebuild's, NEX-431, in `cache-schema.md`).
   6. The badge: what is left. It shows whole, or as `✗ main red`, or
      not at all. A name or a number is never cut. Each form is measured
      as it shows: stale words are 4 cells longer, and `ago` 4 more, so

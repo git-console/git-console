@@ -164,9 +164,15 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             p
         };
-        let migrated = open_file(&path("migrated"), &owner, Rebuild::Allowed).unwrap();
-        let seeded = open_connection(&path("seeded"), &owner, Rebuild::Allowed).unwrap();
-        let other = open_connection(&path("other"), &owner, Rebuild::Allowed).unwrap();
+        let migrated = open_file(&path("migrated"), &owner, Rebuild::Allowed)
+            .unwrap()
+            .0;
+        let seeded = open_connection(&path("seeded"), &owner, Rebuild::Allowed)
+            .unwrap()
+            .0;
+        let other = open_connection(&path("other"), &owner, Rebuild::Allowed)
+            .unwrap()
+            .0;
         let want = contents(&migrated);
         assert!(
             want.len() > 150,

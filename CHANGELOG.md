@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The header says when ngt rebuilt the cache as it started (NEX-431):
+  after a downgrade, `cache rebuilt for this version; reading GitHub`;
+  after a change of token scopes, `cache rebuilt for new scopes; reading
+  GitHub`. The lists are empty until the first sync, and now the user
+  knows why.
 - YOUR ISSUES in `:next` (NEX-426): open issues assigned to you whose
   closing PR needs you (your PR's CI failed, changes were asked on it,
   or a PR asks your review), and issues where someone asked you since

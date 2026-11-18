@@ -193,7 +193,13 @@ Design rules that keep the later step open:
   write the newer tables and rules (for example the `events.seq` trigger).
   Going back to an older ngt therefore empties the cache once; the next
   syncs fill it again, but events older than the host's activity history
-  do not come back. The log says why a cache was rebuilt. The owner keys
+  do not come back. The log says why a cache was rebuilt. The TUI says
+  it too (NEX-431): when the session's open rebuilt the cache (the
+  preload at start, or the connect), the header shows
+  `cache rebuilt for this version; reading GitHub`, or
+  `cache rebuilt for new scopes; reading GitHub` after a change of token
+  scopes, until the next key, never over a failure. `Cache::rebuilt`
+  carries why; an upgrade or a usual open says nothing. The owner keys
   are written in the rebuild's transaction, so no process sees a rebuilt
   cache without an owner.
 - A handle belongs to what it opened the cache for: host, user, token

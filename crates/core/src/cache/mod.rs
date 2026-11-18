@@ -88,6 +88,8 @@ pub struct Cache {
     login: String,
     built_for: Arc<str>,
     replaced: Arc<AtomicBool>,
+    /// This handle's open emptied the file and built it again (NEX-431).
+    rebuilt: Option<Rebuilt>,
 }
 
 impl Cache {
@@ -143,10 +145,10 @@ impl Cache {
             .spawn(move || {
                 write::WAL_GATE.with(|g| *g.borrow_mut() = Some(writer_gate));
                 let opened = open_connection(&thread_path, &thread_owner, rebuild)
-                    .and_then(|conn| built_for(&conn).map(|built| (conn, built)));
+                    .and_then(|opened| built_for(&opened.0).map(|built| (opened, built)));
                 match opened {
-                    Ok((mut conn, built)) => {
-                        let _ = ready_tx.send(Ok(built.clone()));
+                    Ok(((mut conn, rebuilt), built)) => {
+                        let _ = ready_tx.send(Ok((built.clone(), rebuilt)));
                         while let Ok(job) = rx.recv() {
                             match still_ours(&conn, &built, &thread_replaced) {
                                 Ok(()) => job(Ok(&mut conn)),
@@ -164,7 +166,7 @@ impl Cache {
                 }
             })
             .map_err(|e| Error::io("cannot start the cache thread", e))?;
-        let built = ready_rx
+        let (built, rebuilt) = ready_rx
             .recv()
             .map_err(|_| Error::Internal("cache thread stopped while opening".into()))??;
         // The reader opens only now: the writer has built, migrated and
@@ -205,7 +207,15 @@ impl Cache {
             login: owner.login.clone(),
             built_for: built.into(),
             replaced,
+            rebuilt,
         })
+    }
+
+    /// Why this handle's open emptied the cache and built it again, if it
+    /// did (NEX-431). A handle opened after that, or a migration, says
+    /// `None`.
+    pub fn rebuilt(&self) -> Option<Rebuilt> {
+        self.rebuilt
     }
 
     pub fn path(&self) -> &Path {
@@ -1825,9 +1835,33 @@ pub enum Rebuild {
     Refused,
 }
 
+/// Why an open emptied the cache and built it again (NEX-431).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rebuilt {
+    /// Another cache version: most often a newer ngt's, after a downgrade.
+    Version,
+    /// Another owner: the token's scopes changed.
+    Owner,
+}
+
+impl Rebuilt {
+    /// The header's words at start: the lists are empty until the next
+    /// read, and the user must know why.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Version => "cache rebuilt for this version; reading GitHub",
+            Self::Owner => "cache rebuilt for new scopes; reading GitHub",
+        }
+    }
+}
+
 /// Open, check fit and owner, rebuild if needed and allowed, migrate,
-/// record the owner.
-fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection> {
+/// record the owner. Says why it rebuilt the file, if it did.
+fn open_connection(
+    path: &Path,
+    owner: &Owner,
+    rebuild: Rebuild,
+) -> Result<(Connection, Option<Rebuilt>)> {
     if rebuild == Rebuild::Refused && !path.exists() {
         return Err(Error::not_cached(
             "there is no local cache for this account yet",
@@ -1841,10 +1875,15 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
 }
 
 /// `open_connection` after the checks of the path: what production runs.
-fn open_file(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection> {
+fn open_file(
+    path: &Path,
+    owner: &Owner,
+    rebuild: Rebuild,
+) -> Result<(Connection, Option<Rebuilt>)> {
     let mut conn = connect(path)?;
     let fit = schema::check_fit(&conn)?;
     let owned = owner_matches(&conn, owner)?;
+    let mut rebuilt = None;
     if fit == schema::Fit::Rebuild || !owned {
         // A newer ngt's cache is rebuilt too: this build cannot write its
         // newer tables and rules (NEX-53, `docs/specs/cache-schema.md`).
@@ -1862,6 +1901,11 @@ fn open_file(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection>
         // The owner goes in with the new tables: another process must
         // never see a rebuilt cache without one (NEX-125).
         schema::rebuild(&mut conn, |tx| write_owner(tx, owner))?;
+        rebuilt = Some(if owned {
+            Rebuilt::Version
+        } else {
+            Rebuilt::Owner
+        });
     }
     // A current cache skips the migration: its foreign key check reads
     // every table (185 ms on a cold 44 MB file, NEX-216).
@@ -1897,9 +1941,9 @@ fn open_file(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection>
         drop(conn);
         // SQLite gives its WAL and SHM files the main file's mode (0600);
         // the `database_files_are_private` test guards this.
-        return connect(path);
+        return Ok((connect(path)?, rebuilt));
     }
-    Ok(conn)
+    Ok((conn, rebuilt))
 }
 
 /// How old the planner's statistics may get before an open takes them

@@ -26145,6 +26145,51 @@ fn a_config_note_stays_until_a_key() {
     assert!(!h.screen(120, 24).contains(text));
 }
 
+/// NEX-431: after a downgrade the start rebuilt the cache, and the list
+/// is empty until the first sync. The header says why until a key, and
+/// never over a failure.
+#[test]
+fn a_rebuilt_cache_is_said_in_the_header() {
+    use ngt_core::cache::Rebuilt;
+    let rebuilt = |icons| {
+        let mut h = Harness::new(icons).with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: None,
+            prs: Vec::new(),
+        });
+        h.app.update(&Update::CacheRebuilt(Rebuilt::Version));
+        h
+    };
+    let text = "cache rebuilt for this version; reading GitHub";
+    let mut h = rebuilt(IconSet::Unicode);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains(text), "{screen}");
+    insta::assert_snapshot!("cache_rebuilt_80x24", screen);
+    insta::assert_snapshot!("cache_rebuilt_200x50", h.screen(200, 50));
+    insta::assert_snapshot!(
+        "cache_rebuilt_ascii_80x24",
+        rebuilt(IconSet::Ascii).screen(80, 24)
+    );
+    h.app.set_now(NOW + 60_000);
+    assert!(h.screen(80, 24).contains(text));
+    h.press(KeyCode::F(12));
+    assert!(!h.screen(80, 24).contains(text));
+
+    h.app.update(&Update::CacheRebuilt(Rebuilt::Owner));
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains("cache rebuilt for new scopes; reading GitHub"),
+        "{screen}"
+    );
+    h.app.update(&Update::BrowseFailed {
+        message: "cannot open the browser: no browser opener found (xdg-open)".into(),
+    });
+    h.app.update(&Update::CacheRebuilt(Rebuilt::Version));
+    let screen = h.screen(120, 24);
+    assert!(screen.contains("cannot open the browser"), "{screen}");
+    assert!(!screen.contains("cache rebuilt"), "{screen}");
+}
+
 /// NEX-191: a newer release shows in the header, but never over a
 /// failure the user has not seen yet.
 #[test]

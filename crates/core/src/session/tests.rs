@@ -2799,6 +2799,54 @@ async fn a_cache_rebuilt_by_another_ngt_is_opened_again() {
     assert_eq!(rows, vec![2]);
 }
 
+/// NEX-431: the preload rebuilt the last session's cache, so the lists
+/// are empty until the first sync. The session says so once, after the
+/// account; the connect that opens the rebuilt file says nothing more.
+#[tokio::test(start_paused = true)]
+async fn a_rebuilt_preload_is_said_once() {
+    fresh_clock();
+    let dir = Dir::new("rebuilt-preload");
+    let other = Owner {
+        scopes: "public_repo".into(),
+        ..owner()
+    };
+    let before = Cache::open(&dir.0, &other).unwrap();
+    seed(&before, vec![pr(7)], Duration::ZERO).await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let connect = {
+        let (dir, state) = (dir.0.clone(), state.clone());
+        move |rebuild| {
+            std::future::ready(
+                Cache::open_with(&dir, &owner(), rebuild).map(|cache| Connected {
+                    provider: Fake(state.clone()),
+                    cache,
+                    label: "me@github.com".into(),
+                }),
+            )
+        }
+    };
+    let mut run = Run::start_rebuild(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    let said: Vec<_> = run
+        .seen
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| matches!(u, Update::CacheRebuilt(_)))
+        .collect();
+    assert!(
+        matches!(
+            said[..],
+            [(1, Update::CacheRebuilt(crate::cache::Rebuilt::Owner))]
+        ),
+        "{:#?}",
+        run.seen
+    );
+    assert!(matches!(run.seen[0], Update::Account { .. }));
+    run.quit().await;
+}
+
 /// NEX-129: another ngt rebuilt the cache, and it does not fit this one
 /// (other token scopes here; another version acts the same). The session
 /// must not rebuild it back, which would delete the other ngt's rows, and
@@ -2854,10 +2902,25 @@ async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
         vec![7]
     );
 
+    assert!(
+        !run.seen
+            .iter()
+            .any(|u| matches!(u, Update::CacheRebuilt(_))),
+        "nothing was rebuilt yet"
+    );
+
     // `r`: the user chose this ngt; now it may rebuild.
     run.send(Command::Refresh).await;
     run.sync_done().await;
     assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Allowed);
+    // The lists are empty until the sync: the header says why (NEX-431).
+    assert!(
+        run.seen
+            .iter()
+            .any(|u| matches!(u, Update::CacheRebuilt(crate::cache::Rebuilt::Owner))),
+        "{:#?}",
+        run.seen
+    );
     assert!(
         other
             .section(Section::review_queue().key, 10)

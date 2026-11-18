@@ -3554,6 +3554,14 @@ impl App {
                 };
                 self.message = Some((message, None, self.now_ms));
             }
+            // NEX-431: the lists are empty until the next read; say why.
+            // It stays until a key, as the config notes do, but never
+            // over a failure.
+            Update::CacheRebuilt(why) => {
+                if self.message().is_none_or(|m| m.tone != Tone::Failure) {
+                    self.message = Some((Message::info(why.words()), None, self.now_ms));
+                }
+            }
             Update::Browsing { url } => self.say(Message::info(format!("opening {url}"))),
             Update::BrowseFailed { message } => self.say(Message::failure(message.clone())),
             // What `y` and `Y` did (NEX-84). OSC 52 has no answer: say

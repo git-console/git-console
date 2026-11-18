@@ -678,6 +678,9 @@ pub enum Update {
         text: String,
         warning: bool,
     },
+    /// The cache on screen was emptied and built again as it opened
+    /// (NEX-431): its lists stay empty until the next read.
+    CacheRebuilt(crate::cache::Rebuilt),
     /// The browser is starting on this page (NEX-70).
     Browsing {
         url: String,
@@ -842,6 +845,7 @@ impl Update {
             Self::ContextFailed { .. } => "ContextFailed",
             Self::NewVersion { .. } => "NewVersion",
             Self::ConfigNotice { .. } => "ConfigNotice",
+            Self::CacheRebuilt(_) => "CacheRebuilt",
             Self::Browsing { .. } => "Browsing",
             Self::BrowseFailed { .. } => "BrowseFailed",
             Self::Copied { .. } => "Copied",
@@ -2819,6 +2823,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.updates.send(u).await.is_ok()
     }
 
+    /// Say that `cache`'s open rebuilt it, if it did (NEX-431): its lists
+    /// stay empty until the next read. The preload says it at start, or
+    /// the connect when it rebuilt the file.
+    async fn send_rebuilt(&self, cache: &Cache) -> bool {
+        match cache.rebuilt() {
+            Some(why) => self.send(Update::CacheRebuilt(why)).await,
+            None => true,
+        }
+    }
+
     async fn show_section(&self) -> bool {
         let Some((cache, _)) = &self.shown else {
             return true;
@@ -3173,6 +3187,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .take(2)
                 .map(|(_, section)| section.clone())
                 .collect();
+        }
+        // A rebuild while connecting: new token scopes, or `r` after
+        // another ngt's rebuild (NEX-431).
+        if !self.send_rebuilt(&c.cache).await {
+            return false;
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
@@ -7440,13 +7459,14 @@ pub async fn run<P, C, F>(
         config_file,
         theme_writes: std::sync::Arc::default(),
     };
-    if let Some((_, label)) = s.shown.clone()
+    if let Some((cache, label)) = s.shown.clone()
         && (!s
             .send(Update::Account {
                 label,
                 previous: None,
             })
             .await
+            || !s.send_rebuilt(&cache).await
             || !s.send_history().await
             || !s.send_prefs().await
             || !s.show_section().await
