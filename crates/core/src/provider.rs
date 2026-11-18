@@ -713,6 +713,19 @@ pub trait Provider {
         numbers: &[u64],
     ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send;
 
+    /// The issues each merged PR `numbers` names closes, in a repo by
+    /// its node ID (#613): each PR read, not readable (gone, or not
+    /// merged), or failed for a reason the same query meets again. An
+    /// organization that keeps an issue from the token marks that PR
+    /// `more`; it fails no other PR. What was read stays when a later
+    /// query fails. `Err`: a rate limit or a refused token, and nothing
+    /// is kept.
+    fn merged_pr_closes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> impl Future<Output = Result<crate::landed::ClosesRead>> + Send;
+
     /// The PR of each push, in a repo by its node ID: the one PR from
     /// the pushed branch that holds the pushed commit, or else the one PR
     /// of the branch the host records with the commit as a head
@@ -1260,6 +1273,14 @@ impl<P: Provider> Provider for Guarded<P> {
         numbers: &[u64],
     ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send {
         self.inner.merged_pr_sizes(repo_node_id, numbers)
+    }
+
+    fn merged_pr_closes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> impl Future<Output = Result<crate::landed::ClosesRead>> + Send {
+        self.inner.merged_pr_closes(repo_node_id, numbers)
     }
 
     fn push_prs(

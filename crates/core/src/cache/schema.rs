@@ -2346,6 +2346,49 @@ ALTER TABLE issues ADD COLUMN fields_json TEXT CHECK (fields_json IS NULL OR (js
   AND json_type(fields_json, '$.items') IS 'array'
   AND json_extract(fields_json, '$.total') >= json_array_length(fields_json, '$.items')));
 "#,
+    // Step 81 (#613, NEX-420): the issues a landed PR closes, read by the
+    // landed sync for Landed's release heads and `closes #n`. One row per
+    // PR (repo, number). `kind`: `read`, a merged PR's links; `not_merged`
+    // and `gone` (GitHub found no PR of that number): no links to read,
+    // so they stay not known and are not read again. `updated_ms`: the
+    // PR's `updatedAt` the read saw (host time), NULL only for `gone`;
+    // `read_ms`: when the read started (ngt's clock). `issues_json`:
+    // `[["owner/name", number], ...]`, host text, in the host's order.
+    // `more`: the PR closes more issues than read, or an organization
+    // kept one from the token. `landed_pr_closes_failed`: a read that
+    // failed for a reason the same query meets again, a strike each
+    // (`events::FAILED_AGAIN`). The landed prune drops the rows of a PR
+    // no landed commit names.
+    r#"
+CREATE TABLE landed_pr_closes (
+  repo_db_id  INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  pr_number   INTEGER NOT NULL CHECK (pr_number > 0),
+  kind        TEXT NOT NULL CHECK (kind IN ('read', 'not_merged', 'gone')),
+  updated_ms  INTEGER CHECK (updated_ms > 0),
+  read_ms     INTEGER NOT NULL CHECK (read_ms > 0),
+  more        INTEGER NOT NULL CHECK (more IN (0, 1)),
+  -- An array of [text, integer > 0]; SQLite's CHECK cannot read every
+  -- element, so the first stands for the shape.
+  issues_json TEXT NOT NULL CHECK (json_valid(issues_json)
+    AND json_type(issues_json) IS 'array'
+    AND (json_array_length(issues_json) = 0
+         OR (json_array_length(issues_json, '$[0]') = 2
+             AND json_type(issues_json, '$[0][0]') IS 'text'
+             AND json_type(issues_json, '$[0][1]') IS 'integer'
+             AND json_extract(issues_json, '$[0][1]') > 0))),
+  CHECK ((kind = 'gone') = (updated_ms IS NULL)),
+  CHECK (kind = 'read' OR (more = 0 AND issues_json = '[]')),
+  PRIMARY KEY (repo_db_id, pr_number)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE landed_pr_closes_failed (
+  repo_db_id   INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  pr_number    INTEGER NOT NULL CHECK (pr_number > 0),
+  failures     INTEGER NOT NULL CHECK (failures > 0),
+  failed_at_ms INTEGER NOT NULL CHECK (failed_at_ms > 0),
+  PRIMARY KEY (repo_db_id, pr_number)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -4997,6 +4997,58 @@ pub(super) fn landed_work(
         .into_iter()
         .map(|n| positive(n, "PR number"))
         .collect::<Result<Vec<u64>>>()?;
+    // #613: merged PRs in reach whose closing links are not stored for
+    // their last update: no `landed_pr_closes` row read at or after the PR
+    // row's update (any row when the cache holds no PR row; a gone PR's
+    // row has no update and is never due), and no fresh `issue_links` row
+    // that holds every link. Not while a strike's wait lasts
+    // (`events::FAILED_AGAIN`), nor after the last. Landings a placed
+    // release holds come first: Landed's release heads name their issues.
+    let top_base = tags
+        .iter()
+        .filter(|t| !t.moving)
+        .filter_map(|t| t.base_seq)
+        .max();
+    let closes_due = tx
+        .prepare(
+            "SELECT c.pr_number, max(coalesce(mc.seq <= ?3, 0)) AS released
+             FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
+             LEFT JOIN pull_requests p
+               ON p.repo_db_id = c.repo_db_id AND p.number = c.pr_number
+             LEFT JOIN landed_pr_closes l
+               ON l.repo_db_id = c.repo_db_id AND l.pr_number = c.pr_number
+             LEFT JOIN landed_pr_closes_failed f
+               ON f.repo_db_id = c.repo_db_id AND f.pr_number = c.pr_number
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2 AND c.pr_number IS NOT NULL
+               AND (l.pr_number IS NULL OR l.updated_ms < p.updated_at_ms)
+               AND (f.failures IS NULL OR (f.failures = 1 AND f.failed_at_ms <= ?5)
+                    OR (f.failures = 2 AND f.failed_at_ms <= ?6))
+               AND NOT EXISTS (SELECT 1 FROM issue_links il
+                               WHERE il.pr_pk = p.pk AND il.updated_ms = p.updated_at_ms
+                                 AND il.links_json ->> '$.more' = 0)
+             GROUP BY c.pr_number
+             ORDER BY released DESC, max(e.occurred_at_ms) DESC, c.pr_number DESC
+             LIMIT ?4",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![
+                    repo,
+                    from_ms,
+                    top_base,
+                    crate::landed::CLOSES_PER_SYNC as i64,
+                    now_ms - crate::events::FAILED_AGAIN[0].as_millis() as i64,
+                    now_ms - crate::events::FAILED_AGAIN[1].as_millis() as i64,
+                ],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read landed PRs without closing links", e))?
+        .into_iter()
+        .map(|(n, released)| Ok((positive(n, "PR number")?, released)))
+        .collect::<Result<Vec<(u64, bool)>>>()?;
     // NEX-335: re-runs that passed, whose earlier attempt is not known.
     let earlier_due = tx
         .prepare(
@@ -5126,6 +5178,7 @@ pub(super) fn landed_work(
         run_states,
         runs_full_ms,
         no_size,
+        closes_due,
         earlier_due,
         jobs_due,
         rollup_due,

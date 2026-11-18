@@ -3035,6 +3035,19 @@ pub(super) fn record_repo_events(
         // Their landed commits went with them (ON DELETE CASCADE): their
         // headlines leave the search indexes too (NEX-83, NEX-32).
         rewrite_indexes(&tx, &["landed_fts", "landed_trigram"])?;
+        // And the closing links and strikes of PRs no landed commit names
+        // now (#613).
+        for table in ["landed_pr_closes", "landed_pr_closes_failed"] {
+            tx.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE (repo_db_id, pr_number) NOT IN
+                       (SELECT repo_db_id, pr_number FROM landed_commits
+                        WHERE pr_number IS NOT NULL)"
+                ),
+                [],
+            )
+            .map_err(|e| Error::cache("prune landed PR closing links", e))?;
+        }
     }
     tx.commit().map_err(|e| Error::cache("commit events", e))?;
     // The WAL still holds the removed rows' old pages (NEX-83).
@@ -3596,6 +3609,12 @@ fn prune_in(
     Ok((deleted, commit_files + path_rows))
 }
 
+/// A landed PR's closing links as `landed_pr_closes.issues_json` stores
+/// them (#613): `[["owner/name", number], ...]`.
+pub(super) fn closes_json(issues: &[(String, u64)]) -> String {
+    serde_json::to_string(issues).expect("strings and integers serialize")
+}
+
 pub(super) fn labels_json(labels: &[Label]) -> String {
     serde_json::Value::Array(
         labels
@@ -3743,6 +3762,99 @@ pub(super) fn record_landed(
             if s.size.is_some() {
                 added += stored;
             }
+        }
+        // #613: the issues each merged PR closes, for the PR's update the
+        // read saw, and the PRs with no links to read. A read that started
+        // before the stored one changes nothing, unless the stored one is
+        // from after a backward clock step. A row stored ends the PR's
+        // strikes. Only a changed answer counts as written: the same
+        // answer again must not repaint the feeds (review of #430).
+        let mut stored_closes = tx
+            .prepare_cached(
+                "SELECT kind, updated_ms, more, issues_json FROM landed_pr_closes
+                 WHERE repo_db_id = ?1 AND pr_number = ?2",
+            )
+            .map_err(|e| Error::cache("prepare landed PR closing links", e))?;
+        let mut closes = tx
+            .prepare_cached(
+                "INSERT INTO landed_pr_closes
+                   (repo_db_id, pr_number, kind, updated_ms, read_ms, more, issues_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (repo_db_id, pr_number) DO UPDATE SET
+                   kind = excluded.kind, updated_ms = excluded.updated_ms,
+                   read_ms = excluded.read_ms, more = excluded.more,
+                   issues_json = excluded.issues_json
+                 WHERE landed_pr_closes.read_ms <= excluded.read_ms
+                    OR landed_pr_closes.read_ms > excluded.read_ms + ?8",
+            )
+            .map_err(|e| Error::cache("prepare landed PR closing links", e))?;
+        let mut cleared = tx
+            .prepare_cached(
+                "DELETE FROM landed_pr_closes_failed WHERE repo_db_id = ?1 AND pr_number = ?2",
+            )
+            .map_err(|e| Error::cache("prepare landed PR closing links", e))?;
+        let rows = l
+            .closes
+            .reads
+            .iter()
+            .map(|c| {
+                (
+                    c.number,
+                    "read",
+                    Some(c.updated_ms),
+                    c.more,
+                    closes_json(&c.issues),
+                )
+            })
+            .chain(l.closes.unreadable.iter().map(|(n, at)| {
+                let kind = if at.is_some() { "not_merged" } else { "gone" };
+                (*n, kind, *at, false, "[]".to_owned())
+            }));
+        for (n, kind, updated_ms, more, issues) in rows {
+            let number = to_i64(n, "PR number")?;
+            type Stored = (String, Option<i64>, bool, String);
+            let before: Option<Stored> = stored_closes
+                .query_row(params![repo, number], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .optional()
+                .map_err(|e| Error::cache(format!("read the closing links of PR {number}"), e))?;
+            let wrote = closes
+                .execute(params![
+                    repo,
+                    number,
+                    kind,
+                    updated_ms,
+                    started_ms,
+                    more,
+                    issues,
+                    CLOCK_STEP_MS
+                ])
+                .map_err(|e| Error::cache(format!("store the closing links of PR {number}"), e))?;
+            if wrote > 0 {
+                cleared
+                    .execute(params![repo, number])
+                    .map_err(|e| Error::cache(format!("clear the strikes of PR {number}"), e))?;
+                if before != Some((kind.to_owned(), updated_ms, more, issues)) {
+                    added += 1;
+                }
+            }
+        }
+        // A strike for each PR whose read failed for a reason the same
+        // query meets again (`events::FAILED_AGAIN`). It shows nothing new.
+        let mut strike = tx
+            .prepare_cached(
+                "INSERT INTO landed_pr_closes_failed (repo_db_id, pr_number, failures, failed_at_ms)
+                 VALUES (?1, ?2, 1, ?3)
+                 ON CONFLICT (repo_db_id, pr_number) DO UPDATE SET
+                   failures = landed_pr_closes_failed.failures + 1,
+                   failed_at_ms = excluded.failed_at_ms",
+            )
+            .map_err(|e| Error::cache("prepare landed PR closing-link strikes", e))?;
+        for n in &l.closes.failed {
+            strike
+                .execute(params![repo, to_i64(*n, "PR number")?, started_ms])
+                .map_err(|e| Error::cache(format!("store a strike for PR {n}"), e))?;
         }
         let mut event = tx
             .prepare_cached(

@@ -1840,8 +1840,9 @@ pub(super) fn closed_by(
 pub(super) type ClosesByPr = std::collections::HashMap<(u64, u64), Vec<(String, u64)>>;
 
 /// The PRs of `keys` (repo, number) whose closing links are stored for
-/// their last update with no more issues than read (NEX-426): their
-/// `closes_by_pr` is the whole answer.
+/// their last update with no more issues than read (NEX-426): by the PR
+/// view or `:next` (`issue_links`), or by the landed sync
+/// (`landed_pr_closes`, #613). Their `closes_by_pr` is the whole answer.
 pub(super) fn links_read(
     conn: &Connection,
     keys: &[(u64, u64)],
@@ -1869,13 +1870,52 @@ pub(super) fn links_read(
             out.insert((u64_of(repo, "repo ID")?, u64_of(pr, "PR number")?));
         }
     }
+    for (repo, pr, more, _) in landed_closes(conn, &keys)? {
+        if !more {
+            out.insert((u64_of(repo, "repo ID")?, u64_of(pr, "PR number")?));
+        }
+    }
     Ok(out)
+}
+
+/// One landed PR's closing links as stored (#613): repo ID, number,
+/// `more`, and each issue as `owner/name` and number.
+type LandedCloses = (i64, i64, bool, Vec<(String, u64)>);
+
+/// The landed sync's closing links of these PRs (#613, step 81; `keys`
+/// as JSON), each as repo ID, number, `more` and its issues. Only a
+/// merged PR's read (not one GitHub could not give), for its last update: at or after the stored PR row's, or any when
+/// the cache holds no row of the PR.
+fn landed_closes(conn: &Connection, keys: &str) -> Result<Vec<LandedCloses>> {
+    let rows: Vec<(i64, i64, bool, String)> = conn
+        .prepare_cached(
+            "SELECT l.repo_db_id, l.pr_number, l.more, l.issues_json FROM json_each(?1) j
+             CROSS JOIN landed_pr_closes l
+               ON l.repo_db_id = j.value ->> 0 AND l.pr_number = j.value ->> 1
+             LEFT JOIN pull_requests p
+               ON p.repo_db_id = l.repo_db_id AND p.number = l.pr_number
+             WHERE l.kind = 'read' AND (p.pk IS NULL OR l.updated_ms >= p.updated_at_ms)",
+        )
+        .and_then(|mut s| {
+            s.query_map([keys], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect()
+        })
+        .map_err(|e| Error::cache("read the closing links of landed PRs", e))?;
+    rows.into_iter()
+        .map(|(repo, pr, more, json)| {
+            let issues: Vec<(String, u64)> = serde_json::from_str(&json).map_err(|_| {
+                Error::Internal("cache holds an invalid landed closing links row".into())
+            })?;
+            Ok((repo, pr, more, issues))
+        })
+        .collect()
 }
 
 /// The issues each of these merged PRs closes (`keys`: repo ID and
 /// number), by the PR's repo ID and number (NEX-422: Landed's `closes
 /// #n`): from the closing PRs the issue tabs read, and from merged PRs'
-/// own stored closing links for their last update. Each issue as
+/// own stored closing links for their last update (`issue_links`, and
+/// the landed sync's `landed_pr_closes`, #613). Each issue as
 /// `owner/name` and number. Only the keys asked are read: Landed shows a
 /// window of rows, not every merged PR (review of NEX-422).
 pub(super) fn closes_by_pr(conn: &Connection, keys: &[(u64, u64)]) -> Result<ClosesByPr> {
@@ -1921,6 +1961,12 @@ pub(super) fn closes_by_pr(conn: &Connection, keys: &[(u64, u64)]) -> Result<Clo
     for (repo, pr, json) in links {
         for issue in crate::links::from_stored(&json)?.issues {
             rows.push((repo, pr, issue.repo, to_i64(issue.number, "issue number")?));
+        }
+    }
+    // And the landed sync's reads of them (#613).
+    for (repo, pr, _, issues) in landed_closes(conn, &keys)? {
+        for (full_name, number) in issues {
+            rows.push((repo, pr, full_name, to_i64(number, "issue number")?));
         }
     }
     let mut out = ClosesByPr::new();

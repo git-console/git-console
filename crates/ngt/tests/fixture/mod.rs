@@ -334,6 +334,7 @@ impl Events {
             frontier: Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
         };
@@ -653,6 +654,7 @@ impl Events {
             frontier: Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
         };
@@ -958,6 +960,7 @@ impl Events {
                 frontier: Frontier::Keep,
                 chain_below: None,
                 sizes: Vec::new(),
+                closes: Default::default(),
                 run_facts: Default::default(),
                 rollups: Default::default(),
             }

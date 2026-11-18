@@ -203,6 +203,10 @@ struct State {
     /// for; with none queued, the host gives no size.
     sizes: Mutex<VecDeque<Result<Vec<crate::landed::PrSize>>>>,
     size_calls: Mutex<Vec<Vec<u64>>>,
+    /// Answers for `merged_pr_closes` (#613), and the PRs each asked
+    /// for; with none queued, no merged PR is read.
+    closes: Mutex<VecDeque<Result<crate::landed::ClosesRead>>>,
+    closes_calls: Mutex<Vec<Vec<u64>>>,
     /// Answers for `push_prs`, and the events each asked for; with none
     /// queued, the host gives no PR.
     push_prs: Mutex<VecDeque<Result<Vec<crate::events::PushPr>>>>,
@@ -907,6 +911,16 @@ impl Provider for Fake {
                 .map(|&number| crate::landed::PrSize { number, size: None })
                 .collect())
         })
+    }
+
+    async fn merged_pr_closes(
+        &self,
+        _repo_node_id: &str,
+        numbers: &[u64],
+    ) -> Result<crate::landed::ClosesRead> {
+        self.0.closes_calls.lock().unwrap().push(numbers.to_vec());
+        let next = self.0.closes.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Default::default()))
     }
 
     async fn push_prs(
@@ -10448,6 +10462,7 @@ mod landed {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
         };
@@ -10735,6 +10750,256 @@ mod landed {
             *state.size_calls.lock().unwrap(),
             [vec![42], vec![42]],
             "read once it holds; no PR, nothing to ask"
+        );
+    }
+
+    /// #613 (live check of NEX-426: both cli/cli release heads said
+    /// `fixes ? not known`): the landed sync reads the closing links of
+    /// a landed PR that is not in the PR list's cache. A failed read keeps
+    /// them not known; the next sync reads them, then not again while
+    /// they hold for the PR's last update. A later update makes the PR
+    /// due again; a low GraphQL budget holds the read. A failed read
+    /// (403, a timeout, malformed JSON) and a rate limit change nothing
+    /// stored, and a rate limit holds the account.
+    #[tokio::test(start_paused = true)]
+    async fn landed_prs_get_their_closing_links_from_the_landed_sync() {
+        use crate::landed::PrCloses;
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-pr-closes").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.0.0", 'c', 30 * MIN)]));
+        let host = |message: &str| Error::Host {
+            host: "github.com".into(),
+            message: message.into(),
+        };
+        state
+            .closes
+            .lock()
+            .unwrap()
+            .push_back(Err(host("HTTP 502")));
+        let sync = || async {
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap()
+        };
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let shown = || async {
+            let f = feed(&cache).await;
+            let row = f.rows.iter().find(|r| r.oid == o('c')).unwrap().clone();
+            let fixed = f.facts.unwrap().releases[0].fixed[0].clone().unwrap();
+            (row.pr, row.closes, fixed.issues)
+        };
+        let stored = || async {
+            cache
+                .call(|c| {
+                    let mut s = c
+                        .prepare(
+                            "SELECT pr_number, updated_ms, read_ms, more, issues_json
+                             FROM landed_pr_closes ORDER BY pr_number",
+                        )
+                        .unwrap();
+                    let rows = s
+                        .query_map([], |r| {
+                            Ok(format!(
+                                "{} {} {} {} {}",
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, i64>(1)?,
+                                r.get::<_, i64>(2)?,
+                                r.get::<_, i64>(3)?,
+                                r.get::<_, String>(4)?
+                            ))
+                        })
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap();
+                    Ok(rows)
+                })
+                .await
+                .unwrap()
+        };
+        let calls = || state.closes_calls.lock().unwrap().clone();
+
+        let w = sync().await;
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(calls(), [vec![42]]);
+        assert_eq!(
+            shown().await,
+            (PrLink::Pr(42), Vec::new(), Vec::new()),
+            "a failed read: not known"
+        );
+        assert!(stored().await.is_empty(), "nothing stored, never none");
+
+        quiet();
+        let seven = ("org/app".to_owned(), 7);
+        state
+            .closes
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::landed::ClosesRead {
+                reads: vec![PrCloses {
+                    number: 42,
+                    updated_ms: 41,
+                    issues: vec![seven.clone()],
+                    more: false,
+                }],
+                ..Default::default()
+            }));
+        sync().await;
+        assert_eq!(
+            shown().await,
+            (PrLink::Pr(42), vec![seven.clone()], vec![seven.clone()])
+        );
+        let read = stored().await;
+        assert_eq!(read.len(), 1);
+
+        quiet();
+        sync().await;
+        assert_eq!(calls().len(), 2, "read once it holds");
+
+        // The PR list stores #42 at a later update: due again. A low
+        // budget holds the read.
+        seed(&cache, vec![pr(1), pr(42)], MIN).await;
+        *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+            remaining: 10,
+            limit: 5_000,
+            reset_ms: clock() + ms_of(30 * MIN),
+        });
+        quiet();
+        sync().await;
+        assert_eq!(calls().len(), 2, "the budget is low");
+        *state.budget.lock().unwrap() = None;
+        assert_eq!(
+            shown().await.1,
+            Vec::new(),
+            "read for an older update: not known"
+        );
+
+        for (name, e) in [
+            ("403", host("HTTP 403: Forbidden")),
+            (
+                "timeout",
+                Error::Network {
+                    host: "github.com".into(),
+                    message: "timed out".into(),
+                },
+            ),
+            ("malformed", host("unexpected answer: bad JSON")),
+        ] {
+            quiet();
+            state.closes.lock().unwrap().push_back(Err(e));
+            let w = sync().await;
+            assert!(w.failed.is_empty(), "{name}: {:?}", w.failed);
+            assert_eq!(stored().await, read, "{name}");
+        }
+        assert_eq!(calls().len(), 5);
+        quiet();
+        state
+            .closes
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 600,
+            }));
+        let e = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), crate::ErrorCode::RateLimited, "{e}");
+        assert_eq!(stored().await, read, "rate limited");
+        assert!(
+            cache
+                .world_hold()
+                .await
+                .unwrap()
+                .is_some_and(|t| t > clock()),
+            "a rate limit holds the account"
+        );
+    }
+
+    /// Review of #613: an organization that keeps data from the token
+    /// (SAML, OAuth app restrictions) fails no landed sync: the landings,
+    /// runs and tags read before the closing links stay, and the next
+    /// sync reads the links again. A PR whose list it hid in part is
+    /// stored `more`: its release head says "more not known".
+    #[tokio::test(start_paused = true)]
+    async fn an_org_denial_in_the_closing_links_fails_no_landed_sync() {
+        use crate::landed::{ClosesRead, PrCloses};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-pr-closes-denied").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.0.0", 'c', 30 * MIN)]));
+        state
+            .closes
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::org_denial(
+                "the issues of a PR",
+                "authorize the token".into(),
+            )));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        assert_eq!(
+            f.rows.iter().map(|r| r.oid.clone()).collect::<Vec<_>>(),
+            [o('c'), o('b')],
+            "the landings stay"
+        );
+        assert_eq!(release_of(&f)[0], (o('c'), released("v1.0.0")));
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let seven = ("org/app".to_owned(), 7);
+        state.closes.lock().unwrap().push_back(Ok(ClosesRead {
+            reads: vec![PrCloses {
+                number: 42,
+                updated_ms: 41,
+                issues: vec![seven.clone()],
+                more: true,
+            }],
+            ..ClosesRead::default()
+        }));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(*state.closes_calls.lock().unwrap(), [vec![42], vec![42]]);
+        let fixed = feed(&cache).await.facts.unwrap().releases[0].fixed[0]
+            .clone()
+            .unwrap();
+        assert_eq!(
+            fixed,
+            crate::landed::ReleaseFixes {
+                issues: vec![seven],
+                whole: false,
+            },
+            "more not known"
         );
     }
 
@@ -11514,6 +11779,7 @@ mod landed {
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    closes: Default::default(),
                     run_facts: Default::default(),
                     rollups: Default::default(),
                 },
@@ -14728,6 +14994,7 @@ mod landing_runs {
                     frontier: Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    closes: Default::default(),
                     run_facts: Default::default(),
                     rollups: Default::default(),
                 },

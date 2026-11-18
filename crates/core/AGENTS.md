@@ -985,6 +985,23 @@ actionable.
   or after the row's: two host times, never ngt's clock. The issue row
   read takes every column `SELECT_ISSUE` lists: a fixed count (40) once
   dropped `moved_to` when step 80 added a column.
+
+- Landed PRs' closing links (#613): the landed sync reads them into
+  `landed_pr_closes` (step 81), keyed by repo and PR number: most landed
+  PRs have no `pull_requests` row, so `issue_links` cannot hold them.
+  `issues::links_read` and `closes_by_pr` read both tables; a
+  `landed_pr_closes` row counts only when no stored PR row is newer.
+  The due list (`LandedWork::closes_due`) puts released landings first,
+  by the stored tags: on a repo's first sync no tag is stored yet, so
+  that sync reads the newest PRs.
+  Every landed read stops the repo's sync on `stops_all`, and an org
+  denial is `Error::Auth`: a read that can meet one (it names data of
+  other repos, as closing links do) must not stop on it
+  (`e.stops_all() && !e.is_org_denial()`), or one SAML-hidden issue
+  throws away the sync's landings and ends the world sync (review of
+  #613). A PR the read can never store gets a row or a strike, or it
+  stays first in the due list and costs a query each sync.
+
 - dist 0.33's shell and PowerShell installers write a receipt
   (`<config home>/ngt/ngt-receipt.json`) even with
   `install-updater = false`; only `NGT_DISABLE_UPDATE=1` or

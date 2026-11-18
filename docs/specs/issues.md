@@ -401,21 +401,47 @@ problem line says `your issues not read: …`, the lane's head says
 
 Landed's release heads among the rows name the issues the release
 fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
-──`. From stored facts only, with no new read:
+──`. The view reads stored facts only; the landed sync reads the links
+(below):
 
 - A release's own commits are the chain commits whose first release
   (`landed::first_release`, by publish order) is it, wherever they sit
   on the chain: a patch release published later can tag an older
   commit, and takes none of the release before.
 - The issues are those the PRs of those commits close: the PR's stored
-  closing links for its last update (`issue_links`, step 54), and the
-  stored closing PRs of the issue tabs' reads (`issue_fixes`, merged).
-- The list is whole only when a release published before it holds a
-  chain commit (so commits older than the stored chain are not its
-  own), every chain commit up to its base is stored as a landing with a
-  known PR link and a known first release, and each PR's closing links
-  are stored for its last update with no more issues than read. A push
-  with no PR closes nothing through a link.
+  closing links for its last update (`issue_links`, step 54, from the
+  PR view and `:next`; `landed_pr_closes`, step 81, from the landed
+  sync), and the stored closing PRs of the issue tabs' reads
+  (`issue_fixes`, merged).
+- The landed sync reads them (#613): after it maps commits to PRs, it
+  reads `closingIssuesReferences` (25 issues a PR) of each landed PR in
+  reach whose links are not stored for its last update. PRs whose
+  landing a placed release holds go first (a release head names their
+  issues), then the PRs of the sync's new landings, then the newest.
+  50 PRs a query (1 point and about 0.8 s on cli/cli, 2026-11-18), at
+  most 100 a repo per sync; the rest wait for the next syncs. While the
+  token's GraphQL budget is under its reserve, the read waits. A failed
+  read stores nothing and keeps the links not known; a rate limit holds
+  the account as any landed read does. An organization that keeps an
+  issue from the token (SAML, OAuth app restrictions) marks only that
+  PR's list as more than read, and fails no sync. A PR GitHub has no
+  merged PR for (gone, or not merged) is not read again, and keeps its
+  release not known. A read that fails for a reason the same query meets
+  again (a malformed answer) waits 1 hour, then 6, then stops. A merged
+  PR's links are read again only when the stored PR row shows a later
+  update: with no PR row, never (a known limit; a merged PR keeps its
+  closing links).
+- The list is whole only when a release published before it holds the
+  stored chain's lowest commit (so commits older than the stored chain
+  are not its own; the chain starts at the oldest landing, not at the
+  branch's first commit), the stored chain has no gap up to its base,
+  every chain commit up to its base that no release published before it
+  holds is stored as a landing with a known PR link and a known first
+  release, and each PR's closing links are stored for its last update
+  with no more issues than read. A push with no PR closes nothing
+  through a link. Fixed (#613, live on cli/cli): the rule counted the
+  chain from 1 and every commit up to the base, so a pruned chain or a
+  missing landing under an older release made every list "not known".
 - Only the releases that can head a row of the window are read (a base
   at or above the window's oldest landing), and only their PRs' links:
   Landed shows a window, not every release (review of NEX-426).

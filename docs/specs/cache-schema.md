@@ -2665,6 +2665,37 @@ only when the stored field of its own direction is 0.
       may miss it. Two host times, never ngt's clock against GitHub's.
       NULL: stored before step 80; the comments then count as not known
       until the next detail read.
+81. The issues a landed PR closes (schema step 81, #613, NEX-420,
+    `docs/specs/issues.md` "Issues per release").
+    - `landed_pr_closes`: one row per landed PR (repo ID and number, the
+      stable key), as the landed sync's read of its closing links gave
+      them. `kind`: `read` (a merged PR's links), `not_merged` or `gone`
+      (GitHub found no PR of that number): no links to read, so the PR
+      leaves the due list and its links stay not known, never none.
+      `updated_ms` is the PR's `updatedAt` the read saw (host time, > 0;
+      NULL only for `gone`), `read_ms` when the read started (ngt's
+      clock, > 0), `issues_json` each issue as `["owner/name", number]`
+      (host text, the host's order; `[]` unless `read`), `more` when the
+      PR closes more issues than read (25 a PR) or an organization kept
+      one from the token (0 unless `read`). CHECKs refuse a JSON value
+      that is not an array, and a first element that is not a name and a
+      positive number (a CHECK cannot read every element).
+    - `landed_pr_closes_failed`: a read of the PR that failed for a reason
+      the same query meets again (a malformed answer, an HTTP 4xx): its
+      strikes and the last one's time. The PR is due again 1 hour after
+      the first strike, 6 hours after the second, and never after the
+      third (`events::FAILED_AGAIN`). A stored row ends its strikes.
+    - A row counts for the PR only when no stored PR row is newer: its
+      `updated_ms` is at or after `pull_requests.updated_at_ms`, or the
+      cache holds no row of the PR. Else the PR is due again, and its
+      links are not known; the row stays until the next read replaces it.
+    - A read that started before the stored one replaces nothing, unless
+      the stored one is from after a backward clock step. A failed or
+      rate-limited read writes nothing, so "not read" never turns into
+      "closes none". The rows are written in the landed sync's
+      transaction.
+    - The events prune drops the rows (both tables) of a PR no landed
+      commit names.
 
 ### Background detail batches
 

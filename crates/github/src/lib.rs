@@ -568,6 +568,14 @@ impl Provider for GitHub {
         landed::merged_pr_sizes(&self.client, repo_node_id, numbers).await
     }
 
+    async fn merged_pr_closes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> Result<ngt_core::landed::ClosesRead> {
+        landed::merged_pr_closes(&self.client, repo_node_id, numbers).await
+    }
+
     async fn push_prs(
         &self,
         repo_node_id: &str,

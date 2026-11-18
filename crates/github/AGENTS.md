@@ -536,3 +536,15 @@ actionable.
   check page goes through `Queries::checks_page`. A new field in a
   fragment that GHES reads: run `scripts/check_graphql_schemas.py`
   first; it found this one.
+
+- Closing links of merged PRs (#613, live 2026-11-18, cli/cli):
+  `pullRequest(number:) { merged updatedAt closingIssuesReferences(first:
+  25) { totalCount nodes { number repository { nameWithOwner } } } }`,
+  50 aliases under the repo's node, costs 1 point and about 0.8 s (100
+  also cost 1 point in a dry run). A merged PR keeps its closing links
+  after the merge. Only 4 of 50 recent cli/cli merged PRs linked an
+  issue: most release heads list few issues, and that is true.
+  A linked issue can sit in another organization: read the links with
+  `graphql_partial` and `Option` nodes, as `links.rs` does (NEX-143);
+  plain `graphql` turns one hidden issue into an `Error::Auth` for the
+  whole batch.

@@ -25,10 +25,18 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 81 (#613): no closing links of landed PRs. Run it first
+/// in a test that sets `user_version` to 80. The other `UNDO_` texts
+/// undo it too.
+const UNDO_81: &str = "
+DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
+";
+
 /// Undoes step 80 (NEX-426): no issue fields, and no update time with
 /// an issue's detail. Run it first in a test that sets `user_version` to
 /// 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 ";
 
@@ -36,6 +44,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 ";
@@ -45,6 +54,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_repos;
@@ -55,6 +65,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
@@ -69,6 +80,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
@@ -84,12 +96,14 @@ ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
 /// first in a test that sets `user_version` below 75 and does not run
 /// `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_75: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE review_comments DROP COLUMN published_at_ms;
 ";
 
 /// Undoes step 74 (NEX-421): no issues. Run it first in a test that
 /// sets `user_version` below 74, after `UNDO_75`.
 const UNDO_74: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE issue_triage; DROP TABLE issue_members;
 DROP TABLE issue_comment_fts; DROP TABLE issue_comment_trigram; DROP TABLE issue_comments;
 DROP TABLE issue_details;
@@ -105,6 +119,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
@@ -128,6 +143,7 @@ ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 /// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
 /// it first in a test that sets `user_version` below 69, after `UNDO_70`.
 const UNDO_69: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
 DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
@@ -151,6 +167,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
@@ -237,6 +254,7 @@ PRAGMA user_version = 57;
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
 const UNDO_57: &str = "
+DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
 DROP TABLE event_pr_reads;
@@ -4123,6 +4141,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
             rows: rows.iter().map(|c| o(*c)).collect(),
         }),
         sizes: Vec::new(),
+        closes: Default::default(),
         run_facts: Default::default(),
         rollups: Default::default(),
     };
@@ -7417,6 +7436,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        closes: Default::default(),
         run_facts: Default::default(),
         rollups: Default::default(),
     };
@@ -7487,6 +7507,7 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        closes: Default::default(),
         run_facts: Default::default(),
         rollups: Default::default(),
     }
@@ -8121,6 +8142,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 frontier: crate::landed::Frontier::Keep,
                 chain_below: None,
                 sizes: Vec::new(),
+                closes: Default::default(),
                 run_facts: Default::default(),
                 rollups: Default::default(),
             },
@@ -8483,6 +8505,7 @@ mod search_more {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
         };
@@ -10044,6 +10067,7 @@ async fn an_old_busy_cache_reads_fast() {
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    closes: Default::default(),
                     run_facts: Default::default(),
                     rollups: Default::default(),
                 },
@@ -10892,6 +10916,7 @@ mod flow_rows {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
         }
     }
@@ -11600,6 +11625,347 @@ mod flow_rows {
             (feed.rows[0].seq, &feed.rows[0].release),
             (None, &Release::Unknown)
         );
+    }
+
+    /// #613: the landed sync's read of a merged PR's closing links makes
+    /// a release head's list of fixed issues whole, and gives the
+    /// landing's `closes #n`. The PRs whose links are due come released
+    /// first; a read counts only for the PR's last update (a later update
+    /// of the stored PR row makes it due again, and no longer counts); an
+    /// older read never replaces a newer one; a PR that closes more issues
+    /// than read is not whole. The rows leave with their landings.
+    #[tokio::test]
+    async fn a_landed_prs_closing_links_name_a_releases_fixes() {
+        use crate::landed::{
+            ChainUpdate, Filter, PrCloses, ReleasesRead, StoredTag, Tag, TagSource,
+        };
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            "landed-pr-closes",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+                ev(7, "push", main, 'd'),
+            ],
+        )
+        .await;
+        let tag = |name: &str, at: char, ms: i64, base: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(at),
+                at_ms: ms,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        // a (#5, a stored PR row updated at 10), b (#6) and c (#7); d is a
+        // push. v0.9.0 holds a, v1.0.0 holds b: its own commit.
+        let mut read = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(9, 'b', 0, PrLink::Pr(6), Some("Six")),
+                commit(8, 'c', 0, PrLink::Pr(7), Some("Seven")),
+                commit(7, 'd', 0, PrLink::None, None),
+            ],
+            &[10, 9, 8, 7],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('d'), 4), (oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                tag("v0.9.0", 'a', T - 570_000, 1),
+                tag("v1.0.0", 'b', T - 60_000, 2),
+            ],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let due = || async {
+            cache
+                .landed_work(1, T - 86_400_000, T)
+                .await
+                .unwrap()
+                .closes_due
+        };
+        assert_eq!(due().await, [(6, true), (5, true), (7, false)]);
+        let v1 = || async {
+            let feed = cache
+                .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let closes: Vec<(String, Vec<(String, u64)>)> = feed
+                .rows
+                .iter()
+                .map(|r| (r.oid.clone(), r.closes.clone()))
+                .collect();
+            (feed.facts.unwrap().releases[0].fixed[1].clone(), closes)
+        };
+        let (fixed, _) = v1().await;
+        assert_eq!(
+            fixed,
+            Some(crate::landed::ReleaseFixes {
+                issues: Vec::new(),
+                whole: false,
+            }),
+            "not read: not known"
+        );
+        let closes = |number: u64, updated_ms: i64, issues: &[u64], more: bool| PrCloses {
+            number,
+            updated_ms,
+            issues: issues
+                .iter()
+                .map(|n| ("org/repo1".to_owned(), *n))
+                .collect(),
+            more,
+        };
+        let store = |reads: Vec<PrCloses>, started: i64| {
+            let mut l = landed(vec![], &[], vec![]);
+            l.closes.reads = reads;
+            let cache = cache.clone();
+            async move { cache.record_landed(l, started, started).await.unwrap() }
+        };
+        let wrote = store(
+            vec![closes(6, 20, &[30], false), closes(7, 20, &[], false)],
+            T + 10,
+        )
+        .await;
+        assert!(wrote > 0, "a new answer counts as written");
+        let (fixed, rows) = v1().await;
+        assert_eq!(
+            fixed,
+            Some(crate::landed::ReleaseFixes {
+                issues: vec![("org/repo1".to_owned(), 30)],
+                whole: true,
+            })
+        );
+        assert_eq!(rows[2], (oid('b'), vec![("org/repo1".to_owned(), 30)]));
+        assert_eq!(due().await, [(5, true)]);
+        assert_eq!(
+            store(vec![closes(6, 20, &[30], false)], T + 11).await,
+            0,
+            "the same answer again is no change"
+        );
+        store(vec![closes(6, 20, &[31], false)], T + 5).await;
+        assert_eq!(
+            v1().await.0.unwrap().issues,
+            [("org/repo1".to_owned(), 30)],
+            "an older read"
+        );
+        store(vec![closes(6, 20, &[30], true)], T + 12).await;
+        assert!(!v1().await.0.unwrap().whole, "more issues than read");
+        // PR #5's stored row is at update 10: a read for update 5 is
+        // older, and stays due; a read for update 10 is its own.
+        store(vec![closes(5, 5, &[40], false)], T + 13).await;
+        assert_eq!(due().await, [(5, true)]);
+        assert_eq!(v1().await.1[3], (oid('a'), Vec::new()));
+        store(vec![closes(5, 10, &[40], false)], T + 14).await;
+        assert!(due().await.is_empty());
+        assert_eq!(
+            v1().await.1[3],
+            (oid('a'), vec![("org/repo1".to_owned(), 40)])
+        );
+        // The schema refuses other shapes.
+        for sql in [
+            "UPDATE landed_pr_closes SET issues_json = 'not json'",
+            "UPDATE landed_pr_closes SET issues_json = '{}'",
+            "UPDATE landed_pr_closes SET more = 2",
+            "UPDATE landed_pr_closes SET pr_number = 0",
+        ] {
+            let sql = sql.to_owned();
+            let refused = cache
+                .call(move |c| c.execute(&sql, []).map_err(|e| Error::cache("write", e)))
+                .await;
+            assert!(refused.is_err(), "accepted");
+        }
+        // The landings leave after the retention, and their links too.
+        let quiet = crate::events::RepoEvents {
+            repo_db_id: 1,
+            events: vec![],
+            etag: None,
+            complete_since_ms: None,
+            not_modified: true,
+            older_cursor: None,
+        };
+        let later = T + 91 * 86_400_000;
+        cache.record_repo_events(quiet, later, later).await.unwrap();
+        let left: i64 = cache
+            .call(|c| {
+                c.query_row("SELECT count(*) FROM landed_pr_closes", [], |r| r.get(0))
+                    .map_err(|e| Error::cache("read", e))
+            })
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+        drop(dir);
+    }
+
+    /// Review of #613: a PR GitHub has no merged PR for (gone, or not
+    /// merged) gets a row that leaves the due list and keeps its release
+    /// head not known, never "none". A PR whose read failed for a reason
+    /// the same query meets again waits 1 hour, then 6, then is not read
+    /// again; a later read of it ends its strikes. The schema refuses rows
+    /// of other shapes.
+    #[tokio::test]
+    async fn unreadable_and_failed_closing_links_leave_the_due_list() {
+        use crate::landed::{
+            ChainUpdate, ClosesRead, Filter, PrCloses, ReleasesRead, StoredTag, Tag, TagSource,
+        };
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            "landed-pr-closes-unreadable",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+            ],
+        )
+        .await;
+        let tag = |name: &str, at: char, ms: i64, base: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(at),
+                at_ms: ms,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let mut read = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(9, 'b', 0, PrLink::Pr(6), Some("Six")),
+                commit(8, 'c', 0, PrLink::Pr(7), Some("Seven")),
+            ],
+            &[10, 9, 8],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                tag("v0.9.0", 'a', T - 570_000, 1),
+                tag("v1.0.0", 'b', T - 60_000, 2),
+            ],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let due = |now: i64| {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .landed_work(1, T - 86_400_000, now)
+                    .await
+                    .unwrap()
+                    .closes_due
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .collect::<Vec<u64>>()
+            }
+        };
+        let store = |read: ClosesRead, started: i64| {
+            let mut l = landed(vec![], &[], vec![]);
+            l.closes = read;
+            let cache = cache.clone();
+            async move { cache.record_landed(l, started, started).await.unwrap() }
+        };
+        assert_eq!(due(T).await, [6, 5, 7]);
+        // #6 is gone, #7 not merged.
+        store(
+            ClosesRead {
+                unreadable: vec![(6, None), (7, Some(30))],
+                ..ClosesRead::default()
+            },
+            T + 1,
+        )
+        .await;
+        assert_eq!(due(T).await, [5]);
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        assert_eq!(
+            feed.facts.unwrap().releases[0].fixed[1],
+            Some(crate::landed::ReleaseFixes {
+                issues: Vec::new(),
+                whole: false,
+            }),
+            "not known, never none"
+        );
+        // #5 fails: 1 hour, then 6, then never.
+        let hour = 3_600_000;
+        let strike = |at: i64| {
+            store(
+                ClosesRead {
+                    failed: vec![5],
+                    ..ClosesRead::default()
+                },
+                at,
+            )
+        };
+        strike(T).await;
+        assert!(due(T + hour - 1).await.is_empty());
+        assert_eq!(due(T + hour).await, [5]);
+        strike(T + hour).await;
+        assert!(due(T + 7 * hour - 1).await.is_empty());
+        assert_eq!(due(T + 7 * hour).await, [5]);
+        strike(T + 7 * hour).await;
+        assert!(due(T + 1_000 * hour).await.is_empty(), "never again");
+        // A read of #5 ends its strikes.
+        store(
+            ClosesRead {
+                reads: vec![PrCloses {
+                    number: 5,
+                    updated_ms: 10,
+                    issues: Vec::new(),
+                    more: false,
+                }],
+                ..ClosesRead::default()
+            },
+            T + 8 * hour,
+        )
+        .await;
+        let strikes: i64 = cache
+            .call(|c| {
+                c.query_row("SELECT count(*) FROM landed_pr_closes_failed", [], |r| {
+                    r.get(0)
+                })
+                .map_err(|e| Error::cache("read", e))
+            })
+            .await
+            .unwrap();
+        assert_eq!(strikes, 0);
+        // The schema refuses other shapes.
+        for sql in [
+            "UPDATE landed_pr_closes SET updated_ms = 0 WHERE pr_number = 5",
+            "UPDATE landed_pr_closes SET read_ms = 0 WHERE pr_number = 5",
+            "UPDATE landed_pr_closes SET updated_ms = NULL WHERE pr_number = 5",
+            "UPDATE landed_pr_closes SET updated_ms = 5 WHERE pr_number = 6",
+            "UPDATE landed_pr_closes SET kind = 'other' WHERE pr_number = 5",
+            "UPDATE landed_pr_closes SET more = 1 WHERE pr_number = 7",
+            r#"UPDATE landed_pr_closes SET issues_json = '[["o/r", 1]]' WHERE pr_number = 7"#,
+            r#"UPDATE landed_pr_closes SET issues_json = '[["o/r", 0]]' WHERE pr_number = 5"#,
+            r#"UPDATE landed_pr_closes SET issues_json = '[[1, 2]]' WHERE pr_number = 5"#,
+            r#"UPDATE landed_pr_closes SET issues_json = '[["o/r"]]' WHERE pr_number = 5"#,
+            "INSERT INTO landed_pr_closes_failed VALUES (1, 9, 0, 1)",
+            "INSERT INTO landed_pr_closes_failed VALUES (1, 9, 1, 0)",
+        ] {
+            let sql = sql.to_owned();
+            let refused = cache
+                .call(move |c| c.execute(&sql, []).map_err(|e| Error::cache("write", e)))
+                .await;
+            assert!(refused.is_err(), "accepted");
+        }
+        drop(dir);
     }
 
     /// NEX-422: an issue's ship tag comes from Landed's stored releases
@@ -17287,6 +17653,7 @@ mod landed_new {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
         };
@@ -19039,6 +19406,36 @@ mod issues {
             .unwrap()
             .unwrap();
         assert_eq!(page.related, None);
+    }
+
+    /// Step 81 (#613) upgrades a cache in place: stored rows stay, and
+    /// the landed PRs' closing links start empty (not read, never none).
+    #[tokio::test]
+    async fn step_81_upgrades_in_place() {
+        let dir = Dir::new("landed-closes-upgrade");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_issue_tab(tab("t", 100, true, vec![issue(1, 5, 5_000)]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_81).unwrap();
+        conn.execute_batch("PRAGMA user_version = 80;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert!(cache.issue(id(1, 5)).await.unwrap().is_some());
+        let rows: i64 = cache
+            .call(|c| {
+                c.query_row("SELECT count(*) FROM landed_pr_closes", [], |r| r.get(0))
+                    .map_err(|e| Error::cache("read", e))
+            })
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
     }
 
     /// Step 80 (NEX-426) upgrades a cache in place: a stored issue keeps

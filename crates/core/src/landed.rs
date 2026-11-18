@@ -143,6 +143,38 @@ pub struct PrSize {
     pub size: Option<crate::cache::Size>,
 }
 
+/// The issues a merged PR closes, as one read gave them (#613): for
+/// Landed's release heads and its `closes #n`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrCloses {
+    pub number: u64,
+    /// The PR's `updatedAt` the read saw (host time): the links hold for
+    /// that update.
+    pub updated_ms: i64,
+    /// Each issue as `owner/name` (host text) and number, in the host's
+    /// order.
+    pub issues: Vec<(String, u64)>,
+    /// The PR closes more issues than were read, or an issue was not
+    /// readable (an organization kept it from the token).
+    pub more: bool,
+}
+
+/// What one read of merged PRs' closing links gave (#613). A PR in no
+/// list was not reached (a network or server failure): it is read again
+/// at the next sync.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClosesRead {
+    /// Merged PRs read.
+    pub reads: Vec<PrCloses>,
+    /// PRs with no links to read: not merged, with the `updatedAt` read
+    /// (`Some`), or gone (`None`: GitHub found no PR of that number).
+    /// Their links stay not known, and they are not read again.
+    pub unreadable: Vec<(u64, Option<i64>)>,
+    /// PRs whose read failed for a reason the same query meets again (a
+    /// malformed answer): a strike each (`events::FAILED_AGAIN`).
+    pub failed: Vec<u64>,
+}
+
 /// Merged PRs into the default branch, newest updated first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPrs {
@@ -1408,6 +1440,11 @@ pub struct LandedWork {
     /// PRs of landed commits in reach whose size was not read yet, newest
     /// landing first, at most `SIZES_PER_SYNC`.
     pub no_size: Vec<u64>,
+    /// PRs of landed commits in reach whose closing links are not stored
+    /// for their last update (#613), each with whether a placed release
+    /// holds its landing: those first (a release head names their
+    /// issues), then the newest landing first; at most `CLOSES_PER_SYNC`.
+    pub closes_due: Vec<(u64, bool)>,
     /// Stored re-runs that passed and whose earlier attempt is not known,
     /// as (run, attempt), newest first, at most `RUN_FACTS_PER_SYNC`
     /// (NEX-335).
@@ -1454,6 +1491,8 @@ pub struct RepoLanded {
     pub chain_below: Option<ChainBelow>,
     /// The merged PR sizes read in this sync.
     pub sizes: Vec<PrSize>,
+    /// The closing links of merged PRs read in this sync (#613).
+    pub closes: ClosesRead,
     /// Earlier attempts read in this sync (NEX-335).
     pub run_facts: RunFacts,
     /// Rollups and failed checks read in this sync (NEX-333).
@@ -1525,6 +1564,11 @@ pub const PLACES_PER_SYNC: usize = 20;
 /// of 50, 1 point and about 1 s each (cli/cli, 2026-11-05). PRs stored
 /// before get theirs over the next syncs.
 pub const SIZES_PER_SYNC: usize = 100;
+
+/// The most merged PRs whose closing links one repo's sync reads (#613):
+/// 2 queries of 50, 1 point and about 0.8 s each (cli/cli, 2026-11-18).
+/// The rest are read over the next syncs, released landings first.
+pub const CLOSES_PER_SYNC: usize = 100;
 
 /// The most earlier attempts, and the most job counts, one repo's sync
 /// reads (NEX-335): one REST call each. The rest wait for the next syncs,
@@ -1938,15 +1982,25 @@ pub fn release_fixes(
                 return ReleaseFixes::default();
             };
             // Commits older than the stored chain: a release published
-            // before this one that holds a chain commit holds them too,
-            // and the first release goes by publish order. Else they may
-            // be this release's, and they are not stored.
+            // before this one that holds the chain's lowest row holds them
+            // too, and the first release goes by publish order. Else they
+            // may be this release's, and they are not stored. The lowest
+            // row is the oldest landing, not 1: the prune drops the rows
+            // below it (#613).
+            let Some(bottom) = chain.iter().map(|c| c.0).min() else {
+                return ReleaseFixes::default();
+            };
             let at = tags.iter().position(|t| t.tag.name == p.tag.name);
-            let older_held = at.is_some_and(|at| {
+            // The highest commit a release published before this one holds:
+            // none at or below it is this release's own.
+            let older_base = at.and_then(|at| {
                 tags[..at]
                     .iter()
-                    .any(|t| !t.moving && t.base_seq.is_some_and(|b| b >= 1))
+                    .filter(|t| !t.moving)
+                    .filter_map(|t| t.base_seq)
+                    .max()
             });
+            let older_held = older_base.is_some_and(|b| b >= bottom);
             let mut out = ReleaseFixes {
                 issues: Vec::new(),
                 whole: older_held,
@@ -1954,9 +2008,11 @@ pub fn release_fixes(
             let mut held = 0;
             for c in chain {
                 let seq = c.0;
-                // Only a commit this release holds can be its own.
-                let mine_maybe = seq <= base;
-                held += usize::from(mine_maybe);
+                // Only a commit this release holds, and no release before
+                // it holds, can be its own (#613: a chain commit with no
+                // stored landing under the release before).
+                held += usize::from(seq <= base);
+                let mine_maybe = seq <= base && older_base.is_none_or(|b| seq > b);
                 match first_of(c, tags, state) {
                     Some(Release::Tag { name, .. }) if name == p.tag.name => {}
                     Some(Release::Tag { .. }) => continue,
@@ -1983,9 +2039,9 @@ pub fn release_fixes(
                     Some(PrLink::Unknown) | None => out.whole = false,
                 }
             }
-            // A gap in the stored chain, or a chain cut above its start:
-            // a commit this release holds is not stored.
-            if held != usize::try_from(base).unwrap_or(usize::MAX) {
+            // A gap in the stored chain, or a chain cut below the base: a
+            // commit this release holds is not stored.
+            if held != usize::try_from(base - bottom + 1).unwrap_or(usize::MAX) {
                 out.whole = false;
             }
             out
@@ -2225,6 +2281,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         frontier: Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        closes: ClosesRead::default(),
         run_facts: RunFacts::default(),
         rollups: RollupsRead::default(),
     };
@@ -2449,11 +2506,70 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         }
     }
     steps.mark("sizes");
+    out.closes = closes(provider, repo_db_id, &work, &out.commits, now_ms).await?;
+    steps.mark("closes");
     out.run_facts = run_facts(provider, repo_db_id, &work).await?;
     steps.mark("facts");
     out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs).await?;
     steps.mark("rollups");
     Ok(out)
+}
+
+/// The issues merged PRs close (#613), for Landed's release heads and its
+/// `closes #n`: the due PRs a placed release holds first, then the PRs of
+/// this sync's new landings, then the other due PRs, newest first; at
+/// most `CLOSES_PER_SYNC`. Not read while the token's GraphQL budget is
+/// under its reserve: they wait for a later sync. A failed read stores
+/// nothing, and its PRs stay due; a rate limit or a refused token fails
+/// the sync, as every read here does. An organization that keeps data
+/// from the token fails no sync (NEX-400): the landings, runs and tags
+/// read before stay.
+async fn closes<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    work: &LandedWork,
+    new: &[LandedCommit],
+    now_ms: i64,
+) -> crate::Result<ClosesRead> {
+    let due = |released: bool| {
+        work.closes_due
+            .iter()
+            .filter(move |(_, r)| *r == released)
+            .map(|(n, _)| *n)
+    };
+    let landed = new.iter().filter_map(|c| match c.pr {
+        PrLink::Pr(n) => Some(n),
+        _ => None,
+    });
+    let mut seen = HashSet::new();
+    let numbers: Vec<u64> = due(true)
+        .chain(landed)
+        .chain(due(false))
+        .filter(|n| seen.insert(*n))
+        .take(CLOSES_PER_SYNC)
+        .collect();
+    if numbers.is_empty() {
+        return Ok(ClosesRead::default());
+    }
+    if provider
+        .graphql_budget()
+        .is_some_and(|b| !b.allows_background(now_ms))
+    {
+        tracing::info!("closing links of repo {repo_db_id} not read: the GraphQL budget is low");
+        return Ok(ClosesRead::default());
+    }
+    match provider.merged_pr_closes(&work.node_id, &numbers).await {
+        Ok(read) => Ok(read),
+        Err(e) if e.stops_all() && !e.is_org_denial() => Err(e),
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "closing links of repo {repo_db_id}: {}",
+                e.log_text()
+            );
+            Ok(ClosesRead::default())
+        }
+    }
 }
 
 /// GitHub's rollup of the landings that are due, and the failed checks of
@@ -4196,6 +4312,54 @@ mod tests {
             &HashSet::new(),
         );
         assert!(fixed[1].issues.is_empty() && !fixed[1].whole);
+    }
+
+    /// #613 (live, cli/cli): the stored chain starts at the oldest
+    /// landing, not at 1 (the prune drops the rows below it). A release
+    /// before it that holds the chain's lowest row bounds it; one whose
+    /// base is below that row does not. Every PR read: whole.
+    #[test]
+    fn a_pruned_chain_still_bounds_a_release() {
+        use std::collections::{HashMap, HashSet};
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(1_000),
+            complete_from_ms: Some(0),
+        };
+        // Seqs 1 to 3 were pruned.
+        let chain: Vec<ChainCommit> = (4..=10)
+            .rev()
+            .map(|s| (s, Some((PrLink::Pr(100 + s as u64), s, 50))))
+            .collect();
+        let closes: HashMap<u64, Vec<(String, u64)>> = [(106, vec![("o/r".to_owned(), 6)])].into();
+        let all: HashSet<u64> = (101..=110).collect();
+        let tags = vec![
+            stored("v1.0.0", 5, Some(4), false),
+            stored("v1.1.0", 10, Some(8), false),
+        ];
+        let fixed = release_fixes(&tags[1..], &tags, &state, &chain, &closes, &all);
+        assert_eq!(fixed[0].issues, vec![("o/r".to_owned(), 6)]);
+        assert!(fixed[0].whole, "v1.0.0 holds the lowest stored row");
+        let below = vec![
+            stored("v1.0.0", 5, Some(3), false),
+            stored("v1.1.0", 10, Some(8), false),
+        ];
+        let fixed = release_fixes(&below[1..], &below, &state, &chain, &closes, &all);
+        assert!(!fixed[0].whole, "seq 4 may be v1.1.0's");
+        let mut gap = chain.clone();
+        gap.retain(|c| c.0 != 6);
+        let fixed = release_fixes(&tags[1..], &tags, &state, &gap, &closes, &all);
+        assert!(!fixed[0].whole, "a gap in the stored chain");
+        // A chain commit with no stored landing that a release published
+        // before holds is that release's: it says nothing of v1.1.0
+        // (cli/cli seq 47 under v2.104.0). One above that release's base
+        // may be v1.1.0's.
+        for (seq, whole) in [(4, true), (5, false)] {
+            let mut no_landing = chain.clone();
+            no_landing.iter_mut().find(|c| c.0 == seq).unwrap().1 = None;
+            let fixed = release_fixes(&tags[1..], &tags, &state, &no_landing, &closes, &all);
+            assert_eq!(fixed[0].whole, whole, "no landing at {seq}");
+        }
     }
 
     /// Review of NEX-426: a release's commits are those whose first

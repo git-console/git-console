@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed's release heads and `closes #n` tags now know the issues of
+  PRs that no list or PR view read: the landed sync reads the closing
+  links of landed PRs, released ones first, at most 100 a repo per sync.
+  A release's list is whole also when the stored chain starts at its
+  oldest landing, and a commit with no stored landing under an older
+  release no longer keeps it "not known" (#613).
 - The update notice gives installer users their update command
   (NEX-432): the shell installer's `curl … | sh` line on macOS and
   Linux, the PowerShell line on Windows. ngt knows the installer only

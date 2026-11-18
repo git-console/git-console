@@ -3643,6 +3643,369 @@ mod landed {
         mock4.assert_async().await;
     }
 
+    /// Real answers (cli/cli, 2026-11-18, #613): a merged PR with one
+    /// closing link, one with none, and an open PR, which has no links to
+    /// read (its row says so, and it is not read again). A count above
+    /// the issues read says `more`. A number that is no PR fails the whole
+    /// batch (`NOT_FOUND`): the batch is read in halves, and that number
+    /// alone is gone.
+    #[tokio::test]
+    async fn merged_pr_closes_come_from_real_answers() {
+        use ngt_core::landed::{ClosesRead, PrCloses};
+        let (server, gh) = setup().await;
+        let mut closes = fixture_value("landed_pr_closes_cli.json");
+        let missing = fixture_value("landed_pr_closes_missing_cli.json");
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "n0": 15009, "n1": 14918, "n2": 9847 } }).to_string(),
+                );
+                then.status(200).json_body(closes.clone());
+            })
+            .await;
+        let got = gh
+            .merged_pr_closes("R_1", &[15009, 14918, 9847])
+            .await
+            .unwrap();
+        let fixed = PrCloses {
+            number: 15009,
+            updated_ms: 1_794_325_540_000,
+            issues: vec![("cli/cli".to_owned(), 14053)],
+            more: false,
+        };
+        let none = PrCloses {
+            number: 14918,
+            updated_ms: 1_793_727_616_000,
+            issues: Vec::new(),
+            more: false,
+        };
+        assert_eq!(
+            got,
+            ClosesRead {
+                reads: vec![fixed.clone(), none.clone()],
+                unreadable: vec![(9847, Some(1_744_179_993_000))],
+                failed: Vec::new(),
+            }
+        );
+        mock.assert_async().await;
+        server.reset_async().await;
+        closes["data"]["node"]["p0"]["closingIssuesReferences"]["totalCount"] = 2.into();
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(closes.clone());
+            })
+            .await;
+        let got = gh
+            .merged_pr_closes("R_1", &[15009, 14918, 9847])
+            .await
+            .unwrap();
+        assert!(got.reads[0].more && !got.reads[1].more, "{got:?}");
+        server.reset_async().await;
+        closes["data"]["node"]["p0"]["closingIssuesReferences"]["totalCount"] = 1.into();
+        let pair = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("p1:");
+                then.status(200).json_body(missing.clone());
+            })
+            .await;
+        let alone = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 999_999 } }).to_string());
+                then.status(200).json_body(missing);
+            })
+            .await;
+        let first = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 15009 } }).to_string());
+                then.status(200).json_body(closes);
+            })
+            .await;
+        let got = gh.merged_pr_closes("R_1", &[15009, 999_999]).await.unwrap();
+        assert_eq!(
+            got,
+            ClosesRead {
+                reads: vec![fixed],
+                unreadable: vec![(999_999, None)],
+                failed: Vec::new(),
+            }
+        );
+        pair.assert_async().await;
+        alone.assert_async().await;
+        first.assert_async().await;
+    }
+
+    fn fixture_value(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Review of #613: an issue in an organization that keeps it from the
+    /// token (SAML; GitHub's shape as in NEX-143: the node `null`, a
+    /// FORBIDDEN error at its path with `saml_failure`) marks only that
+    /// PR's list `more`. The read does not fail, and the other PRs of the
+    /// batch are read. A PR itself kept from the token is left out, with no
+    /// strike. The real answer of cli/cli (2026-11-18) with p0's second
+    /// issue hidden.
+    #[tokio::test]
+    async fn an_issue_an_organization_hides_marks_only_its_pr_more() {
+        let (server, gh) = setup().await;
+        let mut answer = fixture_value("landed_pr_closes_cli.json");
+        let refs = &mut answer["data"]["node"]["p0"]["closingIssuesReferences"];
+        refs["totalCount"] = 2.into();
+        refs["nodes"].as_array_mut().unwrap().push(Value::Null);
+        answer["errors"] = json!([{
+            "type": "FORBIDDEN",
+            "path": ["node", "p0", "closingIssuesReferences", "nodes", 1],
+            "extensions": { "saml_failure": true },
+            "locations": [{ "line": 2, "column": 1 }],
+            "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization."
+        }]);
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .header(
+                        "x-github-sso",
+                        "required; url=https://github.com/orgs/x/sso",
+                    )
+                    .json_body(answer.clone());
+            })
+            .await;
+        let got = gh
+            .merged_pr_closes("R_1", &[15009, 14918, 9847])
+            .await
+            .unwrap();
+        assert_eq!(got.reads.len(), 2, "{got:?}");
+        assert_eq!(got.reads[0].issues, [("cli/cli".to_owned(), 14053)]);
+        assert!(got.reads[0].more, "a hidden issue: more not known");
+        assert!(!got.reads[1].more);
+        assert_eq!(got.unreadable, [(9847, Some(1_744_179_993_000))]);
+        assert!(got.failed.is_empty());
+        // The same with a total that does not count the hidden issue:
+        // the denied path alone makes it `more`.
+        server.reset_async().await;
+        let refs = &mut answer["data"]["node"]["p0"]["closingIssuesReferences"];
+        refs["totalCount"] = 1.into();
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer.clone());
+            })
+            .await;
+        let got = gh
+            .merged_pr_closes("R_1", &[15009, 14918, 9847])
+            .await
+            .unwrap();
+        assert!(got.reads[0].more);
+        // The PR itself kept from the token: left out, no strike.
+        server.reset_async().await;
+        answer["data"]["node"]["p1"] = Value::Null;
+        answer["errors"][0]["path"] = json!(["node", "p1"]);
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer.clone());
+            })
+            .await;
+        let got = gh
+            .merged_pr_closes("R_1", &[15009, 14918, 9847])
+            .await
+            .unwrap();
+        assert_eq!(
+            got.reads.iter().map(|r| r.number).collect::<Vec<_>>(),
+            [15009]
+        );
+        assert_eq!(got.unreadable, [(9847, Some(1_744_179_993_000))]);
+        assert!(got.failed.is_empty());
+    }
+
+    /// #613: how a closing-links read fails. A 403 or a malformed answer
+    /// meets the same query again: a strike for each of its PRs, and the
+    /// next query still goes. A timeout or a server failure ends the read
+    /// with what was read, no strike. A rate limit fails the read. A PR of
+    /// a shape ngt cannot read takes a strike alone; the others of its
+    /// query are read. A `null` PR with no error is gone. An organization
+    /// that keeps the whole answer from the token fails nothing.
+    #[tokio::test]
+    async fn a_failed_closes_read_strikes_only_what_fails_again() {
+        use ngt_core::landed::ClosesRead;
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let pr = |merged: bool| {
+            json!({
+                "merged": merged,
+                "updatedAt": "2026-11-10T15:45:40Z",
+                "closingIssuesReferences": { "totalCount": 0, "nodes": [] }
+            })
+        };
+        let none = ClosesRead::default();
+        let struck = ClosesRead {
+            failed: vec![1],
+            ..ClosesRead::default()
+        };
+        let cases: Vec<(&str, Answer, Pacing, Option<ClosesRead>)> = vec![
+            (
+                "403",
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
+                fast(),
+                Some(struck.clone()),
+            ),
+            (
+                "429",
+                answer(|then| then.status(429).body("slow down")),
+                fast(),
+                None,
+            ),
+            (
+                "timeout",
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({}))
+                        .delay(Duration::from_secs(1))
+                }),
+                fast_timeout,
+                Some(none.clone()),
+            ),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("{\"data\": {\"node\": ")),
+                fast(),
+                Some(struck.clone()),
+            ),
+            (
+                "a malformed PR",
+                answer(move |then| {
+                    then.status(200).json_body(json!({ "data": { "node": {
+                        "p0": { "merged": true, "updatedAt": "x" },
+                    } } }))
+                }),
+                fast(),
+                Some(struck.clone()),
+            ),
+            (
+                "a null PR",
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": { "p0": null } } }))
+                }),
+                fast(),
+                Some(ClosesRead {
+                    unreadable: vec![(1, None)],
+                    ..ClosesRead::default()
+                }),
+            ),
+            (
+                "an organization keeps the answer",
+                answer(|then| {
+                    then.status(200).json_body(json!({
+                        "data": null,
+                        "errors": [{ "type": "FORBIDDEN", "path": ["node"],
+                                     "extensions": { "saml_failure": true },
+                                     "message": "Resource protected by organization SAML enforcement." }]
+                    }))
+                }),
+                fast(),
+                Some(none.clone()),
+            ),
+        ];
+        for (name, send, pacing, want) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
+                .await;
+            let client = Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                pacing,
+            )
+            .unwrap();
+            let got = GitHub::new(client).merged_pr_closes("R_1", &[1]).await;
+            match (got, want) {
+                (Ok(got), Some(want)) => assert_eq!(got, want, "{name}"),
+                (Err(e), None) => assert_eq!(e.code(), ErrorCode::RateLimited, "{name}: {e}"),
+                (got, want) => panic!("{name}: {got:?}, want {want:?}"),
+            }
+        }
+        // A malformed PR among good ones: a strike for it alone.
+        let (server, gh) = setup().await;
+        let (good, open) = (pr(true), pr(false));
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "p0": good, "p1": { "merged": true }, "p2": open,
+                } } }));
+            })
+            .await;
+        let got = gh.merged_pr_closes("R_1", &[1, 2, 3]).await.unwrap();
+        assert_eq!(
+            (
+                got.reads.iter().map(|r| r.number).collect::<Vec<_>>(),
+                got.unreadable,
+                got.failed
+            ),
+            (vec![1], vec![(3, Some(1_794_325_540_000))], vec![2])
+        );
+        // Two queries: the second fails. A server failure ends the read
+        // with the first read; a rate limit fails it; a malformed answer
+        // strikes the second's PRs.
+        let per = ngt_github::landed::CLOSES_PER_QUERY;
+        let numbers: Vec<u64> = (1..=per as u64 + 1).collect();
+        let first: serde_json::Map<String, Value> =
+            (0..per).map(|i| (format!("p{i}"), pr(true))).collect();
+        for (name, second, want) in [
+            ("502", answer(|then| then.status(502)), Some(Vec::new())),
+            (
+                "429",
+                answer(|then| then.status(429).body("slow down")),
+                None,
+            ),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("{")),
+                Some(vec![per as u64 + 1]),
+            ),
+        ] {
+            let (server, gh) = setup().await;
+            let first = first.clone();
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({ "variables": { "n0": 1 } }).to_string());
+                    then.status(200)
+                        .json_body(json!({ "data": { "node": first } }));
+                })
+                .await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(
+                        json!({ "variables": { "n0": per as u64 + 1 } }).to_string(),
+                    );
+                    then.and(second);
+                })
+                .await;
+            match (gh.merged_pr_closes("R_1", &numbers).await, want) {
+                (Ok(got), Some(failed)) => {
+                    assert_eq!(got.reads.len(), per, "{name}");
+                    assert_eq!(got.failed, failed, "{name}");
+                }
+                (Err(e), None) => assert_eq!(e.code(), ErrorCode::RateLimited, "{name}: {e}"),
+                (got, want) => panic!("{name}: {got:?}, want {want:?}"),
+            }
+        }
+    }
+
     /// A batch that fails for another reason than `NOT_FOUND` keeps the
     /// sizes the batches before it read (review of #423); a rate limit
     /// still stops the read.
@@ -4363,6 +4726,7 @@ mod landed {
                 frontier: ngt_core::landed::Frontier::Keep,
                 chain_below: None,
                 sizes: Vec::new(),
+                closes: Default::default(),
                 run_facts: Default::default(),
                 rollups: Default::default(),
             };

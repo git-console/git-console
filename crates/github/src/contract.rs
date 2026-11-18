@@ -579,6 +579,22 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "n0": 999_999 }),
             ),
         },
+        // The closing links of merged PRs (#613): one with an issue, one
+        // with none, an open PR, and a number that is no PR.
+        Case {
+            fixtures: &["landed_pr_closes_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::pr_closes_query(3),
+                json!({ "id": CLI_REPO, "n0": 15009, "n1": 14918, "n2": 9847 }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_pr_closes_missing_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::pr_closes_query(1),
+                json!({ "id": CLI_REPO, "n0": 999_999 }),
+            ),
+        },
         // The PRs of pushed commits (founder report 2026-11-06): a stack,
         // a merged PR at a later head, none, and an unknown commit.
         Case {

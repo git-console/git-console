@@ -670,6 +670,10 @@ Controls:
   host text that no view shows yet. Every view, CLI command and MCP
   tool that shows it later cleans it as PR text and tags it for agents
   (ADR 0034, NEX-420 steps 2 to 5).
+  The landed sync stores the issues each landed PR closes (#613,
+  `landed_pr_closes`): repo names and numbers, also of issues in other
+  repos, host text. A row leaves when the events prune removes the last
+  landed commit of its PR.
   `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.

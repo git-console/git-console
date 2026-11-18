@@ -15,8 +15,8 @@
 
 use ngt_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use ngt_core::landed::{
-    CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, PrSize,
-    RunsPage, Tag, TagList, TagSource, WorkflowRun, reverted_oid,
+    ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrCloses,
+    PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, reverted_oid,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -811,6 +811,192 @@ pub async fn merged_pr_sizes(
                 }
             };
             out.push(PrSize { number: *n, size });
+        }
+    }
+    Ok(out)
+}
+
+/// PRs per closing-links query (#613): 1 point and about 0.8 s for 50
+/// merged PRs on cli/cli (2026-11-18; 100 also cost 1 point).
+pub const CLOSES_PER_QUERY: usize = 50;
+
+/// Issues read per PR: a PR that closes more says so (`more`).
+pub const ISSUES_PER_PR: usize = 25;
+
+/// The query for the closing links of `prs` PRs: PR `i` is `p{i}`.
+pub(crate) fn pr_closes_query(prs: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..prs {
+        vars.push(format!("$n{i}: Int!"));
+        fields.push_str(&format!(
+            "p{i}: pullRequest(number: $n{i}) {{ merged updatedAt \
+             closingIssuesReferences(first: {ISSUES_PER_PR}) {{ totalCount \
+             nodes {{ number repository {{ nameWithOwner }} }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosesNode {
+    merged: bool,
+    updated_at: String,
+    closing_issues_references: ClosingRefs,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosingRefs {
+    total_count: u64,
+    /// `null`: an organization kept the issue from the token.
+    nodes: Vec<Option<ClosingIssue>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClosingIssue {
+    number: u64,
+    repository: ClosingRepo,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosingRepo {
+    name_with_owner: String,
+}
+
+/// One PR of a closing-links answer (`p{i}`), as `ClosesRead` takes it.
+enum ClosesOf {
+    Read(PrCloses),
+    NotMerged(i64),
+    Gone,
+    /// An organization kept the PR itself from the token: nothing to
+    /// store, no strike.
+    Hidden,
+    /// A shape ngt cannot read: a strike.
+    Bad,
+}
+
+/// PR `i` of an answer. `denied`: the paths an organization kept from the
+/// token; one under `p{i}` makes its list `more` (NEX-63, NEX-400).
+fn closes_of(
+    repo: &serde_json::Map<String, serde_json::Value>,
+    i: usize,
+    number: u64,
+    denied: &[Vec<serde_json::Value>],
+) -> ClosesOf {
+    let key = format!("p{i}");
+    let under = denied
+        .iter()
+        .any(|p| p.get(1).and_then(serde_json::Value::as_str) == Some(key.as_str()));
+    let p: ClosesNode = match repo.get(&key) {
+        Some(serde_json::Value::Null) | None if under => return ClosesOf::Hidden,
+        Some(serde_json::Value::Null) | None => return ClosesOf::Gone,
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(p) => p,
+            Err(e) => {
+                // The kind only: a serde message can quote host text.
+                tracing::warn!(
+                    "closing links of a PR: shape does not match: {:?}",
+                    e.classify()
+                );
+                return ClosesOf::Bad;
+            }
+        },
+    };
+    let Some(updated_ms) = parse_ms(&p.updated_at) else {
+        return ClosesOf::Bad;
+    };
+    if !p.merged {
+        return ClosesOf::NotMerged(updated_ms);
+    }
+    let refs = p.closing_issues_references;
+    let issues: Vec<(String, u64)> = refs
+        .nodes
+        .into_iter()
+        .flatten()
+        .map(|i| (i.repository.name_with_owner, i.number))
+        .collect();
+    ClosesOf::Read(PrCloses {
+        number,
+        updated_ms,
+        more: under || refs.total_count > issues.len() as u64,
+        issues,
+    })
+}
+
+/// The issues each merged PR in `numbers` closes (#613), as
+/// `merged_pr_sizes` reads sizes: `CLOSES_PER_QUERY` a query. A batch
+/// GitHub fails for a number that is no PR (`NOT_FOUND`) is read in
+/// halves, and that number alone is gone. An organization that keeps an
+/// issue from the token (SAML, OAuth app restrictions) marks that PR
+/// `more`, as the `:next` links read does (NEX-143). A PR that is not
+/// merged or gone has no links to read. A PR of a shape ngt cannot read,
+/// or every PR of a query that fails for a reason the same query meets
+/// again, takes a strike; the other queries still go. A network or
+/// server failure ends the read with what was read. `Err`: a rate limit
+/// or a refused token.
+pub async fn merged_pr_closes(
+    client: &Client,
+    repo_node_id: &str,
+    numbers: &[u64],
+) -> Result<ClosesRead> {
+    let mut out = ClosesRead::default();
+    let mut todo: Vec<&[u64]> = numbers.chunks(CLOSES_PER_QUERY).rev().collect();
+    while let Some(batch) = todo.pop() {
+        let mut values = serde_json::Map::new();
+        values.insert("id".into(), repo_node_id.into());
+        for (i, n) in batch.iter().enumerate() {
+            values.insert(format!("n{i}"), (*n).into());
+        }
+        let answer = client
+            .graphql_partial::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+                &pr_closes_query(batch.len()),
+                serde_json::Value::Object(values),
+            )
+            .await;
+        let (repo, denied) = match answer {
+            Ok(a) => (a.data.node.ok_or_else(gone)?, a.denied_paths),
+            Err(Error::NotFound { .. }) if batch.len() > 1 => {
+                let (a, b) = batch.split_at(batch.len() / 2);
+                todo.extend([b, a]);
+                continue;
+            }
+            Err(Error::NotFound { .. }) => {
+                out.unreadable.push((batch[0], None));
+                continue;
+            }
+            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            Err(e) if e.is_transient() || e.is_org_denial() => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "closing links: a query failed; its PRs wait: {}",
+                    e.log_text()
+                );
+                return Ok(out);
+            }
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "closing links: a query failed; a strike for its PRs: {}",
+                    e.log_text()
+                );
+                out.failed.extend_from_slice(batch);
+                continue;
+            }
+        };
+        for (i, n) in batch.iter().enumerate() {
+            match closes_of(&repo, i, *n, &denied) {
+                ClosesOf::Read(c) => out.reads.push(c),
+                ClosesOf::NotMerged(at) => out.unreadable.push((*n, Some(at))),
+                ClosesOf::Gone => out.unreadable.push((*n, None)),
+                ClosesOf::Hidden => {}
+                ClosesOf::Bad => out.failed.push(*n),
+            }
         }
     }
     Ok(out)
