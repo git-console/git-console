@@ -54,6 +54,7 @@ pub const UNTRUSTED_ISSUE_SHOW: &[&str] = &[
     "author",
     "author_association",
     "issue_type",
+    "fields",
     "labels",
     "assignees",
     "id",
@@ -754,6 +755,27 @@ pub fn issue_show_records(
             Some(t) => OrUnknown::Known(t.as_deref().map(clean)),
         },
         issue_type_unknown: i.issue_type.is_none().then_some("not_read"),
+        fields: match &i.fields {
+            None => OrUnknown::UNKNOWN,
+            Some(f) => OrUnknown::Known(
+                f.items
+                    .iter()
+                    .map(|f| r::IssueFieldValue {
+                        name: clean(&f.name),
+                        kind: match f.kind {
+                            crate::issues::FieldKind::Text => "text",
+                            crate::issues::FieldKind::Number => "number",
+                            crate::issues::FieldKind::Date => "date",
+                            crate::issues::FieldKind::SingleSelect => "single_select",
+                            crate::issues::FieldKind::MultiSelect => "multi_select",
+                        },
+                        values: f.values.iter().map(|v| clean(v)).collect(),
+                    })
+                    .collect(),
+            ),
+        },
+        fields_unknown: i.fields.is_none().then_some("not_read"),
+        fields_more: i.fields.as_ref().map(crate::issues::IssueFields::more),
         labels: i.labels.iter().map(|l| clean(&l.name)).collect(),
         assignees: i.assignees.iter().map(|a| clean(&a.login)).collect(),
         created_at_ms: i.created_at_ms,
@@ -972,6 +994,7 @@ mod tests {
             state_reason: None,
             state_reason_known: true,
             issue_type: None,
+            fields: None,
             author_login: None,
             author_kind: AuthorKind::Unknown,
             author_association: "NONE".into(),

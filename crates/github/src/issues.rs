@@ -8,9 +8,9 @@
 
 use ngt_core::cache::{Label, RepoRecord};
 use ngt_core::issues::{
-    Actor, ClosedBy, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord,
-    IssueLink, IssueLinkRepo, IssueRecord, IssueSearch, StateReason, SubIssues, Timeline,
-    TimelineItem,
+    Actor, ClosedBy, Closer, Dependencies, FieldKind, FixPr, Fixes, IssueComment,
+    IssueDetailRecord, IssueField, IssueFields, IssueLink, IssueLinkRepo, IssueRecord, IssueSearch,
+    StateReason, SubIssues, Timeline, TimelineItem,
 };
 use ngt_core::{Error, Result};
 use ngt_proto::{Host, IssueState, PrState, ReviewDecision};
@@ -33,11 +33,12 @@ pub const SEARCH: &str = concat!(
     "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
     "    issueCount\n",
     "    pageInfo { hasNextPage endCursor }\n",
-    "    nodes { __typename ...IssueRow ...IssueDependencies }\n",
+    "    nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
-    include_str!("issue_dependencies.graphql")
+    include_str!("issue_dependencies.graphql"),
+    include_str!("issue_fields.graphql")
 );
 
 /// `SEARCH` for a GitHub Enterprise Server: without the dependency
@@ -56,10 +57,11 @@ pub const SEARCH_NO_DEPS: &str = concat!(
 /// One issue with its conversation and timeline, by node ID.
 pub const DETAIL: &str = concat!(
     "query ($id: ID!) {\n",
-    "  node(id: $id) { __typename ...IssueRow ...IssueDependencies ...IssueDetail }\n",
+    "  node(id: $id) { __typename ...IssueRow ...IssueDependencies ...IssueFields ...IssueDetail }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_fields.graphql"),
     include_str!("issue_detail.graphql"),
     include_str!("issue_comments.graphql")
 );
@@ -79,11 +81,12 @@ pub const DETAIL_NO_DEPS: &str = concat!(
 pub const BY_NUMBER: &str = concat!(
     "query ($owner: String!, $name: String!, $number: Int!) {\n",
     "  repository(owner: $owner, name: $name) {\n",
-    "    issue(number: $number) { __typename ...IssueRow ...IssueDependencies ...IssueDetail }\n",
+    "    issue(number: $number) { __typename ...IssueRow ...IssueDependencies ...IssueFields ...IssueDetail }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_fields.graphql"),
     include_str!("issue_detail.graphql"),
     include_str!("issue_comments.graphql")
 );
@@ -110,14 +113,15 @@ pub const RELATED: &str = concat!(
     "  node(id: $id) {\n",
     "    __typename\n",
     "    ... on Issue {\n",
-    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow ...IssueDependencies } }\n",
-    "      blockedBy(first: 10) { totalCount nodes { __typename ...IssueRow ...IssueDependencies } }\n",
-    "      parent { __typename ...IssueRow ...IssueDependencies }\n",
+    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields } }\n",
+    "      blockedBy(first: 10) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields } }\n",
+    "      parent { __typename ...IssueRow ...IssueDependencies ...IssueFields }\n",
     "    }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
-    include_str!("issue_dependencies.graphql")
+    include_str!("issue_dependencies.graphql"),
+    include_str!("issue_fields.graphql")
 );
 
 /// `RELATED` for a GitHub Enterprise Server: no dependencies, so no
@@ -229,6 +233,10 @@ pub struct Node {
     sub_issues_summary: Option<Option<GqlSubIssues>>,
     #[serde(default, deserialize_with = "present")]
     issue_dependencies_summary: Option<Option<GqlDependencies>>,
+    /// Missing: not asked (a GitHub Enterprise Server); `null`: GitHub
+    /// gave none, not known (NEX-426).
+    #[serde(default, deserialize_with = "present")]
+    issue_field_values: Option<Option<GqlFieldValues>>,
     #[serde(default, deserialize_with = "present")]
     parent: Option<Option<LinkNode>>,
     #[serde(default, deserialize_with = "present")]
@@ -347,6 +355,33 @@ struct GqlComment {
     minimized_reason: Option<String>,
     author_association: String,
     author: Option<GqlActor>,
+}
+
+/// An issue's field values (NEX-426, `issue_fields.graphql`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlFieldValues {
+    total_count: u64,
+    nodes: Vec<Option<GqlFieldValue>>,
+}
+
+/// One field value: its kind by `__typename`, the field's name, and the
+/// value under its alias.
+#[derive(Debug, Deserialize)]
+struct GqlFieldValue {
+    #[serde(rename = "__typename")]
+    typename: String,
+    field: Option<GqlField>,
+    text: Option<String>,
+    number: Option<f64>,
+    date: Option<String>,
+    option: Option<String>,
+    options: Option<Vec<Named>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlField {
+    name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -625,6 +660,8 @@ pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecor
         state_reason,
         state_reason_known,
         issue_type: n.issue_type.map(|t| t.map(|t| t.name)),
+        // `null`: GitHub gave none, which is not "none set".
+        fields: n.issue_field_values.flatten().map(fields),
         author_kind: author_kind(n.author.as_ref().map(|a| a.typename.as_str())),
         author_login: n.author.map(|a| a.login),
         author_association: n
@@ -669,6 +706,51 @@ pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecor
         fixes,
         closer,
     })
+}
+
+/// An issue's field values as core's (NEX-426). A value ngt cannot read
+/// (a kind new to ngt, a field the token cannot see, a value missing) is
+/// left out and still counted in `total`: the view says "N more", never
+/// a value it guessed.
+fn fields(f: GqlFieldValues) -> IssueFields {
+    let mut items = Vec::new();
+    for v in f.nodes.into_iter().flatten() {
+        let Some(name) = v.field.and_then(|f| f.name).filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let value = match v.typename.as_str() {
+            "IssueFieldTextValue" => v.text.map(|t| (FieldKind::Text, vec![t])),
+            "IssueFieldNumberValue" => v
+                .number
+                .filter(|n| n.is_finite())
+                .map(|n| (FieldKind::Number, vec![number_text(n)])),
+            "IssueFieldDateValue" => v.date.map(|d| (FieldKind::Date, vec![d])),
+            "IssueFieldSingleSelectValue" => v.option.map(|o| (FieldKind::SingleSelect, vec![o])),
+            "IssueFieldMultiSelectValue" => v.options.map(|o| {
+                (
+                    FieldKind::MultiSelect,
+                    o.into_iter().map(|o| o.name).collect(),
+                )
+            }),
+            _ => None,
+        };
+        if let Some((kind, values)) = value {
+            items.push(IssueField { name, kind, values });
+        }
+    }
+    IssueFields {
+        total: f.total_count.max(items.len() as u64),
+        items,
+    }
+}
+
+/// A number field's value as GitHub shows it: `3`, not `3.0`.
+fn number_text(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
 }
 
 /// Whether a summary's part fits in its total; a summary where it does
@@ -1511,6 +1593,79 @@ mod tests {
         assert_eq!((i.fixes.clone(), i.thumbs_up), (None, None));
     }
 
+    /// NEX-426: an issue's fields as GitHub gives them. No public repo
+    /// sets one (8 checked on 2026-11-18, each `totalCount: 0`), so the
+    /// values are built from the schema (github/docs, `fpt`), on a real
+    /// cli/cli row. Each kind maps to its text; a number reads as GitHub
+    /// shows it; a value of a kind new to ngt, or of a field the token
+    /// cannot see, is counted but not listed; `{totalCount: 0}` is none
+    /// set, `null` and a missing part are not known.
+    #[test]
+    fn issue_fields_map_and_unknown_ones_stay_unknown() {
+        let base: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/issue_search_cli_parent.json"
+        ))
+        .unwrap();
+        let with = |values: serde_json::Value| {
+            let mut answer = base.clone();
+            for node in answer["data"]["search"]["nodes"].as_array_mut().unwrap() {
+                node["issueFieldValues"] = values.clone();
+            }
+            let data: SearchData = serde_json::from_value(answer["data"].clone()).unwrap();
+            let list = to_records(&Host::github_com(), data.search, &[]).unwrap();
+            number(&list, 14529).fields.clone()
+        };
+        let field =
+            |name: &str| serde_json::json!({ "__typename": "IssueFieldText", "name": name });
+        let got = with(serde_json::json!({
+            "totalCount": 7,
+            "nodes": [
+                { "__typename": "IssueFieldSingleSelectValue", "field": field("Priority"), "option": "P1" },
+                { "__typename": "IssueFieldNumberValue", "field": field("Effort"), "number": 3.0 },
+                { "__typename": "IssueFieldNumberValue", "field": field("Score"), "number": 2.5 },
+                { "__typename": "IssueFieldDateValue", "field": field("Start"), "date": "2026-11-20" },
+                { "__typename": "IssueFieldMultiSelectValue", "field": field("Area"),
+                  "options": [{ "name": "cli" }, { "name": "api, docs" }] },
+                { "__typename": "IssueFieldTextValue", "field": null, "text": "hidden field" },
+                { "__typename": "IssueFieldColourValue", "field": field("Colour") }
+            ]
+        }))
+        .unwrap();
+        let shown: Vec<(&str, FieldKind, Vec<&str>)> = got
+            .items
+            .iter()
+            .map(|f| {
+                (
+                    f.name.as_str(),
+                    f.kind,
+                    f.values.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("Priority", FieldKind::SingleSelect, vec!["P1"]),
+                ("Effort", FieldKind::Number, vec!["3"]),
+                ("Score", FieldKind::Number, vec!["2.5"]),
+                ("Start", FieldKind::Date, vec!["2026-11-20"]),
+                ("Area", FieldKind::MultiSelect, vec!["cli", "api, docs"]),
+            ]
+        );
+        // Two left out, and GitHub counts 7: 2 more not read.
+        assert_eq!((got.total, got.more()), (7, 2));
+        let none = with(serde_json::json!({ "totalCount": 0, "nodes": [] })).unwrap();
+        assert_eq!((none.total, none.items.len()), (0, 0));
+        assert_eq!(with(serde_json::Value::Null), None, "null is not none");
+        let mut answer = base.clone();
+        for node in answer["data"]["search"]["nodes"].as_array_mut().unwrap() {
+            node.as_object_mut().unwrap().remove("issueFieldValues");
+        }
+        let data: SearchData = serde_json::from_value(answer["data"].clone()).unwrap();
+        let list = to_records(&Host::github_com(), data.search, &[]).unwrap();
+        assert_eq!(number(&list, 14529).fields, None, "not asked: not known");
+    }
+
     /// A required field missing fails the read; a review decision new to
     /// ngt leaves only that fact unknown, and its text stays out of the
     /// log.
@@ -1731,20 +1886,33 @@ mod tests {
     }
 
     /// NEX-193: the queries for a GitHub Enterprise Server are the others
-    /// less the dependency fragment and its spread, and nothing else.
+    /// less the dependency and field fragments and their spreads
+    /// (NEX-426: GHES 3.19 and 3.20 have no issue fields), and nothing
+    /// else.
     #[test]
-    fn the_server_queries_lack_only_the_dependencies() {
+    fn the_server_queries_lack_only_the_dependencies_and_fields() {
         let deps = include_str!("issue_dependencies.graphql");
+        let fields = include_str!("issue_fields.graphql");
         for (with, without) in [
             (SEARCH, SEARCH_NO_DEPS),
             (DETAIL, DETAIL_NO_DEPS),
             (BY_NUMBER, BY_NUMBER_NO_DEPS),
+            (RELATED, RELATED_NO_DEPS),
+            (crate::triage::ISSUES, crate::triage::ISSUES_SERVER),
         ] {
-            assert_eq!(
-                with.replace(deps, "").replace(" ...IssueDependencies", ""),
-                without
-            );
+            let less = with
+                .replace(deps, "")
+                .replace(fields, "")
+                .replace(" ...IssueDependencies", "")
+                .replace(" ...IssueFields", "");
+            // RELATED and the triage read lose more on a server (the
+            // blockers, the suggestions): only the two fragments here.
+            if with == SEARCH || with == DETAIL || with == BY_NUMBER {
+                assert_eq!(less, without);
+            }
+            assert!(with.contains("issueFieldValues"));
             assert!(!without.contains("issueDependenciesSummary"));
+            assert!(!without.contains("issueFieldValues"));
         }
     }
 }

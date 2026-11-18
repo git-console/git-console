@@ -1,0 +1,41 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 24)"
+---
+ ngt · torben@github.com · next                                                                           synced 3m ago
+ccccc
+ 1 Waiting on me 10   2 Snoozed 2 · 1 not known (merge, CI or review) · 1 issue not known (fix or asks) · r syncs   ───
+................ccc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+
+       PR                      TITLE               WHY IT IS HERE                          WHO                      AGE
+  WAITING ON ME  2
+...............ccc
+› ✗ ◦  api-gateway#4812        [new activity] Fi⋯  2 workflows wait for approval · re-re⋯  mkoenig                  12m
+c.r................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+  ! ◦  billing#1204            Handle Stripe web⋯  3 commits since your review             akira                    23h
+c.r
+  YOUR ISSUES  4 · oldest waits 2d
+  ◦    billing#1219            Tax ID missing on⋯  lena-ochre and 1 more mentioned you     pia-lund            waits 2d
+c
+  ◦    web-app#9902            Settings page los⋯  lena-ochre mentioned you                ana-oc              waits 1h
+c
+  ◦ ✗  api-gateway#4788        Sessions drop aft⋯  assigned · your PR #4812 fails CI       torben                    6d
+c...r.........................................................rrrrrrrrrrrrrrrrrrrrrr
+  ◦ ◉  web-app#9944            Router breaks dee⋯  assigned · PR #9950 asks your review    torben                    8d
+c...c
+  YOUR MOVE  2
+  ◉ ◦  web-app#9921            [draft] Migrate s⋯  changes requested · CI failing          lena-s                    1h
+c.c................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+  ✓ ✓  api-gateway#4807        Add rate-limit he⋯  blocked: conflicts, behind base         jdoe                      3h
+c.g.g..............................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+  MERGING  1
+  ✓ ◦  infra-terraform-m⋯#311  Bump aws provider⋯  in merge queue #2                       (renovate)                5h
+c.g
+  READY TO MERGE  1
+  ✓ ✓  mobile-ios#2210         Cache avatar imag⋯  ready to merge                          nina                      2w
+c.g.g..............................................gggggggggggggg
+
+
+
+
+ j/k move · enter open · : command · z snooze · r sync · / filter · A activity · L landed · esc back · ? all keys

@@ -975,3 +975,13 @@ actionable.
   A test sends a round trip after the leave before it moves the paused
   clock: else the poll can start between the two commands.
 
+- `:next`'s YOUR ISSUES (NEX-426) is `next::issues`: `derive` reads the
+  PR rows before the snoozes, so a PR in my searches speaks through its
+  own row and the two lanes never disagree. Its snoozes share the PR
+  snooze file, keyed `issue:…`; `split` wakes them only after both issue
+  searches synced whole, and never drops them on a PR sync. A stored
+  issue detail holds the newest comments only when
+  `issue_details.updated_ms` (the issue's `updatedAt` the read saw) is at
+  or after the row's: two host times, never ngt's clock. The issue row
+  read takes every column `SELECT_ISSUE` lists: a fixed count (40) once
+  dropped `moved_to` when step 80 added a column.

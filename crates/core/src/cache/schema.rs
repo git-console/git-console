@@ -2332,6 +2332,20 @@ CREATE TABLE issue_related (
     AND json_extract(blocked_json, '$.total') >= json_array_length(blocked_json, '$.items')))
 ) STRICT;
 "#,
+    // Step 80 (NEX-426): an issue's fields. `fields_json`: the issue
+    // fields set on it as one read gave them (`{total, items}`, items as
+    // `issues::IssueField`), host text. NULL: not read (GitHub Enterprise
+    // Server, or a row stored before this step).
+    // `issue_details.updated_ms`: the issue's `updatedAt` as the detail
+    // read saw it (host time), so `:next` knows whether its comments are
+    // the newest. NULL: stored before this step.
+    r#"
+ALTER TABLE issue_details ADD COLUMN updated_ms INTEGER;
+ALTER TABLE issues ADD COLUMN fields_json TEXT CHECK (fields_json IS NULL OR (json_valid(fields_json)
+  AND json_type(fields_json, '$.total') IS 'integer'
+  AND json_type(fields_json, '$.items') IS 'array'
+  AND json_extract(fields_json, '$.total') >= json_array_length(fields_json, '$.items')));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

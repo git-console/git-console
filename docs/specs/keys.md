@@ -242,7 +242,7 @@ each one.
 | `X` | PR | request changes |
 | `y` | doctor | copy the report |
 | `z` | diff | show or fold generated files |
-| `z` `Z` | `:next` | snooze or wake; the other tab |
+| `z` `Z` | `:next` | snooze or wake; the other tab. On an issue row of YOUR ISSUES (NEX-426) `z` snoozes the issue |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
 | `i` | activity | what changed: on a push or force push to the head branch of a PR ngt knows (not a landing on main), the versions compare from the head before the push to the head after it; in By PR, from the head before the PR's first push to its branch in the window (the head that push made, when it made the branch) to the head after its last; in a feed read with `--actor`, or with a `--type` that leaves out pushes or force pushes, the range names no push count. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push (NEX-314) |
 | `i` | diff | since your review: only what changed from the commit of your latest review to the diff's head; with no review, from the head you last opened the diff at. `i` again or Esc: the whole PR. It leaves commit steps (`C`): one scope at a time. Offered only with a review or an earlier look; pressed without, it says why (NEX-299) |
@@ -260,6 +260,7 @@ each one.
 | Enter | landed, on a commit with no PR number | its workflow runs: no PR, or a PR that is not known (NEX-290). The hint says `enter CI runs` |
 | Enter | landed's Health tab | the check's landings: the All tab with `/repo:R check:NAME` (NEX-316). The hint says `enter its landings`; `o`, `d`, `C`, `/`, `f` and `n`/`N` are not offered on a check |
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
+| Enter `o` `y` | `:next`, on an issue row of YOUR ISSUES | open the issue view, the issue on GitHub, copy its ref (NEX-426). `d`, `C`, `i` act on PR rows only |
 
 The x-ray's `c` picker takes the popup keys to move, Enter to compare
 and `esc` or `q` to close (NEX-233). `:xray compare <PR> v2 v3` (or two

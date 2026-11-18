@@ -1352,7 +1352,50 @@ fn tags(i: &StoredIssue, owners: bool, t: &Theme) -> Vec<(String, Style)> {
     {
         out.push(("agent".into(), t.muted));
     }
+    // NEX-426: the type, then single select fields' values; they give
+    // way first.
+    if let Some(Some(kind)) = &i.record.issue_type {
+        out.push((clean(kind), t.muted));
+    }
+    for f in i.record.fields.iter().flat_map(|f| &f.items) {
+        if f.kind == ngt_core::issues::FieldKind::SingleSelect {
+            out.extend(f.values.iter().map(|v| (clean(v), t.muted)));
+        }
+    }
     out
+}
+
+/// An issue's fields in words (NEX-426): `Priority P1 · Effort 3`, a
+/// multi select's options with commas, and `2 more` for values GitHub
+/// has that ngt did not read. `None`: none set.
+pub(super) fn fields_words(f: &ngt_core::issues::IssueFields) -> Option<String> {
+    let mut parts: Vec<String> = f
+        .items
+        .iter()
+        .map(|f| {
+            let values: Vec<String> = f.values.iter().map(|v| clean(v)).collect();
+            format!("{} {}", clean(&f.name), values.join(", "))
+        })
+        .collect();
+    if f.more() > 0 {
+        parts.push(format!("{} more", f.more()));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The Fields fact (NEX-426): the fields set, `? not known` when not
+/// read, and nothing when none is set.
+pub(super) fn fields_fact(
+    r: &ngt_core::issues::IssueRecord,
+    t: &Theme,
+) -> Option<Vec<Span<'static>>> {
+    match &r.fields {
+        None => Some(vec![Span::styled(
+            format!("{} {}", t.icons.unknown, super::status::NOT_KNOWN),
+            t.muted,
+        )]),
+        Some(f) => fields_words(f).map(|w| vec![Span::raw(w)]),
+    }
 }
 
 /// One row of the list.
@@ -1526,6 +1569,9 @@ fn pane_facts(
             t,
         )),
     }
+    if let Some(words) = fields_fact(r, t) {
+        out.extend(fact("Fields", words, cols, t));
+    }
     let assign = if r.assignees_total == 0 {
         vec![Span::styled("nobody", t.muted)]
     } else {
@@ -1606,7 +1652,7 @@ fn pane_facts(
 
 /// The Fix fact: each closing PR read, the one the row shows first, or
 /// what closed the issue when no PR links it.
-fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line<'static>> {
+pub(super) fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line<'static>> {
     let r = &issue.record;
     let mut out = Vec::new();
     let Some(fixes) = r.fixes.as_ref() else {
@@ -2414,6 +2460,7 @@ mod tests {
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
+                fields: Some(ngt_core::issues::IssueFields::default()),
                 author_login: Some("me".into()),
                 author_kind: AuthorKind::User,
                 author_association: "OWNER".into(),

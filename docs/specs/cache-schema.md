@@ -2642,6 +2642,23 @@ only when the stored field of its own direction is 0.
       read. An issue the cache does not hold stores no links. The row's
       own summary (`sub_total`, `blocked_by_total`) decides whether the
       view shows the part; the links give its rows.
+80. An issue's fields (schema step 80, NEX-426, `docs/specs/issues.md`
+    "Issue types and fields").
+    - `issues.fields_json`: the issue fields set on the issue as the row's
+      read gave them, `{total, items}`: GitHub's count, and each value
+      read as `{name, kind, values}` (`issues::IssueField`), host text. A
+      CHECK refuses a list longer than its count. NULL: not read (a GitHub
+      Enterprise Server, where the queries leave the fragment out, or a
+      row stored before step 80): the views say "not known", never none.
+      `{"total": 0, "items": []}` is none set. It is a row column
+      (`ROW_COLUMNS`), so it follows the row's update rule.
+    - `issue_details.updated_ms`: the issue's `updatedAt` as the detail
+      read saw it (host time). `:next`'s issue lane (NEX-426) trusts the
+      stored comments only when it is at or after the issue's stored
+      `updated_at_ms`: a new comment moves `updatedAt`, so an older detail
+      may miss it. Two host times, never ngt's clock against GitHub's.
+      NULL: stored before step 80; the comments then count as not known
+      until the next detail read.
 
 ### Background detail batches
 

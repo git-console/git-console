@@ -778,6 +778,12 @@ impl IssueView {
                 Span::styled(format!("{} {NOT_KNOWN}", t.icons.unknown), t.muted),
             ]));
         }
+        // NEX-426: the issue's fields, or that they were not read.
+        if let Some(words) = super::issues::fields_fact(r, t) {
+            let mut spans = vec![label("Fields", t)];
+            spans.extend(words);
+            out.push(Line::from(spans));
+        }
         out.push(self.people_line(issue, ctx));
         let comments = match r.comments_total {
             Some(n) => super::status::count(n, "comment", "comments"),

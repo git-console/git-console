@@ -948,7 +948,72 @@ pub struct OneEnd {
 pub enum NextRecord {
     Meta(NextMeta),
     Pr(Box<NextPr>),
+    /// A row of YOUR ISSUES (NEX-426).
+    Issue(Box<NextIssue>),
     End(OneEnd),
+}
+
+/// A row of YOUR ISSUES (NEX-426, `docs/specs/issues.md`): an open issue
+/// assigned to me whose fix needs me, or where someone asked me since my
+/// last reply. The rows come in lane order: after `waiting_on_me`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct NextIssue {
+    /// The issue's stable ID (`issue:gh:<repo_id>:<number>`).
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    /// The reporter.
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// Always `your_issues`.
+    pub lane: &'static str,
+    /// `fix_ci_failed` (my PR that closes it failed CI),
+    /// `fix_changes_requested` (changes asked on my PR),
+    /// `fix_review_asked` (a PR that closes it asks my review), `asked`
+    /// (someone asked me since my last reply).
+    pub reasons: Vec<&'static str>,
+    /// Each closing PR that needs me, with its reason.
+    pub fixes: Vec<NextIssueFix>,
+    /// Who asked me, oldest first, each login once; `[]` with no
+    /// `asked`. `null`: GitHub gave no account for that word (never
+    /// merged with another, nor with the user `ghost`).
+    pub asked_by: Vec<Option<String>>,
+    /// Of `asked_by`, the bots, by the host's account type.
+    pub asked_by_bots: usize,
+    /// When the first word that asked me was written: how long it waits.
+    pub waits_since_ms: Option<i64>,
+    pub updated_at_ms: i64,
+    /// When ngt read the issue.
+    pub synced_at_ms: i64,
+    /// The issue's page on the host. `null`: its repo name does not pass
+    /// ngt's URL check.
+    pub url: Option<String>,
+    /// The user snoozed it in the TUI.
+    pub snoozed: bool,
+    pub trust: Trust,
+}
+
+/// A closing PR that needs me (NEX-426).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct NextIssueFix {
+    /// `fix_ci_failed`, `fix_changes_requested` or `fix_review_asked`.
+    pub reason: &'static str,
+    pub repo: String,
+    pub number: u64,
+}
+
+/// What ngt could not tell about my issues (NEX-426).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct NextIssueUnknown {
+    /// Assigned issues whose fix could need me: closing PRs not read,
+    /// more linked than read, or my PR's CI or review not known.
+    pub fix: usize,
+    /// Mentioned issues whose stored comments do not tell whether someone
+    /// asked me since my last reply.
+    pub asks: usize,
+    /// The issues in either count, each once.
+    pub issues: usize,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -961,10 +1026,15 @@ pub struct NextMeta {
     pub sources: Vec<NextSource>,
     /// What ngt could not tell.
     pub unknown: NextUnknown,
+    /// YOUR ISSUES' searches (NEX-426): `assigned` and `mentioned`.
+    pub issue_sources: Vec<NextSource>,
+    /// What ngt could not tell about my issues (NEX-426).
+    pub issue_unknown: NextIssueUnknown,
     /// Rows whose merge reason rests on facts read more than 5 minutes
     /// ago (`old_facts` on the row, NEX-126).
     pub old_facts: usize,
-    /// Rows the user snoozed in the TUI (NEX-120).
+    /// Rows the user snoozed in the TUI (NEX-120), issue rows too
+    /// (NEX-426).
     pub snoozed: usize,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
@@ -972,7 +1042,8 @@ pub struct NextMeta {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct NextSource {
-    /// `review_requested`, `mine` or `reviewed`.
+    /// `review_requested`, `mine` or `reviewed`; in `issue_sources`,
+    /// `assigned` or `mentioned` (NEX-426).
     pub source: &'static str,
     pub synced_at_ms: Option<i64>,
     pub complete: Option<bool>,
@@ -3653,6 +3724,15 @@ pub struct IssueShowIssue {
     pub issue_type: OrUnknown<Option<String>>,
     /// Why `issue_type` is `unknown`: `not_read`.
     pub issue_type_unknown: Option<&'static str>,
+    /// The issue fields set on it (NEX-426), in GitHub's order; `[]`:
+    /// none set; `unknown`: not read (a GitHub Enterprise Server).
+    pub fields: OrUnknown<Vec<IssueFieldValue>>,
+    /// Why `fields` is `unknown`: `not_read`.
+    pub fields_unknown: Option<&'static str>,
+    /// Field values GitHub has that ngt did not read (past the first 20,
+    /// or of a kind ngt does not know); `null` when `fields` is
+    /// `unknown`.
+    pub fields_more: Option<u64>,
     pub labels: Vec<String>,
     pub assignees: Vec<String>,
     pub created_at_ms: i64,
@@ -3660,6 +3740,16 @@ pub struct IssueShowIssue {
     pub closed_at_ms: Option<i64>,
     pub moved_to: Option<String>,
     pub trust: Trust,
+}
+
+/// One issue field set on an issue (NEX-426), host text.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IssueFieldValue {
+    pub name: String,
+    /// `text`, `number`, `date`, `single_select` or `multi_select`.
+    pub kind: &'static str,
+    /// One value; a multi select's options, in GitHub's order.
+    pub values: Vec<String>,
 }
 
 /// The issue's description, as `pr show`'s body.

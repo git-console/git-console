@@ -5405,6 +5405,31 @@
           ],
           "type": "object"
         },
+        "IssueFieldValue": {
+          "description": "One issue field set on an issue (NEX-426), host text.",
+          "properties": {
+            "kind": {
+              "description": "`text`, `number`, `date`, `single_select` or `multi_select`.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "values": {
+              "description": "One value; a multi select's options, in GitHub's order.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
         "IssueShowComment": {
           "description": "A comment of the issue's conversation, oldest first.",
           "properties": {
@@ -5572,6 +5597,26 @@
               "format": "int64",
               "type": "integer"
             },
+            "fields": {
+              "$ref": "#/$defs/OrUnknown3",
+              "description": "The issue fields set on it (NEX-426), in GitHub's order; `[]`:\nnone set; `unknown`: not read (a GitHub Enterprise Server)."
+            },
+            "fields_more": {
+              "description": "Field values GitHub has that ngt did not read (past the first 20,\nor of a kind ngt does not know); `null` when `fields` is\n`unknown`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fields_unknown": {
+              "description": "Why `fields` is `unknown`: `not_read`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -5649,6 +5694,9 @@
             "author_association",
             "issue_type",
             "issue_type_unknown",
+            "fields",
+            "fields_unknown",
+            "fields_more",
             "labels",
             "assignees",
             "created_at_ms",
@@ -5774,6 +5822,20 @@
                 "string",
                 "null"
               ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown3": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/IssueFieldValue"
+              },
+              "type": "array"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -8469,6 +8531,173 @@
           ],
           "type": "string"
         },
+        "NextIssue": {
+          "description": "A row of YOUR ISSUES (NEX-426, `docs/specs/issues.md`): an open issue\nassigned to me whose fix needs me, or where someone asked me since my\nlast reply. The rows come in lane order: after `waiting_on_me`.",
+          "properties": {
+            "asked_by": {
+              "description": "Who asked me, oldest first, each login once; `[]` with no\n`asked`. `null`: GitHub gave no account for that word (never\nmerged with another, nor with the user `ghost`).",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "asked_by_bots": {
+              "description": "Of `asked_by`, the bots, by the host's account type.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "author": {
+              "description": "The reporter.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_kind": {
+              "type": "string"
+            },
+            "fixes": {
+              "description": "Each closing PR that needs me, with its reason.",
+              "items": {
+                "$ref": "#/$defs/NextIssueFix"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "The issue's stable ID (`issue:gh:<repo_id>:<number>`).",
+              "type": "string"
+            },
+            "lane": {
+              "description": "Always `your_issues`.",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reasons": {
+              "description": "`fix_ci_failed` (my PR that closes it failed CI),\n`fix_changes_requested` (changes asked on my PR),\n`fix_review_asked` (a PR that closes it asks my review), `asked`\n(someone asked me since my last reply).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "snoozed": {
+              "description": "The user snoozed it in the TUI.",
+              "type": "boolean"
+            },
+            "synced_at_ms": {
+              "description": "When ngt read the issue.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "trust": {
+              "$ref": "#/$defs/Trust"
+            },
+            "updated_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "url": {
+              "description": "The issue's page on the host. `null`: its repo name does not pass\nngt's URL check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waits_since_ms": {
+              "description": "When the first word that asked me was written: how long it waits.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "repo",
+            "number",
+            "title",
+            "author",
+            "author_kind",
+            "lane",
+            "reasons",
+            "fixes",
+            "asked_by",
+            "asked_by_bots",
+            "waits_since_ms",
+            "updated_at_ms",
+            "synced_at_ms",
+            "url",
+            "snoozed",
+            "trust"
+          ],
+          "type": "object"
+        },
+        "NextIssueFix": {
+          "description": "A closing PR that needs me (NEX-426).",
+          "properties": {
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "description": "`fix_ci_failed`, `fix_changes_requested` or `fix_review_asked`.",
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "repo",
+            "number"
+          ],
+          "type": "object"
+        },
+        "NextIssueUnknown": {
+          "description": "What ngt could not tell about my issues (NEX-426).",
+          "properties": {
+            "asks": {
+              "description": "Mentioned issues whose stored comments do not tell whether someone\nasked me since my last reply.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fix": {
+              "description": "Assigned issues whose fix could need me: closing PRs not read,\nmore linked than read, or my PR's CI or review not known.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issues": {
+              "description": "The issues in either count, each once.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fix",
+            "asks",
+            "issues"
+          ],
+          "type": "object"
+        },
         "NextMeta": {
           "properties": {
             "account": {
@@ -8476,6 +8705,17 @@
             },
             "command": {
               "type": "string"
+            },
+            "issue_sources": {
+              "description": "YOUR ISSUES' searches (NEX-426): `assigned` and `mentioned`.",
+              "items": {
+                "$ref": "#/$defs/NextSource"
+              },
+              "type": "array"
+            },
+            "issue_unknown": {
+              "$ref": "#/$defs/NextIssueUnknown",
+              "description": "What ngt could not tell about my issues (NEX-426)."
             },
             "old_facts": {
               "description": "Rows whose merge reason rests on facts read more than 5 minutes\nago (`old_facts` on the row, NEX-126).",
@@ -8493,7 +8733,7 @@
               "type": "integer"
             },
             "snoozed": {
-              "description": "Rows the user snoozed in the TUI (NEX-120).",
+              "description": "Rows the user snoozed in the TUI (NEX-120), issue rows too\n(NEX-426).",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -8526,6 +8766,8 @@
             "read_at_ms",
             "sources",
             "unknown",
+            "issue_sources",
+            "issue_unknown",
             "old_facts",
             "snoozed",
             "untrusted_fields",
@@ -8802,7 +9044,7 @@
               ]
             },
             "source": {
-              "description": "`review_requested`, `mine` or `reviewed`.",
+              "description": "`review_requested`, `mine` or `reviewed`; in `issue_sources`,\n`assigned` or `mentioned` (NEX-426).",
               "type": "string"
             },
             "synced_at_ms": {
@@ -9110,6 +9352,20 @@
           "properties": {
             "type": {
               "const": "pr",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NextIssue",
+          "description": "A row of YOUR ISSUES (NEX-426).",
+          "properties": {
+            "type": {
+              "const": "issue",
               "type": "string"
             }
           },

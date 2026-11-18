@@ -5240,8 +5240,10 @@ mod tests {
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],
+                                ..Default::default()
                             },
                             snoozed: vec![],
+                            ..Default::default()
                         }),
                         syncing: false,
                         problem: None,

@@ -853,4 +853,8 @@ actionable.
   of #611: holding them read every staged issue for one decision).
 - Test directory names are per crate: two `Dir::new("issues-page")`
   in one crate removed each other's cache mid-run.
-
+- `:next`'s issue rows (NEX-426) are `Place::Issue` among the PR lanes;
+  the cursor on one is `on_issue` (by `IssueId`), and `chosen()` is
+  `None` there, so every PR key stays off an issue row. `available`
+  lists the keys an issue row takes; `y` works through `o`'s
+  `Page::Issue`. The issue preview is `Below::Key(None)`: no read.

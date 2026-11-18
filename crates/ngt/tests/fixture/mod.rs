@@ -987,6 +987,7 @@ impl Events {
                 state_reason: state.1,
                 state_reason_known: true,
                 issue_type: Some(None),
+                fields: Some(ngt_core::issues::IssueFields::default()),
                 author_login: Some("reporter".into()),
                 author_kind: AuthorKind::User,
                 author_association: "NONE".into(),

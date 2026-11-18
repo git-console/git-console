@@ -1189,6 +1189,13 @@ pub enum Command {
         id: PrId,
         fingerprint: Option<String>,
     },
+    /// Snooze an issue of `:next`'s YOUR ISSUES at `fingerprint`
+    /// (`next::IssueRow::fingerprint`), or wake it with `None` (NEX-426).
+    /// Answered with `Next`.
+    SnoozeIssue {
+        id: ngt_proto::IssueId,
+        fingerprint: Option<String>,
+    },
     /// Search the cached PRs (NEX-32). Only the cache, never the host.
     /// Answered with `Searched` or `SearchFailed` carrying `seq`; a newer
     /// search replaces one still running, so the newest query wins.
@@ -4797,7 +4804,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         // rows may be old, or "passing" may hide a waiting workflow.
         // This session's own rate limit says it once (NEX-350): a stored
         // search's limit names an older wait.
-        let stored = stored_next_problems(&inputs.syncs, self.next_held_ms.is_some());
+        let mut stored = stored_next_problems(&inputs.syncs, self.next_held_ms.is_some());
+        // YOUR ISSUES' searches (review of NEX-426): a failed one says so,
+        // named as the lane's.
+        for e in inputs
+            .issues
+            .syncs
+            .iter()
+            .filter_map(|(_, s)| s.as_ref()?.last_error.as_ref())
+        {
+            let text = format!("your issues not read: {}", e.message);
+            if !stored.searches.contains(&text) {
+                stored.searches.push(text);
+            }
+        }
         // The alert sync keeps the searches young but reads no details:
         // `:next` is stale too when its last full sync is old (NEX-134).
         // Use the earliest section poll: jitter can bring its update
@@ -4872,7 +4892,8 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Snooze or wake one PR. Awaited, so two changes never read the file
     /// at the same time and lose one. A failure shows in the view.
-    async fn snooze(&mut self, id: PrId, fingerprint: Option<String>) {
+    /// `id`: a PR's or an issue's stable ID, as text (NEX-426).
+    async fn snooze(&mut self, id: String, fingerprint: Option<String>) {
         let Some(path) = self.snooze_file() else {
             self.snooze_problem = Some("cannot snooze: no state directory".into());
             return;
@@ -4880,8 +4901,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         let saved = tokio::task::spawn_blocking(move || {
             crate::next::snooze::update(&path, |s| {
                 match fingerprint {
-                    Some(f) => s.insert(id.to_string(), f),
-                    None => s.remove(&id.to_string()),
+                    Some(f) => s.insert(id, f),
+                    None => s.remove(&id),
                 };
             })
         })
@@ -8210,7 +8231,12 @@ pub async fn run<P, C, F>(
                 Some(Command::TriageAsked(id)) => s.triage_asked(id).await,
                 Some(Command::TriageReplies) => s.triage_replies().await,
                 Some(Command::Snooze { id, fingerprint }) => {
-                    s.snooze(id, fingerprint).await;
+                    s.snooze(id.to_string(), fingerprint).await;
+                    s.send_next(next_pending.is_some(), false).await;
+                    true
+                }
+                Some(Command::SnoozeIssue { id, fingerprint }) => {
+                    s.snooze(id.to_string(), fingerprint).await;
                     s.send_next(next_pending.is_some(), false).await;
                     true
                 }

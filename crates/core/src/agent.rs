@@ -1029,6 +1029,8 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
     "repo",
     "title",
     "author",
+    "asked_by",
+    "fixes.repo",
     "blockers",
     "waiting_error",
     "areas",
@@ -1045,12 +1047,35 @@ pub fn next_meta(
     vis: &Visibility,
     snoozes: &crate::next::snooze::Snoozes,
 ) -> Value {
-    use crate::next::Source;
+    use crate::next::{IssueSource, Source};
     let trust = Trust::strictest(
         q.rows
             .iter()
-            .map(|row| Trust::host_text(vis.of_id(row.pr.id.repo_db_id))),
+            .map(|row| Trust::host_text(vis.of_id(row.pr.id.repo_db_id)))
+            .chain(
+                q.issues
+                    .iter()
+                    .map(|row| Trust::host_text(vis.of_id(row.issue.id.repo_db_id))),
+            ),
     );
+    let source = |name: &'static str, sync: &Option<crate::cache::SyncStatus>| r::NextSource {
+        source: name,
+        synced_at_ms: sync.as_ref().and_then(|s| s.last_synced_at_ms),
+        complete: sync.as_ref().and_then(|s| s.complete),
+        error: sync
+            .as_ref()
+            .and_then(|s| s.last_error.as_ref())
+            .map(|e| e.code.clone()),
+        total: sync.as_ref().and_then(|s| s.total),
+        hidden: sync
+            .as_ref()
+            .and_then(|s| s.hidden.as_ref())
+            .map(|h| h.count),
+        waiting_error: sync
+            .as_ref()
+            .and_then(|s| s.waiting_error.as_deref())
+            .map(clean),
+    };
     value(NextRecord::Meta(r::NextMeta {
         schema: SCHEMA,
         command: "next",
@@ -1059,27 +1084,15 @@ pub fn next_meta(
         sources: q
             .sources
             .iter()
-            .map(|(s, sync)| r::NextSource {
-                source: match s {
-                    Source::ReviewRequested => "review_requested",
-                    Source::Mine => "mine",
-                    Source::Reviewed => "reviewed",
-                },
-                synced_at_ms: sync.as_ref().and_then(|s| s.last_synced_at_ms),
-                complete: sync.as_ref().and_then(|s| s.complete),
-                error: sync
-                    .as_ref()
-                    .and_then(|s| s.last_error.as_ref())
-                    .map(|e| e.code.clone()),
-                total: sync.as_ref().and_then(|s| s.total),
-                hidden: sync
-                    .as_ref()
-                    .and_then(|s| s.hidden.as_ref())
-                    .map(|h| h.count),
-                waiting_error: sync
-                    .as_ref()
-                    .and_then(|s| s.waiting_error.as_deref())
-                    .map(clean),
+            .map(|(s, sync)| {
+                source(
+                    match s {
+                        Source::ReviewRequested => "review_requested",
+                        Source::Mine => "mine",
+                        Source::Reviewed => "reviewed",
+                    },
+                    sync,
+                )
             })
             .collect(),
         unknown: r::NextUnknown {
@@ -1089,12 +1102,34 @@ pub fn next_meta(
             threads_not_read: q.unknown.threads_not_read,
             prs: q.unknown.prs,
         },
+        issue_sources: q
+            .issue_sources
+            .iter()
+            .map(|(s, sync)| {
+                source(
+                    match s {
+                        IssueSource::Assigned => "assigned",
+                        IssueSource::Mentioned => "mentioned",
+                    },
+                    sync,
+                )
+            })
+            .collect(),
+        issue_unknown: r::NextIssueUnknown {
+            fix: q.issue_unknown.fix,
+            asks: q.issue_unknown.asks,
+            issues: q.issue_unknown.issues,
+        },
         old_facts: q.old_facts(now_ms),
         snoozed: q
             .rows
             .iter()
             .filter(|r| crate::next::snooze::holds_row(snoozes, r))
-            .count(),
+            .count()
+            + q.issues
+                .iter()
+                .filter(|r| crate::next::issues::holds(snoozes, r))
+                .count(),
         untrusted_fields: UNTRUSTED_NEXT,
         trust,
     }))
@@ -1393,6 +1428,59 @@ pub(crate) fn size_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<
             changed_files: s.changed_files,
         })
     })
+}
+
+/// One row of YOUR ISSUES (NEX-426).
+pub fn next_issue(
+    row: &crate::next::IssueRow,
+    vis: &Visibility,
+    snoozes: &crate::next::snooze::Snoozes,
+) -> Value {
+    let i = &row.issue;
+    let r = &i.record;
+    value(NextRecord::Issue(Box::new(r::NextIssue {
+        id: i.id.to_string(),
+        repo: clean(&r.repo.full_name),
+        number: r.number,
+        title: clean(&r.title),
+        author: r.author_login.as_deref().map(clean),
+        author_kind: r.author_kind.as_str(),
+        lane: crate::next::Lane::YourIssues.code(),
+        reasons: row.codes(),
+        fixes: row
+            .fixes
+            .iter()
+            .map(|f| r::NextIssueFix {
+                reason: f.need.code(),
+                repo: clean(&f.repo),
+                number: f.number,
+            })
+            .collect(),
+        asked_by: row
+            .asked
+            .iter()
+            .flat_map(|a| &a.by)
+            .map(|(login, _)| login.as_deref().map(clean))
+            .collect(),
+        asked_by_bots: row
+            .asked
+            .iter()
+            .flat_map(|a| &a.by)
+            .filter(|(_, kind)| *kind == ngt_proto::AuthorKind::Bot)
+            .count(),
+        waits_since_ms: row.waits_since_ms(),
+        updated_at_ms: r.updated_at_ms,
+        synced_at_ms: i.fetched_at_ms,
+        url: crate::web::url(
+            &crate::web::Page::Issue {
+                repo: r.repo.full_name.clone(),
+                number: r.number,
+            },
+            &i.id.host,
+        ),
+        snoozed: crate::next::issues::holds(snoozes, row),
+        trust: Trust::host_text(vis.of_id(i.id.repo_db_id)),
+    })))
 }
 
 /// The `end` record of `next`: the rows printed, and `more` when
@@ -1888,6 +1976,7 @@ mod tests {
                 }),
                 read_failed: true,
                 tip: None,
+                fixed: Vec::new(),
             }],
             ..Default::default()
         });
@@ -4759,6 +4848,59 @@ mod rerun_tests {
 /// builders (NEX-82): the move to typed records must not change a byte.
 #[cfg(test)]
 mod golden {
+    /// An open issue for `next`'s issue record (NEX-426).
+    fn golden_issue() -> crate::cache::StoredIssue {
+        use crate::issues::{IssueRecord, Ship};
+        crate::cache::StoredIssue {
+            id: ngt_proto::IssueId {
+                host: ngt_proto::Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            record: IssueRecord {
+                repo: crate::cache::RepoRecord {
+                    db_id: 1,
+                    node_id: "R_1".into(),
+                    full_name: "o/r".into(),
+                    is_private: false,
+                },
+                number: 7,
+                node_id: "I_7".into(),
+                title: "Sessions drop".into(),
+                body: None,
+                state: ngt_proto::IssueState::Open,
+                state_reason: None,
+                state_reason_known: true,
+                issue_type: Some(None),
+                fields: None,
+                author_login: Some("reporter".into()),
+                author_kind: ngt_proto::AuthorKind::User,
+                author_association: "NONE".into(),
+                labels: vec![],
+                labels_total: 0,
+                assignees: vec![],
+                assignees_total: 0,
+                comments_total: Some(2),
+                thumbs_up: Some(0),
+                sub_issues: None,
+                dependencies: None,
+                parent: Some(None),
+                duplicate_of: Some(None),
+                created_at_ms: 1,
+                updated_at_ms: 6,
+                host_updated_at: "2026-11-18T00:00:00Z".into(),
+                closed_at_ms: None,
+                fixes: None,
+                closer: None,
+            },
+            fetched_at_ms: 9,
+            fixes_at_ms: None,
+            moved_to: None,
+            ship: Ship::NoFix,
+            ship_at: None,
+        }
+    }
+
     use super::*;
     use crate::cache::{PrDetailsView, PrSummary, PrView, SyncError, SyncStatus};
     use crate::merge::{Blocker, QueueEntry};
@@ -5857,6 +5999,7 @@ mod golden {
                         unreleased,
                         read_failed: false,
                         tip: None,
+                        fixed: Vec::new(),
                     }],
                     ..Default::default()
                 }),
@@ -6008,6 +6151,7 @@ mod golden {
                     }),
                 ),
             ],
+            ..NextQueue::default()
         };
         // NEX-119: GitHub says the user has not read its activity.
         if let Some(d) = queue.rows[0].pr.details.as_mut() {
@@ -6021,6 +6165,44 @@ mod golden {
         .into();
         out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
         out.push(next_row(&queue.rows[0], 10, &vis, &snoozes));
+        // NEX-426: a YOUR ISSUES row with every reason, and the meta of
+        // a queue with issue searches and unknowns.
+        let issue_row = crate::next::IssueRow {
+            issue: golden_issue(),
+            fixes: vec![crate::next::issues::FixReason {
+                need: crate::next::issues::FixNeed::CiFailed,
+                repo_db_id: 1,
+                repo: "o/r".into(),
+                number: 8,
+            }],
+            asked: Some(crate::next::issues::Asked {
+                first_ms: 3,
+                newest_ms: 5,
+                by: vec![
+                    (Some("lena".into()), ngt_proto::AuthorKind::User),
+                    (Some("github-actions".into()), ngt_proto::AuthorKind::Bot),
+                    // GitHub gave no account: `null`, never `ghost`.
+                    (None, ngt_proto::AuthorKind::Unknown),
+                ],
+            }),
+        };
+        let mut with_issues = queue.clone();
+        with_issues.issues = vec![issue_row.clone()];
+        with_issues.issue_unknown = crate::next::IssueUnknown {
+            fix: 1,
+            asks: 2,
+            issues: 2,
+            ids: Default::default(),
+        };
+        with_issues.issue_sources = vec![
+            (crate::next::IssueSource::Assigned, None),
+            (
+                crate::next::IssueSource::Mentioned,
+                queue.sources[1].1.clone(),
+            ),
+        ];
+        out.push(next_meta("me@github.com", &with_issues, 10, &vis, &snoozes));
+        out.push(next_issue(&issue_row, &vis, &snoozes));
         // NEX-345: what the TUI row shows: CI, review, how long it waits.
         let mut asked = queue.rows[0].clone();
         asked.reasons = vec![Reason::ReviewRequested];

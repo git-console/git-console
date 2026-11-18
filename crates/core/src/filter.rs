@@ -1180,9 +1180,57 @@ const NEXT_FIELDS: &[Field] = &[
             "queue",
             "ready",
             "replies",
+            // YOUR ISSUES (NEX-426).
+            "fix-ci-failed",
+            "fix-changes",
+            "fix-review",
+            "asked",
         ],
     ),
 ];
+
+/// A row of `:next`'s YOUR ISSUES (NEX-426) under `:next`'s filter: the
+/// issue's own fields as the issues view reads them, and its reasons. A
+/// term a PR has and an issue does not (`ci:`, `review:`, `is:draft`)
+/// has no answer, so it fails.
+impl Fields for crate::next::IssueRow {
+    const FIELDS: &'static [Field] = NEXT_FIELDS;
+    const AT: &'static str = "author";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        if matches!(field, "author" | "repo" | "org" | "label") {
+            self.issue.facet_texts(field, out);
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        self.issue.plain(n)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        match field {
+            "author" | "repo" | "org" | "label" => self.issue.text(field, n),
+            _ => None,
+        }
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        use crate::next::issues::FixNeed;
+        match (field, value) {
+            ("reason", "asked") => Some(self.asked.is_some()),
+            ("reason", v) => Some(self.fixes.iter().any(|f| {
+                v == match f.need {
+                    FixNeed::CiFailed => "fix-ci-failed",
+                    FixNeed::ChangesRequested => "fix-changes",
+                    FixNeed::ReviewAsked => "fix-review",
+                }
+            })),
+            ("author-kind", _) | ("is", "open") => self.issue.value(field, value, now_ms),
+            ("is", "bot") => Some(self.issue.record.author_kind == AuthorKind::Bot),
+            _ => None,
+        }
+    }
+}
 
 impl Fields for crate::next::NextRow {
     const FIELDS: &'static [Field] = NEXT_FIELDS;
@@ -2014,9 +2062,10 @@ mod tests {
             offered::<crate::events::FeedRow>("label:").1,
             Vec::<String>::new()
         );
+        // YOUR ISSUES' `fix-ci-failed` holds `ci` too (NEX-426).
         assert_eq!(
             offered::<crate::next::NextRow>("reason:ci").1,
-            ["ci-failed"]
+            ["ci-failed", "fix-ci-failed"]
         );
     }
     use crate::ci::{DAY_MS, Retention};

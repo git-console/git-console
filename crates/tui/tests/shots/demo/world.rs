@@ -996,6 +996,7 @@ pub(super) fn next() -> ngt_core::next::Shown {
                 .collect(),
             details,
             me: Some(ME.into()),
+            issues: Default::default(),
         },
         NOW,
     );
@@ -1003,7 +1004,11 @@ pub(super) fn next() -> ngt_core::next::Shown {
         .into_iter()
         .partition(|r| r.pr.id.number == 2214);
     queue.rows = rows;
-    Shown { queue, snoozed }
+    Shown {
+        queue,
+        snoozed,
+        ..Default::default()
+    }
 }
 
 // ---- #4812's diff ----

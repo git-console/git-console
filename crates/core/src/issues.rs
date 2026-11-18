@@ -69,6 +69,47 @@ pub struct Dependencies {
     pub blocking_total: u64,
 }
 
+/// The kind of an issue field's value (NEX-426), as GitHub types it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    Text,
+    Number,
+    Date,
+    SingleSelect,
+    MultiSelect,
+}
+
+/// One issue field that is set on an issue (NEX-426): its name and its
+/// value as text. Host text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueField {
+    pub name: String,
+    pub kind: FieldKind,
+    /// One value; a multi select's options, in GitHub's order.
+    pub values: Vec<String>,
+}
+
+/// The issue fields one read gave (`issueFieldValues`, the first
+/// `FIELDS_READ`). `total` is GitHub's count: more than `items` when
+/// the read stopped at its page, or a value ngt cannot read (a new kind,
+/// a field the token cannot see) was left out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IssueFields {
+    pub total: u64,
+    pub items: Vec<IssueField>,
+}
+
+impl IssueFields {
+    /// How many values GitHub has that ngt did not read.
+    pub fn more(&self) -> u64 {
+        self.total.saturating_sub(self.items.len() as u64)
+    }
+}
+
+/// The issue fields one read asks for at most.
+pub const FIELDS_READ: u64 = 20;
+
 /// A PR GitHub links as closing the issue (`closedByPullRequestsReferences`),
 /// with its own state at the read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +250,9 @@ pub struct IssueRecord {
     pub state_reason_known: bool,
     /// `None`: not read; `Some(None)`: no type.
     pub issue_type: Option<Option<String>>,
+    /// The issue fields set on it (NEX-426). `None`: not read (GitHub
+    /// Enterprise Server: 3.19 and 3.20 have none).
+    pub fields: Option<IssueFields>,
     /// `None`: GitHub gave no account.
     pub author_login: Option<String>,
     pub author_kind: AuthorKind,
@@ -1316,6 +1360,7 @@ mod tests {
             state_reason: None,
             state_reason_known: true,
             issue_type: None,
+            fields: None,
             author_login: Some("reporter".into()),
             author_kind: AuthorKind::User,
             author_association: "NONE".into(),
@@ -1514,6 +1559,7 @@ mod tests {
         };
         let detail = |comments: Vec<IssueComment>, older: bool| crate::cache::StoredIssueDetail {
             fetched_at_ms: 9_000,
+            issue_updated_ms: None,
             comments_total: comments.len() as u64,
             comments,
             older,

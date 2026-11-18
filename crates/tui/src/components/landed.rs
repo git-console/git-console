@@ -1500,6 +1500,16 @@ impl LandedView {
                 super::feed::when(s.tag.at_ms, ctx.now_ms, &self.tz)
             ));
         }
+        // NEX-426: the issues the release fixed, or that they are not
+        // known; a whole list with none says nothing.
+        if let Some(words) = r
+            .fixed
+            .get(tag)
+            .and_then(|f| f.as_ref())
+            .and_then(|f| fixes_words(f, &r.repo, t.icons.unknown))
+        {
+            text.push_str(&format!(" · {words}"));
+        }
         let rule = t.icons.rule.repeat(2);
         let room = cols.saturating_sub(LEAD + 2 * (width(&rule) + 1));
         Line::from(vec![
@@ -2305,6 +2315,43 @@ impl LandedView {
         }
         Line::from(spans)
     }
+}
+
+/// The issues a release fixed, in its head (NEX-426, `docs/specs/
+/// issues.md`, "Issues per release"): `fixes #1190 #1204 +2`, another
+/// repo's issue with its repo; `fixes #1190, more not known` when the
+/// list is not whole; `fixes ? not known` with none known. `None`: a
+/// whole list with no issue, which says nothing (never "none" or 0).
+pub(crate) fn fixes_words(
+    f: &ngt_core::landed::ReleaseFixes,
+    repo: &str,
+    unknown: &str,
+) -> Option<String> {
+    const SHOWN: usize = 3;
+    if f.issues.is_empty() {
+        return (!f.whole).then(|| format!("fixes {unknown} not known"));
+    }
+    let refs: Vec<String> = f
+        .issues
+        .iter()
+        .take(SHOWN)
+        .map(|(r, n)| {
+            if r.eq_ignore_ascii_case(repo) {
+                format!("#{n}")
+            } else {
+                format!("{}#{n}", clean(r))
+            }
+        })
+        .collect();
+    let mut out = format!("fixes {}", refs.join(" "));
+    let more = f.issues.len().saturating_sub(SHOWN);
+    if more > 0 {
+        out.push_str(&format!(" +{more}"));
+    }
+    if !f.whole {
+        out.push_str(", more not known");
+    }
+    Some(out)
 }
 
 /// `closes #1190`, `closes cli/go-gh#12`, `closes #1190 +2` (NEX-422):

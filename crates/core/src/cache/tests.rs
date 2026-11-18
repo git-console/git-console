@@ -25,10 +25,18 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 79 (NEX-423): no issue links or fix titles. Run it
-/// first in a test that sets `user_version` to 78. The other `UNDO_`
-/// texts undo it too.
+/// Undoes step 80 (NEX-426): no issue fields, and no update time with
+/// an issue's detail. Run it first in a test that sets `user_version` to
+/// 79. The other `UNDO_` texts undo it too.
+const UNDO_80: &str = "
+ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
+";
+
+/// Undoes steps 80 and 79 (NEX-426, NEX-423): no issue fields, links or
+/// fix titles. Run it first in a test that sets `user_version` to 78.
+/// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 ";
 
@@ -37,6 +45,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_repos;
 ";
@@ -46,6 +55,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
@@ -59,6 +69,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
@@ -6978,6 +6989,48 @@ mod issue_links {
         assert_eq!(issue(&cache).await, Some(9));
     }
 
+    /// NEX-426: a release's list of fixed issues is whole only with each
+    /// PR's closing links read for its own last update, with no more
+    /// issues than read.
+    #[tokio::test]
+    async fn links_count_as_read_only_for_the_prs_own_update() {
+        let dir = Dir::new("links-read");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let row = |updated| with_ci(pr(1, 1, "a", updated), Some(CiState::Success), None);
+        let read_now = |cache: &Cache| {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .call(|c| super::super::issues::links_read(c, &[(1, 1), (1, 2)]))
+                    .await
+                    .unwrap()
+            }
+        };
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10)]))
+            .await
+            .unwrap();
+        assert!(read_now(&cache).await.is_empty(), "never read");
+        cache.record_links(NOW, vec![(read(7), 10)]).await.unwrap();
+        assert_eq!(read_now(&cache).await, [(1, 1)].into());
+        let mut more = read(7);
+        more.links.more_issues = true;
+        cache.record_links(NOW + 1, vec![(more, 10)]).await.unwrap();
+        assert!(read_now(&cache).await.is_empty(), "more issues than read");
+        cache
+            .record_links(NOW + 2, vec![(read(7), 10)])
+            .await
+            .unwrap();
+        cache
+            .record_section_fetch(fetch("s", 200, true, vec![row(20)]))
+            .await
+            .unwrap();
+        assert!(
+            read_now(&cache).await.is_empty(),
+            "read for an older update"
+        );
+    }
+
     /// The schema refuses links that are not the stored shape.
     #[tokio::test]
     async fn the_schema_refuses_other_shapes() {
@@ -11632,6 +11685,28 @@ mod flow_rows {
                 (oid('a'), vec![("org/repo1".to_owned(), 20)]),
             ]
         );
+        // NEX-426: the release's own commit `a` names the issue its PR
+        // closes. No release below bounds v1.0.0, and PR #5's own closing
+        // links were never read: the list is not whole.
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        let releases = &feed.facts.as_ref().unwrap().releases;
+        assert_eq!(
+            releases[0].fixed,
+            [Some(crate::landed::ReleaseFixes {
+                issues: vec![("org/repo1".to_owned(), 20)],
+                whole: false,
+            })]
+        );
+        // Review of NEX-426: a window with no landing at or above the
+        // release's base shows no head for it, so its links are not read.
+        let feed = cache
+            .landed_feed(Filter::default(), T, T, vec![1], true)
+            .await
+            .unwrap();
+        assert_eq!(feed.facts.as_ref().unwrap().releases[0].fixed, [None]);
         let sizes = cache
             .issue_tab_sizes(vec!["is:issue mine".into(), "is:issue other".into()])
             .await
@@ -18203,6 +18278,7 @@ mod issues {
             state_reason: Some(StateReason::Completed),
             state_reason_known: true,
             issue_type: Some(Some("Bug".into())),
+            fields: Some(crate::issues::IssueFields::default()),
             author_login: Some("reporter".into()),
             author_kind: AuthorKind::User,
             author_association: "NONE".into(),
@@ -18916,6 +18992,140 @@ mod issues {
         assert_eq!(page.related, None);
     }
 
+    /// Step 80 (NEX-426) upgrades a cache in place: a stored issue keeps
+    /// its row with its fields not known (not read, never none), and a
+    /// read after the upgrade stores them.
+    #[tokio::test]
+    async fn step_80_upgrades_in_place() {
+        let dir = Dir::new("issue-fields-upgrade");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_issue_tab(tab("t", 100, true, vec![issue(1, 5, 5_000)]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_80).unwrap();
+        conn.execute_batch("PRAGMA user_version = 79;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(stored.record.fields, None);
+        let mut read = issue(1, 5, 5_000);
+        read.fields = Some(crate::issues::IssueFields {
+            total: 2,
+            items: vec![crate::issues::IssueField {
+                name: "Priority".into(),
+                kind: crate::issues::FieldKind::SingleSelect,
+                values: vec!["P1".into()],
+            }],
+        });
+        cache
+            .record_issue_tab(tab("t", 200, true, vec![read.clone()]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(stored.record.fields, read.fields);
+        // The schema refuses fields that count fewer than it lists.
+        let bad = cache
+            .call(|c| {
+                c.execute(
+                    r#"UPDATE issues SET fields_json = '{"total":0,"items":[{"name":"x"}]}'"#,
+                    [],
+                )
+                .map_err(|e| Error::cache("write", e))
+            })
+            .await;
+        assert!(bad.is_err());
+    }
+
+    /// NEX-426: `:next` reads its two issue searches (the default tabs'
+    /// keys) and the stored details of the mentioned issues in its one
+    /// read; a detail keeps the issue's update as its read saw it, and
+    /// the lane comes from those rows. A later update makes the stored
+    /// comments not the newest: the ask is then not known.
+    #[tokio::test]
+    async fn next_reads_the_issue_lane_from_the_store() {
+        use crate::next::IssueSource;
+        let (_dir, cache) = open("next-issue-lane");
+        let open_issue = |number: u64, updated: i64| {
+            let mut i = issue(1, number, updated);
+            i.state = IssueState::Open;
+            i.state_reason = None;
+            i.closed_at_ms = None;
+            i.closer = None;
+            i
+        };
+        // Assigned: my PR that closes it failed CI.
+        let mut assigned = open_issue(5, 5_000);
+        let fixes = assigned.fixes.as_mut().unwrap();
+        fixes.total = 1;
+        let pr = &mut fixes.prs[0];
+        pr.state = PrState::Open;
+        (pr.merged_at_ms, pr.merge_oid) = (None, None);
+        pr.ci_state = Some(CiState::Failure);
+        pr.author_login = Some("user1".into());
+        // Mentioned: lena asked me in a comment.
+        let mentioned = open_issue(6, 6_000);
+        for (source, issues) in [
+            (IssueSource::Assigned, vec![assigned]),
+            (IssueSource::Mentioned, vec![mentioned.clone()]),
+        ] {
+            cache
+                .record_issue_tab(tab(&source.tab().key, 100, true, issues))
+                .await
+                .unwrap();
+        }
+        let mut ask = comment("C1", "@user1 can you check?", 5_500);
+        ask.author_login = Some("lena".into());
+        let detail = IssueDetailRecord {
+            issue: mentioned.clone(),
+            comments: vec![ask],
+            comments_total: 1,
+            older: false,
+            timeline: Timeline::default(),
+            transferred_from: vec![],
+        };
+        cache.record_issue_detail(200, detail, None).await.unwrap();
+        let inputs = cache.next_inputs(100).await.unwrap();
+        assert_eq!(
+            inputs
+                .issues
+                .syncs
+                .iter()
+                .map(|(s, _)| *s)
+                .collect::<Vec<_>>(),
+            IssueSource::ALL
+        );
+        assert!(inputs.issues.syncs.iter().all(|(_, s)| s.is_some()));
+        let stored = &inputs.issues.details[&id(1, 6)];
+        assert_eq!(stored.issue_updated_ms, Some(6_000));
+        let q = crate::next::derive(inputs, 10_000);
+        let rows: Vec<(u64, Vec<&str>)> = q
+            .issues
+            .iter()
+            .map(|r| (r.issue.record.number, r.codes()))
+            .collect();
+        assert_eq!(rows, [(6, vec!["asked"]), (5, vec!["fix_ci_failed"])]);
+        assert_eq!(q.issue_unknown, crate::next::IssueUnknown::default());
+        // A newer update than the detail saw: the ask is not known.
+        cache
+            .record_issue_tab(tab(
+                &IssueSource::Mentioned.tab().key,
+                300,
+                true,
+                vec![open_issue(6, 7_000)],
+            ))
+            .await
+            .unwrap();
+        let q = crate::next::derive(cache.next_inputs(100).await.unwrap(), 10_000);
+        assert_eq!(q.issues.len(), 1);
+        assert_eq!((q.issue_unknown.asks, q.issue_unknown.issues), (1, 1));
+    }
+
     /// Retention: an issue in no tab leaves after 30 days without a read,
     /// with its body, comments and their search terms; a member stays.
     #[tokio::test]
@@ -19194,6 +19404,7 @@ mod issue_model {
             state_reason: None,
             state_reason_known: true,
             issue_type: None,
+            fields: None,
             author_login: None,
             author_kind: ngt_proto::AuthorKind::Unknown,
             author_association: "NONE".into(),

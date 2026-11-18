@@ -20,6 +20,7 @@ fn issue(labels: &[&str]) -> IssueRecord {
         state_reason: None,
         state_reason_known: true,
         issue_type: None,
+        fields: None,
         author_login: Some("pia".into()),
         author_kind: AuthorKind::User,
         author_association: "NONE".into(),

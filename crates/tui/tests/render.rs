@@ -15767,6 +15767,7 @@ mod landed_view {
                 }),
                 read_failed: false,
                 tip: None,
+                fixed: Vec::new(),
             }],
             main: ngt_core::landed::MainState {
                 repos: 1,
@@ -15831,6 +15832,132 @@ mod landed_view {
     #[test]
     fn landed_releases_ascii_80x24() {
         insta::assert_snapshot!(releases_opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-426: `released()` with the issues each release fixed: v2.103.3
+    /// whole, with four issues (one in another repo); v2.103.2 with one
+    /// known and more not known.
+    fn released_with_fixes() -> Feed {
+        use ngt_core::landed::ReleaseFixes;
+        let mut f = released();
+        let cli = |n: u64| ("cli/cli".to_owned(), n);
+        f.facts.as_mut().unwrap().releases[0].fixed = vec![
+            Some(ReleaseFixes {
+                issues: vec![cli(14_321)],
+                whole: false,
+            }),
+            Some(ReleaseFixes {
+                issues: vec![
+                    cli(14_350),
+                    cli(14_351),
+                    ("cli/go-gh".to_owned(), 12),
+                    cli(14_360),
+                ],
+                whole: true,
+            }),
+        ];
+        f
+    }
+
+    /// `releases_opened` on another harness and feed.
+    fn fixes_opened(mut h: Harness, feed: Feed) -> Harness {
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --repo cli/cli --since 3d");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Landed(Box::new(feed)));
+        h
+    }
+
+    #[test]
+    fn landed_release_fixes_80x24() {
+        let h = fixes_opened(
+            Harness::new(IconSet::Unicode).with(normal()),
+            released_with_fixes(),
+        );
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn landed_release_fixes_ascii_80x24() {
+        let h = fixes_opened(
+            Harness::new(IconSet::Ascii).with(normal()),
+            released_with_fixes(),
+        );
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn landed_release_fixes_200x50() {
+        let h = fixes_opened(
+            Harness::new(IconSet::Unicode).with(normal()),
+            released_with_fixes(),
+        );
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn landed_release_fixes_painted() {
+        let h = fixes_opened(
+            Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal()),
+            released_with_fixes(),
+        );
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
+    }
+
+    /// NEX-426: a release head names the issues it fixed, another repo's
+    /// with its repo, at most three and `+N`; a list not whole says
+    /// "more not known", or "? not known" with none known; a whole list
+    /// with none says nothing, never "none" or 0.
+    #[test]
+    fn a_release_head_names_the_issues_it_fixed() {
+        use ngt_core::landed::ReleaseFixes;
+        let screen = |fixed: Vec<Option<ReleaseFixes>>| {
+            let mut f = released();
+            f.facts.as_mut().unwrap().releases[0].fixed = fixed;
+            let h = fixes_opened(Harness::new(IconSet::Unicode).with(normal()), f);
+            h.no_preview().screen(200, 34)
+        };
+        let s = screen(
+            released_with_fixes().facts.unwrap().releases[0]
+                .fixed
+                .clone(),
+        );
+        assert!(
+            s.contains(
+                "── v2.103.3 · released Yesterday 11:11 · fixes #14350 #14351 cli/go-gh#12 +1 ──"
+            ),
+            "{s}"
+        );
+        assert!(s.contains("· fixes #14321, more not known ──"), "{s}");
+        let none_known = ReleaseFixes {
+            issues: vec![],
+            whole: false,
+        };
+        let none = ReleaseFixes {
+            issues: vec![],
+            whole: true,
+        };
+        let s = screen(vec![Some(none_known), Some(none)]);
+        assert!(s.contains("· fixes ? not known ──"), "{s}");
+        // A release not read for the window says nothing.
+        let s = screen(vec![None, None]);
+        assert!(!s.contains("fixes"), "{s}");
+        let s = screen(vec![
+            Some(ReleaseFixes::default()),
+            Some(ReleaseFixes {
+                issues: vec![],
+                whole: true,
+            }),
+        ]);
+        assert!(s.contains("v2.103.2 · released"), "{s}");
+        assert!(s.contains("· fixes ? not known ──"), "{s}");
+        assert!(
+            s.contains("── v2.103.3 · released Yesterday 11:11 ──"),
+            "a whole list with none says nothing: {s}"
+        );
+        assert!(!s.contains("fixes 0") && !s.contains("fixes none"), "{s}");
     }
 
     /// NEX-313: the summary counts the chain above the newest release,
@@ -19769,8 +19896,10 @@ mod next_view {
                     .iter()
                     .map(|s| (*s, Some(synced(3 * MIN, None))))
                     .collect(),
+                ..Default::default()
             },
             snoozed: vec![row(q[5].clone(), vec![Reason::ReviewRequested])],
+            ..Default::default()
         }
     }
 
@@ -20411,6 +20540,275 @@ mod next_view {
     #[test]
     fn next_ascii_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-426: YOUR ISSUES after WAITING ON ME, as the issues mockup's
+    /// lane frame: an issue where someone asked me (the oldest ask
+    /// first), one where two asked me (one a bot), one whose fix is my
+    /// failing PR, and one whose fix asks my review. One more is
+    /// snoozed; one issue's asks are not known.
+    pub(super) fn issues_shown() -> Shown {
+        use super::issues_view::{fix, issue};
+        use ngt_core::next::issues::{Asked, FixNeed, FixReason};
+        use ngt_core::next::{IssueRow, IssueSource, IssueUnknown};
+        use ngt_proto::AuthorKind;
+        let by = |who: &[(&str, AuthorKind)]| -> Vec<(Option<String>, AuthorKind)> {
+            who.iter()
+                .map(|(l, k)| (Some((*l).to_owned()), *k))
+                .collect()
+        };
+        let asked = |first: i64, newest: i64, who: Vec<(Option<String>, AuthorKind)>| Asked {
+            first_ms: NOW - first,
+            newest_ms: NOW - newest,
+            by: who,
+        };
+        let need = |need, repo: &str, number| FixReason {
+            need,
+            repo_db_id: 100 + repo.len() as u64,
+            repo: format!("ochre-labs/{repo}"),
+            number,
+        };
+        let mut settings = issue(
+            "web-app",
+            9902,
+            "Settings page loses unsaved changes on tab switch",
+            HOUR,
+        );
+        settings.record.author_login = Some("ana-oc".into());
+        let mut sessions = issue(
+            "api-gateway",
+            4788,
+            "Sessions drop after token refresh under load",
+            6 * DAY,
+        );
+        let mut failing = fix("api-gateway", 4812, "torben");
+        failing.ci_state = Some(CiState::Failure);
+        sessions.record.fixes = Some(ngt_core::issues::Fixes {
+            total: 1,
+            prs: vec![failing],
+        });
+        sessions.record.issue_type = Some(Some("Bug".into()));
+        let mut tax = issue("billing", 1219, "Tax ID missing on PDF invoices", 3 * HOUR);
+        tax.record.author_login = Some("pia-lund".into());
+        let mut deep = issue(
+            "web-app",
+            9944,
+            "Router breaks deep links with a hash",
+            8 * DAY,
+        );
+        deep.record.fixes = Some(ngt_core::issues::Fixes {
+            total: 1,
+            prs: vec![fix("web-app", 9950, "max-ochre")],
+        });
+        let snoozed = issue("infra", 318, "Staging DB credentials rotation", DAY);
+        let mut s = shown();
+        s.queue.issues = vec![
+            IssueRow {
+                issue: tax,
+                fixes: vec![],
+                asked: Some(asked(
+                    2 * DAY,
+                    3 * HOUR,
+                    by(&[
+                        ("lena-ochre", AuthorKind::User),
+                        ("github-actions", AuthorKind::Bot),
+                    ]),
+                )),
+            },
+            IssueRow {
+                issue: settings,
+                fixes: vec![],
+                asked: Some(asked(HOUR, HOUR, by(&[("lena-ochre", AuthorKind::User)]))),
+            },
+            IssueRow {
+                issue: sessions,
+                fixes: vec![need(FixNeed::CiFailed, "api-gateway", 4812)],
+                asked: None,
+            },
+            IssueRow {
+                issue: deep,
+                fixes: vec![need(FixNeed::ReviewAsked, "web-app", 9950)],
+                asked: None,
+            },
+        ];
+        s.queue.issue_unknown = IssueUnknown {
+            fix: 0,
+            asks: 1,
+            issues: 1,
+            ids: Default::default(),
+        };
+        s.queue.issue_sources = IssueSource::ALL
+            .iter()
+            .map(|src| (*src, Some(synced(3 * MIN, None))))
+            .collect();
+        s.snoozed_issues = vec![IssueRow {
+            issue: snoozed,
+            fixes: vec![],
+            asked: Some(asked(DAY, DAY, by(&[("max-ochre", AuthorKind::User)]))),
+        }];
+        s
+    }
+
+    fn with_issues(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, issues_shown(), false, None);
+        h
+    }
+
+    #[test]
+    fn next_issues_80x24() {
+        insta::assert_snapshot!(with_issues(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_issues_ascii_80x24() {
+        insta::assert_snapshot!(with_issues(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The cursor on an issue row: the preview shows why it is here, its
+    /// lane, and the issue's Fix and Ship from the row.
+    #[test]
+    fn next_issues_200x50() {
+        let mut h = with_issues(IconSet::Unicode);
+        h.screen(200, 50);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    /// The lane in colour: a failing fix in the alert tone.
+    #[test]
+    fn next_issues_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, issues_shown(), false, None);
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
+    }
+
+    /// NEX-426: the cursor goes from WAITING ON ME into YOUR ISSUES, in
+    /// the order on screen; on an issue row Enter opens the issue view,
+    /// `o` the issue on GitHub, `z` snoozes the issue by its ID with its
+    /// fingerprint, and `d` (a PR's diff) does nothing.
+    #[test]
+    fn issue_rows_take_the_cursor_and_their_keys() {
+        let mut h = with_issues(IconSet::Unicode).no_preview();
+        h.screen(200, 50);
+        let _ = commands_of(&mut h);
+        let chosen = |h: &mut Harness| {
+            h.screen(200, 50)
+                .lines()
+                .find(|l| l.trim_start_matches('"').starts_with('›'))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(chosen(&mut h).contains("#4812"), "{}", chosen(&mut h));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(
+            chosen(&mut h).contains("billing#1219"),
+            "{}",
+            chosen(&mut h)
+        );
+        h.press(KeyCode::Char('d'));
+        assert!(commands_of(&mut h).is_empty(), "no diff for an issue");
+        h.press(KeyCode::Char('o'));
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::Browse(ngt_core::web::Page::Issue { repo, number: 1219 })
+                    if repo == "ochre-labs/billing"
+            )),
+            "{sent:?}"
+        );
+        h.press(KeyCode::Char('z'));
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::SnoozeIssue { id, fingerprint: Some(f) }
+                    if id.number == 1219 && f.starts_with("fix=|asked=")
+            )),
+            "{sent:?}"
+        );
+        // After the last issue, YOUR MOVE's first PR.
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(
+            chosen(&mut h).contains("web-app#9921"),
+            "{}",
+            chosen(&mut h)
+        );
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Router breaks deep links"), "{screen}");
+        assert!(screen.contains("web-app#9944"), "the issue view: {screen}");
+    }
+
+    /// Review of NEX-426: a failed issue search says so on the lane's head
+    /// (the rows may be old); a word whose author GitHub did not give
+    /// says `(unknown)`, never `ghost`.
+    #[test]
+    fn the_lane_says_a_failed_read_and_an_unknown_asker() {
+        let mut s = issues_shown();
+        if let Some(sync) = s.queue.issue_sources[0].1.as_mut() {
+            sync.last_error = Some(ngt_core::cache::SyncError {
+                code: "network".into(),
+                message: "connection reset".into(),
+            });
+        }
+        let asked = s.queue.issues[1].asked.as_mut().unwrap();
+        asked.by = vec![(None, ngt_proto::AuthorKind::Unknown)];
+        let mut h = opened(IconSet::Unicode).no_preview();
+        answered(&mut h, s, false, None);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("YOUR ISSUES  4 · oldest waits 2d · last read failed"),
+            "{screen}"
+        );
+        let row = screen.lines().find(|l| l.contains("web-app#9902")).unwrap();
+        assert!(row.contains("(unknown) mentioned you"), "{row}");
+        assert!(!screen.contains("ghost"), "{screen}");
+    }
+
+    /// NEX-426: `/` reads issue rows as the issues view does; `reason:`
+    /// takes the issue reasons; a PR term has no answer for an issue.
+    #[test]
+    fn the_filter_reads_issue_rows() {
+        let mut h = with_issues(IconSet::Unicode).no_preview();
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "reason:asked");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("billing#1219") && screen.contains("web-app#9902"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains("api-gateway#4788") && !screen.contains("#4812"),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "reason:fix-ci-failed");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("api-gateway#4788"), "{screen}");
+        assert!(!screen.contains("billing#1219"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "ci:fail");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(
+            !screen.contains("YOUR ISSUES"),
+            "no CI on an issue: {screen}"
+        );
     }
 
     /// NEX-343: RETURNED TO YOU after YOUR MOVE, as core orders it: my
@@ -39437,6 +39835,7 @@ mod issues_view {
             state_reason: None,
             state_reason_known: true,
             issue_type: Some(None),
+            fields: Some(ngt_core::issues::IssueFields::default()),
             author_login: Some("torben".into()),
             author_kind: AuthorKind::User,
             author_association: "MEMBER".into(),
@@ -39722,6 +40121,88 @@ mod issues_view {
     fn issues_painted() {
         let h = open_with(Theme::new(IconSet::Unicode, true), rows(), sync(MIN, None));
         insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    }
+
+    /// Issue fields (NEX-426): a row with a type and a single select
+    /// field.
+    pub(super) fn with_fields(mut i: StoredIssue) -> StoredIssue {
+        use ngt_core::issues::{FieldKind, IssueField, IssueFields};
+        let field = |name: &str, kind, values: &[&str]| IssueField {
+            name: name.into(),
+            kind,
+            values: values.iter().map(|v| (*v).into()).collect(),
+        };
+        i.record.issue_type = Some(Some("Bug".into()));
+        i.record.fields = Some(IssueFields {
+            total: 5,
+            items: vec![
+                field("Priority", FieldKind::SingleSelect, &["P1"]),
+                field("Effort", FieldKind::Number, &["3"]),
+                field("Area", FieldKind::MultiSelect, &["auth", "api"]),
+                field("Start", FieldKind::Date, &["2026-11-20"]),
+            ],
+        });
+        i
+    }
+
+    /// NEX-426: the type and the single select values end the row's
+    /// tags and give way first; the preview lists every field with its
+    /// name and counts the values not read; fields not read say not
+    /// known, and none set leaves no line.
+    #[test]
+    fn issue_fields_show_in_the_tags_and_the_preview() {
+        let mut list = rows();
+        list[0] = with_fields(list[0].clone());
+        list[1].record.fields = None;
+        let mut h = fill(
+            Harness::new(IconSet::Unicode),
+            list.clone(),
+            sync(MIN, None),
+        );
+        h.drawn(120, 30);
+        h.app.ask_prefetch();
+        h.app.update(&Update::IssuePreview {
+            id: list[0].id.clone(),
+            preview: Some(Arc::new(IssuePreview {
+                issue: list[0].clone(),
+                doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                reply: None,
+                moved_ref: None,
+            })),
+        });
+        let screen = h.screen(120, 30);
+        insta::assert_snapshot!(screen);
+        assert!(
+            screen.contains("Fields  Priority P1 · Effort 3 · Area"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("auth, api · Start 2026-11-20 ·"),
+            "{screen}"
+        );
+        assert!(screen.contains("1 more"), "{screen}");
+        // A wide row keeps every tag.
+        let wide = h.screen(200, 50);
+        let row = wide.lines().find(|l| l.contains("#4788")).unwrap();
+        assert!(row.contains("[Bug] [P1]"), "{row}");
+        assert!(!row.contains("[3]"), "only single select values: {row}");
+        // The next row: fields not read.
+        h.press(KeyCode::Char('j'));
+        h.app.update(&Update::IssuePreview {
+            id: list[1].id.clone(),
+            preview: Some(Arc::new(IssuePreview {
+                issue: list[1].clone(),
+                doc: Arc::new(ngt_core::markdown::Doc::parse("Lost.")),
+                reply: None,
+                moved_ref: None,
+            })),
+        });
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("Fields  ? not known"), "{screen}");
+        // None set: no Fields line.
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(120, 30);
+        assert!(!screen.contains("Fields"), "{screen}");
     }
 
     /// The FIX column says what it does not know: `?` with no read and
@@ -41058,6 +41539,7 @@ mod issue_view {
     fn detail(comments: Vec<IssueComment>, events: Vec<TimelineItem>) -> StoredIssueDetail {
         StoredIssueDetail {
             fetched_at_ms: NOW - MIN,
+            issue_updated_ms: None,
             comments_total: comments.len() as u64,
             comments,
             older: false,
@@ -41438,6 +41920,31 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     #[test]
     fn issue_80x24() {
         insta::assert_snapshot!(opened(IconSet::Unicode, sessions()).screen(80, 24));
+    }
+
+    /// NEX-426: the view's Fields fact lists each field with its name,
+    /// counts the values not read, and says not known when not read.
+    #[test]
+    fn the_view_lists_the_issue_fields() {
+        let mut p = sessions();
+        p.issue = super::issues_view::with_fields(p.issue.clone());
+        let screen = opened(IconSet::Unicode, p).screen(120, 60);
+        assert!(
+            screen.contains(
+                "Fields  Priority P1 · Effort 3 · Area auth, api · Start 2026-11-20 · 1 more"
+            ),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("· Bug ·"),
+            "the type in the ref line: {screen}"
+        );
+        let mut p = sessions();
+        p.issue.record.fields = None;
+        let screen = opened(IconSet::Unicode, p).screen(120, 60);
+        assert!(screen.contains("Fields  ? not known"), "{screen}");
+        let screen = opened(IconSet::Unicode, sessions()).screen(120, 60);
+        assert!(!screen.contains("Fields"), "none set: {screen}");
     }
 
     #[test]

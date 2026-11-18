@@ -981,6 +981,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     when the rows span repos; `(pre)` after a pre-release; a tag of a
     repo without releases shows its name only. A row off the stored
     chain places nothing.
+    A head also names the issues its release fixed (NEX-426): `·
+    fixes #1190 #1204 +2`, `· fixes #1190, more not known`, `· fixes ?
+    not known`; a whole list with none says nothing. The rules are in
+    `docs/specs/issues.md`, "Issues per release".
   - The preview's Release fact and the detail add how long the change
     waited for its first release: `Release v2.103.3 · 1h 17m after
     landing` (`2d 3h` from a day), from a GitHub Release's publish time
@@ -1267,6 +1271,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order (names NEX-341, founder
   2026-11-10): WAITING ON ME (a review asked of me, or asked again),
+  YOUR ISSUES (issues: assigned to me with a fix that needs me, or
+  where someone asked me since my last reply; NEX-426, its rules in
+  `docs/specs/issues.md`, "The `:next` issue lane"),
   YOUR MOVE (changes requested, CI failed, or a blocker you can fix),
   RETURNED TO YOU (review threads wait on your reply, NEX-343),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
@@ -1317,6 +1324,21 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   you, 1 from a bot`; the preview's Lane line adds `· oldest reply 2d
   ago`. Conversation comments and review bodies stay out: GitHub has no
   "answered" state for them, so a rule would guess.
+  YOUR ISSUES (NEX-426) holds issues, after WAITING ON ME (the issues
+  mockup's lane frame). Its rows start with the issue's S and FIX
+  glyphs, as the issues view's Flow row, in place of CI and review;
+  the ref is the issue's (`billing#1219`), WHO is the reporter, WHY
+  says the rule (`assigned · your PR #4812 fails CI`, `lena mentioned
+  you`) in the body tone, a failing fix in alert, and AGE `waits 2d`
+  from the first word that asked me, else the issue's age. The `/`
+  filter reads an issue row as the issues view does (title, ref,
+  `repo:`, `author:`), and `reason:` with `fix-ci-failed`,
+  `fix-changes`, `fix-review` and `asked`; a term an issue has no
+  answer for fails. The preview shows the row's Lane and Why and the
+  issue's Fix and Ship from the row; Enter opens the issue view. `z`
+  snoozes an issue as a PR, `d`, `C` and `i` are for PRs only. The
+  issue rules, the snooze and what is not known are in
+  `docs/specs/issues.md`.
   A row that waits on my review says its gates in place of "review
   requested" (NEX-261, part 2, founder 2026-11-02), warnings first and
   in the warn tone, ` · ` faint between parts: `2 workflows wait for

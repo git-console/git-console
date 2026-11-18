@@ -15704,6 +15704,53 @@ async fn a_waiting_failure_stops_the_next_sources() {
     }
 }
 
+/// Review of NEX-426: a failed issue search of YOUR ISSUES does not
+/// fail a full `:next` sync whose PR searches succeeded. Its error is
+/// stored with its tab, where the lane and the header read it, and the
+/// other issue search still runs.
+#[tokio::test(start_paused = true)]
+async fn a_failed_issue_search_keeps_the_next_sync_good() {
+    fresh_clock();
+    let dir = Dir::new("next-issue-search-fails");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    for _ in 0..3 {
+        state.answers.lock().unwrap().push_back(found(vec![]));
+    }
+    state.issue_answers.lock().unwrap().extend([
+        Err(Error::Network {
+            host: "github.com".into(),
+            message: "connection reset".into(),
+        }),
+        Ok(issues_found(vec![])),
+    ]);
+    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    assert!(result.is_ok(), "{result:?}");
+    let inputs = cache.next_inputs(10).await.unwrap();
+    assert!(
+        inputs
+            .syncs
+            .iter()
+            .all(|(_, s)| s.as_ref().is_some_and(|s| s.last_error.is_none()))
+    );
+    let issue = |source: crate::next::IssueSource| {
+        inputs
+            .issues
+            .syncs
+            .iter()
+            .find(|(s, _)| *s == source)
+            .and_then(|(_, s)| s.clone())
+            .unwrap()
+    };
+    assert!(
+        issue(crate::next::IssueSource::Assigned)
+            .last_error
+            .is_some()
+    );
+    let mentioned = issue(crate::next::IssueSource::Mentioned);
+    assert!(mentioned.last_error.is_none() && mentioned.last_synced_at_ms.is_some());
+}
+
 /// NEX-343: a full `:next` sync reads the details of others' PRs I
 /// reviewed that it has no threads for, for replies that wait on me. A
 /// failed read is logged and the next one goes; a rate limit stops the
@@ -15917,6 +15964,36 @@ async fn next_shows_a_stored_waiting_read_failure() {
         problem.as_deref(),
         Some("waiting workflows not read: rate limited by github.com; retry in 60 s")
     );
+}
+
+/// Review of NEX-426: a failed issue search of YOUR ISSUES is stored
+/// with its tab, also by another ngt; `:next`'s problem line names it as
+/// the lane's.
+#[tokio::test(start_paused = true)]
+async fn next_shows_a_stored_issue_search_failure() {
+    fresh_clock();
+    let (mut run, _state, dir) = open_session("next-issue-failed").await;
+    let (_, problem) = next_after_sync(&mut run).await;
+    assert_eq!(problem, None);
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    other
+        .record_issue_tab_failure(
+            crate::next::IssueSource::Assigned.tab().key,
+            clock(),
+            &Error::Network {
+                host: "github.com".into(),
+                message: "connection reset".into(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    run.send(Command::Next { sync: false }).await;
+    let Update::Next { problem, .. } = run.until(|u| matches!(u, Update::Next { .. })).await else {
+        unreachable!()
+    };
+    let problem = problem.unwrap_or_default();
+    assert!(problem.starts_with("your issues not read: "), "{problem}");
 }
 
 /// NEX-126, NEX-129: when the cache cannot be read, `:next` still gets an
@@ -21567,6 +21644,7 @@ fn issue(number: u64) -> crate::issues::IssueRecord {
         state_reason: None,
         state_reason_known: true,
         issue_type: Some(None),
+        fields: Some(crate::issues::IssueFields::default()),
         author_login: Some("me".into()),
         author_kind: ngt_proto::AuthorKind::User,
         author_association: "OWNER".into(),

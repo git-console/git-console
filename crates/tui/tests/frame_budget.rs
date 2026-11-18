@@ -2599,6 +2599,21 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                     }),
                     read_failed: r == 7,
                     tip: None,
+                    // NEX-426: every head names the issues its release fixed:
+                    // ten, with more not known on every other one.
+                    fixed: (0..MAX_FEED_LIMIT)
+                        .filter(|i| i % 23 == r && (i / 23) % 4 == 1)
+                        .map(|i| {
+                            Some(ngt_core::landed::ReleaseFixes {
+                                issues: (0..10)
+                                    .map(|k| {
+                                        (format!("org/repo-{}", (r + k) % 23), 1_000 + k as u64)
+                                    })
+                                    .collect(),
+                                whole: i % 2 == 0,
+                            })
+                        })
+                        .collect(),
                 })
                 .collect(),
             ..Default::default()
@@ -3884,6 +3899,93 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     );
 }
 
+/// NEX-426: `:next` at its limit with YOUR ISSUES full too: both issue
+/// searches at `LIST_LIMIT` issues, each row with every rule (two
+/// failing fixes, a review asked, and three who asked me), over the full
+/// PR queue. Its arrival, every key, and `/` typed with an issue reason
+/// fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
+    use ngt_core::next::issues::{Asked, FixNeed, FixReason};
+    use ngt_core::next::{IssueRow, IssueSource, IssueUnknown};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let full = open_full_next(&mut app, false);
+    let mut shown = (*full).clone();
+    let need = |need, n: u64| FixReason {
+        need,
+        repo_db_id: 1,
+        repo: "org/repo-1".into(),
+        number: n,
+    };
+    shown.queue.issues = (0..2 * ngt_core::session::LIST_LIMIT)
+        .map(|i| IssueRow {
+            issue: full_issue(i),
+            fixes: vec![
+                need(FixNeed::CiFailed, 30_000 + i as u64),
+                need(FixNeed::CiFailed, 40_000 + i as u64),
+                need(FixNeed::ReviewAsked, 50_000 + i as u64),
+            ],
+            asked: Some(Asked {
+                first_ms: queue::NOW - (i as i64 + 1) * 60_000,
+                newest_ms: queue::NOW - 60_000,
+                by: vec![
+                    (
+                        Some("lena-ochre-of-a-long-org".into()),
+                        ngt_proto::AuthorKind::User,
+                    ),
+                    (Some("github-actions".into()), ngt_proto::AuthorKind::Bot),
+                    (Some("max-ochre".into()), ngt_proto::AuthorKind::User),
+                ],
+            }),
+        })
+        .collect();
+    shown.queue.issue_unknown = IssueUnknown {
+        fix: 3,
+        asks: 4,
+        issues: 5,
+        ids: Default::default(),
+    };
+    shown.queue.issue_sources = IssueSource::ALL.iter().map(|s| (*s, None)).collect();
+    let shown = std::sync::Arc::new(shown);
+    let arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::Next {
+                shown: std::sync::Arc::clone(&shown),
+                syncing: false,
+                problem: None,
+            };
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::PageUp,
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("next with issues: arrival", arrivals);
+    within_budget("next with issues: key to frame", times);
+    within_budget(
+        "next with issues: filter key to frame",
+        typed_filter(&mut app, &mut term, "reason:asked|fix-ci-failed org:org"),
+    );
+}
+
 /// `:next` opened, and its queue at its limit, not sent yet: three
 /// searches of `LIST_LIMIT` PRs each with two reasons, and with `groups`
 /// 3 groups each (NEX-261). Every row is in one lane, in this order.
@@ -3929,8 +4031,10 @@ fn open_full_next(
             rows: rows[..rows.len() - 100].to_vec(),
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, None)).collect(),
+            ..Default::default()
         },
         snoozed: rows[rows.len() - 100..].to_vec(),
+        ..Default::default()
     })
 }
 
@@ -5266,6 +5370,36 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
             }),
             state_reason_known: true,
             issue_type: Some(Some("Bug".into())),
+            // NEX-426: the read's limit of 20 fields, every kind, three
+            // single selects for the row's tags, and more than read.
+            fields: Some(ngt_core::issues::IssueFields {
+                total: 23,
+                items: (0..20)
+                    .map(|k| {
+                        use ngt_core::issues::FieldKind;
+                        let kind = [
+                            FieldKind::SingleSelect,
+                            FieldKind::Text,
+                            FieldKind::Number,
+                            FieldKind::Date,
+                            FieldKind::MultiSelect,
+                            FieldKind::SingleSelect,
+                            FieldKind::Text,
+                        ][k % 7];
+                        ngt_core::issues::IssueField {
+                            name: format!("Field number {k} of the org"),
+                            kind,
+                            values: match kind {
+                                FieldKind::MultiSelect => {
+                                    (0..4).map(|o| format!("option-{o}")).collect()
+                                }
+                                FieldKind::Text => vec!["a longer text value ".repeat(4)],
+                                _ => vec![format!("P{}", (i + k) % 4)],
+                            },
+                        }
+                    })
+                    .collect(),
+            }),
             author_login: Some(format!("user{}", i % 50)),
             author_kind: AuthorKind::User,
             author_association: "MEMBER".into(),
@@ -5654,6 +5788,7 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
             issue,
             detail: Some(StoredIssueDetail {
                 fetched_at_ms: queue::NOW - 60_000,
+                issue_updated_ms: None,
                 comments_total: 1_000,
                 comments,
                 older: false,
@@ -5721,7 +5856,8 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
         })
         .collect();
     let screen = {
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        // Tall enough for the facts with 20 issue fields (NEX-426).
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 80)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()
     };

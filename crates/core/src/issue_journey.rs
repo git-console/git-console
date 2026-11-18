@@ -425,6 +425,7 @@ mod tests {
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
+                fields: Some(crate::issues::IssueFields::default()),
                 author_login: Some("reporter".into()),
                 author_kind: AuthorKind::User,
                 author_association: "NONE".into(),
@@ -485,6 +486,7 @@ mod tests {
     fn detail(comments: Vec<IssueComment>, events: Vec<TimelineItem>) -> StoredIssueDetail {
         StoredIssueDetail {
             fetched_at_ms: 100 * H,
+            issue_updated_ms: None,
             comments_total: comments.len() as u64,
             comments,
             older: false,

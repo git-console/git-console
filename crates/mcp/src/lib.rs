@@ -293,7 +293,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "next",
         title: "What waits on me",
-        description: "The pull requests that wait on the user, in the TUI's lanes and order, each with its reason codes, CI, review and URL.",
+        description: "The pull requests and issues that wait on the user, in the TUI's lanes and order, each with its reason codes and URL; PRs with CI and review.",
         command: &["next"],
         params: &[
             param(
@@ -304,7 +304,7 @@ const TOOLS: &[ToolDef] = &[
                     default: NEXT_LIMIT.0,
                 },
                 Place::Flag("--limit"),
-                "At most this many PRs.",
+                "At most this many rows, PRs and issues alike (end.count counts both).",
             ),
             SYNC,
         ],

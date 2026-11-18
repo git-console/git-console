@@ -11,8 +11,9 @@ use super::write::{
     to_i64, upsert_repo,
 };
 use crate::issues::{
-    Actor, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord, IssueLink,
-    IssueLinkRepo, IssueRecord, Landing, Ship, StateReason, SubIssues, TabFetch, Timeline,
+    Actor, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord, IssueFields,
+    IssueLink, IssueLinkRepo, IssueRecord, Landing, Ship, StateReason, SubIssues, TabFetch,
+    Timeline,
 };
 use crate::{Error, Result};
 
@@ -53,7 +54,7 @@ fn opt_i64(value: Option<u64>, what: &str) -> Result<Option<i64>> {
 /// read of the old ref (the search index lags) would make two live rows
 /// for one node ID, and the whole read would roll back. Only a transfer
 /// sets it, on evidence (ADR 0034).
-const ROW_COLUMNS: [&str; 30] = [
+const ROW_COLUMNS: [&str; 31] = [
     "node_id",
     "title",
     "state",
@@ -61,6 +62,7 @@ const ROW_COLUMNS: [&str; 30] = [
     "state_reason_known",
     "type_known",
     "type_name",
+    "fields_json",
     "author_login",
     "author_kind",
     "author_association",
@@ -268,6 +270,10 @@ fn row_values(issue: &IssueRecord, started: i64) -> Result<Vec<rusqlite::types::
         Value::Integer(i64::from(issue.state_reason_known)),
         Value::Integer(i64::from(issue.issue_type.is_some())),
         text(issue.issue_type.as_ref().and_then(|t| t.as_deref())),
+        issue
+            .fields
+            .as_ref()
+            .map_or(Value::Null, |f| Value::Text(json(f))),
         text(issue.author_login.as_deref()),
         text(kind_text(issue.author_kind).filter(|_| issue.author_login.is_some())),
         Value::Text(issue.author_association.clone()),
@@ -611,17 +617,20 @@ pub(super) fn record_detail(
         .map_err(|e| Error::cache("read the issue's detail state", e))?;
     if stored.is_none_or(|at| !older(started, at)) {
         tx.execute(
-            "INSERT INTO issue_details (issue_pk, fetched_at_ms, comments_total, older, timeline_json)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO issue_details (issue_pk, fetched_at_ms, comments_total, older, timeline_json,
+                                        updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (issue_pk) DO UPDATE SET
                fetched_at_ms = excluded.fetched_at_ms, comments_total = excluded.comments_total,
-               older = excluded.older, timeline_json = excluded.timeline_json",
+               older = excluded.older, timeline_json = excluded.timeline_json,
+               updated_ms = excluded.updated_ms",
             params![
                 pk,
                 started,
                 to_i64(detail.comments_total, "comment count")?,
                 detail.older,
                 json(&detail.timeline),
+                detail.issue.updated_at_ms,
             ],
         )
         .map_err(|e| Error::cache("store the issue's detail", e))?;
@@ -801,6 +810,10 @@ pub struct IssueTabView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredIssueDetail {
     pub fetched_at_ms: i64,
+    /// The issue's `updatedAt` as this read saw it (host time, NEX-426):
+    /// the comments are the newest when it is at or after the issue's
+    /// stored update. `None`: stored before schema step 80.
+    pub issue_updated_ms: Option<i64>,
     pub comments: Vec<IssueComment>,
     pub comments_total: u64,
     pub older: bool,
@@ -810,7 +823,7 @@ pub struct StoredIssueDetail {
 /// `SELECT_ISSUE` with the body (`?BODY?` is its column).
 const SELECT_ISSUE: &str = "SELECT i.pk, i.repo_db_id, r.node_id, r.full_name, r.is_private,
     i.number, i.node_id, i.title, ?BODY?, i.state, i.state_reason, i.state_reason_known,
-    i.type_known, i.type_name,
+    i.type_known, i.type_name, i.fields_json,
     i.author_login, i.author_kind, i.author_association, i.labels_json, i.labels_total,
     i.assignees_json,
     i.assignees_total, i.comments_total, i.thumbs_up, i.sub_total, i.sub_completed,
@@ -860,7 +873,8 @@ pub(super) fn read_issues(
         .map_err(|e| Error::cache("read issues", e))?;
     let raws: Vec<Raw> = stmt
         .query_map(values, |r| {
-            (0..40)
+            // Every column of `SELECT_ISSUE`.
+            (0..r.as_ref().column_count())
                 .map(|i| r.get::<_, rusqlite::types::Value>(i))
                 .collect()
         })
@@ -1096,6 +1110,9 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
     let state_reason_known = int(next()) == Some(1);
     let type_known = int(next()) == Some(1);
     let type_name = text(next());
+    let fields: Option<IssueFields> = text(next())
+        .map(|t| parse_json(&t, "issue fields"))
+        .transpose()?;
     let author_login = text(next());
     let author_kind = kind_of(text(next()));
     let author_association = text(next()).ok_or_else(|| corrupt("association"))?;
@@ -1146,6 +1163,7 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
         state_reason,
         state_reason_known,
         issue_type: type_known.then_some(type_name),
+        fields,
         author_login,
         author_kind,
         author_association,
@@ -1408,20 +1426,30 @@ pub(super) fn issue(conn: &Connection, host: &Host, id: &IssueId) -> Result<Opti
 
 /// One issue's last detail read; `None`: not read yet.
 pub(super) fn detail(conn: &Connection, id: &IssueId) -> Result<Option<StoredIssueDetail>> {
-    let row: Option<(i64, i64, i64, bool, String)> = conn
+    type Row = (i64, i64, i64, bool, String, Option<i64>);
+    let row: Option<Row> = conn
         .query_row(
-            "SELECT i.pk, d.fetched_at_ms, d.comments_total, d.older, d.timeline_json
+            "SELECT i.pk, d.fetched_at_ms, d.comments_total, d.older, d.timeline_json, d.updated_ms
              FROM issues i JOIN issue_details d ON d.issue_pk = i.pk
              WHERE i.repo_db_id = ?1 AND i.number = ?2",
             params![
                 to_i64(id.repo_db_id, "repo ID")?,
                 to_i64(id.number, "issue number")?
             ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| Error::cache("read the issue's detail", e))?;
-    let Some((pk, fetched_at_ms, total, older, timeline)) = row else {
+    let Some((pk, fetched_at_ms, total, older, timeline, updated_ms)) = row else {
         return Ok(None);
     };
     let mut stmt = conn
@@ -1449,6 +1477,7 @@ pub(super) fn detail(conn: &Connection, id: &IssueId) -> Result<Option<StoredIss
         .map_err(|e| Error::cache("read issue comments", e))?;
     Ok(Some(StoredIssueDetail {
         fetched_at_ms,
+        issue_updated_ms: updated_ms,
         comments,
         comments_total: u64_of(total, "comment count")?,
         older,
@@ -1809,6 +1838,39 @@ pub(super) fn closed_by(
 /// Issues by the repo ID and number of the PR that closes them, each as
 /// `owner/name` and number.
 pub(super) type ClosesByPr = std::collections::HashMap<(u64, u64), Vec<(String, u64)>>;
+
+/// The PRs of `keys` (repo, number) whose closing links are stored for
+/// their last update with no more issues than read (NEX-426): their
+/// `closes_by_pr` is the whole answer.
+pub(super) fn links_read(
+    conn: &Connection,
+    keys: &[(u64, u64)],
+) -> Result<std::collections::HashSet<(u64, u64)>> {
+    if keys.is_empty() {
+        return Ok(Default::default());
+    }
+    let keys = serde_json::to_string(keys).expect("integers serialize");
+    let rows: Vec<(i64, i64, String)> = conn
+        .prepare_cached(
+            "SELECT p.repo_db_id, p.number, l.links_json FROM json_each(?1) j
+             CROSS JOIN pull_requests p
+               ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+             JOIN issue_links l ON l.pr_pk = p.pk
+             WHERE l.updated_ms = p.updated_at_ms",
+        )
+        .and_then(|mut s| {
+            s.query_map([&keys], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })
+        .map_err(|e| Error::cache("read which PRs' closing links are read", e))?;
+    let mut out = std::collections::HashSet::new();
+    for (repo, pr, json) in rows {
+        if !crate::links::from_stored(&json)?.more_issues {
+            out.insert((u64_of(repo, "repo ID")?, u64_of(pr, "PR number")?));
+        }
+    }
+    Ok(out)
+}
 
 /// The issues each of these merged PRs closes (`keys`: repo ID and
 /// number), by the PR's repo ID and number (NEX-422: Landed's `closes

@@ -1651,6 +1651,21 @@ pub(super) fn next_inputs(
         }
     }
     drop(pk_of);
+    // YOUR ISSUES (NEX-426): the two issue searches, in the same moment
+    // as the PR rows, and the stored details of the mentioned issues.
+    for source in crate::next::IssueSource::ALL {
+        let tab = super::issues::tab(&tx, host, &source.tab().key, limit)?;
+        inputs.issues.syncs.push((source, tab.sync));
+        match source {
+            crate::next::IssueSource::Assigned => inputs.issues.assigned = tab.issues,
+            crate::next::IssueSource::Mentioned => inputs.issues.mentioned = tab.issues,
+        }
+    }
+    for issue in &inputs.issues.mentioned {
+        if let Some(d) = super::issues::detail(&tx, &issue.id)? {
+            inputs.issues.details.insert(issue.id.clone(), d);
+        }
+    }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(inputs)
 }
@@ -6614,7 +6629,7 @@ fn window_facts(
     };
     let releases = in_scope
         .iter()
-        .map(|id| repo_releases(tx, to_i64(*id, "repo ID")?, &mut tips))
+        .map(|id| repo_releases(tx, to_i64(*id, "repo ID")?, &mut tips, since_ms))
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .flatten()
@@ -6955,6 +6970,7 @@ fn repo_releases(
     tx: &Connection,
     repo: i64,
     tips: &mut std::collections::HashMap<String, crate::landed::LandedRow>,
+    since_ms: i64,
 ) -> Result<Option<crate::landed::RepoReleases>> {
     use crate::landed::{RepoReleases, newest_holding, unreleased};
     let Some((name, read_failed, top)): Option<(String, bool, Option<i64>)> = tx
@@ -7000,10 +7016,12 @@ fn repo_releases(
         tip.as_ref().map(|t| (t.seq, t.fetched_at_ms)),
         oldest,
     );
-    let placed = tags
-        .into_iter()
+    let placed: Vec<crate::landed::StoredTag> = tags
+        .iter()
         .filter(|t| !t.moving && t.base_seq.is_some_and(|b| b > 0))
+        .cloned()
         .collect();
+    let fixed = release_fixes(tx, repo, &placed, &tags, &state, since_ms)?;
     Ok(Some(RepoReleases {
         repo: name,
         source: state.source,
@@ -7011,7 +7029,90 @@ fn repo_releases(
         unreleased,
         read_failed,
         tip,
+        fixed,
     }))
+}
+
+/// The issues each placed release of `repo` fixed (NEX-426): the stored
+/// chain with each commit's landing, then the issues the PRs of the
+/// releases' own commits close and whether their closing links are
+/// stored whole. Only the releases that can head a row of the window
+/// (`since_ms`): a base below the window's oldest landing heads none, so
+/// its PRs' links are not read (the note above `closes_by_pr`).
+fn release_fixes(
+    tx: &Connection,
+    repo: i64,
+    placed: &[crate::landed::StoredTag],
+    tags: &[crate::landed::StoredTag],
+    state: &crate::landed::TagState,
+    since_ms: i64,
+) -> Result<Vec<Option<crate::landed::ReleaseFixes>>> {
+    use crate::landed::PrLink;
+    if placed.is_empty() {
+        return Ok(Vec::new());
+    }
+    type Row = (i64, Option<String>, Option<i64>, Option<i64>, Option<i64>);
+    let rows: Vec<Row> = tx
+        .prepare_cached(
+            "SELECT mc.seq, c.pr_state, c.pr_number, e.occurred_at_ms, e.fetched_at_ms
+             FROM main_chain mc
+             LEFT JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
+             LEFT JOIN events e ON e.event_key = c.event_key
+             WHERE mc.repo_db_id = ?1
+             ORDER BY mc.seq DESC",
+        )
+        .and_then(|mut s| {
+            s.query_map([repo], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read the chain's landings", e))?;
+    // The oldest chain commit that landed in the window.
+    let window_from = rows
+        .iter()
+        .filter(|(_, _, _, at, _)| at.is_some_and(|at| at >= since_ms))
+        .map(|(seq, ..)| *seq)
+        .min();
+    let shows = |t: &crate::landed::StoredTag| matches!((t.base_seq, window_from), (Some(b), Some(from)) if b >= from);
+    let wanted: Vec<crate::landed::StoredTag> =
+        placed.iter().filter(|t| shows(t)).cloned().collect();
+    if wanted.is_empty() {
+        return Ok(vec![None; placed.len()]);
+    }
+    let mut chain = Vec::with_capacity(rows.len());
+    for (seq, pr_state, pr_number, at, fetched) in rows {
+        let landing = match (pr_state.as_deref(), pr_number, at, fetched) {
+            (Some("pr"), Some(n), Some(at), Some(fetched)) => {
+                let n = u64::try_from(n).map_err(|_| corrupt("PR number", &n.to_string()))?;
+                Some((PrLink::Pr(n), at, fetched))
+            }
+            (Some("none"), _, Some(at), Some(fetched)) => Some((PrLink::None, at, fetched)),
+            (Some(_), _, Some(at), Some(fetched)) => Some((PrLink::Unknown, at, fetched)),
+            _ => None,
+        };
+        chain.push((seq, landing));
+    }
+    let repo_id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
+    let prs: Vec<(u64, u64)> = crate::landed::release_prs(&wanted, tags, state, &chain)
+        .into_iter()
+        .map(|n| (repo_id, n))
+        .collect();
+    let closes: std::collections::HashMap<u64, Vec<(String, u64)>> =
+        super::issues::closes_by_pr(tx, &prs)?
+            .into_iter()
+            .map(|((_, n), list)| (n, list))
+            .collect();
+    let read: std::collections::HashSet<u64> = super::issues::links_read(tx, &prs)?
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    let mut fixed =
+        crate::landed::release_fixes(&wanted, tags, state, &chain, &closes, &read).into_iter();
+    Ok(placed
+        .iter()
+        .map(|t| if shows(t) { fixed.next() } else { None })
+        .collect())
 }
 
 /// A landed commit `c` (of event `e`) whose CI failed, by the rows' rule

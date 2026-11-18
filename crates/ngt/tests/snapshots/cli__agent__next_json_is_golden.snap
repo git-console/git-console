@@ -106,6 +106,31 @@ expression: v
   "meta": {
     "account": "speed@github.com",
     "command": "next",
+    "issue_sources": [
+      {
+        "complete": null,
+        "error": null,
+        "hidden": null,
+        "source": "assigned",
+        "synced_at_ms": null,
+        "total": null,
+        "waiting_error": null
+      },
+      {
+        "complete": null,
+        "error": null,
+        "hidden": null,
+        "source": "mentioned",
+        "synced_at_ms": null,
+        "total": null,
+        "waiting_error": null
+      }
+    ],
+    "issue_unknown": {
+      "asks": 0,
+      "fix": 0,
+      "issues": 0
+    },
     "old_facts": 0,
     "read_at_ms": "[time]",
     "schema": 1,
@@ -155,6 +180,8 @@ expression: v
       "repo",
       "title",
       "author",
+      "asked_by",
+      "fixes.repo",
       "blockers",
       "waiting_error",
       "areas",

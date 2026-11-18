@@ -1,0 +1,40 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 24)"
+---
+ ngt · torben@github.com · landed                                                              STALE · data from 2m ago
+ccccc.........................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
+ Landed · last 3 days · 7 commits in cli/cli · CI median 6m · p90 11m (12 commits)
+ per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour
+........................r....r............................r
+  −3d                   ✗    ✗
+........................r....r
+ Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d
+ 1 All 7   2 Red 0   3 Reverts 0   4 Direct 0   5 Bots 0   6 Unreleased 4   7 Health 0   ──────────────────────────────
+......cc
+  CI          TIME   PR       AUTHOR         TITLE                                            RELEASE               SIZE
+  Today
+› ✓ passing   11:51  #14440   lena-s         Fix the lock in refresh                          unreleased               ?
+c.ggggggggggg
+  ✓ passing   10:11  #14439   lena-s         Add gh run cancel --force                        unreleased               ?
+..ggggggggggg
+  ✓ passing   07:11  #14438   lena-s         Bump the TLS crate                               unreleased               ?
+..ggggggggggg
+  Yesterday
+  ✓ passing   10:11  #14437   lena-s         Make search pages faster                         unreleased               ?
+..ggggggggggg
+  ── v2.103.3 · released Yesterday 11:11 · fixes #14350 #14351 cli/go-gh#12 +1 ──
+  ✓ passing   07:11  #14436   lena-s         Fix the status for a draft                       v2.103.3                 ?
+..ggggggggggg
+  Tue 22 Sep
+  ── v2.103.2 · released Tue 22 Sep 13:11 · fixes #14321, more not known ──
+  ✓ passing   12:11  #14435   lena-s         Prepare v2.103.2                                 v2.103.2                 ?
+..ggggggggggg
+  ✓ passing   09:11  #14434   lena-s         Keep the token out of logs                       v2.103.2                 ?
+..ggggggggggg
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Today 11:51 · cli/cli · aaaaaaa · by lena-s · unreleased
+ ✓ passing
+gggggggggg
+ Fix the lock in refresh
+ j/k move · enter open PR · : command · r sync · / filter · m older · n/N next red · A activity · esc back · ? all keys

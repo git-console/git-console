@@ -12,9 +12,12 @@
 //! the order of `derive` (NEX-341).
 
 use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
+
+pub mod issues;
 use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
+pub use issues::{IssueRow, IssueSource, IssueUnknown};
 use ngt_proto::{CiState, ReviewDecision};
 
 /// Merge facts older than this are marked stale, even outside the TUI.
@@ -142,12 +145,88 @@ async fn searches_and_details<P: crate::provider::Provider>(
             ),
         }
     }
+    // YOUR ISSUES' reads stand apart (review of NEX-426): a failed issue
+    // search is stored with its tab and shown with the lane; the PRs the
+    // sync read stay a good sync. A rate limit is stored for the account.
+    let issue_details = match sync_issues(provider, cache, clock).await {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "next: the issue reads failed: {}",
+                e.log_text()
+            );
+            crate::events::hold_rate_limit(cache, &e, clock).await;
+            0
+        }
+    };
     tracing::info!(
         mine = inputs.mine.len(),
         reviewed = reviewed.len(),
+        issue_details,
         "next synced"
     );
     Ok(())
+}
+
+/// YOUR ISSUES' reads (NEX-426): the two issue searches under the tabs'
+/// schedule (a search another process reads, or one the budget or a
+/// backoff holds, is skipped), then the detail of the mentioned issues
+/// whose stored comments are not the newest (`ISSUE_DETAILS` at most).
+/// A failed search is stored with its tab and the other still runs; the
+/// first failure is returned after the details, unless an error stops
+/// every request, which returns at once. A failed detail is logged and
+/// keeps its stored facts. Returns how many details it read.
+async fn sync_issues<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    clock: crate::session::Clock,
+) -> crate::Result<usize> {
+    // Each search alone: one that fails is stored with its tab and the
+    // other still runs, unless the error stops every request.
+    let mut failed = None;
+    for source in IssueSource::ALL {
+        let synced = crate::issues::sync_tab(
+            provider,
+            cache,
+            &source.tab(),
+            clock,
+            0,
+            crate::issues::Asked::default(),
+            None,
+        )
+        .await;
+        if let Err(f) = synced {
+            if f.error.stops_all() {
+                return Err(f.error);
+            }
+            failed = Some(f.error);
+        }
+    }
+    let inputs = cache.next_inputs(crate::session::LIST_LIMIT).await?;
+    let ids: Vec<ngt_proto::IssueId> = inputs
+        .issues
+        .details_to_read()
+        .into_iter()
+        .map(|i| i.id.clone())
+        .collect();
+    let mut read = 0;
+    for id in ids {
+        let target = crate::grammar::IssueTarget::Id(id);
+        match crate::issue_records::read_issue(provider, cache, &target, clock).await {
+            Ok(()) => read += 1,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "next: an issue's detail failed: {}",
+                e.log_text()
+            ),
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(read),
+    }
 }
 
 /// Others' PRs I reviewed whose threads a sync reads (NEX-343): no
@@ -306,6 +385,10 @@ impl Reason {
 pub enum Lane {
     /// A review asked of me, or asked again.
     WaitingOnMe,
+    /// Issues (NEX-426, `issues::IssueRow`): assigned to me with a fix
+    /// that needs me, or where someone asked me since my last reply. No
+    /// PR row is in it; it orders the issue rows among the PR lanes.
+    YourIssues,
     /// My PR: changes requested, CI failed, or a blocker I can fix.
     YourMove,
     /// Review threads wait on my reply, and no reason above holds
@@ -320,8 +403,9 @@ pub enum Lane {
 }
 
 impl Lane {
-    pub const ALL: [Lane; 6] = [
+    pub const ALL: [Lane; 7] = [
         Lane::WaitingOnMe,
+        Lane::YourIssues,
         Lane::YourMove,
         Lane::Returned,
         Lane::Working,
@@ -365,6 +449,7 @@ impl Lane {
     pub fn code(self) -> &'static str {
         match self {
             Self::WaitingOnMe => "waiting_on_me",
+            Self::YourIssues => "your_issues",
             Self::YourMove => "your_move",
             Self::Returned => "returned_to_you",
             Self::Working => "working",
@@ -595,6 +680,11 @@ pub struct NextQueue {
     pub unknown: Unknown,
     /// Each built-in search's freshness: `None` when never synced.
     pub sources: Vec<(Source, Option<SyncStatus>)>,
+    /// YOUR ISSUES (NEX-426), in the lane's order.
+    pub issues: Vec<IssueRow>,
+    pub issue_unknown: IssueUnknown,
+    /// Each built-in issue search's freshness: `None` when never synced.
+    pub issue_sources: Vec<(IssueSource, Option<SyncStatus>)>,
 }
 
 impl NextQueue {
@@ -629,6 +719,8 @@ pub struct Inputs {
     /// The account's login, who "me" is in threads (NEX-343). `None`:
     /// not given (tests); no thread is then read.
     pub me: Option<String>,
+    /// YOUR ISSUES' searches and details (NEX-426).
+    pub issues: issues::IssueInputs,
 }
 
 /// Whether the author can act on a blocker. Reviews to come, checks that
@@ -866,10 +958,21 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             row.lane() == Lane::WaitingOnMe && now_ms - row.pr.updated_at_ms >= STALE_REQUEST_MS;
     }
     order(&mut rows);
+    // YOUR ISSUES (NEX-426) reads the PR rows before any snooze, so a
+    // snoozed PR still tells its issue's row.
+    let mine_ids: std::collections::BTreeSet<(u64, u64)> = inputs
+        .mine
+        .iter()
+        .map(|p| (p.id.repo_db_id, p.id.number))
+        .collect();
+    let (issues, issue_unknown) = issues::derive(&inputs.issues, &rows, &mine_ids, me);
     NextQueue {
         rows,
         unknown,
         sources: inputs.syncs,
+        issues,
+        issue_unknown,
+        issue_sources: inputs.issues.syncs,
     }
 }
 
@@ -1159,6 +1262,8 @@ pub mod snooze {
 pub struct Shown {
     pub queue: NextQueue,
     pub snoozed: Vec<NextRow>,
+    /// Snoozed rows of YOUR ISSUES (NEX-426).
+    pub snoozed_issues: Vec<IssueRow>,
 }
 
 /// Split the queue by the snoozes. A snoozed PR whose fingerprint
@@ -1190,10 +1295,57 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
         .sources
         .iter()
         .all(|(_, sync)| sync.as_ref().is_some_and(SyncStatus::complete_for_token));
+    // An issue's snooze is keyed `issue:…` (NEX-426): only the issue
+    // searches can tell that an issue left the lane.
+    let issue_key = |id: &str| id.starts_with("issue:");
+    // A live issue the lane cannot judge now (comments not read, a fix
+    // not read) is still in its search: its snooze stays.
+    seen.extend(queue.issue_unknown.ids.iter().cloned());
     if complete {
-        woken.extend(snoozes.keys().filter(|id| !seen.contains(*id)).cloned());
+        woken.extend(
+            snoozes
+                .keys()
+                .filter(|id| !issue_key(id) && !seen.contains(*id))
+                .cloned(),
+        );
     }
-    (Shown { queue, snoozed }, woken)
+    let mut snoozed_issues = Vec::new();
+    queue.issues.retain(|row| {
+        let id = row.issue.id.to_string();
+        seen.insert(id.clone());
+        match snoozes.get(&id) {
+            Some(_) if issues::holds(snoozes, row) => {
+                snoozed_issues.push(row.clone());
+                false
+            }
+            Some(_) => {
+                woken.push(id);
+                true
+            }
+            None => true,
+        }
+    });
+    let issues_complete = !queue.issue_sources.is_empty()
+        && queue
+            .issue_sources
+            .iter()
+            .all(|(_, sync)| sync.as_ref().is_some_and(SyncStatus::complete_for_token));
+    if issues_complete {
+        woken.extend(
+            snoozes
+                .keys()
+                .filter(|id| issue_key(id) && !seen.contains(*id))
+                .cloned(),
+        );
+    }
+    (
+        Shown {
+            queue,
+            snoozed,
+            snoozed_issues,
+        },
+        woken,
+    )
 }
 
 /// Each row's looked head from the seen file (NEX-261).
@@ -1264,7 +1416,7 @@ mod tests {
     use crate::cache::{PrDetailsView, SyncStatus};
     use ngt_proto::{Host, PrId, PrRef, PrState};
 
-    fn pr(number: u64, head: &str, ci: Option<CiState>) -> PrSummary {
+    pub(super) fn pr(number: u64, head: &str, ci: Option<CiState>) -> PrSummary {
         PrSummary {
             id: PrId {
                 host: Host::github_com(),
@@ -1389,6 +1541,7 @@ mod tests {
                 .collect(),
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
+            ..NextQueue::default()
         }
     }
 

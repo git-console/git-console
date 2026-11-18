@@ -14,7 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::changes::Change;
 use ngt_core::links::Issue;
 use ngt_core::merge::Blocker;
-use ngt_core::next::{Lane, NextRow, Reason, Shown};
+use ngt_core::next::{IssueRow, Lane, NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -193,6 +193,7 @@ const SWITCH: usize = 8;
 const FILTER: usize = 9;
 const CLEAR: usize = 10;
 const FACETS: usize = 11;
+const COPY: usize = 12;
 const LOOKED: usize = 13;
 const DIFF: usize = 14;
 const CHECKS: usize = 15;
@@ -229,6 +230,8 @@ enum Tone {
     Notable,
     /// New since you looked (design.md's `new` role, NEX-261).
     New,
+    /// A failing fix of an issue of mine (NEX-426).
+    Alert,
 }
 
 /// Threads that wait on my reply, in words (NEX-343): `2 threads wait
@@ -254,6 +257,7 @@ fn replies_words(w: ngt_core::next::Replies) -> String {
 fn lane_name(lane: Lane) -> &'static str {
     match lane {
         Lane::WaitingOnMe => "WAITING ON ME",
+        Lane::YourIssues => "YOUR ISSUES",
         Lane::YourMove => "YOUR MOVE",
         Lane::Returned => "RETURNED TO YOU",
         Lane::Working => "WORKING",
@@ -266,7 +270,7 @@ fn lane_name(lane: Lane) -> &'static str {
 /// working and merging muted, ready good.
 fn lane_style(row: &NextRow, t: &crate::theme::Theme) -> Style {
     match row.lane() {
-        Lane::WaitingOnMe => t.body,
+        Lane::WaitingOnMe | Lane::YourIssues => t.body,
         Lane::YourMove if row.group() == 3 => t.alert,
         Lane::YourMove => t.notable,
         Lane::Returned => t.body,
@@ -284,6 +288,8 @@ enum Place {
     Row(usize),
     Group(usize, usize),
     Stale(usize, bool),
+    /// Row `k` of YOUR ISSUES shown (NEX-426).
+    Issue(usize),
 }
 
 /// The issues the row's PR closes that other open PRs close too
@@ -300,8 +306,25 @@ fn groups(row: &NextRow) -> impl Iterator<Item = &Issue> {
 /// The lane heads, rows and groups in order: a lane with no row shows no
 /// head. `folded` stale requests are not among `rows`: their line ends
 /// WAITING ON ME, and its head counts them (NEX-341). Shown stale rows
-/// come last in their lane, under their line.
-fn places(rows: &[&NextRow], folded: usize) -> Vec<Place> {
+/// come last in their lane, under their line. YOUR ISSUES' `issues` rows
+/// come after WAITING ON ME (NEX-426).
+fn places(rows: &[&NextRow], folded: usize, issues: usize) -> Vec<Place> {
+    let mut out = places_of_prs(rows, folded);
+    if issues == 0 {
+        return out;
+    }
+    let at = out
+        .iter()
+        .position(|p| matches!(p, Place::Lane(l, _) if *l > Lane::YourIssues))
+        .unwrap_or(out.len());
+    let lane =
+        std::iter::once(Place::Lane(Lane::YourIssues, issues)).chain((0..issues).map(Place::Issue));
+    out.splice(at..at, lane);
+    out
+}
+
+/// `places` of the PR rows alone.
+fn places_of_prs(rows: &[&NextRow], folded: usize) -> Vec<Place> {
     let mut out = Vec::with_capacity(rows.len() + 5);
     let mut lane = None;
     let fold = |out: &mut Vec<Place>, lane: Option<Lane>| {
@@ -361,9 +384,26 @@ struct Columns {
 impl Columns {
     /// The gutter, CI and review glyphs and the gaps take the rest. The
     /// title gives way first, then who, then the PR's width.
-    fn new(cols: usize, rows: &[&NextRow], widest: (usize, usize), now_ms: i64) -> Self {
+    fn new(
+        cols: usize,
+        rows: &[&NextRow],
+        issues: &[&IssueRow],
+        widest: (usize, usize),
+        now_ms: i64,
+    ) -> Self {
         let (why_widest, who_widest) = widest;
         let most = if cols >= WIDE { REF_W } else { REF_NARROW };
+        // YOUR ISSUES' refs and ages share the columns (NEX-426).
+        let issue_ref = issues
+            .iter()
+            .map(|r| width(&issue_ref(r, usize::MAX, "")))
+            .max()
+            .unwrap_or(0);
+        let issue_age = issues
+            .iter()
+            .map(|r| width(&issue_age(r, now_ms)))
+            .max()
+            .unwrap_or(0);
         let pr_widest = rows
             .iter()
             .map(|r| {
@@ -379,13 +419,15 @@ impl Columns {
             })
             .max()
             .unwrap_or(2)
-            .max(2);
+            .max(2)
+            .max(issue_ref);
         let pr = pr_widest.min(most);
         let age = rows
             .iter()
             .map(|r| width(&age_of(r, now_ms).0))
             .max()
             .unwrap_or(0)
+            .max(issue_age)
             .max("AGE".len());
         // A wide screen gives the reasons the room they need (NEX-261),
         // up to `REASONS_MAX`, while the title keeps `TITLE_MIN`.
@@ -470,6 +512,79 @@ fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
     }
 }
 
+/// An issue row's ref, as `short_ref`: `billing#1219` (NEX-426).
+fn issue_ref(row: &IssueRow, w: usize, ell: &str) -> String {
+    let name = row.issue.record.repo.full_name.as_str();
+    let repo = clean(name.rsplit('/').next().unwrap_or(name));
+    let number = format!("#{}", row.issue.record.number);
+    if w == usize::MAX {
+        return format!("{repo}{number}");
+    }
+    let room = w.saturating_sub(width(&number));
+    if width(&repo) <= room {
+        fit(&format!("{repo}{number}"), w, ell)
+    } else {
+        format!("{}{number}", fit(&repo, room, ell))
+    }
+}
+
+/// An issue row's AGE (NEX-426): how long the first word that asked me
+/// waits, else the issue's age.
+fn issue_age(row: &IssueRow, now_ms: i64) -> String {
+    match row.waits_since_ms() {
+        Some(at) => format!("waits {}", crate::format::age(now_ms, at)),
+        None => crate::format::age(now_ms, row.issue.record.updated_at_ms),
+    }
+}
+
+/// An issue row's WHY (NEX-426, `docs/specs/issues.md`): `assigned`,
+/// then what each closing PR needs of me, then who asked me. A failing
+/// fix in the alert tone.
+fn issue_why(row: &IssueRow) -> Vec<(String, Tone)> {
+    use ngt_core::next::issues::FixNeed;
+    let mut out = Vec::new();
+    if !row.fixes.is_empty() {
+        out.push(("assigned".to_owned(), Tone::Lane));
+    }
+    let own = &row.issue.record.repo.full_name;
+    for f in &row.fixes {
+        let pr = if f.repo.eq_ignore_ascii_case(own) {
+            format!("#{}", f.number)
+        } else {
+            format!("{}#{}", clean(&f.repo), f.number)
+        };
+        out.push(match f.need {
+            FixNeed::CiFailed => (format!("your PR {pr} fails CI"), Tone::Alert),
+            FixNeed::ChangesRequested => (format!("changes asked on your PR {pr}"), Tone::Lane),
+            FixNeed::ReviewAsked => (format!("PR {pr} asks your review"), Tone::Lane),
+        });
+    }
+    if let Some(a) = &row.asked {
+        let first = a.by.first().map_or_else(
+            || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+            |(login, kind)| super::text::author_label(login.as_deref(), *kind).0,
+        );
+        let who = match a.by.len() {
+            0 | 1 => first,
+            n => format!("{first} and {} more", n - 1),
+        };
+        out.push((format!("{who} mentioned you"), Tone::Lane));
+    }
+    out
+}
+
+/// `issue_why`'s width, with ` · ` between its parts.
+fn issue_why_width(row: &IssueRow) -> usize {
+    let parts = issue_why(row);
+    parts.iter().map(|(p, _)| width(p)).sum::<usize>() + 3 * parts.len().saturating_sub(1)
+}
+
+/// Who reported the issue, as the WHO column says it.
+fn issue_who(row: &IssueRow) -> String {
+    let r = &row.issue.record;
+    super::text::author_label(r.author_login.as_deref(), r.author_kind).0
+}
+
 pub struct NextView {
     shown: Option<Arc<Shown>>,
     syncing: bool,
@@ -495,6 +610,10 @@ pub struct NextView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
+    /// YOUR ISSUES' rows of the tab that pass the filter and the scope
+    /// (NEX-426), and the issue the cursor is on: `None`, a PR row.
+    issue_passing: Vec<usize>,
+    on_issue: Option<ngt_proto::IssueId>,
     /// The stale requests that pass the filter and the scope, folded
     /// into one line (NEX-341); how many there are, folded or not, in
     /// the queue's tab; whether `l` unfolded them.
@@ -681,28 +800,90 @@ impl NextView {
         Action::Consumed
     }
 
-    /// The cursor's places in order: each row, then its groups.
-    fn stops(&self) -> Vec<(usize, Option<usize>)> {
-        self.rows()
-            .iter()
-            .enumerate()
-            .flat_map(|(k, r)| {
-                std::iter::once((k, None)).chain((0..groups(r).count()).map(move |g| (k, Some(g))))
+    /// The cursor's places in the order they show: each row, then its
+    /// groups; YOUR ISSUES' rows after WAITING ON ME (NEX-426).
+    /// `rows_only`: no group lines.
+    fn stops(&self, rows_only: bool) -> Vec<Place> {
+        places(&self.rows(), 0, self.issue_passing.len())
+            .into_iter()
+            .filter(|p| match p {
+                Place::Row(_) | Place::Issue(_) => true,
+                Place::Group(..) => !rows_only,
+                Place::Lane(..) | Place::Stale(..) => false,
             })
             .collect()
     }
 
-    /// Move the cursor `by` places, rows and groups alike.
-    fn step(&mut self, by: isize) {
-        let stops = self.stops();
-        let Some(at) = stops.iter().position(|s| *s == (self.sel, self.group)) else {
+    /// Where the cursor is.
+    fn here(&self) -> Place {
+        if let Some(k) = self
+            .on_issue
+            .as_ref()
+            .and_then(|id| self.issues().iter().position(|r| r.issue.id == *id))
+        {
+            return Place::Issue(k);
+        }
+        match self.group {
+            Some(g) => Place::Group(self.sel, g),
+            None => Place::Row(self.sel),
+        }
+    }
+
+    /// Put the cursor on `p`.
+    fn go(&mut self, p: Place) {
+        match p {
+            Place::Row(k) => (self.sel, self.group, self.on_issue) = (k, None, None),
+            Place::Group(k, g) => (self.sel, self.group, self.on_issue) = (k, Some(g), None),
+            Place::Issue(k) => {
+                self.group = None;
+                self.on_issue = self.issues().get(k).map(|r| r.issue.id.clone());
+            }
+            Place::Lane(..) | Place::Stale(..) => {}
+        }
+    }
+
+    /// Move the cursor `by` places, rows, groups and issues alike;
+    /// `rows_only` skips the group lines.
+    fn step_by(&mut self, by: isize, rows_only: bool) {
+        let stops = self.stops(rows_only);
+        let here = self.here();
+        let Some(at) = stops.iter().position(|s| *s == here) else {
             self.group = None;
             return;
         };
         let to = at
             .saturating_add_signed(by)
             .min(stops.len().saturating_sub(1));
-        (self.sel, self.group) = stops[to];
+        self.go(stops[to]);
+    }
+
+    /// Move the cursor `by` places.
+    fn step(&mut self, by: isize) {
+        self.step_by(by, false);
+    }
+
+    /// The tab's rows of YOUR ISSUES, before the filter (NEX-426).
+    fn tab_issues(&self) -> &[IssueRow] {
+        match &self.shown {
+            Some(s) if self.snoozed => &s.snoozed_issues,
+            Some(s) => &s.queue.issues,
+            None => &[],
+        }
+    }
+
+    /// The tab's issue rows that pass the filter and the scope.
+    fn issues(&self) -> Vec<&IssueRow> {
+        let all = self.tab_issues();
+        self.issue_passing
+            .iter()
+            .filter_map(|&i| all.get(i))
+            .collect()
+    }
+
+    /// The issue row the cursor is on (NEX-426).
+    fn chosen_issue(&self) -> Option<&IssueRow> {
+        let id = self.on_issue.as_ref()?;
+        self.issues().into_iter().find(|r| r.issue.id == *id)
     }
 
     /// The chosen row is seen: its mark goes (NEX-255).
@@ -747,6 +928,8 @@ impl NextView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
+            issue_passing: Vec::new(),
+            on_issue: None,
             folded: Vec::new(),
             stale: 0,
             unfolded: false,
@@ -778,9 +961,10 @@ impl NextView {
         ngt_core::filter::Facets::for_rows(rows, self.now_ms.get())
     }
 
-    /// The tab's rows that pass the filter and the scope, folded or not.
+    /// The tab's rows that pass the filter and the scope, folded or not,
+    /// with YOUR ISSUES' rows (NEX-426).
     fn matched(&self) -> usize {
-        self.passing.len() + self.folded.len()
+        self.passing.len() + self.folded.len() + self.issue_passing.len()
     }
 
     /// The tab's rows, before the filter.
@@ -825,7 +1009,11 @@ impl NextView {
         self.passing.iter().filter_map(|&i| all.get(i)).collect()
     }
 
+    /// The PR row the cursor is on; `None` on an issue row.
     fn chosen(&self) -> Option<&NextRow> {
+        if self.chosen_issue().is_some() {
+            return None;
+        }
         self.passing
             .get(self.sel)
             .and_then(|&i| self.tab_rows().get(i))
@@ -855,11 +1043,30 @@ impl NextView {
             })
             .map(|(i, _)| i)
             .collect();
+        // YOUR ISSUES (NEX-426): the same filter, read as the issues
+        // view reads an issue, and the same scope.
+        let issue_filter = filter.map(|f| f.cast::<IssueRow>());
+        let held_issue =
+            |r: &IssueRow| scope.is_none_or(|s| s.holds(&r.issue.record.repo.full_name));
+        self.issue_passing = self
+            .tab_issues()
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| issue_filter.as_ref().is_none_or(|f| f.matches(r, now)))
+            .filter(|(_, r)| {
+                let held = held_issue(r);
+                outside += usize::from(!held);
+                held
+            })
+            .map(|(i, _)| i)
+            .collect();
         self.outside = outside;
         self.held = self.shown.as_ref().map_or((0, 0), |s| {
             (
-                s.queue.rows.iter().filter(|r| held(r)).count(),
-                s.snoozed.iter().filter(|r| held(r)).count(),
+                s.queue.rows.iter().filter(|r| held(r)).count()
+                    + s.queue.issues.iter().filter(|r| held_issue(r)).count(),
+                s.snoozed.iter().filter(|r| held(r)).count()
+                    + s.snoozed_issues.iter().filter(|r| held_issue(r)).count(),
             )
         });
         // The rows in their lanes (NEX-261), the stale last; core's
@@ -884,12 +1091,35 @@ impl NextView {
             passing.iter().map(|&i| cells(&all[i])).max().unwrap_or(0)
         };
         let (why, who) = (widest(&Self::why_width), widest(&|r| width(&who_of(r))));
-        self.why_widest = why;
-        self.who_widest = who;
+        let issues = self.tab_issues();
+        let issue_widest = |cells: &dyn Fn(&IssueRow) -> usize| {
+            self.issue_passing
+                .iter()
+                .filter_map(|&i| issues.get(i))
+                .map(cells)
+                .max()
+                .unwrap_or(0)
+        };
+        let (issue_why, issue_who_w) = (
+            issue_widest(&issue_why_width),
+            issue_widest(&|r| width(&issue_who(r))),
+        );
+        self.why_widest = why.max(issue_why);
+        self.who_widest = who.max(issue_who_w);
         self.passing = passing;
         self.folded = folded;
         self.stale = stale;
         self.keep(keep);
+        // The issue the cursor is on stays while it passes; with no PR
+        // row, the cursor starts on the first issue.
+        if let Some(id) = &self.on_issue
+            && !self.issues().iter().any(|r| r.issue.id == *id)
+        {
+            self.on_issue = None;
+        }
+        if self.on_issue.is_none() && self.passing.is_empty() {
+            self.on_issue = self.issues().first().map(|r| r.issue.id.clone());
+        }
     }
 
     /// A step of the `/` filter (NEX-159).
@@ -904,11 +1134,11 @@ impl NextView {
             // The arrows in the filter move by rows: off a group's line.
             filter_line::Step::Move(KeyCode::Up) => {
                 self.group = None;
-                self.sel = self.sel.saturating_sub(1);
+                self.step_by(-1, true);
             }
             filter_line::Step::Move(_) => {
                 self.group = None;
-                self.sel = (self.sel + 1).min(self.passing.len().saturating_sub(1));
+                self.step_by(1, true);
             }
             filter_line::Step::Kept => {}
         }
@@ -1022,6 +1252,7 @@ impl NextView {
                 Tone::Warn => t.warn,
                 Tone::Notable => t.notable,
                 Tone::New => t.new,
+                Tone::Alert => t.alert,
             };
             why.push(Span::styled(clean(&text), style));
         }
@@ -1243,6 +1474,7 @@ impl NextView {
                 Tone::Warn => t.warn,
                 Tone::Notable => t.notable,
                 Tone::New => t.new,
+                Tone::Alert => t.alert,
             };
             why.push(Span::styled(clean(&text), dim(style)));
         }
@@ -1258,6 +1490,131 @@ impl NextView {
         }
         spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
         Line::from(spans)
+    }
+
+    /// One row of YOUR ISSUES (NEX-426): the cursor, the issue's S and
+    /// FIX glyphs as the issues view's Flow row, its ref, title, why it
+    /// is here, who reported it (wide screens) and its age.
+    fn issue_line(row: &IssueRow, c: Columns, chosen: bool, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let ell = t.icons.ellipsis;
+        let r = &row.issue.record;
+        let (s, s_style) = super::issues::standing_glyph(ngt_core::issues::Standing::of(r), t);
+        let (f, f_style) = super::issues::fix_cell(&row.issue, t);
+        let cursor = if chosen { t.icons.cursor } else { " " };
+        let mut spans = vec![
+            Span::styled(cursor, t.accent),
+            Span::raw(" "),
+            Span::styled(s, s_style),
+            Span::raw(" "),
+            Span::styled(f, f_style),
+            Span::raw("  "),
+            Span::styled(issue_ref(row, c.pr, ell), t.muted),
+            Span::raw("  "),
+            Span::styled(fit(&clean(&r.title), c.title, ell), Style::default()),
+            Span::raw("  "),
+        ];
+        let mut why: Vec<Span<'static>> = Vec::new();
+        for (i, (text, tone)) in issue_why(row).into_iter().enumerate() {
+            if i > 0 {
+                why.push(Span::styled(" · ", t.faint));
+            }
+            let style = match tone {
+                Tone::Alert => t.alert,
+                _ => t.body,
+            };
+            why.push(Span::styled(text, style));
+        }
+        let why = crate::components::status::fit_line(Line::from(why), c.why, ell);
+        let pad = c.why.saturating_sub(why.width());
+        spans.extend(why.spans);
+        spans.push(Span::raw(" ".repeat(pad)));
+        if c.who > 0 {
+            let (who, style) =
+                super::text::author_cell(r.author_login.as_deref(), r.author_kind, t);
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fit(&who, c.who, ell), style));
+        }
+        let age = issue_age(row, ctx.now_ms);
+        spans.push(Span::styled(format!("  {age:>w$}", w = c.age), t.muted));
+        Line::from(spans)
+    }
+
+    /// The preview's top block for an issue row (NEX-426): the ref line,
+    /// why it is here, its lane, and the issue's Fix and Ship from the
+    /// row, as the issues view's preview says them. No read: the issue
+    /// view (Enter) has the rest.
+    fn issue_preview_top(&self, row: &IssueRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::fact;
+        let t = ctx.theme;
+        let r = &row.issue.record;
+        let mut parts = vec![
+            format!("{}#{}", clean(&r.repo.full_name), r.number),
+            super::issues::who(r.author_login.as_deref(), r.author_kind),
+            ngt_core::issues::Standing::of(r).words().to_owned(),
+        ];
+        if let Some(Some(kind)) = &r.issue_type {
+            parts.push(clean(kind));
+        }
+        let mut lines = super::preview::padded(&Line::styled(parts.join(" · "), t.muted), cols);
+        lines.push(Line::raw(""));
+        let mut why: Vec<Span<'static>> = Vec::new();
+        for (i, (text, tone)) in issue_why(row).into_iter().enumerate() {
+            if i > 0 {
+                why.push(Span::styled(" · ", t.faint));
+            }
+            let style = match tone {
+                Tone::Alert => t.alert,
+                _ => t.body,
+            };
+            why.push(Span::styled(text, style));
+        }
+        lines.extend(fact("Why", why, cols, t));
+        let mut lane = vec![Span::styled(
+            lane_name(Lane::YourIssues).to_lowercase(),
+            t.muted,
+        )];
+        if let Some(at) = row.waits_since_ms() {
+            lane.push(Span::styled(
+                format!(" · asked you {}", crate::format::ago(ctx.now_ms, at)),
+                t.muted,
+            ));
+        }
+        lines.extend(fact("Lane", lane, cols, t));
+        if self.snoozed {
+            lines.extend(fact(
+                "Snoozed",
+                vec![Span::styled(
+                    "until a fix needs you anew or someone asks you again · z wakes it",
+                    t.muted,
+                )],
+                cols,
+                t,
+            ));
+        }
+        lines.extend(super::issues::fix_facts(&row.issue, t, cols));
+        if let Some(ship) = super::issues::ship_words(&row.issue, t) {
+            lines.extend(fact("Ship", ship, cols, t));
+        }
+        lines.extend(fact(
+            "Updated",
+            vec![Span::styled(
+                format!(
+                    "{} · data from {} · enter opens the issue",
+                    crate::format::ago(ctx.now_ms, r.updated_at_ms),
+                    crate::format::ago(ctx.now_ms, row.issue.fetched_at_ms)
+                ),
+                t.muted,
+            )],
+            cols,
+            t,
+        ));
+        super::preview::Top {
+            title: Some(clean(&r.title)),
+            lines,
+            size: None,
+            size_later: false,
+        }
     }
 
     /// A group's line under its row (NEX-261, founder 2026-11-02): how
@@ -1427,6 +1784,7 @@ impl NextView {
         lane: Lane,
         n: usize,
         oldest: Option<i64>,
+        failed: bool,
         now_ms: i64,
         t: &crate::theme::Theme,
     ) -> Line<'static> {
@@ -1439,11 +1797,18 @@ impl NextView {
             Span::styled(format!("  {}", lane_name(lane)), t.faint),
             Span::styled(format!("  {n}"), count),
         ];
-        if let Some(at) = oldest.filter(|_| matches!(lane, Lane::WaitingOnMe | Lane::Returned)) {
+        if let Some(at) =
+            oldest.filter(|_| matches!(lane, Lane::WaitingOnMe | Lane::Returned | Lane::YourIssues))
+        {
             spans.push(Span::styled(
                 format!(" · oldest waits {}", crate::format::age(now_ms, at)),
                 t.muted,
             ));
+        }
+        // YOUR ISSUES: its last read failed, so it may miss issues
+        // (review of NEX-426); the header's problem line says why.
+        if failed && lane == Lane::YourIssues {
+            spans.push(Span::styled(" · last read failed", t.warn));
         }
         Line::from(spans)
     }
@@ -1553,6 +1918,8 @@ impl NextView {
         // Each PR once, what is not known, and the key when a sync reads
         // it (NEX-342): CI or a review GitHub did not give stays unknown.
         let u = &q.unknown;
+        // `r syncs` once, after the last part that it helps.
+        let mut syncs_said = false;
         if u.prs > 0 {
             let what: Vec<&str> = [
                 (u.merge_not_read, "merge"),
@@ -1570,7 +1937,27 @@ impl NextView {
             ));
             if (u.merge_not_read > 0 || u.threads_not_read > 0)
                 && self.rate_held(ctx.now_ms).is_none()
+                && q.issue_unknown.issues == 0
             {
+                syncs_said = true;
+                spans.extend([
+                    Span::styled(" · ", t.muted),
+                    Span::styled("r", t.key),
+                    Span::styled(" syncs", t.muted),
+                ]);
+            }
+        }
+        // YOUR ISSUES (NEX-426): each issue once.
+        let iu = &q.issue_unknown;
+        if iu.issues > 0 {
+            spans.push(Span::styled(
+                format!(
+                    " · {} not known (fix or asks)",
+                    super::status::count(iu.issues as u64, "issue", "issues")
+                ),
+                t.warn,
+            ));
+            if self.rate_held(ctx.now_ms).is_none() && !syncs_said {
                 spans.extend([
                     Span::styled(" · ", t.muted),
                     Span::styled("r", t.key),
@@ -1624,12 +2011,19 @@ impl NextView {
         let Some(s) = &self.shown else {
             return (0, 0);
         };
-        let sources = &s.queue.sources;
-        let unread = sources
+        // The issue searches too (NEX-426).
+        let syncs: Vec<Option<&ngt_core::cache::SyncStatus>> = s
+            .queue
+            .sources
             .iter()
-            .filter(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms).is_none())
+            .map(|(_, s)| s.as_ref())
+            .chain(s.queue.issue_sources.iter().map(|(_, s)| s.as_ref()))
+            .collect();
+        let unread = syncs
+            .iter()
+            .filter(|s| s.and_then(|s| s.last_synced_at_ms).is_none())
             .count();
-        (unread, sources.len())
+        (unread, syncs.len())
     }
 
     /// Keep the cursor on the same PR when the rows change; when it is
@@ -1701,6 +2095,13 @@ impl Component for NextView {
             }
             tally.add(&r.pr.pr_ref.full_name);
         }
+        let issue_filter = filter.map(|f| f.cast::<IssueRow>());
+        for r in self.tab_issues() {
+            if issue_filter.as_ref().is_some_and(|f| !f.matches(r, now)) {
+                continue;
+            }
+            tally.add(&r.issue.record.repo.full_name);
+        }
         Some(tally)
     }
 
@@ -1729,6 +2130,10 @@ impl Component for NextView {
     /// The chosen row's PR from the cache, when the preview shows
     /// (founder, 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
+        // An issue row's pane reads nothing: its top block is the row's.
+        if self.chosen_issue().is_some() {
+            return None;
+        }
         let want = self
             .chosen()
             .map(|r| super::preview::Below::Row(&r.pr).want());
@@ -1833,10 +2238,16 @@ impl Component for NextView {
             CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
-            SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
+            SCROLL_PREVIEW if self.chosen().is_some() => self.pane.on(),
             LOOKED => self
                 .chosen()
                 .is_some_and(|r| r.changed_since_looked() == Some(true)),
+            // An issue row of YOUR ISSUES (NEX-426): open, the browser,
+            // copy, snooze and move; the rest are a PR's.
+            MOVE | ENDS | PAGE | OPEN | BROWSE | COPY | SNOOZE if self.chosen_issue().is_some() => {
+                true
+            }
+            SCROLL_PREVIEW => self.pane.on() && self.chosen_issue().is_some(),
             _ => self.chosen().is_some(),
         }
     }
@@ -1903,11 +2314,14 @@ impl Component for NextView {
     /// The stalest search says how old the queue is; one that never
     /// synced makes it "not synced yet" (NEX-157).
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        // The issue searches too (NEX-426): the stalest search says it.
         let synced: Option<Vec<i64>> = self.shown.as_ref().and_then(|s| {
             s.queue
                 .sources
                 .iter()
-                .map(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms))
+                .map(|(_, s)| s)
+                .chain(s.queue.issue_sources.iter().map(|(_, s)| s))
+                .map(|s| s.as_ref().and_then(|s| s.last_synced_at_ms))
                 .collect()
         });
         Fresh {
@@ -1928,6 +2342,26 @@ impl Component for NextView {
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.step(-1),
             (MOVE, _) => self.step(1),
+            (ENDS | PAGE, _) if !self.issue_passing.is_empty() => {
+                // With YOUR ISSUES among the rows (NEX-426), by the rows'
+                // order on screen.
+                let stops = self.stops(true);
+                let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
+                match (index, key.code) {
+                    (ENDS, KeyCode::Char('g') | KeyCode::Home) => {
+                        if let Some(p) = stops.first() {
+                            self.go(*p);
+                        }
+                    }
+                    (ENDS, _) => {
+                        if let Some(p) = stops.last() {
+                            self.go(*p);
+                        }
+                    }
+                    (_, KeyCode::PageUp) => self.step_by(-page, true),
+                    _ => self.step_by(page, true),
+                }
+            }
             (ENDS | PAGE, _) => {
                 self.group = None;
                 match (index, key.code) {
@@ -1936,6 +2370,26 @@ impl Component for NextView {
                     (_, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
                     _ => self.sel = (self.sel + self.page.get()).min(len.saturating_sub(1)),
                 }
+            }
+            (OPEN | BROWSE | SNOOZE, _) if self.chosen_issue().is_some() => {
+                let Some(r) = self.chosen_issue() else {
+                    return Action::Consumed;
+                };
+                let i = &r.issue;
+                return match index {
+                    OPEN => Action::OpenIssue(
+                        Box::new(ngt_core::grammar::IssueTarget::Id(i.id.clone())),
+                        Some(Box::new(i.clone())),
+                    ),
+                    BROWSE => Action::Send(Command::Browse(Page::Issue {
+                        repo: i.record.repo.full_name.clone(),
+                        number: i.record.number,
+                    })),
+                    _ => Action::Send(Command::SnoozeIssue {
+                        id: i.id.clone(),
+                        fingerprint: (!self.snoozed).then(|| r.fingerprint()),
+                    }),
+                };
             }
             (OPEN, _) if self.group.is_some() => {
                 return self.open_group(self.group.unwrap_or(0));
@@ -1975,6 +2429,7 @@ impl Component for NextView {
                     self.snoozed = snoozed;
                     self.sel = 0;
                     self.group = None;
+                    self.on_issue = None;
                     self.top.set(0);
                     self.refilter(back);
                 }
@@ -2126,16 +2581,23 @@ impl Component for NextView {
             _ => body,
         };
         let rows = self.rows();
+        let issues = self.issues();
         let within = self
             .scope
             .scope()
             .filter(|_| self.outside > 0)
             .map(|s| format!(" in scope {}", clean(s.label())))
             .unwrap_or_default();
-        if rows.is_empty() && self.folded.is_empty() && self.tab_held() > 0 {
+        let none = rows.is_empty() && self.folded.is_empty() && issues.is_empty();
+        if none && self.tab_held() > 0 {
+            let what = if self.tab_issues().is_empty() {
+                "PR"
+            } else {
+                "PR or issue"
+            };
             let mut lines = vec![Line::styled(
                 format!(
-                    "   No PR matches /{}{within}. Esc clears the filter.",
+                    "   No {what} matches /{}{within}. Esc clears the filter.",
                     clean(self.query.as_ref().map_or("", FilterLine::text))
                 ),
                 t.muted,
@@ -2144,11 +2606,14 @@ impl Component for NextView {
             frame.render_widget(Paragraph::new(lines), body);
             return;
         }
-        if rows.is_empty() && self.folded.is_empty() {
+        if none {
             // An empty tab says why and names the key that helps
             // (design.md, NEX-259).
             let (unread, searches) = self.unread_searches();
-            let snoozed = self.shown.as_ref().map_or(0, |s| s.snoozed.len());
+            let snoozed = self
+                .shown
+                .as_ref()
+                .map_or(0, |s| s.snoozed.len() + s.snoozed_issues.len());
             let snoozed = if self.scope.scope().is_some() {
                 self.held.1
             } else {
@@ -2185,30 +2650,35 @@ impl Component for NextView {
         if let Some(line) = outside {
             frame.render_widget(line, below);
         }
-        // The preview beside the rows (founder, 2026-11-05).
-        let body = match self.chosen() {
-            Some(row) if self.pane.on() => self.pane.render(
+        // The preview beside the rows (founder, 2026-11-05); an issue
+        // row's top block alone (NEX-426).
+        let body = match (self.chosen(), self.chosen_issue()) {
+            (Some(row), _) if self.pane.on() => self.pane.render(
                 frame,
                 body,
                 |w| self.preview_top(row, ctx, w),
                 super::preview::Below::Row(&row.pr),
                 ctx,
             ),
+            (None, Some(row)) if self.pane.on() => self.pane.render(
+                frame,
+                body,
+                |w| self.issue_preview_top(row, ctx, w),
+                super::preview::Below::Key(None),
+                ctx,
+            ),
             _ => body,
         };
         let cols = usize::from(body.width.max(1));
         let widest = (self.why_widest, self.who_widest);
-        let c = Columns::new(cols, &rows, widest, ctx.now_ms);
+        let c = Columns::new(cols, &rows, &issues, widest, ctx.now_ms);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
-        let places = places(&rows, self.folded.len());
+        let places = places(&rows, self.folded.len(), issues.len());
         let height = usize::from(body.height).max(1);
         self.page.set(height.saturating_sub(1).max(1));
-        let here = match self.group {
-            Some(g) => Place::Group(self.sel, g),
-            None => Place::Row(self.sel),
-        };
+        let here = self.here();
         let at = places.iter().position(|p| *p == here).unwrap_or(0);
         let mut top = self.top.get().min(places.len().saturating_sub(1));
         // The chosen row's lane head shows when the row is the lane's
@@ -2227,9 +2697,18 @@ impl Component for NextView {
         }
         self.top.set(top);
         let shown = places.iter().skip(top).take(height);
+        let issues_failed = self.shown.as_ref().is_some_and(|s| {
+            s.queue
+                .issue_sources
+                .iter()
+                .any(|(_, s)| s.as_ref().is_some_and(|s| s.last_error.is_some()))
+        });
         // The lane's head speaks for its folded rows too.
         let all = self.tab_rows();
         let oldest = |lane: Lane| {
+            if lane == Lane::YourIssues {
+                return issues.iter().filter_map(|r| r.waits_since_ms()).min();
+            }
             rows.iter()
                 .copied()
                 .chain(self.folded.iter().filter_map(|&i| all.get(i)))
@@ -2241,8 +2720,18 @@ impl Component for NextView {
             .clone()
             .enumerate()
             .map(|(y, p)| match *p {
-                Place::Lane(lane, n) => Self::lane_line(lane, n, oldest(lane), ctx.now_ms, t),
+                Place::Lane(lane, n) => {
+                    Self::lane_line(lane, n, oldest(lane), issues_failed, ctx.now_ms, t)
+                }
                 Place::Stale(n, folded) => Self::stale_line(n, folded, cols, t),
+                Place::Issue(k) => {
+                    let chosen = here == Place::Issue(k);
+                    if chosen {
+                        ctx.select_row(body, y);
+                    }
+                    let line = Self::issue_line(issues[k], c, chosen, ctx);
+                    if chosen { line.style(t.selected) } else { line }
+                }
                 Place::Group(k, g) => {
                     let chosen = here == Place::Group(k, g);
                     if chosen {
@@ -2276,8 +2765,25 @@ impl Component for NextView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
-        // Each row's ref links to its PR (NEX-84).
+        // Each row's ref links to its PR (NEX-84), an issue row's to its
+        // issue (NEX-426).
         for (p, y) in shown.zip(body.y..body.bottom()) {
+            if let Place::Issue(k) = *p {
+                let r = &issues[k].issue.record;
+                ctx.link(
+                    Rect {
+                        y,
+                        height: 1,
+                        ..body
+                    },
+                    format!("{}#{}", clean(&r.repo.full_name), r.number),
+                    Page::Issue {
+                        repo: r.repo.full_name.clone(),
+                        number: r.number,
+                    },
+                );
+                continue;
+            }
             let Place::Row(k) = *p else { continue };
             let r = rows[k];
             ctx.link(

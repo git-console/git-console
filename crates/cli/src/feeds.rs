@@ -286,14 +286,52 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
     let seen =
         ngt_core::seen::load_async(ngt_core::seen::file(&src.state_dir, src.cache.account())).await;
     ngt_core::next::looked_at(q.rows.iter_mut(), &seen);
-    let shown = limit.unwrap_or(usize::MAX).min(q.rows.len());
+    // The rows in lane order, as the TUI's: YOUR ISSUES after WAITING ON
+    // ME (NEX-426).
+    enum Item<'a> {
+        Pr(&'a ngt_core::next::NextRow),
+        Issue(&'a ngt_core::next::IssueRow),
+    }
+    let before = |r: &&ngt_core::next::NextRow| r.lane() < ngt_core::next::Lane::YourIssues;
+    let items: Vec<Item<'_>> = q
+        .rows
+        .iter()
+        .filter(before)
+        .map(Item::Pr)
+        .chain(q.issues.iter().map(Item::Issue))
+        .chain(q.rows.iter().filter(|r| !before(r)).map(Item::Pr))
+        .collect();
+    let shown = limit.unwrap_or(usize::MAX).min(items.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
     // cannot be read counts as none: every PR shows as awake.
     let snoozes = snooze::read(snooze::file(&src.state_dir, src.cache.account())).await;
     if out == OutputMode::Human {
-        let mut lines: Vec<String> = q.rows[..shown]
+        let issue_line = |r: &ngt_core::next::IssueRow| {
+            let i = &r.issue.record;
+            format!(
+                "{}#{}  {}  [{}]{}{}",
+                clean(&i.repo.full_name),
+                i.number,
+                clean(&i.title),
+                r.codes().join(", "),
+                match r.waits_since_ms() {
+                    Some(at) => format!("  (asked {})", ngt_core::time::ago(src.now_ms, at)),
+                    None => String::new(),
+                },
+                if ngt_core::next::issues::holds(&snoozes, r) {
+                    "  (snoozed)"
+                } else {
+                    ""
+                }
+            )
+        };
+        let mut lines: Vec<String> = items[..shown]
             .iter()
-            .map(|r| {
+            .map(|item| {
+                let r = match item {
+                    Item::Pr(r) => *r,
+                    Item::Issue(r) => return issue_line(r),
+                };
                 // Threads that wait on me (NEX-343) say how many.
                 let mut reasons: Vec<String> = r
                     .reasons
@@ -387,12 +425,31 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         if never > 0 || u.merge_not_read > 0 || u.threads_not_read > 0 || old > 0 || failed > 0 {
             notes.push("run with --sync".into());
         }
-        if shown < q.rows.len() {
+        // YOUR ISSUES (NEX-426).
+        let issues_never = q.issue_sources.iter().filter(|(_, s)| s.is_none()).count();
+        if issues_never > 0 {
+            notes.push(format!("{issues_never} of 2 issue searches never synced"));
+        }
+        if q.issue_unknown.issues > 0 {
+            notes.push(format!(
+                "{} not known yet",
+                count(q.issue_unknown.issues as u64, "issue", "issues")
+            ));
+        }
+        if shown < items.len() {
             notes.push(format!("{shown} shown"));
         }
+        let waits = match q.issues.len() {
+            0 => count(q.rows.len() as u64, "PR waits", "PRs wait"),
+            n => format!(
+                "{} and {} wait",
+                count(q.rows.len() as u64, "PR", "PRs"),
+                count(n as u64, "issue", "issues")
+            ),
+        };
         lines.push(format!(
             "{} on you{} · from the cache · {}",
-            count(q.rows.len() as u64, "PR waits", "PRs wait"),
+            waits,
             if notes.is_empty() {
                 String::new()
             } else {
@@ -403,15 +460,18 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         return Ok(lines.join("\n"));
     }
     let vis = src.cache.visibility().await?;
-    let rows = q.rows[..shown]
+    let rows = items[..shown]
         .iter()
-        .map(|r| agent::next_row(r, src.now_ms, &vis, &snoozes))
+        .map(|item| match item {
+            Item::Pr(r) => agent::next_row(r, src.now_ms, &vis, &snoozes),
+            Item::Issue(r) => agent::next_issue(r, &vis, &snoozes),
+        })
         .collect();
     Ok(render(
         out,
         agent::next_meta(&src.account, &q, src.now_ms, &vis, &snoozes),
         rows,
-        agent::next_end(shown, shown < q.rows.len()),
+        agent::next_end(shown, shown < items.len()),
         None,
     ))
 }

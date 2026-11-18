@@ -1856,6 +1856,141 @@ pub struct RepoReleases {
     /// Its newest landing in reach, with the CI on it: agents get a
     /// `branch` record also for a repo with no row in the window.
     pub tip: Option<LandedRow>,
+    /// The issues each of `placed` fixed (NEX-426), in its order.
+    /// `None`: not read, as the release cannot head a row of the window
+    /// (its base is below the window's oldest landing); it says nothing.
+    pub fixed: Vec<Option<ReleaseFixes>>,
+}
+
+/// The issues one release fixed (NEX-426, `docs/specs/issues.md`,
+/// "Issues per release"): those the PRs of its own commits close, from
+/// the stored closing links only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReleaseFixes {
+    /// `owner/name` and number, each once, the newest commit's first.
+    pub issues: Vec<(String, u64)>,
+    /// The list is the whole answer: every chain commit up to its base is
+    /// stored with a landing, a known PR link and a known first release;
+    /// a release published before it holds a chain commit, so commits
+    /// older than the chain are not its own; and each PR's closing links
+    /// are stored for its last update with no more issues than read.
+    pub whole: bool,
+}
+
+/// One commit of the stored chain for `release_fixes`: its number and,
+/// when its landing is stored, its PR link and the landing's times
+/// (GitHub's, ngt's).
+pub type ChainCommit = (i64, Option<(PrLink, i64, i64)>);
+
+/// The release that holds `c` first, by the rows' rule; `None`: its
+/// landing is not stored.
+fn first_of(c: &ChainCommit, tags: &[StoredTag], state: &TagState) -> Option<Release> {
+    let (seq, landing) = c;
+    let (_, landed_ms, fetched_ms) = landing.as_ref()?;
+    Some(first_release(
+        Some(*seq),
+        *landed_ms,
+        *fetched_ms,
+        tags,
+        state,
+    ))
+}
+
+/// The PRs of the chain commits whose first release is one of `placed`
+/// (NEX-426): the only PRs whose closing links `release_fixes` reads.
+pub fn release_prs(
+    placed: &[StoredTag],
+    tags: &[StoredTag],
+    state: &TagState,
+    chain: &[ChainCommit],
+) -> std::collections::BTreeSet<u64> {
+    chain
+        .iter()
+        .filter_map(|c| match (first_of(c, tags, state)?, &c.1) {
+            (Release::Tag { name, .. }, Some((PrLink::Pr(n), ..)))
+                if placed.iter().any(|p| p.tag.name == name) =>
+            {
+                Some(*n)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The issues each release in `placed` fixed (NEX-426). `chain`: the
+/// stored first-parent chain, newest first; `closes`: each PR's issues;
+/// `read`: the PRs whose closing links are stored whole for their last
+/// update. A release's own commits are those whose first release
+/// (`first_release`, the rows' rule) is it, wherever they sit on the
+/// chain: a patch release published later can tag an older commit.
+pub fn release_fixes(
+    placed: &[StoredTag],
+    tags: &[StoredTag],
+    state: &TagState,
+    chain: &[ChainCommit],
+    closes: &std::collections::HashMap<u64, Vec<(String, u64)>>,
+    read: &std::collections::HashSet<u64>,
+) -> Vec<ReleaseFixes> {
+    placed
+        .iter()
+        .map(|p| {
+            let Some(base) = p.base_seq else {
+                return ReleaseFixes::default();
+            };
+            // Commits older than the stored chain: a release published
+            // before this one that holds a chain commit holds them too,
+            // and the first release goes by publish order. Else they may
+            // be this release's, and they are not stored.
+            let at = tags.iter().position(|t| t.tag.name == p.tag.name);
+            let older_held = at.is_some_and(|at| {
+                tags[..at]
+                    .iter()
+                    .any(|t| !t.moving && t.base_seq.is_some_and(|b| b >= 1))
+            });
+            let mut out = ReleaseFixes {
+                issues: Vec::new(),
+                whole: older_held,
+            };
+            let mut held = 0;
+            for c in chain {
+                let seq = c.0;
+                // Only a commit this release holds can be its own.
+                let mine_maybe = seq <= base;
+                held += usize::from(mine_maybe);
+                match first_of(c, tags, state) {
+                    Some(Release::Tag { name, .. }) if name == p.tag.name => {}
+                    Some(Release::Tag { .. }) => continue,
+                    // No landing stored, or its first release not known.
+                    _ => {
+                        out.whole &= !mine_maybe;
+                        continue;
+                    }
+                }
+                match c.1.as_ref().map(|l| &l.0) {
+                    Some(PrLink::Pr(n)) => {
+                        out.whole &= read.contains(n);
+                        for i in closes.get(n).into_iter().flatten() {
+                            if !out
+                                .issues
+                                .iter()
+                                .any(|(r, k)| *k == i.1 && r.eq_ignore_ascii_case(&i.0))
+                            {
+                                out.issues.push(i.clone());
+                            }
+                        }
+                    }
+                    Some(PrLink::None) => {}
+                    Some(PrLink::Unknown) | None => out.whole = false,
+                }
+            }
+            // A gap in the stored chain, or a chain cut above its start:
+            // a commit this release holds is not stored.
+            if held != usize::try_from(base).unwrap_or(usize::MAX) {
+                out.whole = false;
+            }
+            out
+        })
+        .collect()
 }
 
 /// How long after `landed_ms` the release `name` of `tags` was published
@@ -3973,5 +4108,141 @@ mod tests {
             (Some(4), None, false),
             "green on its re-run, so not still red"
         );
+    }
+
+    /// NEX-426: the issues each release fixed, from the PRs of its own
+    /// commits (the rows' first-release rule). Whole only when the
+    /// release below bounds it, every commit between is a stored landing
+    /// with a known PR link and first release, and every PR's closing
+    /// links are read; else the issues known, and "not whole".
+    #[test]
+    fn a_release_lists_the_issues_its_own_prs_close() {
+        use std::collections::{HashMap, HashSet};
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(1_000),
+            complete_from_ms: Some(0),
+        };
+        let tags = vec![
+            stored("v0.9.0", 5, Some(0), false),
+            stored("v1.0.0", 10, Some(4), false),
+            stored("v1.1.0", 20, Some(8), false),
+        ];
+        let placed: Vec<StoredTag> = tags[1..].to_vec();
+        // Seqs 1 to 10, newest first: PR n+100 at seq n; seq 6 a push.
+        let chain = |skip: &[i64], unknown: &[i64]| -> Vec<ChainCommit> {
+            (1..=10)
+                .rev()
+                .filter(|s| !skip.contains(s))
+                .map(|s| {
+                    let pr = match s {
+                        6 => PrLink::None,
+                        s if unknown.contains(&s) => PrLink::Unknown,
+                        s => PrLink::Pr(100 + s as u64),
+                    };
+                    (s, Some((pr, s, 50)))
+                })
+                .collect()
+        };
+        let closes: HashMap<u64, Vec<(String, u64)>> = [
+            (105, vec![("o/r".to_owned(), 1)]),
+            (107, vec![("o/r".to_owned(), 2), ("O/R".to_owned(), 1)]),
+            (103, vec![("x/y".to_owned(), 9)]),
+        ]
+        .into();
+        let all: HashSet<u64> = (101..=110).collect();
+        let fixed = release_fixes(&placed, &tags, &state, &chain(&[], &[]), &closes, &all);
+        // v1.0.0 (seqs 1 to 4): v0.9.0 holds none of the chain, so it
+        // bounds nothing: older commits may be v1.0.0's.
+        assert_eq!(fixed[0].issues, vec![("x/y".to_owned(), 9)]);
+        assert!(!fixed[0].whole);
+        // v1.1.0 (seqs 5 to 8): bounded by v1.0.0, each PR read; #1 once,
+        // as the newest commit names it.
+        assert_eq!(
+            fixed[1].issues,
+            vec![("o/r".to_owned(), 2), ("O/R".to_owned(), 1)]
+        );
+        assert!(fixed[1].whole);
+        // A PR whose links were not read: the issues known, not whole.
+        let mut some: HashSet<u64> = all.clone();
+        some.remove(&108);
+        let fixed = release_fixes(&placed, &tags, &state, &chain(&[], &[]), &closes, &some);
+        assert_eq!(fixed[1].issues.len(), 2);
+        assert!(!fixed[1].whole);
+        // A commit not stored on the chain, a landing with no stored
+        // link, or one whose PR is not known: not whole.
+        for (skip, unknown) in [(&[7][..], &[][..]), (&[][..], &[7][..])] {
+            let fixed = release_fixes(&placed, &tags, &state, &chain(skip, unknown), &closes, &all);
+            assert!(!fixed[1].whole, "skip {skip:?}, unknown {unknown:?}");
+        }
+        let mut no_landing = chain(&[], &[]);
+        no_landing[3].1 = None;
+        let fixed = release_fixes(&placed, &tags, &state, &no_landing, &closes, &all);
+        assert!(!fixed[1].whole, "a chain commit with no landing");
+        // A tag not placed yet, published after a commit landed, may hold
+        // it: its first release is not known.
+        let mut later = tags.clone();
+        // The store lists tags by publish time.
+        later.insert(1, stored("v1.0.1", 7, None, false));
+        let fixed = release_fixes(&placed, &later, &state, &chain(&[], &[]), &closes, &all);
+        assert!(!fixed[1].whole);
+        // None known and not whole: an empty, not-whole list, never 0.
+        let fixed = release_fixes(
+            &placed,
+            &tags,
+            &state,
+            &chain(&[], &[]),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(fixed[1].issues.is_empty() && !fixed[1].whole);
+    }
+
+    /// Review of NEX-426: a release's commits are those whose first
+    /// release it is, by publish order, as the rows say. v2.0.0 was
+    /// published before the patch v1.9.1, which tags an older commit
+    /// (base 4): commits 3 and 4 first shipped in v2.0.0, so its list has
+    /// their issues and stays whole; v1.9.1 shipped nothing first. And
+    /// only the PRs of the releases asked for are read.
+    #[test]
+    fn a_later_patch_release_takes_no_commit_from_the_release_before() {
+        use std::collections::{HashMap, HashSet};
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(1_000),
+            complete_from_ms: Some(0),
+        };
+        let tags = vec![
+            stored("v1.0.0", 5, Some(2), false),
+            stored("v2.0.0", 10, Some(8), false),
+            stored("v1.9.1", 20, Some(4), false),
+        ];
+        let chain: Vec<ChainCommit> = (1..=8)
+            .rev()
+            .map(|s| (s, Some((PrLink::Pr(100 + s as u64), s, 50))))
+            .collect();
+        let closes: HashMap<u64, Vec<(String, u64)>> = [
+            (103, vec![("o/r".to_owned(), 3)]),
+            (104, vec![("o/r".to_owned(), 4)]),
+            (106, vec![("o/r".to_owned(), 6)]),
+        ]
+        .into();
+        let read: HashSet<u64> = (101..=108).collect();
+        let placed = vec![tags[1].clone(), tags[2].clone()];
+        let fixed = release_fixes(&placed, &tags, &state, &chain, &closes, &read);
+        assert_eq!(
+            fixed[0].issues,
+            vec![
+                ("o/r".to_owned(), 6),
+                ("o/r".to_owned(), 4),
+                ("o/r".to_owned(), 3)
+            ]
+        );
+        assert!(fixed[0].whole);
+        assert!(fixed[1].issues.is_empty() && fixed[1].whole);
+        let prs: Vec<u64> = release_prs(&placed[..1], &tags, &state, &chain)
+            .into_iter()
+            .collect();
+        assert_eq!(prs, [103, 104, 105, 106, 107, 108]);
     }
 }

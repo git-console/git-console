@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- YOUR ISSUES in `:next` (NEX-426): open issues assigned to you whose
+  closing PR needs you (your PR's CI failed, changes were asked on it,
+  or a PR asks your review), and issues where someone asked you since
+  your last reply. From stored facts only; what ngt could not tell is
+  counted, never a guess. `z` snoozes an issue row; Enter opens the
+  issue. `ngt next` and MCP `next` print them as `issue` records.
+- Landed's release heads name the issues each release fixed, from the
+  stored closing links, or say "not known" (NEX-426).
+- Issue types and issue fields (NEX-426): the issue row's tags end with
+  the type and single select values; the preview and the issue view
+  list every field. GitHub Enterprise Server has no issue fields in
+  3.19 and 3.20, so ngt does not read them there: "not known".
 - The issue view (NEX-423): Enter on a row of the issues view, `i` on
   the PR view's Fixes line or on a Landed row that closes issues, or
   `:issue owner/repo#n`. Facts first: how it stands and who closed it,
@@ -1310,6 +1322,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ngt next --limit N` and MCP `next`'s `limit` count issue rows too
+  (NEX-426): the first N rows in lane order, PRs and issues, and
+  `end.count` counts both. An agent that wants N PRs filters `type: pr`.
 - A usage error's hint names the command's own help (`Run \`ngt pr
   approve --help\``), not always `ngt --help` (NEX-245). A crash says
   where to report it: the bug form, with `ngt doctor`'s output.

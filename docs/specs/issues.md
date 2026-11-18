@@ -4,7 +4,7 @@ The contract for GitHub issues in ngt (NEX-420). Decided by the founder
 on 2026-11-16 from the mockups in
 `docs/research/engineering/67-mockups/issues.html`. Evidence:
 `docs/research/engineering/67-issues.md`. Identity, cache and sync:
-ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). Triage (NEX-424: the tab, decide fast and send once, `ngt issue triage` and the MCP tool `triage_queue`; see "Built (NEX-424)" below). The issue view (NEX-423; see "Built (NEX-423)" below).
+ADR 0034. Status: designed; triage v2 (decide fast, send once) and ADR 0034 accepted by the founder on 2026-11-16. Built: the data layer (NEX-421: the issue ID, the cache tables of schema step 74, the provider's issue reads, the tab sync in core and `[[issues.tabs]]`); the issues view with tabs 1 to 3, the Flow row, the preview, `/`, `f` and the scope, the PR view's Fixes line and Landed's `closes #n` (NEX-422); the CLI and MCP (NEX-425: `ngt issue list|show|status`, the issue writes, the tools `issues`, `issue_show` and `issue_status`; the contract is in `docs/specs/cli.md`). Triage (NEX-424: the tab, decide fast and send once, `ngt issue triage` and the MCP tool `triage_queue`; see "Built (NEX-424)" below). The issue view (NEX-423; see "Built (NEX-423)" below). The `:next` issue lane, issues per release, and issue types and fields (NEX-426; see their sections below "Links in other views").
 
 ## Why
 
@@ -307,10 +307,141 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
   repo, `closes #1190 +2` for more, from the same stored links. `i`
   opens the issue (a picker with several, NEX-423): Enter opens the PR.
 - **Landed releases:** the issues each release fixed, from the same
-  links.
+  links. Built (NEX-426), see "Issues per release" below.
 - **`:next`:** an issue lane, YOUR ISSUES: issues assigned to me whose
   fix needs me (my PR's CI failed, a review asked me), and issues where
-  someone asked me since my last reply.
+  someone asked me since my last reply. Built (NEX-426), see "The
+  `:next` issue lane" below.
+
+### The `:next` issue lane (NEX-426)
+
+YOUR ISSUES is a lane of `:next`, after WAITING ON ME and before YOUR
+MOVE (the mockup). Its rows are issues; every rule reads stored facts
+only, and a fact ngt did not read is "not known", never "no".
+
+**Where the rows come from.** Two built-in issue searches, with the
+default tabs' queries, so they share the tabs' rows: Assigned
+(`is:issue is:open assignee:@me archived:false`) and Mentioned
+(`is:issue is:open mentions:@me archived:false`). `:next`'s full sync
+(the view on screen, `r`, `ngt next --sync`) reads both, then the
+detail of at most 10 mentioned issues whose stored detail is missing or
+older than the issue's last update (`next::ISSUE_DETAILS`). The alert
+round reads neither. A moved issue is in no lane.
+
+**The fix needs me** (an open issue of the Assigned search). For each
+open PR that GitHub links as closing the issue (the stored closing
+PRs, `issue_fixes`):
+
+1. `fix_ci_failed`: the PR is mine and its CI failed.
+2. `fix_changes_requested`: the PR is mine and a reviewer asked for
+   changes.
+3. `fix_review_asked`: the PR asks my review, and my review did not
+   answer the ask (a WAITING ON ME row with `review_requested`).
+
+"Mine" is the PR's author login, the account's login. For rules 1 and
+2 a PR in my PRs' search speaks through its own `:next` row
+(`ci_failed_on_mine`, `changes_requested_on_mine`), so the two lanes
+never disagree; else the closing PR's CI and review at the tab read
+count. Not known: the closing PRs were not read; GitHub links more PRs
+than ngt read and no PR read gives a rule; a PR of mine whose CI or
+review was not known at the read and that is not in my PRs' search.
+"No PR yet" is no rule: the Assigned tab lists those.
+
+**Someone asked me** (an open issue of the Mentioned search). The words
+are the stored detail's: the description (the reporter's, at the
+opening) and the stored comments. A word asks me when it is not mine,
+GitHub did not hide it (minimized), and its text names `@<my login>`
+outside code (a fenced block or an inline code span), with no letter,
+digit, `-` or `_` right after the login and none of these or `/`
+right before the `@`. My last word is my newest comment, or the
+description when I reported the issue. The issue asked me when a word
+that asks me comes after my last word; the wait counts from the first
+such word. A bot's word counts too, and the row says it is a bot's.
+The rule is known only when the detail was read at or after the
+issue's stored last update, and either my last word is among the
+words read, or every comment was read, or a word that asks me is among
+them (a word read is newer than any word not read). Else it is not
+known. The detail read takes the newest 1,000 comments (10 pages), so
+"older comments not read" means an issue of more than 1,000 comments:
+there, with no word of mine and no ask among the newest 1,000, the rule
+stays not known; another read gives the same answer (a known limit,
+review of NEX-426). A word whose author GitHub did not give names no
+account: `asked_by` says `null`, the TUI `(unknown)`, never the user
+`ghost`.
+
+**The row.** S and FIX as in the issues view, the ref, the title, WHY
+(`assigned · your PR #4812 fails CI`, `assigned · changes asked on your
+PR #4812`, `assigned · PR #4812 asks your review`, `lena mentioned
+you`, `lena and 1 more mentioned you`, `(github-actions) mentioned
+you`), WHO (the reporter, from 120 columns) and AGE: `waits 2d` from
+the first word that asked me, else the issue's last update. The lane's
+order: rows that asked me first, the oldest ask first; then by the
+issue's last update, the oldest first; ties by the issue's ID. Enter
+opens the issue view, `o` the issue on GitHub, `y` copies the ref.
+
+**Snooze.** `z` snoozes an issue row in the snooze file of `:next`,
+keyed by the issue's ID (`issue:gh:…`), so no PR snooze changes. The
+fingerprint is `fix=<codes>|asked=<ms>`: the fix rules that hold, and
+the time of the newest word that asks me (`asked=` only when known).
+A snooze holds while every fix rule now held was held when snoozed and
+no newer word asks me; a row whose asks are not known now compares
+the fix rules alone. An issue that leaves the lane drops its snooze
+only after both issue searches synced whole, and only when it left
+the searches or is known to have no rule: an issue still in a search
+that the lane cannot judge now (its comments changed since their read,
+its fix not read) keeps its snooze.
+
+**Not known.** The tabs line counts the issues it could not tell, each
+once (`1 issue not known (fix or asks)`), and `r` syncs. A failed issue
+search fails nothing else: it is stored with its tab, the header's
+problem line says `your issues not read: …`, the lane's head says
+`last read failed`, and the other search still runs.
+
+### Issues per release (NEX-426)
+
+Landed's release heads among the rows name the issues the release
+fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
+──`. From stored facts only, with no new read:
+
+- A release's own commits are the chain commits whose first release
+  (`landed::first_release`, by publish order) is it, wherever they sit
+  on the chain: a patch release published later can tag an older
+  commit, and takes none of the release before.
+- The issues are those the PRs of those commits close: the PR's stored
+  closing links for its last update (`issue_links`, step 54), and the
+  stored closing PRs of the issue tabs' reads (`issue_fixes`, merged).
+- The list is whole only when a release published before it holds a
+  chain commit (so commits older than the stored chain are not its
+  own), every chain commit up to its base is stored as a landing with a
+  known PR link and a known first release, and each PR's closing links
+  are stored for its last update with no more issues than read. A push
+  with no PR closes nothing through a link.
+- Only the releases that can head a row of the window are read (a base
+  at or above the window's oldest landing), and only their PRs' links:
+  Landed shows a window, not every release (review of NEX-426).
+- A whole list with issues: `fixes #1190 #1204 +2` (another repo's
+  issue with its repo). A list not whole: `fixes #1190, more not
+  known`, or `fixes ? not known` with none known. Never "fixes none"
+  and never 0: a whole list with no issue says nothing.
+
+### Issue types and fields (NEX-426)
+
+- **Type**: GitHub's `issueType` (every host ngt supports). The row's
+  tags end with it (muted), the preview's and the view's ref lines name
+  it. Not read: the preview and the view say `Type ? not known`.
+- **Fields**: GitHub's issue fields (`issueFieldValues`, the first 20 of
+  an issue): text, number, date, single select, and multi select. Read
+  on github.com and GHE.com only. GitHub Enterprise Server 3.19 and 3.20
+  have no issue fields, 3.21 has no multi select, and ngt sends one
+  query to every server version: on a server the fields are not read,
+  and the preview and the view say `Fields ? not known` (also for a row
+  stored before schema step 80, until its next read). Read with none
+  set: no line. Each value is host text, cleaned like a title.
+- The preview and the view list each field as `Name value`, ` · `
+  between them, in GitHub's order (`Priority P1 · Effort 3 · Start
+  2026-11-20`), and `N more` when GitHub has more than ngt read. The
+  row's tags show the values of single select fields only, after the
+  type (`P1`): they give way first when the title needs the room.
 
 ## Triage
 

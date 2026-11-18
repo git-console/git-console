@@ -54,13 +54,14 @@ pub const ISSUES: &str = concat!(
     "             filterBy: { labels: $labels }) {\n",
     "        totalCount\n",
     "        pageInfo { hasNextPage endCursor }\n",
-    "        nodes { __typename ...IssueRow ...IssueDependencies ...IssueTriage ...IssueSuggestions }\n",
+    "        nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields ...IssueTriage ...IssueSuggestions }\n",
     "      }\n",
     "    }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_fields.graphql"),
     include_str!("issue_triage.graphql"),
     include_str!("issue_suggestions.graphql")
 );
