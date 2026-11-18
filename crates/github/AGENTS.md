@@ -529,6 +529,21 @@ actionable.
   closer is read only for a closed issue. `repository.issue(number:)`
   for a PR's number is `NOT_FOUND`, and so is a transferred issue's old
   number (REST redirects; ADR 0034 notes).
+- Issue reads go by the GHES version (#614): `IssueQueries`
+  (`lib.rs`), picked by `GitHub::issue_queries` from `GET /meta`'s
+  `installed_version`, read once per connection. An answer that will
+  not change (404, no version, not JSON, 403) is kept as "not known";
+  a failure that can pass (network, 5xx, rate limit) fails that issue
+  read and waits `META_RETRY` (5 min) before `/meta` is asked again.
+  A read without fields never clears stored ones: the cache's upsert
+  keeps `fields_json` when the record's `fields` is `None`. `SERVER_ISSUES` holds each version range; `documents.rs`
+  writes each read as `server-from-3_21-below-3_22.<name>` and
+  `scripts/check_graphql_schemas.py` checks it only against those
+  versions. 3.19 and 3.20 have no `issueFieldValues`; 3.21 has it
+  without `IssueFieldMultiSelectValue` (`issue_fields_3_21.graphql`).
+  Other server queries still go by host only: `runAttempt` (3.22 has
+  it) could use the same table. A version not known gets the reads
+  every supported version answers.
 - GHES 3.19 to 3.21 have no `WorkflowRun.runAttempt` (NEX-406;
   3.22 has it). The check context has two files: `context.graphql`
   and `context_server.graphql`, which is the same text without

@@ -1023,3 +1023,10 @@ actionable.
   `git archive` copy with one commit. An installer never reads its old
   receipt: it installs to `NGT_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
   `CARGO_HOME` or `~/.cargo` as set now (review of #615).
+
+- Release heads among Landed's rows are placed by `landed::Heads`
+  (#614): the TUI's heads and `ngt landed`'s `release` records use it
+  over the rows they show. `RepoReleases::fixed` covers every release
+  in the facts' reach, which is wider than the rows (`--since last`,
+  the row cap): never print a release from `fixed` alone. A record that
+  names another repo (an issue in `fixes`) takes that repo's trust too.

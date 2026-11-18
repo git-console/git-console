@@ -42,17 +42,33 @@ pub const SEARCH: &str = concat!(
 );
 
 /// `SEARCH` for a GitHub Enterprise Server: without the dependency
-/// summary, which GHES 3.19 cannot answer whole.
-pub const SEARCH_NO_DEPS: &str = concat!(
-    "query ($q: String!, $first: Int!, $after: String) {\n",
-    "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
-    "    issueCount\n",
-    "    pageInfo { hasNextPage endCursor }\n",
-    "    nodes { __typename ...IssueRow }\n",
-    "  }\n",
-    "}\n",
-    include_str!("issue_row.graphql")
-);
+/// summary, which GHES 3.19 cannot answer whole. `$fields`: the spread
+/// and the file of the issue fields for the server's version (#614).
+macro_rules! search_server {
+    ($spread:literal $(, $fields:literal)?) => {
+        concat!(
+            "query ($q: String!, $first: Int!, $after: String) {\n",
+            "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
+            "    issueCount\n",
+            "    pageInfo { hasNextPage endCursor }\n",
+            "    nodes { __typename ...IssueRow",
+            $spread,
+            " }\n",
+            "  }\n",
+            "}\n",
+            include_str!("issue_row.graphql")
+            $(, include_str!($fields))?
+        )
+    };
+}
+
+/// `SEARCH` for a GitHub Enterprise Server with no issue fields (3.19,
+/// 3.20) or whose version ngt does not know.
+pub const SEARCH_NO_DEPS: &str = search_server!("");
+/// `SEARCH` for GHES 3.21: issue fields with no multi select (#614).
+pub const SEARCH_GHES_3_21: &str = search_server!(" ...IssueFields", "issue_fields_3_21.graphql");
+/// `SEARCH` for GHES 3.22 and later: every issue field (#614).
+pub const SEARCH_GHES_3_22: &str = search_server!(" ...IssueFields", "issue_fields.graphql");
 
 /// One issue with its conversation and timeline, by node ID.
 pub const DETAIL: &str = concat!(
@@ -66,15 +82,27 @@ pub const DETAIL: &str = concat!(
     include_str!("issue_comments.graphql")
 );
 
-/// `DETAIL` for a GitHub Enterprise Server.
-pub const DETAIL_NO_DEPS: &str = concat!(
-    "query ($id: ID!) {\n",
-    "  node(id: $id) { __typename ...IssueRow ...IssueDetail }\n",
-    "}\n",
-    include_str!("issue_row.graphql"),
-    include_str!("issue_detail.graphql"),
-    include_str!("issue_comments.graphql")
-);
+/// `DETAIL` for a GitHub Enterprise Server, as `search_server`.
+macro_rules! detail_server {
+    ($spread:literal $(, $fields:literal)?) => {
+        concat!(
+            "query ($id: ID!) {\n",
+            "  node(id: $id) { __typename ...IssueRow",
+            $spread,
+            " ...IssueDetail }\n",
+            "}\n",
+            include_str!("issue_row.graphql"),
+            include_str!("issue_detail.graphql"),
+            include_str!("issue_comments.graphql")
+            $(, include_str!($fields))?
+        )
+    };
+}
+
+/// `DETAIL` for a GitHub Enterprise Server, as `SEARCH_NO_DEPS`.
+pub const DETAIL_NO_DEPS: &str = detail_server!("");
+pub const DETAIL_GHES_3_21: &str = detail_server!(" ...IssueFields", "issue_fields_3_21.graphql");
+pub const DETAIL_GHES_3_22: &str = detail_server!(" ...IssueFields", "issue_fields.graphql");
 
 /// The same, by repo and number. A transferred issue's old number is
 /// `NOT_FOUND` (live 2026-11-16, ADR 0034 notes).
@@ -91,17 +119,30 @@ pub const BY_NUMBER: &str = concat!(
     include_str!("issue_comments.graphql")
 );
 
-/// `BY_NUMBER` for a GitHub Enterprise Server.
-pub const BY_NUMBER_NO_DEPS: &str = concat!(
-    "query ($owner: String!, $name: String!, $number: Int!) {\n",
-    "  repository(owner: $owner, name: $name) {\n",
-    "    issue(number: $number) { __typename ...IssueRow ...IssueDetail }\n",
-    "  }\n",
-    "}\n",
-    include_str!("issue_row.graphql"),
-    include_str!("issue_detail.graphql"),
-    include_str!("issue_comments.graphql")
-);
+/// `BY_NUMBER` for a GitHub Enterprise Server, as `search_server`.
+macro_rules! by_number_server {
+    ($spread:literal $(, $fields:literal)?) => {
+        concat!(
+            "query ($owner: String!, $name: String!, $number: Int!) {\n",
+            "  repository(owner: $owner, name: $name) {\n",
+            "    issue(number: $number) { __typename ...IssueRow",
+            $spread,
+            " ...IssueDetail }\n",
+            "  }\n",
+            "}\n",
+            include_str!("issue_row.graphql"),
+            include_str!("issue_detail.graphql"),
+            include_str!("issue_comments.graphql")
+            $(, include_str!($fields))?
+        )
+    };
+}
+
+/// `BY_NUMBER` for a GitHub Enterprise Server, as `SEARCH_NO_DEPS`.
+pub const BY_NUMBER_NO_DEPS: &str = by_number_server!("");
+pub const BY_NUMBER_GHES_3_21: &str =
+    by_number_server!(" ...IssueFields", "issue_fields_3_21.graphql");
+pub const BY_NUMBER_GHES_3_22: &str = by_number_server!(" ...IssueFields", "issue_fields.graphql");
 
 /// What an issue names beyond its row (NEX-423): its first 25
 /// sub-issues, the first 10 issues that block it, and its parent, each
@@ -125,19 +166,33 @@ pub const RELATED: &str = concat!(
 );
 
 /// `RELATED` for a GitHub Enterprise Server: no dependencies, so no
-/// blockers (`IssueDependencies`).
-pub const RELATED_NO_DEPS: &str = concat!(
-    "query ($id: ID!) {\n",
-    "  node(id: $id) {\n",
-    "    __typename\n",
-    "    ... on Issue {\n",
-    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow } }\n",
-    "      parent { __typename ...IssueRow }\n",
-    "    }\n",
-    "  }\n",
-    "}\n",
-    include_str!("issue_row.graphql")
-);
+/// blockers (`IssueDependencies`). Fields as `search_server`.
+macro_rules! related_server {
+    ($spread:literal $(, $fields:literal)?) => {
+        concat!(
+            "query ($id: ID!) {\n",
+            "  node(id: $id) {\n",
+            "    __typename\n",
+            "    ... on Issue {\n",
+            "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow",
+            $spread,
+            " } }\n",
+            "      parent { __typename ...IssueRow",
+            $spread,
+            " }\n",
+            "    }\n",
+            "  }\n",
+            "}\n",
+            include_str!("issue_row.graphql")
+            $(, include_str!($fields))?
+        )
+    };
+}
+
+/// `RELATED` for a GitHub Enterprise Server, as `SEARCH_NO_DEPS`.
+pub const RELATED_NO_DEPS: &str = related_server!("");
+pub const RELATED_GHES_3_21: &str = related_server!(" ...IssueFields", "issue_fields_3_21.graphql");
+pub const RELATED_GHES_3_22: &str = related_server!(" ...IssueFields", "issue_fields.graphql");
 
 /// An older page of an issue's comments.
 pub const COMMENTS_PAGE: &str = concat!(
@@ -1078,7 +1133,7 @@ pub async fn search(
     query: &str,
     paging: ngt_core::provider::Paging<'_, IssueRecord>,
 ) -> Result<IssueSearch> {
-    let document = gh.queries.issue_search;
+    let document = gh.issue_queries().await?.search;
     let host = gh.client.host().clone();
     let mut issues = Vec::new();
     let mut after: Option<String> = None;

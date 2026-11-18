@@ -449,6 +449,11 @@ fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
   issue with its repo). A list not whole: `fixes #1190, more not
   known`, or `fixes ? not known` with none known. Never "fixes none"
   and never 0: a whole list with no issue says nothing.
+- Agents (#614): `ngt landed` prints a `release` record for each
+  release head among its printed rows, from the same core read and the
+  same placement (`landed::Heads`): `fixes` (each issue as
+  `owner/name#n`, or `"unknown"` with none known and the list not
+  whole) and `fixes_whole`. `docs/specs/cli.md` has the fields.
 
 ### Issue types and fields (NEX-426)
 
@@ -457,12 +462,24 @@ fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
   it. Not read: the preview and the view say `Type ? not known`.
 - **Fields**: GitHub's issue fields (`issueFieldValues`, the first 20 of
   an issue): text, number, date, single select, and multi select. Read
-  on github.com and GHE.com only. GitHub Enterprise Server 3.19 and 3.20
-  have no issue fields, 3.21 has no multi select, and ngt sends one
-  query to every server version: on a server the fields are not read,
-  and the preview and the view say `Fields ? not known` (also for a row
-  stored before schema step 80, until its next read). Read with none
-  set: no line. Each value is host text, cleaned like a title.
+  on github.com, GHE.com and GitHub Enterprise Server 3.21 and later
+  (#614). GHES 3.19 and 3.20 have no issue fields, and 3.21 has no
+  multi select: a server's issue reads go by its version, which ngt
+  reads once per connection from `GET /meta` (`installed_version`, 1
+  REST request, no GraphQL point). 3.21 gets the fields without multi
+  select (it has no such field), 3.22 and later all of them. On 3.19
+  and 3.20, and on a server whose version ngt cannot read (no `/meta`,
+  no version in it, not JSON, a refusal; kept for the connection), the
+  fields are not read, and the preview and the view say `Fields ? not
+  known` (also for a row stored before schema step 80, until its next
+  read). A read of `/meta` that fails in a way that can pass (network,
+  HTTP 5xx, a rate limit) fails the issue read that needed it, so it
+  stores nothing; for 5 minutes after it the issue reads go without
+  fields, then ngt asks again. A read that did not ask for the fields
+  keeps the stored ones: it says nothing about them. Read with none
+  set: no line. Each value is host text, cleaned like a title. The
+  weekly schema check validates each server read against the GHES
+  versions it goes to.
 - The preview and the view list each field as `Name value`, ` · `
   between them, in GitHub's order (`Priority P1 · Effort 3 · Start
   2026-11-20`), and `N more` when GitHub has more than ngt read. The

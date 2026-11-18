@@ -52,7 +52,9 @@ expression: all
       "cancelled",
       "failed_checks",
       "unreleased",
-      "red_streaks"
+      "red_streaks",
+      "tag",
+      "fixes"
     ]
   },
   "not_read": {
@@ -104,7 +106,9 @@ expression: all
       "cancelled",
       "failed_checks",
       "unreleased",
-      "red_streaks"
+      "red_streaks",
+      "tag",
+      "fixes"
     ]
   },
   "queued": {
@@ -156,7 +160,9 @@ expression: all
       "cancelled",
       "failed_checks",
       "unreleased",
-      "red_streaks"
+      "red_streaks",
+      "tag",
+      "fixes"
     ]
   },
   "read": {
@@ -208,7 +214,9 @@ expression: all
       "cancelled",
       "failed_checks",
       "unreleased",
-      "red_streaks"
+      "red_streaks",
+      "tag",
+      "fixes"
     ]
   }
 }

@@ -47,6 +47,9 @@ pub const UNTRUSTED_LANDED: &[&str] = &[
     "unreleased",
     // Workflow and check names (NEX-316).
     "red_streaks",
+    // A release's tag and the issues it fixed (#614).
+    "tag",
+    "fixes",
 ];
 
 /// Where an agent stopped reading the event store: the cache that gave the
@@ -346,7 +349,9 @@ pub fn landed_meta(
                     .iter()
                     .flat_map(|h| h.checks.iter().map(|c| c.repo.as_str())),
             )
-            .map(|repo| Trust::host_text(vis.of_name(repo))),
+            .map(|repo| Trust::host_text(vis.of_name(repo)))
+            // A release record can name another repo's issues (#614).
+            .chain(release_heads(feed, vis).into_iter().map(|h| h.trust)),
     );
     let red_streaks = health.map(|h| {
         h.streaks()
@@ -591,6 +596,73 @@ fn unreleased(of: Option<&crate::landed::RepoReleases>) -> (r::Unreleased, Optio
         None => (
             r::Unreleased::Word(r::UnreleasedWord::Unknown),
             Some(crate::landed::NotKnown::NotRead.as_str()),
+        ),
+    }
+}
+
+/// The `release` records of `landed` (#614): the release heads among the
+/// rows printed, by the TUI's rule (`landed::Heads`), in their order. A
+/// release that heads no printed row gets no record: one above the top
+/// row, below the last one, or past the row cap.
+pub fn releases(feed: &Feed, vis: &Visibility) -> Vec<Value> {
+    release_heads(feed, vis)
+        .into_iter()
+        .map(|h| value(LandedRecord::Release(h)))
+        .collect()
+}
+
+fn release_heads(feed: &Feed, vis: &Visibility) -> Vec<r::ReleaseHead> {
+    let Some(facts) = feed.facts.as_ref() else {
+        return Vec::new();
+    };
+    let mut heads = crate::landed::Heads::new(feed);
+    let mut out = Vec::new();
+    for row in &feed.rows {
+        heads.before(row, |at, i| {
+            let p = &facts.releases[at];
+            let fixed = p.fixed.get(i).and_then(Option::as_ref);
+            out.push(release_head(p, &p.placed[i], fixed, vis));
+        });
+    }
+    out
+}
+
+/// One head. `f`: the issues it fixed, `None` when the cache did not
+/// read them: then they are not known.
+fn release_head(
+    p: &crate::landed::RepoReleases,
+    t: &crate::landed::StoredTag,
+    f: Option<&crate::landed::ReleaseFixes>,
+    vis: &Visibility,
+) -> r::ReleaseHead {
+    let (fixes, whole, issues) = match f {
+        Some(f) if !f.issues.is_empty() || f.whole => (
+            OrUnknown::Known(
+                f.issues
+                    .iter()
+                    .map(|(repo, n)| format!("{}#{n}", clean(repo)))
+                    .collect(),
+            ),
+            f.whole,
+            &f.issues[..],
+        ),
+        _ => (OrUnknown::UNKNOWN, false, &[][..]),
+    };
+    r::ReleaseHead {
+        repo: clean(&p.repo),
+        tag: clean(&t.tag.name),
+        prerelease: t.tag.prerelease,
+        released_at_ms: (p.source == Some(crate::landed::TagSource::Releases))
+            .then_some(t.tag.at_ms),
+        fixes,
+        fixes_whole: whole,
+        // An issue of another repo carries that repo's name: the record is
+        // as private as the most private of them, and not known for a
+        // repo ngt does not store (#614).
+        trust: Trust::strictest(
+            std::iter::once(p.repo.as_str())
+                .chain(issues.iter().map(|(repo, _)| repo.as_str()))
+                .map(|repo| Trust::host_text(vis.of_name(repo))),
         ),
     }
 }
@@ -2039,6 +2111,148 @@ mod tests {
                 &json!("cut")
             )
         );
+    }
+
+    /// #614: each release head among the printed rows gets a record with
+    /// the issues it fixed, by the TUI's rule: a whole list (also an
+    /// empty one), a partial one, or `"unknown"` with none known or not
+    /// read, never an empty list that reads as "fixed none".
+    #[test]
+    fn a_release_head_names_the_issues_it_fixed() {
+        use crate::landed::{ReleaseFixes, RepoReleases, StoredTag, Tag, TagSource, Unreleased};
+        // As the cache gives them: by publish time, oldest first.
+        let tag = |name: &str, prerelease: bool, base: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: "a".repeat(40),
+                at_ms: 9,
+                prerelease,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let fixes = |issues: &[(&str, u64)], whole: bool| {
+            Some(ReleaseFixes {
+                issues: issues.iter().map(|(r, n)| ((*r).to_owned(), *n)).collect(),
+                whole,
+            })
+        };
+        let row = |repo: &str, seq: i64| {
+            let mut r = super::golden::landed_row(
+                PrLink::None,
+                Release::NotYet,
+                crate::landed::RevertLink::None,
+            );
+            r.repo = repo.into();
+            r.seq = Some(seq);
+            r
+        };
+        let vis = Visibility {
+            by_name: [("org/app".to_owned(), false)].into(),
+            ..Visibility::default()
+        };
+        let app = RepoReleases {
+            repo: "org/app".into(),
+            source: Some(TagSource::Releases),
+            placed: vec![
+                tag("v1.8.0", false, 1),
+                tag("v1.9.0", false, 2),
+                tag("v2.0.0", false, 3),
+                tag("v2.0.1", true, 4),
+                tag("v2.1.0\u{1b}[2J", false, 5),
+            ],
+            unreleased: Unreleased::NoReleases,
+            read_failed: false,
+            tip: None,
+            fixed: vec![
+                None,
+                fixes(&[], false),
+                fixes(&[], true),
+                fixes(&[("org/app", 7)], false),
+                fixes(&[("org/app", 12), ("other/lib\u{1b}[31m", 4)], true),
+            ],
+        };
+        let lib = RepoReleases {
+            repo: "org/lib".into(),
+            source: Some(TagSource::Tags),
+            placed: vec![tag("v0.1.0", false, 1)],
+            fixed: vec![fixes(&[], false)],
+            ..app.clone()
+        };
+        let feed = |rows: Vec<LandedRow>| crate::landed::Feed {
+            rows,
+            facts: Some(crate::landed::WindowFacts {
+                releases: vec![app.clone(), lib.clone()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let all = feed(vec![
+            row("org/app", 5),
+            row("org/app", 4),
+            row("org/lib", 1),
+            row("org/app", 3),
+            row("org/app", 2),
+            row("org/app", 1),
+        ]);
+        let public = json!({ "integrity": "untrusted", "confidentiality": "public" });
+        let unknown = json!({ "integrity": "untrusted", "confidentiality": "unknown" });
+        assert_eq!(
+            releases(&all, &vis),
+            [
+                // An issue of a repo ngt does not store: its label is not
+                // known, so the record's is not either.
+                json!({ "type": "release", "repo": "org/app", "tag": "v2.1.0 [2J",
+                        "prerelease": false, "released_at_ms": 9,
+                        "fixes": ["org/app#12", "other/lib [31m#4"], "fixes_whole": true,
+                        "trust": unknown }),
+                json!({ "type": "release", "repo": "org/app", "tag": "v2.0.1",
+                        "prerelease": true, "released_at_ms": 9,
+                        "fixes": ["org/app#7"], "fixes_whole": false, "trust": public }),
+                json!({ "type": "release", "repo": "org/lib", "tag": "v0.1.0",
+                        "prerelease": false, "released_at_ms": null,
+                        "fixes": "unknown", "fixes_whole": false, "trust": unknown }),
+                json!({ "type": "release", "repo": "org/app", "tag": "v2.0.0",
+                        "prerelease": false, "released_at_ms": 9,
+                        "fixes": [], "fixes_whole": true, "trust": public }),
+                json!({ "type": "release", "repo": "org/app", "tag": "v1.9.0",
+                        "prerelease": false, "released_at_ms": 9,
+                        "fixes": "unknown", "fixes_whole": false, "trust": public }),
+                // Its fixes were not read: not known.
+                json!({ "type": "release", "repo": "org/app", "tag": "v1.8.0",
+                        "prerelease": false, "released_at_ms": 9,
+                        "fixes": "unknown", "fixes_whole": false, "trust": public }),
+            ]
+        );
+        // Only the heads among the rows printed (`--since last`, the row
+        // cap): `v2.1.0` sits above the top row, `v1.8.0` below the last.
+        let cut = feed(vec![
+            row("org/app", 4),
+            row("org/app", 3),
+            row("org/app", 2),
+        ]);
+        let tags: Vec<Value> = releases(&cut, &vis)
+            .iter()
+            .map(|r| r["tag"].clone())
+            .collect();
+        assert_eq!(tags, [json!("v2.0.1"), json!("v2.0.0"), json!("v1.9.0")]);
+        assert!(releases(&feed(Vec::new()), &vis).is_empty());
+        assert!(releases(&crate::landed::Feed::default(), &vis).is_empty());
+        for field in ["tag", "fixes"] {
+            assert!(UNTRUSTED_LANDED.contains(&field), "{field} is host text");
+        }
+        // A public release that fixed an issue of a private repo is
+        // private, and so is the whole result.
+        let private = json!({ "integrity": "untrusted", "confidentiality": "private" });
+        let mut vis = vis;
+        vis.by_name.insert("org/secret".into(), true);
+        let mut secret = feed(vec![row("org/app", 2)]);
+        if let Some(w) = secret.facts.as_mut() {
+            w.releases[0].fixed[1] = fixes(&[("org/secret", 2)], true);
+        }
+        assert_eq!(releases(&secret, &vis)[0]["trust"], private);
+        let meta = landed_meta("me", &secret, RepoScope::default(), 5, &vis);
+        assert_eq!(meta["trust"], private);
     }
 }
 
@@ -5092,7 +5306,11 @@ mod golden {
         }
     }
 
-    fn landed_row(pr: PrLink, release: Release, reverts: crate::landed::RevertLink) -> LandedRow {
+    pub(super) fn landed_row(
+        pr: PrLink,
+        release: Release,
+        reverts: crate::landed::RevertLink,
+    ) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
             repo_db_id: 1,
@@ -6007,6 +6225,52 @@ mod golden {
             };
             out.extend(branches(&feed, 5, &vis));
         }
+        // #614: a release head's fixes, whole, partial and not known.
+        let head = |name: &str, base: i64| crate::landed::StoredTag {
+            tag: crate::landed::Tag {
+                name: name.into(),
+                commit_oid: "e".repeat(40),
+                at_ms: 6,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let fixes = |issues: &[(&str, u64)], whole: bool| {
+            Some(crate::landed::ReleaseFixes {
+                issues: issues.iter().map(|(r, n)| ((*r).to_owned(), *n)).collect(),
+                whole,
+            })
+        };
+        let rows = (1..=3)
+            .rev()
+            .map(|seq| {
+                let mut r = landed_row(PrLink::None, Release::NotYet, RevertLink::None);
+                r.seq = Some(seq);
+                r
+            })
+            .collect();
+        let feed = Feed {
+            rows,
+            facts: Some(crate::landed::WindowFacts {
+                releases: vec![crate::landed::RepoReleases {
+                    repo: "o/r".into(),
+                    source: Some(crate::landed::TagSource::Releases),
+                    placed: vec![head("v2.61.0", 1), head("v2.62.0", 2), head("v2.62.1", 3)],
+                    unreleased: crate::landed::Unreleased::NoReleases,
+                    read_failed: false,
+                    tip: None,
+                    fixed: vec![
+                        fixes(&[], false),
+                        fixes(&[("o/r", 12)], false),
+                        fixes(&[("o/r", 14), ("o/lib", 3)], true),
+                    ],
+                }],
+                ..Default::default()
+            }),
+            ..Feed::default()
+        };
+        out.extend(releases(&feed, &vis));
 
         let commit = CommitHit {
             repo: "o/r".into(),

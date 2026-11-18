@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt landed` and MCP `landed` print a `release` record for each
+  release head among the rows (#614), with the issues the release fixed
+  by the TUI's rule: `fixes` (`owner/name#n` each, or `"unknown"` when
+  none is known and the list is not whole) and `fixes_whole`.
+- Issue fields on GitHub Enterprise Server 3.21 and later (#614): ngt
+  reads the server's version once (`GET /meta`) and asks for the
+  fields that version has (3.21 has no multi select). On 3.19 and 3.20,
+  or when the version is not known, the fields stay "not known". A read
+  that did not ask for the fields keeps the stored ones.
 - The x-ray says which commits left a PR at a base change (NEX-427):
   one line under the base change, such as `3c85595 left with the base
   change: now in hook-impl`, or `no commit left with the base change`.

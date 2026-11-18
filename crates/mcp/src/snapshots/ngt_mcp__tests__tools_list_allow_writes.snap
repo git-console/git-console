@@ -1335,7 +1335,7 @@ expression: now
         "readOnlyHint": true,
         "title": "Landed"
       },
-      "description": "What landed on the default branches of the user's repos, each commit with its PR, CI and first release.",
+      "description": "What landed on the default branches of the user's repos, each commit with its PR, CI and first release, and the issues each release fixed.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1391,7 +1391,8 @@ expression: now
                 "type": {
                   "enum": [
                     "landed",
-                    "branch"
+                    "branch",
+                    "release"
                   ],
                   "type": "string"
                 }

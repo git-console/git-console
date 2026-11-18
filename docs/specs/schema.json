@@ -7790,6 +7790,20 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown2": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "PrLink": {
           "anyOf": [
             {
@@ -7997,6 +8011,49 @@
           ],
           "description": "The first release that holds the commit: a tag, `\"unreleased\"`,\n`\"no_releases\"` or `\"unknown\"`."
         },
+        "ReleaseHead": {
+          "description": "A release that heads rows of the window, as Landed's release heads\n(#614, NEX-426): the issues it fixed, by the TUI's rule\n(`landed::release_fixes`, `docs/specs/issues.md`, \"Issues per\nrelease\").",
+          "properties": {
+            "fixes": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "The issues that the PRs of its own commits close, as GitHub links\nthem, each `owner/name#n`, the newest commit's first. `\"unknown\"`:\nno issue is known and the list is not whole, never \"none\"."
+            },
+            "fixes_whole": {
+              "description": "`fixes` is the whole list. `false`: the release may fix more\nissues than `fixes` names.",
+              "type": "boolean"
+            },
+            "prerelease": {
+              "type": "boolean"
+            },
+            "released_at_ms": {
+              "description": "Its GitHub Release's publish time; `null` for a tag of a repo\nwithout releases.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "trust": {
+              "$ref": "#/$defs/Trust"
+            }
+          },
+          "required": [
+            "repo",
+            "tag",
+            "prerelease",
+            "released_at_ms",
+            "fixes",
+            "fixes_whole",
+            "trust"
+          ],
+          "type": "object"
+        },
         "ReleaseWord": {
           "enum": [
             "unreleased",
@@ -8200,6 +8257,19 @@
           "properties": {
             "type": {
               "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ReleaseHead",
+          "properties": {
+            "type": {
+              "const": "release",
               "type": "string"
             }
           },

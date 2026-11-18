@@ -1,9 +1,10 @@
 # An issue's fields (NEX-426): the values set on it, the first 20, each
-# with its field's name. GitHub Enterprise Server 3.19 and 3.20 have no
-# issue fields and 3.21 has no multi select (scripts/check_graphql_
-# schemas.py), and ngt sends one query to every server version: queries
-# for a GitHub Enterprise Server leave this fragment out, and the fields
-# stay not known there. The values have aliases: their types differ.
+# with its field's name. Sent to github.com, GHE.com and GitHub
+# Enterprise Server 3.22 and later. GHES 3.21 has no multi select: it
+# gets `issue_fields_3_21.graphql`. GHES 3.19 and 3.20 have no issue
+# fields: their queries leave this fragment out, and the fields stay not
+# known there (#614, scripts/check_graphql_schemas.py). The values have
+# aliases: their types differ.
 fragment IssueFields on Issue {
   issueFieldValues(first: 20) {
     totalCount

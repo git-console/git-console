@@ -51,20 +51,12 @@ pub(crate) struct Queries {
     pub detail: &'static str,
     pub detail_batch: &'static str,
     pub by_number: &'static str,
-    /// The issue tabs' search, an issue's detail by node ID and by number
-    /// (NEX-421): GHES 3.19 has no full dependency summary.
-    pub issue_search: &'static str,
-    pub issue_detail: &'static str,
-    pub issue_by_number: &'static str,
-    /// What an issue names (NEX-423): GHES has no blockers.
-    pub issue_related: &'static str,
     /// The next page of a commit's checks (NEX-406): GHES 3.19 to 3.21
     /// have no `runAttempt`.
     pub checks_page: &'static str,
-    /// The Triage tab's repo facts and issue pages (NEX-424): GHES has no
-    /// `issueCreationPolicy` and no suggestions.
+    /// The Triage tab's repo facts (NEX-424): GHES has no
+    /// `issueCreationPolicy`.
     pub triage_repos: &'static str,
-    pub triage_issues: &'static str,
     /// The host has native stacks: the queries ask for them.
     pub stacks: bool,
 }
@@ -76,13 +68,8 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     detail: detail::QUERY,
     detail_batch: detail::BATCH,
     by_number: detail::BY_NUMBER,
-    issue_search: issues::SEARCH,
-    issue_detail: issues::DETAIL,
-    issue_by_number: issues::BY_NUMBER,
-    issue_related: issues::RELATED,
     checks_page: checks::PAGE,
     triage_repos: triage::REPOS,
-    triage_issues: triage::ISSUES,
     stacks: true,
 };
 
@@ -93,13 +80,8 @@ pub(crate) static NO_STACKS: Queries = Queries {
     detail: detail::QUERY_NO_STACK,
     detail_batch: detail::BATCH_NO_STACK,
     by_number: detail::BY_NUMBER_NO_STACK,
-    issue_search: issues::SEARCH_NO_DEPS,
-    issue_detail: issues::DETAIL_NO_DEPS,
-    issue_by_number: issues::BY_NUMBER_NO_DEPS,
-    issue_related: issues::RELATED_NO_DEPS,
     checks_page: checks::PAGE_SERVER,
     triage_repos: triage::REPOS_SERVER,
-    triage_issues: triage::ISSUES_SERVER,
     stacks: false,
 };
 
@@ -107,13 +89,130 @@ impl Queries {
     /// Every host that is not github.com or GHE.com is a GitHub
     /// Enterprise Server (`client::graphql_endpoint`).
     pub(crate) fn of(host: &ngt_proto::Host) -> &'static Queries {
-        if host.is_github_com() || client::is_ghe_com(host) {
-            &WITH_STACKS
-        } else {
+        if is_server(host) {
             &NO_STACKS
+        } else {
+            &WITH_STACKS
         }
     }
 }
+
+/// Every host that is not github.com or GHE.com is a GitHub Enterprise
+/// Server.
+fn is_server(host: &ngt_proto::Host) -> bool {
+    !(host.is_github_com() || client::is_ghe_com(host))
+}
+
+/// The issue reads that differ by host and, on a GitHub Enterprise
+/// Server, by its version (#614): the issue tabs' search, an issue's
+/// detail by node ID and by number (NEX-421), what an issue names
+/// (NEX-423) and the Triage tab's issue pages (NEX-424). GHES has no
+/// full dependency summary, no blockers and no suggestions; 3.19 and
+/// 3.20 have no issue fields, and 3.21 has no multi select field.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct IssueQueries {
+    pub search: &'static str,
+    pub detail: &'static str,
+    pub by_number: &'static str,
+    pub related: &'static str,
+    pub triage: &'static str,
+}
+
+/// github.com and GHE.com.
+pub(crate) static ISSUES_CLOUD: IssueQueries = IssueQueries {
+    search: issues::SEARCH,
+    detail: issues::DETAIL,
+    by_number: issues::BY_NUMBER,
+    related: issues::RELATED,
+    triage: triage::ISSUES,
+};
+
+/// GHES 3.19 and 3.20, and a server whose version ngt does not know:
+/// no issue fields, so they stay not known.
+pub(crate) static ISSUES_SERVER: IssueQueries = IssueQueries {
+    search: issues::SEARCH_NO_DEPS,
+    detail: issues::DETAIL_NO_DEPS,
+    by_number: issues::BY_NUMBER_NO_DEPS,
+    related: issues::RELATED_NO_DEPS,
+    triage: triage::ISSUES_SERVER,
+};
+
+/// GHES 3.21: issue fields, with no multi select.
+pub(crate) static ISSUES_GHES_3_21: IssueQueries = IssueQueries {
+    search: issues::SEARCH_GHES_3_21,
+    detail: issues::DETAIL_GHES_3_21,
+    by_number: issues::BY_NUMBER_GHES_3_21,
+    related: issues::RELATED_GHES_3_21,
+    triage: triage::ISSUES_GHES_3_21,
+};
+
+/// GHES 3.22 and later: every issue field.
+pub(crate) static ISSUES_GHES_3_22: IssueQueries = IssueQueries {
+    search: issues::SEARCH_GHES_3_22,
+    detail: issues::DETAIL_GHES_3_22,
+    by_number: issues::BY_NUMBER_GHES_3_22,
+    related: issues::RELATED_GHES_3_22,
+    triage: triage::ISSUES_GHES_3_22,
+};
+
+/// A GitHub Enterprise Server's issue reads by version (major, minor),
+/// oldest first: each from its version up to the next one's. A version
+/// below the second, or not known, gets the first. The weekly schema
+/// check validates each against the versions it goes to
+/// (`documents.rs`).
+pub(crate) static SERVER_ISSUES: [((u32, u32), &IssueQueries); 3] = [
+    ((0, 0), &ISSUES_SERVER),
+    ((3, 21), &ISSUES_GHES_3_21),
+    ((3, 22), &ISSUES_GHES_3_22),
+];
+
+impl IssueQueries {
+    /// A GitHub Enterprise Server's issue reads by its version (major,
+    /// minor). Not known: the reads every supported version answers.
+    pub(crate) fn of_server(version: Option<(u32, u32)>) -> &'static IssueQueries {
+        let Some(version) = version else {
+            return &ISSUES_SERVER;
+        };
+        SERVER_ISSUES
+            .iter()
+            .rev()
+            .find(|(from, _)| version >= *from)
+            .map_or(&ISSUES_SERVER, |(_, q)| q)
+    }
+}
+
+/// A GitHub Enterprise Server's version from `GET /meta`'s
+/// `installed_version` (`3.21.4`): its major and minor. `None` for any
+/// other text.
+fn server_version(installed: &str) -> Option<(u32, u32)> {
+    let mut parts = installed.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+#[derive(Deserialize)]
+struct Meta {
+    installed_version: Option<String>,
+}
+
+/// What ngt knows of a GitHub Enterprise Server's version (#614).
+#[derive(Debug, Clone, Copy)]
+enum Version {
+    NotRead,
+    /// `/meta` answered: the version, or `None` when it gives none or
+    /// will not answer (404, not JSON, a refusal).
+    Read(Option<(u32, u32)>),
+    /// The read failed in a way that can pass: ask again after `until`.
+    Failed {
+        until: std::time::Instant,
+    },
+}
+
+/// How long after a failed read of `/meta` (network, HTTP 5xx, a rate
+/// limit) ngt asks again (#614): each read retries with waits, and a
+/// broken `/meta` must not slow every issue read.
+const META_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
 
 pub struct GitHub {
     client: Client,
@@ -123,6 +222,10 @@ pub struct GitHub {
     queries: &'static Queries,
     /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
     basic_search: std::sync::atomic::AtomicBool,
+    /// A GitHub Enterprise Server's version (#614).
+    server_version: tokio::sync::Mutex<Version>,
+    /// How long after a failed read of `/meta` ngt asks again.
+    meta_retry: std::time::Duration,
     /// Each version's own change read in this session (NEX-247).
     own: compare::OwnMemo,
     /// Pushed commits per PR query for a repo, by node ID, after a query
@@ -140,9 +243,57 @@ impl GitHub {
             client,
             detail_singles: std::sync::atomic::AtomicBool::new(false),
             basic_search: std::sync::atomic::AtomicBool::new(false),
+            server_version: tokio::sync::Mutex::new(Version::NotRead),
+            meta_retry: META_RETRY,
             own: compare::OwnMemo::default(),
             push_batch: std::sync::Mutex::default(),
             blob_batch: std::sync::Mutex::default(),
+        }
+    }
+
+    /// The issue reads for this host (#614). A GitHub Enterprise Server
+    /// says its version in `GET /meta` (1 request, no GraphQL point), read
+    /// once per connection. An answer that will not change (no `/meta`,
+    /// no version in it, not JSON, a refusal) keeps the version not known
+    /// for the connection: the reads every supported version answers,
+    /// with no issue fields. A failure that can pass (network, HTTP 5xx,
+    /// a rate limit) fails this read, so nothing is stored from it; for
+    /// `META_RETRY` after it the reads go without fields, then ngt asks
+    /// again. A read without fields keeps the stored ones (the cache's
+    /// issue upsert), so neither case removes good data.
+    pub(crate) async fn issue_queries(&self) -> Result<&'static IssueQueries> {
+        if !is_server(self.client.host()) {
+            return Ok(&ISSUES_CLOUD);
+        }
+        // Held while `/meta` is read: one read at a time, and the others
+        // take its answer.
+        let mut state = self.server_version.lock().await;
+        match *state {
+            Version::Read(v) => return Ok(IssueQueries::of_server(v)),
+            Version::Failed { until } if std::time::Instant::now() < until => {
+                return Ok(&ISSUES_SERVER);
+            }
+            _ => {}
+        }
+        match self.client.rest_get::<Meta>("/meta").await {
+            Ok((meta, _)) => {
+                let v = meta.installed_version.as_deref().and_then(server_version);
+                tracing::info!(version = ?v, "GitHub Enterprise Server version");
+                *state = Version::Read(v);
+                Ok(IssueQueries::of_server(v))
+            }
+            Err(e) if e.is_transient() || matches!(e, Error::RateLimited { .. }) => {
+                tracing::warn!("cannot read the server's version: {}", e.log_text());
+                *state = Version::Failed {
+                    until: std::time::Instant::now() + self.meta_retry,
+                };
+                Err(e)
+            }
+            Err(e) => {
+                tracing::info!("the server's version is not known: {}", e.log_text());
+                *state = Version::Read(None);
+                Ok(&ISSUES_SERVER)
+            }
         }
     }
 
@@ -795,11 +946,13 @@ impl Provider for GitHub {
         &self,
         ask: &ngt_core::triage::RepoAsk,
     ) -> Result<ngt_core::triage::RepoRead> {
-        triage::issues(&self.client, self.queries.triage_issues, ask).await
+        let document = self.issue_queries().await?.triage;
+        triage::issues(&self.client, document, ask).await
     }
 
     async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {
-        issues::detail(&self.client, self.queries.issue_detail, node_id).await
+        let document = self.issue_queries().await?.detail;
+        issues::detail(&self.client, document, node_id).await
     }
 
     async fn issue_by_number(
@@ -807,17 +960,13 @@ impl Provider for GitHub {
         full_name: &str,
         number: u64,
     ) -> Result<ngt_core::issues::IssueDetailRecord> {
-        issues::by_number(
-            &self.client,
-            self.queries.issue_by_number,
-            full_name,
-            number,
-        )
-        .await
+        let document = self.issue_queries().await?.by_number;
+        issues::by_number(&self.client, document, full_name, number).await
     }
 
     async fn issue_related(&self, node_id: &str) -> Result<ngt_core::issues::IssueRelated> {
-        issues::related(&self.client, self.queries.issue_related, node_id).await
+        let document = self.issue_queries().await?.related;
+        issues::related(&self.client, document, node_id).await
     }
 
     async fn issue_write_context(
@@ -1157,5 +1306,243 @@ mod tests {
             2,
             "each detail's stack base"
         );
+    }
+
+    /// #614: a GitHub Enterprise Server's version picks its issue reads:
+    /// 3.19 and 3.20 have no issue fields, 3.21 has no multi select. A
+    /// version ngt cannot read gets the reads every version answers.
+    #[test]
+    fn the_server_version_picks_the_issue_reads() {
+        for (installed, want) in [
+            ("3.19.3", &ISSUES_SERVER),
+            ("3.20.0", &ISSUES_SERVER),
+            ("3.21.4", &ISSUES_GHES_3_21),
+            ("3.21", &ISSUES_GHES_3_21),
+            ("3.22.0", &ISSUES_GHES_3_22),
+            ("3.23.0.rc1", &ISSUES_GHES_3_22),
+            ("4.0.0", &ISSUES_GHES_3_22),
+            ("2.22.9", &ISSUES_SERVER),
+            ("", &ISSUES_SERVER),
+            ("enterprise", &ISSUES_SERVER),
+            ("3", &ISSUES_SERVER),
+        ] {
+            let got = IssueQueries::of_server(server_version(installed));
+            assert!(std::ptr::eq(got, want), "{installed}: {got:?}");
+        }
+        assert!(std::ptr::eq(IssueQueries::of_server(None), &ISSUES_SERVER));
+    }
+
+    /// #614: GHES 3.21's fields are 3.22's less the multi select value,
+    /// and each server read with fields is the read without them plus
+    /// the spread and the fragment, and nothing else.
+    #[test]
+    fn the_server_reads_with_fields_add_only_the_fields() {
+        let code = |t: &str| -> String {
+            t.lines()
+                .filter(|l| !l.starts_with('#'))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let full = include_str!("issue_fields.graphql");
+        let no_multi = include_str!("issue_fields_3_21.graphql");
+        let less: String = code(full)
+            .lines()
+            .filter(|l| !l.contains("IssueFieldMultiSelectValue"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(less, code(no_multi));
+        let parts =
+            |q: &'static IssueQueries| [q.search, q.detail, q.by_number, q.related, q.triage];
+        for (with, fragment) in [(&ISSUES_GHES_3_21, no_multi), (&ISSUES_GHES_3_22, full)] {
+            for (with, without) in parts(with).into_iter().zip(parts(&ISSUES_SERVER)) {
+                assert!(with.contains(fragment));
+                assert_eq!(
+                    with.replace(fragment, "").replace(" ...IssueFields", ""),
+                    without
+                );
+            }
+        }
+        assert!(
+            !ISSUES_GHES_3_21
+                .search
+                .contains("IssueFieldMultiSelectValue")
+        );
+        assert!(
+            ISSUES_GHES_3_22
+                .search
+                .contains("IssueFieldMultiSelectValue")
+        );
+    }
+
+    /// #614: a GitHub Enterprise Server is asked its version once
+    /// (`GET /meta`), and its issue reads ask for the fields it has. An
+    /// answer that will not change (404, no version, not JSON, a
+    /// refusal) is kept: no fields, and `/meta` is not asked again. A
+    /// failure that can pass (HTTP 5xx) fails that issue read, so nothing
+    /// is stored; the reads during `META_RETRY` go without fields and
+    /// without asking. github.com is never asked.
+    #[tokio::test]
+    async fn a_server_is_asked_for_the_issue_fields_it_has() {
+        // What two issue searches ask: `None` for a read that fails;
+        // else whether it asks for fields and for multi select.
+        type Asked = Option<(bool, bool)>;
+        let none: Asked = Some((false, false));
+        let fields: Asked = Some((true, false));
+        let all: Asked = Some((true, true));
+        let version = |v: &str| json!({ "installed_version": v }).to_string();
+        // (host, /meta status, its body, first read, second read, /meta reads)
+        let cases: Vec<(&str, u16, String, Asked, Asked, usize)> = vec![
+            ("git.corp", 200, version("3.19.3"), none, none, 1),
+            ("git.corp", 200, version("3.20.0"), none, none, 1),
+            ("git.corp", 200, version("3.21.4"), fields, fields, 1),
+            ("git.corp", 200, version("3.22.1"), all, all, 1),
+            ("git.corp", 200, version("3.23.0"), all, all, 1),
+            (
+                "git.corp",
+                200,
+                json!({ "x": true }).to_string(),
+                none,
+                none,
+                1,
+            ),
+            (
+                "git.corp",
+                200,
+                "<html>maintenance</html>".into(),
+                none,
+                none,
+                1,
+            ),
+            (
+                "git.corp",
+                404,
+                json!({ "message": "Not Found" }).to_string(),
+                none,
+                none,
+                1,
+            ),
+            (
+                "git.corp",
+                403,
+                json!({ "message": "Forbidden" }).to_string(),
+                none,
+                none,
+                1,
+            ),
+            (
+                "git.corp",
+                500,
+                json!({ "message": "Server Error" }).to_string(),
+                None,
+                none,
+                1,
+            ),
+            ("github.com", 200, "{}".into(), all, all, 0),
+        ];
+        for (host, status, body, first, second, metas) in cases {
+            let case = format!("{host} {status} {body}");
+            let (gh, server, seen) = issue_host(host, status, &body).await;
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                let before = seen.lock().unwrap().len();
+                let read = gh.search_issues_paged("is:issue", no_paging()).await;
+                let queries = seen.lock().unwrap().clone();
+                asked.push(match read {
+                    Err(_) => {
+                        assert_eq!(
+                            queries.len(),
+                            before,
+                            "{case}: a failed read sends no query"
+                        );
+                        None
+                    }
+                    Ok(found) => {
+                        assert!(found.issues.is_empty());
+                        let q = &queries[before];
+                        Some((
+                            q.contains("issueFieldValues"),
+                            q.contains("IssueFieldMultiSelectValue"),
+                        ))
+                    }
+                });
+            }
+            assert_eq!(asked, [first, second], "{case}");
+            assert_eq!(server.calls_async().await, metas, "{case}");
+        }
+    }
+
+    /// #614: after a failure that can pass, ngt asks `/meta` again once
+    /// `META_RETRY` is over, and then reads the fields.
+    #[tokio::test]
+    async fn a_failed_version_read_is_asked_again_after_the_wait() {
+        let (mut gh, meta, seen) = issue_host("git.corp", 503, "{}").await;
+        gh.meta_retry = std::time::Duration::ZERO;
+        assert!(
+            gh.search_issues_paged("is:issue", no_paging())
+                .await
+                .is_err()
+        );
+        assert!(
+            gh.search_issues_paged("is:issue", no_paging())
+                .await
+                .is_err()
+        );
+        assert_eq!(meta.calls_async().await, 2);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    fn no_paging() -> ngt_core::provider::Paging<'static, ngt_core::issues::IssueRecord> {
+        ngt_core::provider::Paging {
+            first: None,
+            pages: None,
+            each: None,
+        }
+    }
+
+    /// A host whose `/meta` answers `status` and `body`, and whose
+    /// GraphQL answers an empty issue search; the queries sent.
+    async fn issue_host(
+        host: &str,
+        status: u16,
+        body: &str,
+    ) -> (GitHub, httpmock::Mock<'static>, Arc<Mutex<Vec<String>>>) {
+        let server: &'static httpmock::MockServer =
+            Box::leak(Box::new(httpmock::MockServer::start_async().await));
+        let meta = server
+            .mock_async(|when, then| {
+                when.method("GET").path("/meta");
+                then.status(status).body(body);
+            })
+            .await;
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let kept = seen.clone();
+        server
+            .mock_async(|when, then| {
+                when.method("POST").path("/graphql");
+                then.respond_with(move |req: &httpmock::HttpMockRequest| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    kept.lock()
+                        .unwrap()
+                        .push(body["query"].as_str().unwrap().to_owned());
+                    let data = json!({ "data": { "search": { "issueCount": 0, "nodes": [],
+                        "pageInfo": { "hasNextPage": false, "endCursor": null } } } });
+                    httpmock::HttpMockResponse::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(data.to_string())
+                        .build()
+                });
+            })
+            .await;
+        let pacing = Pacing {
+            min_gap: std::time::Duration::ZERO,
+            retries: 0,
+            ..Pacing::default()
+        };
+        let endpoint = format!("{}/graphql", server.base_url());
+        let token = SecretString::from("t".to_owned());
+        let client =
+            Client::for_local_test_as(Host::parse(host).unwrap(), &endpoint, token, pacing);
+        (GitHub::new(client.unwrap()), meta, seen)
     }
 }

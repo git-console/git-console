@@ -16,16 +16,63 @@ pub(crate) enum Hosts {
     Cloud,
     /// GitHub Enterprise Server, which has none.
     Server,
+    /// The GitHub Enterprise Server versions (major, minor) from `from`
+    /// and below `below` (#614): a document ngt sends only there.
+    ServerVersions {
+        from: (u32, u32),
+        below: Option<(u32, u32)>,
+    },
 }
 
 impl Hosts {
-    fn code(self) -> &'static str {
+    /// `all`, `cloud`, `server`, or `server-from-3_21-below-3_22` and
+    /// `server-from-3_22` (`scripts/check_graphql_schemas.py`).
+    fn code(self) -> String {
         match self {
-            Self::All => "all",
-            Self::Cloud => "cloud",
-            Self::Server => "server",
+            Self::All => "all".into(),
+            Self::Cloud => "cloud".into(),
+            Self::Server => "server".into(),
+            Self::ServerVersions { from, below } => {
+                let mut code = format!("server-from-{}_{}", from.0, from.1);
+                if let Some(b) = below {
+                    code.push_str(&format!("-below-{}_{}", b.0, b.1));
+                }
+                code
+            }
         }
     }
+}
+
+/// The issue reads (#614): github.com's and GHE.com's, then each
+/// GitHub Enterprise Server's by the versions it goes to. The reads for
+/// a version not known go to every server version.
+fn issue_documents() -> Vec<(Hosts, &'static str, String)> {
+    let mut sets = vec![(Hosts::Cloud, &crate::ISSUES_CLOUD)];
+    for (i, (from, queries)) in crate::SERVER_ISSUES.iter().enumerate() {
+        let hosts = if std::ptr::eq(*queries, &crate::ISSUES_SERVER) {
+            Hosts::Server
+        } else {
+            Hosts::ServerVersions {
+                from: *from,
+                below: crate::SERVER_ISSUES.get(i + 1).map(|(next, _)| *next),
+            }
+        };
+        sets.push((hosts, *queries));
+    }
+    let mut out = Vec::new();
+    for (hosts, q) in sets {
+        out.push((hosts, "issue_search", q.search.to_owned()));
+        out.push((
+            hosts,
+            "issue_search_basic",
+            crate::search::basic_query(q.search),
+        ));
+        out.push((hosts, "issue_detail", q.detail.to_owned()));
+        out.push((hosts, "issue_by_number", q.by_number.to_owned()));
+        out.push((hosts, "issue_related", q.related.to_owned()));
+        out.push((hosts, "triage_issues", q.triage.to_owned()));
+    }
+    out
 }
 
 /// The mutation texts in `write.rs` and `issue_write.rs`, as written
@@ -102,24 +149,6 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "my_teams", crate::asks::TEAMS.into()),
         (All, "since_my_reviews", crate::review_since::QUERY.into()),
         (All, "issue_links", crate::links::QUERY.into()),
-        (Cloud, "issue_search", WITH_STACKS.issue_search.into()),
-        (Server, "issue_search", NO_STACKS.issue_search.into()),
-        (
-            Cloud,
-            "issue_search_basic",
-            crate::search::basic_query(WITH_STACKS.issue_search),
-        ),
-        (
-            Server,
-            "issue_search_basic",
-            crate::search::basic_query(NO_STACKS.issue_search),
-        ),
-        (Cloud, "issue_detail", WITH_STACKS.issue_detail.into()),
-        (Server, "issue_detail", NO_STACKS.issue_detail.into()),
-        (Cloud, "issue_by_number", WITH_STACKS.issue_by_number.into()),
-        (Server, "issue_by_number", NO_STACKS.issue_by_number.into()),
-        (Cloud, "issue_related", WITH_STACKS.issue_related.into()),
-        (Server, "issue_related", NO_STACKS.issue_related.into()),
         (
             All,
             "issue_comments_page",
@@ -128,8 +157,6 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "saved_replies", crate::triage::SAVED_REPLIES.into()),
         (Cloud, "triage_repos", WITH_STACKS.triage_repos.into()),
         (Server, "triage_repos", NO_STACKS.triage_repos.into()),
-        (Cloud, "triage_issues", WITH_STACKS.triage_issues.into()),
-        (Server, "triage_issues", NO_STACKS.triage_issues.into()),
         (All, "pr_rollups", crate::links::ROLLUPS.into()),
         (All, "states", crate::states::STATES.into()),
         (All, "file_lists", crate::file_lists::QUERY.into()),
@@ -198,6 +225,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
     out.push((All, "blobs", crate::blobs::batch_query("o", "n", &oids).0));
     out.push((All, "blobs_at", crate::blobs::at_query(2)));
     out.push((All, "blobs_at_entries", crate::blobs::entries_query(2)));
+    out.extend(issue_documents());
     let mut out: Vec<_> = out
         .into_iter()
         .map(|(h, n, d)| (h, n.to_owned(), d))

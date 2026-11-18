@@ -588,7 +588,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "landed",
         title: "Landed",
-        description: "What landed on the default branches of the user's repos, each commit with its PR, CI and first release.",
+        description: "What landed on the default branches of the user's repos, each commit with its PR, CI and first release, and the issues each release fixed.",
         command: &["landed"],
         params: &[
             REPO,

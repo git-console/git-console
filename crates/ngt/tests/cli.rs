@@ -1485,6 +1485,87 @@ mod agent {
         );
     }
 
+    /// #614: a release that heads rows of the window names the issues it
+    /// fixed, by the TUI's rule: `v1.1.0`'s list is whole; `v1.0.0`'s
+    /// commit may have older ones, and its PR's links are not read, so
+    /// its list is `"unknown"`, never `[]`. Golden, with times masked.
+    #[test]
+    fn landed_names_the_issues_each_release_fixed() {
+        let sb = Sandbox::new("agent-release-fixes");
+        let store = events(&sb);
+        store.store_released_with_fixes(ngt_core::time::now_ms());
+        let out = sb.run(&["landed", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(0));
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let heads: Vec<serde_json::Value> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["type"] == "release")
+            .map(|r| serde_json::json!([r["tag"], r["fixes"], r["fixes_whole"]]))
+            .collect();
+        assert_eq!(
+            heads,
+            [
+                serde_json::json!(["v1.1.0", ["org/app#10", "other/lib#4"], true]),
+                serde_json::json!(["v1.0.0", "unknown", false]),
+            ]
+        );
+        for field in ["tag", "fixes"] {
+            assert!(
+                v["meta"]["untrusted_fields"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(field)),
+                "{field} is host text"
+            );
+        }
+        mask_times(&mut v);
+        v["meta"]["since_ms"] = "[time]".into();
+        v["meta"]["complete_since_ms"] = "[time]".into();
+        for r in v["items"].as_array_mut().unwrap() {
+            if r["type"] == "branch" && r["unreleased"].is_object() {
+                r["unreleased"]["oldest_landed_ms"] = "[time]".into();
+            }
+        }
+        insta::assert_json_snapshot!(v);
+    }
+
+    /// #614: `--since last` prints only the landings mapped after the
+    /// TUI's mark, while the facts cover the whole reach: a release gets a
+    /// record only when it heads a printed row, as in the TUI. `v1.1.0`
+    /// sits above the one row printed (`Change 3`, `v1.0.0`'s commit).
+    #[test]
+    fn landed_since_last_prints_only_the_heads_of_its_rows() {
+        let sb = Sandbox::new("agent-release-heads-last");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store_released_with_fixes(now);
+        let cache_id = store.rt_block(store.cache.cache_id()).unwrap();
+        let file = ngt_core::events::looked::landed_file(
+            &sb.root.join("state"),
+            &fixture::owner().account,
+        );
+        ngt_core::events::looked::save(&file, &cache_id, now - HOUR, &[(7, 2)]).unwrap();
+        let out = records(&sb.run(&["landed", "--ndjson", "--since", "last"], &[]));
+        let shown: Vec<(&str, &serde_json::Value)> = out
+            .iter()
+            .filter(|r| r["type"] == "landed" || r["type"] == "release")
+            .map(|r| (r["type"].as_str().unwrap(), &r["oid"]))
+            .collect();
+        let tags: Vec<&serde_json::Value> = out
+            .iter()
+            .filter(|r| r["type"] == "release")
+            .map(|r| &r["tag"])
+            .collect();
+        assert_eq!(
+            shown.iter().filter(|(t, _)| *t == "landed").count(),
+            1,
+            "{out:?}"
+        );
+        assert_eq!(tags, [&serde_json::json!("v1.0.0")]);
+    }
+
     /// NEX-380: `landed` reads the TUI's looks at Landed and never moves
     /// them. A landing ngt mapped after the mark of its repo is `new`;
     /// `--since last` reads the TUI's window, the landings mapped after

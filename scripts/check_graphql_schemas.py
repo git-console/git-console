@@ -8,8 +8,10 @@ Usage: check_graphql_schemas.py DOCS_DIR REPORT
 
 DOCS_DIR holds `<hosts>.<name>.graphql` files, written by
 `documents::tests::write_every_document` in `crates/github`. `<hosts>` is
-`all`, `cloud` (github.com and GHE.com) or `server` (GitHub Enterprise
-Server).
+`all`, `cloud` (github.com and GHE.com), `server` (GitHub Enterprise
+Server), or `server-from-3_21`, `server-from-3_21-below-3_22`: the
+supported GHES versions from 3.21, and below 3.22 (#614). A document
+for a range with no supported version is checked against none.
 
 The schemas come from github/docs (`src/graphql/data`), all from one
 commit of its `main` branch: GitHub updates them there, and a pinned
@@ -27,6 +29,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -67,7 +70,7 @@ def supported_ghes(sha, today):
     ]
     if not versions:
         raise SystemExit("no supported GHES version")
-    return sorted(versions, key=lambda v: tuple(int(p) for p in v.split(".")))
+    return sorted(versions, key=version)
 
 
 def load_schemas(sha, ghes):
@@ -86,9 +89,23 @@ def load_schemas(sha, ghes):
     return schemas
 
 
+def version(text):
+    return tuple(int(p) for p in text.split("."))
+
+
 def hosts_of(code, schemas):
     cloud = ["github.com", "GHE.com"]
     server = [n for n in schemas if n.startswith("GHES ")]
+    m = re.fullmatch(r"server-from-(\d+)_(\d+)(?:-below-(\d+)_(\d+))?", code)
+    if m:
+        low = (int(m[1]), int(m[2]))
+        high = (int(m[3]), int(m[4])) if m[3] else None
+        return [
+            n
+            for n in server
+            if version(n.removeprefix("GHES ")) >= low
+            and (high is None or version(n.removeprefix("GHES ")) < high)
+        ]
     return {"all": cloud + server, "cloud": cloud, "server": server}.get(code)
 
 
@@ -108,7 +125,7 @@ def main():
         code, _, name = doc.stem.partition(".")
         hosts = hosts_of(code, schemas)
         if hosts is None or not name:
-            raise SystemExit(f"{doc.name}: the name does not start with all., cloud. or server.")
+            raise SystemExit(f"{doc.name}: the name does not start with all., cloud., server. or server-from-")
         ast = parse(doc.read_text())
         for host in hosts:
             for e in validate(schemas[host], ast):

@@ -71,6 +71,19 @@ expression: v
         "released_at_ms": "[time]",
         "since_tag": "v1.0.0"
       }
+    },
+    {
+      "fixes": "unknown",
+      "fixes_whole": false,
+      "prerelease": false,
+      "released_at_ms": "[time]",
+      "repo": "org/app",
+      "tag": "v1.0.0",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "release"
     }
   ],
   "meta": {
@@ -122,7 +135,9 @@ expression: v
       "cancelled",
       "failed_checks",
       "unreleased",
-      "red_streaks"
+      "red_streaks",
+      "tag",
+      "fixes"
     ]
   }
 }

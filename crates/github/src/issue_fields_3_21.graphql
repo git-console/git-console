@@ -1,0 +1,15 @@
+# `issue_fields.graphql` for GitHub Enterprise Server 3.21 (#614): the
+# same, less the multi select value, a type 3.21 does not have.
+fragment IssueFields on Issue {
+  issueFieldValues(first: 20) {
+    totalCount
+    nodes {
+      __typename
+      ... on IssueFieldValueCommon { field { __typename ... on IssueFieldCommon { name } } }
+      ... on IssueFieldTextValue { text: value }
+      ... on IssueFieldNumberValue { number: value }
+      ... on IssueFieldDateValue { date: value }
+      ... on IssueFieldSingleSelectValue { option: name }
+    }
+  }
+}

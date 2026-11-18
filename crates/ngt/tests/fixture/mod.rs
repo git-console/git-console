@@ -282,14 +282,65 @@ impl Events {
         now_ms: i64,
         links: [ngt_core::landed::PrLink; 3],
     ) -> i64 {
+        self.store_releases(now_ms, links, false)
+    }
+
+    /// `store_released`, and a later release `v1.1.0` that holds the two
+    /// newer landings (#614): PR 1 closes `org/app#10` and
+    /// `other/lib#4`, PR 2 closes none, both read whole; PR 3's links
+    /// are not read. `v1.0.0` holds the chain's lowest commit, so
+    /// `v1.1.0`'s list is whole. Returns `v1.0.0`'s publish time.
+    pub fn store_released_with_fixes(&self, now_ms: i64) -> i64 {
+        self.store_releases(now_ms, [1, 2, 3].map(ngt_core::landed::PrLink::Pr), true)
+    }
+
+    fn store_releases(
+        &self,
+        now_ms: i64,
+        links: [ngt_core::landed::PrLink; 3],
+        fixes: bool,
+    ) -> i64 {
         use ngt_core::landed::{
-            ChainUpdate, EventState, Frontier, LandedCommit, ReleasesRead, RepoLanded, StoredTag,
-            Tag, TagSource,
+            ChainUpdate, ClosesRead, EventState, Frontier, LandedCommit, PrCloses, ReleasesRead,
+            RepoLanded, StoredTag, Tag, TagSource,
         };
         const HOUR: i64 = 3_600_000;
         self.store(&[(1, HOUR), (2, 2 * HOUR), (3, 3 * HOUR)], now_ms);
         let oid = |id: u64| format!("{:040x}", id * 2 + 1);
         let published = now_ms - 3 * HOUR + HOUR / 2;
+        let mut tags = vec![StoredTag {
+            tag: Tag {
+                name: "v1.0.0".into(),
+                commit_oid: oid(3),
+                at_ms: published,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(1),
+        }];
+        let mut closes = ClosesRead::default();
+        if fixes {
+            tags.insert(
+                0,
+                StoredTag {
+                    tag: Tag {
+                        name: "v1.1.0".into(),
+                        commit_oid: oid(1),
+                        at_ms: now_ms - HOUR / 2,
+                        prerelease: false,
+                    },
+                    moving: false,
+                    base_seq: Some(3),
+                },
+            );
+            let read = |number: u64, issues: &[(&str, u64)]| PrCloses {
+                number,
+                updated_ms: now_ms - HOUR,
+                issues: issues.iter().map(|(r, n)| ((*r).to_owned(), *n)).collect(),
+                more: false,
+            };
+            closes.reads = vec![read(1, &[("org/app", 10), ("other/lib", 4)]), read(2, &[])];
+        }
         let landed = RepoLanded {
             repo_db_id: 7,
             branch: Some("main".into()),
@@ -319,22 +370,13 @@ impl Events {
             }),
             releases: Some(ReleasesRead::Read {
                 source: TagSource::Releases,
-                tags: vec![StoredTag {
-                    tag: Tag {
-                        name: "v1.0.0".into(),
-                        commit_oid: oid(3),
-                        at_ms: published,
-                        prerelease: false,
-                    },
-                    moving: false,
-                    base_seq: Some(1),
-                }],
+                tags,
                 complete_from_ms: 0,
             }),
             frontier: Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
-            closes: Default::default(),
+            closes,
             run_facts: Default::default(),
             rollups: Default::default(),
         };

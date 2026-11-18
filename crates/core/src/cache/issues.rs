@@ -203,16 +203,25 @@ fn upsert_issue(
 
 /// The upsert of a row: insert, or update when a value differs, so an
 /// unchanged row is not written again (rule 4). Returns the row's key
-/// when it wrote.
+/// when it wrote. A read that did not ask for the issue fields
+/// (`fields: None`: a GitHub Enterprise Server whose version ngt cannot
+/// read now) keeps the stored ones (#614): it says nothing about them.
 fn row_sql() -> String {
     let cols = ROW_COLUMNS.join(", ");
     let values = (1..=ROW_COLUMNS.len() + 2)
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let new_of = |c: &str| {
+        if c == "fields_json" {
+            format!("coalesce(excluded.{c}, issues.{c})")
+        } else {
+            format!("excluded.{c}")
+        }
+    };
     let set = ROW_COLUMNS
         .iter()
-        .map(|c| format!("{c} = excluded.{c}"))
+        .map(|c| format!("{c} = {}", new_of(c)))
         .collect::<Vec<_>>()
         .join(", ");
     let old = ROW_COLUMNS
@@ -222,7 +231,7 @@ fn row_sql() -> String {
         .join(", ");
     let new = ROW_COLUMNS
         .iter()
-        .map(|c| format!("excluded.{c}"))
+        .map(|c| new_of(c))
         .collect::<Vec<_>>()
         .join(", ");
     format!(

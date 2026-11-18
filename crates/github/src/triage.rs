@@ -67,25 +67,41 @@ pub const ISSUES: &str = concat!(
 );
 
 /// `ISSUES` for a GitHub Enterprise Server: no dependency summary, no
-/// suggestions.
-pub const ISSUES_SERVER: &str = concat!(
-    "query ($id: ID!, $first: Int!, $after: String, $labels: [String!]) {\n",
-    "  node(id: $id) {\n",
-    "    __typename\n",
-    "    ... on Repository {\n",
-    "      issues(first: $first, after: $after, states: OPEN,\n",
-    "             orderBy: { field: UPDATED_AT, direction: DESC },\n",
-    "             filterBy: { labels: $labels }) {\n",
-    "        totalCount\n",
-    "        pageInfo { hasNextPage endCursor }\n",
-    "        nodes { __typename ...IssueRow ...IssueTriage }\n",
-    "      }\n",
-    "    }\n",
-    "  }\n",
-    "}\n",
-    include_str!("issue_row.graphql"),
-    include_str!("issue_triage.graphql")
-);
+/// suggestions. `$fields`: the spread and the file of the issue fields
+/// for the server's version (#614), as `issues::search_server`.
+macro_rules! issues_server {
+    ($spread:literal $(, $fields:literal)?) => {
+        concat!(
+            "query ($id: ID!, $first: Int!, $after: String, $labels: [String!]) {\n",
+            "  node(id: $id) {\n",
+            "    __typename\n",
+            "    ... on Repository {\n",
+            "      issues(first: $first, after: $after, states: OPEN,\n",
+            "             orderBy: { field: UPDATED_AT, direction: DESC },\n",
+            "             filterBy: { labels: $labels }) {\n",
+            "        totalCount\n",
+            "        pageInfo { hasNextPage endCursor }\n",
+            "        nodes { __typename ...IssueRow",
+            $spread,
+            " ...IssueTriage }\n",
+            "      }\n",
+            "    }\n",
+            "  }\n",
+            "}\n",
+            include_str!("issue_row.graphql"),
+            include_str!("issue_triage.graphql")
+            $(, include_str!($fields))?
+        )
+    };
+}
+
+/// `ISSUES` for a GitHub Enterprise Server with no issue fields (3.19,
+/// 3.20) or whose version ngt does not know.
+pub const ISSUES_SERVER: &str = issues_server!("");
+/// `ISSUES` for GHES 3.21: issue fields with no multi select (#614).
+pub const ISSUES_GHES_3_21: &str = issues_server!(" ...IssueFields", "issue_fields_3_21.graphql");
+/// `ISSUES` for GHES 3.22 and later: every issue field (#614).
+pub const ISSUES_GHES_3_22: &str = issues_server!(" ...IssueFields", "issue_fields.graphql");
 
 /// The viewer's saved replies (NEX-424).
 pub const SAVED_REPLIES: &str =

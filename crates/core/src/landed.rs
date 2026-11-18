@@ -1906,6 +1906,84 @@ pub struct RepoReleases {
     pub fixed: Vec<Option<ReleaseFixes>>,
 }
 
+/// Where each release goes among the rows shown (NEX-313): above the
+/// newest row it holds, below the row of its repo shown before, which it
+/// does not hold. Rows are newest first, so per repo the places only go
+/// down; a row off the stored chain places nothing. A release that holds
+/// the first row of its repo shown heads it only when it sits on that
+/// row: else its place is among rows not shown. One rule for the TUI's
+/// release heads and `ngt landed`'s `release` records (#614).
+pub struct Heads<'a> {
+    /// Per repo: its index in the facts, its releases newest place first
+    /// (with their index), the next to place, and the place of the last
+    /// row shown.
+    repos: std::collections::HashMap<&'a str, HeadsOf>,
+}
+
+struct HeadsOf {
+    at: usize,
+    order: Vec<(i64, usize)>,
+    next: usize,
+    above: Option<i64>,
+}
+
+impl<'a> Heads<'a> {
+    pub fn new(feed: &'a Feed) -> Self {
+        let releases = feed.facts.as_ref().map_or(&[][..], |w| &w.releases[..]);
+        let repos = releases
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.placed.is_empty())
+            .map(|(at, r)| {
+                let mut order: Vec<(i64, usize)> = r
+                    .placed
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| Some((t.base_seq?, i)))
+                    .collect();
+                // Newest place first; at one place, the latest published.
+                order.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then(r.placed[b.1].tag.at_ms.cmp(&r.placed[a.1].tag.at_ms))
+                });
+                (
+                    r.repo.as_str(),
+                    HeadsOf {
+                        at,
+                        order,
+                        next: 0,
+                        above: None,
+                    },
+                )
+            })
+            .collect();
+        Self { repos }
+    }
+
+    /// The heads that go right above `r`, the next row shown: `head` gets
+    /// each as its repo's index in `WindowFacts::releases` and its index
+    /// in that repo's `placed`.
+    pub fn before(&mut self, r: &LandedRow, mut head: impl FnMut(usize, usize)) {
+        let (Some(seq), Some(repo)) = (r.seq, self.repos.get_mut(r.repo.as_str())) else {
+            return;
+        };
+        while let Some(&(base, i)) = repo.order.get(repo.next) {
+            let shown_above = match repo.above {
+                Some(above) => base < above,
+                None => base == seq,
+            };
+            if base < seq {
+                break;
+            }
+            if shown_above {
+                head(repo.at, i);
+            }
+            repo.next += 1;
+        }
+        repo.above = Some(seq);
+    }
+}
+
 /// The issues one release fixed (NEX-426, `docs/specs/issues.md`,
 /// "Issues per release"): those the PRs of its own commits close, from
 /// the stored closing links only.

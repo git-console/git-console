@@ -19922,6 +19922,50 @@ mod issues {
         assert!(bad.is_err());
     }
 
+    /// #614: a read that did not ask for the issue fields (a GitHub
+    /// Enterprise Server whose version ngt cannot read now, or a wait
+    /// after `/meta` failed) keeps the stored fields: it says nothing
+    /// about them. A read that asked writes what it read, also none.
+    #[tokio::test]
+    async fn a_read_without_fields_keeps_the_stored_fields() {
+        let (_dir, cache) = open("issue-fields-kept");
+        let mut read = issue(1, 5, 5_000);
+        read.fields = Some(crate::issues::IssueFields {
+            total: 1,
+            items: vec![crate::issues::IssueField {
+                name: "Priority".into(),
+                kind: crate::issues::FieldKind::SingleSelect,
+                values: vec!["P1".into()],
+            }],
+        });
+        cache
+            .record_issue_tab(tab("t", 200, true, vec![read.clone()]))
+            .await
+            .unwrap();
+        let mut later = issue(1, 5, 6_000);
+        later.title = "a newer title".into();
+        later.fields = None;
+        cache
+            .record_issue_tab(tab("t", 300, true, vec![later]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(stored.record.title, "a newer title");
+        assert_eq!(stored.record.fields, read.fields);
+        // A read that asked and found none clears them.
+        let mut none = issue(1, 5, 7_000);
+        none.fields = Some(crate::issues::IssueFields::default());
+        cache
+            .record_issue_tab(tab("t", 400, true, vec![none]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(
+            stored.record.fields,
+            Some(crate::issues::IssueFields::default())
+        );
+    }
+
     /// NEX-426: `:next` reads its two issue searches (the default tabs'
     /// keys) and the stored details of the mentioned issues in its one
     /// read; a detail keeps the issue's update as its read saw it, and

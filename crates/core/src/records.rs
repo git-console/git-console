@@ -215,6 +215,7 @@ pub enum LandedRecord {
     Meta(LandedMeta),
     Landed(Box<Landed>),
     Branch(Branch),
+    Release(ReleaseHead),
     End(SnapshotEnd),
 }
 
@@ -484,6 +485,28 @@ pub struct Branch {
     /// the oldest waiting commit), `none_in_reach` (no release in reach
     /// holds a commit of the branch). `null` otherwise.
     pub unknown_reason: Option<&'static str>,
+    pub trust: Trust,
+}
+
+/// A release that heads rows of the window, as Landed's release heads
+/// (#614, NEX-426): the issues it fixed, by the TUI's rule
+/// (`landed::release_fixes`, `docs/specs/issues.md`, "Issues per
+/// release").
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ReleaseHead {
+    pub repo: String,
+    pub tag: String,
+    pub prerelease: bool,
+    /// Its GitHub Release's publish time; `null` for a tag of a repo
+    /// without releases.
+    pub released_at_ms: Option<i64>,
+    /// The issues that the PRs of its own commits close, as GitHub links
+    /// them, each `owner/name#n`, the newest commit's first. `"unknown"`:
+    /// no issue is known and the list is not whole, never "none".
+    pub fixes: OrUnknown<Vec<String>>,
+    /// `fixes` is the whole list. `false`: the release may fix more
+    /// issues than `fixes` names.
+    pub fixes_whole: bool,
     pub trust: Trust,
 }
 

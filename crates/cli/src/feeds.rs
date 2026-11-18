@@ -183,6 +183,7 @@ pub async fn landed(
         .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
         .collect();
     rows.extend(agent::branches(&feed, src.now_ms, &vis));
+    rows.extend(agent::releases(&feed, &vis));
     let (scope, note) = repo_scope(
         args.repo.as_deref(),
         feed.repos + feed.unsynced,
@@ -2509,6 +2510,23 @@ fn human(r: &Value, now_ms: i64) -> String {
             }
             line
         }
+        Some("release") => {
+            let mut line = format!("{}  release {}", s("repo"), s("tag"));
+            // The issues it fixed (#614), as the TUI's release head says
+            // them; a whole list with none says nothing.
+            match &r["fixes"] {
+                Value::Array(refs) if !refs.is_empty() => {
+                    let refs: Vec<&str> = refs.iter().filter_map(Value::as_str).collect();
+                    line.push_str(&format!("  fixes {}", refs.join(" ")));
+                    if r["fixes_whole"] != true {
+                        line.push_str(", more not known");
+                    }
+                }
+                Value::String(w) if w == "unknown" => line.push_str("  fixes not known"),
+                _ => {}
+            }
+            line
+        }
         _ => r.to_string(),
     }
 }
@@ -3102,12 +3120,27 @@ mod tests {
             "type": "branch", "repo": "o/t", "tip": "c".repeat(40), "ci": "pass",
             "unreleased": "no_releases",
         });
+        // #614: the issues each release fixed.
+        let release = |tag: &str, fixes: serde_json::Value, whole: bool| {
+            serde_json::json!({ "type": "release", "repo": "o/r", "tag": tag,
+                                "fixes": fixes, "fixes_whole": whole })
+        };
         let end = serde_json::json!({ "type": "end", "count": 1, "more": false, "next": null });
         assert_eq!(
             render(
                 OutputMode::Human,
                 meta("landed"),
-                vec![landed, branch, unknown, none, stale],
+                vec![
+                    landed,
+                    branch,
+                    unknown,
+                    none,
+                    stale,
+                    release("v3", serde_json::json!(["o/r#12", "x/y#4"]), true),
+                    release("v2", serde_json::json!(["o/r#7"]), false),
+                    release("v1", serde_json::json!([]), true),
+                    release("v0", serde_json::json!("unknown"), false),
+                ],
                 end,
                 None
             ),
@@ -3116,6 +3149,10 @@ mod tests {
              o/s  tip bbbbbbb  fail  unreleased not known\n\
              o/t  tip ccccccc  pass\n\
              o/u  tip ddddddd  pass  unreleased 2 since v1.0 (releases read 2h ago)\n\
+             o/r  release v3  fixes o/r#12 x/y#4\n\
+             o/r  release v2  fixes o/r#7, more not known\n\
+             o/r  release v1\n\
+             o/r  release v0  fixes not known\n\
              1 landed commit · 1 repo · synced 1h ago · me@github.com"
         );
     }
