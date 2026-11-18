@@ -45,7 +45,7 @@ use ratatui::widgets::Paragraph;
 
 use super::landed::{AUTHOR_W, TITLE_MIN, share_title};
 use super::popup::{Choice, Memories, centred, skip_to};
-use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
+use super::status::{Fresh, Message, NOT_KNOWN, count as plural, fit_line};
 use super::text::{cell, clean, fit, fit_middle, visible, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
@@ -194,6 +194,10 @@ struct Picker {
     choice: Choice,
 }
 
+/// The most oids a line of commits that left with a base change shows
+/// before `+N` (NEX-427).
+const LEFT_SHOWN: usize = 3;
+
 /// A group, by what it is: keys that outlive a new tree.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum GroupKey {
@@ -204,6 +208,9 @@ enum GroupKey {
     Version(String),
     /// A base change, by GitHub's event ID (NEX-401).
     Base(String),
+    /// The commits that left with a base change, by its event ID
+    /// (NEX-427).
+    Left(String),
 }
 
 /// One row of the view: places in `tree` and in the versions.
@@ -222,6 +229,8 @@ enum Row {
     Files(usize),
     /// A base change (NEX-401), by its place in the stored events.
     Base(usize),
+    /// Which commits left the PR with that base change (NEX-427).
+    Left(usize),
 }
 
 pub struct XrayView {
@@ -751,6 +760,12 @@ impl XrayView {
                     && matches!(group, GroupKey::Base(id)
                         if self.events().get(e).is_some_and(|x| x.id == *id))
             }
+            Row::Left(e) => {
+                path.is_none()
+                    && thread.is_none()
+                    && matches!(group, GroupKey::Left(id)
+                        if self.events().get(e).is_some_and(|x| x.id == *id))
+            }
         }
     }
 
@@ -885,6 +900,15 @@ impl XrayView {
             ),
             Row::Base(e) => (
                 GroupKey::Base(
+                    self.events()
+                        .get(e)
+                        .map_or_else(String::new, |x| x.id.clone()),
+                ),
+                None,
+                None,
+            ),
+            Row::Left(e) => (
+                GroupKey::Left(
                     self.events()
                         .get(e)
                         .map_or_else(String::new, |x| x.id.clone()),
@@ -1104,7 +1128,7 @@ impl XrayView {
     /// Open the version, the group and the file that hold row `r`.
     fn reveal(&mut self, r: Row) {
         let (g, open_group, file) = match r {
-            Row::Version(_) | Row::Base(_) => return,
+            Row::Version(_) | Row::Base(_) | Row::Left(_) => return,
             Row::Commits(v) => {
                 self.show_version(v);
                 return;
@@ -1147,7 +1171,7 @@ impl XrayView {
         let mut bases = self.bases.iter().peekable();
         for v in 0..self.versions().len() {
             while let Some(&(_, e)) = bases.next_if(|(before, _)| *before <= v) {
-                rows.push(Row::Base(e));
+                rows.extend([Row::Base(e), Row::Left(e)]);
             }
             rows.push(Row::Version(v));
             if !self.version_open(v) {
@@ -1160,7 +1184,7 @@ impl XrayView {
                 self.group_rows(g, &mut rows);
             }
         }
-        rows.extend(bases.map(|&(_, e)| Row::Base(e)));
+        rows.extend(bases.flat_map(|&(_, e)| [Row::Base(e), Row::Left(e)]));
         for g in 0..self.tree.groups.len() {
             if !self.nested.get(g).copied().unwrap_or(false) {
                 self.group_rows(g, &mut rows);
@@ -1265,7 +1289,7 @@ impl XrayView {
                 }
                 Action::Consumed
             }
-            Some(Row::Commits(_) | Row::Base(_)) => Action::Consumed,
+            Some(Row::Commits(_) | Row::Base(_) | Row::Left(_)) => Action::Consumed,
             Some(Row::Group(g)) => {
                 if self.open.contains(&self.key(g)) {
                     self.fold(g);
@@ -1329,7 +1353,7 @@ impl XrayView {
             Some(Row::Version(v) | Row::Commits(v)) => self.fold_version(v),
             Some(Row::Group(g)) => self.fold(g),
             Some(Row::Files(g)) => self.fold(g),
-            Some(Row::Base(_)) | None => {}
+            Some(Row::Base(_) | Row::Left(_)) | None => {}
             Some(Row::File(g, f) | Row::Thread(g, f, _)) => {
                 let key = self.key(g);
                 let path = self.tree.groups[g].files[f].path.clone();
@@ -1589,7 +1613,7 @@ impl XrayView {
                 };
             }
             // A base change: the PR's conversation, which lists it.
-            Some(Row::Base(_)) => {
+            Some(Row::Base(_) | Row::Left(_)) => {
                 return Page::Pr {
                     repo,
                     number: self.pr.pr_ref.number,
@@ -2055,11 +2079,57 @@ impl XrayView {
         line
     }
 
+    /// Under a base change, which commits left the PR with it, from two
+    /// whole stored reads (NEX-427):
+    /// `3c85595 left with the base change: now in hook-impl`. At most
+    /// `LEFT_SHOWN` oids, then `+N`. With no such reads: not known,
+    /// never none.
+    fn left_line(&self, e: usize, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(event) = self.events().get(e) else {
+            return Line::default();
+        };
+        let mut spans = vec![Span::raw("      ")];
+        match self.stored.as_ref().and_then(|s| s.left.get(&event.id)) {
+            None => spans.push(Span::styled(
+                format!("commits that left with the base change: {NOT_KNOWN}"),
+                t.muted,
+            )),
+            Some(oids) if oids.is_empty() => {
+                spans.push(Span::styled("no commit left with the base change", t.muted));
+            }
+            Some(oids) => {
+                for (i, oid) in oids.iter().take(LEFT_SHOWN).enumerate() {
+                    let gap = if i > 0 { " " } else { "" };
+                    spans.push(Span::styled(
+                        format!("{gap}{}", &oid[..7.min(oid.len())]),
+                        t.body,
+                    ));
+                }
+                if oids.len() > LEFT_SHOWN {
+                    let more = format!(" +{}", oids.len() - LEFT_SHOWN);
+                    spans.push(Span::styled(more, t.muted));
+                }
+                spans.push(Span::styled(" left with the base change", t.muted));
+                // The name GitHub gave, cleaned and cut in the middle.
+                if let Some(to) = event.to_ref.as_deref() {
+                    let word = ": now in ";
+                    let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+                    let room = cols.saturating_sub(used + width(word));
+                    spans.push(Span::styled(word, t.muted));
+                    spans.push(Span::styled(fit_middle(to, room, t.icons.ellipsis), t.body));
+                }
+            }
+        }
+        fit_line(Line::from(spans), cols, t.icons.ellipsis)
+    }
+
     fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         match row {
             Row::Version(v) => self.version_line(v, cols, ctx),
             Row::Base(e) => self.base_line(e, cols, ctx),
+            Row::Left(e) => self.left_line(e, cols, ctx),
             Row::Commits(v) => {
                 let text = match self.versions()[v].commits {
                     Commits::Collected => {
@@ -2401,8 +2471,9 @@ impl Component for XrayView {
                             self.rows.get(self.sel),
                             Some(Row::Version(_) | Row::Group(_) | Row::Commits(_))
                         ))
-                    // A base change opens nothing (NEX-401).
-                    && !matches!(self.rows.get(self.sel), Some(Row::Base(_)))
+                    // A base change opens nothing (NEX-401), nor what
+                    // left with it (NEX-427).
+                    && !matches!(self.rows.get(self.sel), Some(Row::Base(_) | Row::Left(_)))
             }
             CLEAR => self.query.is_some(),
             // A version with a known head and another to compare it
@@ -2444,7 +2515,10 @@ impl Component for XrayView {
                 .rows
                 .iter()
                 .any(|r| matches!(r, Row::File(..) | Row::Thread(..) | Row::Files(_))),
-            ENTER => self.rows.iter().any(|r| !matches!(r, Row::Base(_))),
+            ENTER => self
+                .rows
+                .iter()
+                .any(|r| !matches!(r, Row::Base(_) | Row::Left(_))),
             _ => false,
         }
     }

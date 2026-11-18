@@ -258,8 +258,14 @@ Controls:
   A base change (NEX-401, NEX-428) adds the branch names GitHub gives
   it (`previousRefName`, `currentRefName`; `oldBase`, `newBase` for
   one GitHub made itself). The x-ray cleans them when it
-  draws them (`base_line`). The cache stores them as bound values;
-  they go into no record, no path and no URL.
+  draws them (`base_line`, and `left_line` for the new base's name
+  under it, NEX-427). The cache stores them as bound values;
+  they go into no record, no path and no URL. The commits that left
+  with a base change (NEX-427) are oids from two stored reads, keyed
+  by the event's node ID; no host text is stored with them. Each read
+  also stores the base branch's name (`baseRefName`, host text) as a
+  bound value; ngt only compares it with the event's names in Rust.
+  It goes into no query text, record, path or URL.
   The events sync's read of a push's PR by its branch (NEX-319) sends
   the pushed branch name (host text from the activity feed) only as a
   GraphQL variable (`pullRequests(headRefName:)`), never in a query, a

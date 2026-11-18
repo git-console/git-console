@@ -25,17 +25,31 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 81 (#613): no closing links of landed PRs. Run it first
-/// in a test that sets `user_version` to 80. The other `UNDO_` texts
-/// undo it too.
+/// Undoes step 82 (NEX-427): no base branch name with a version read,
+/// no commits that left a PR at a base change. Run it first in a test that sets `user_version` to 81. The
+/// other `UNDO_` texts undo it too.
+const UNDO_82: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
+";
+
+/// Undoes steps 82 and 81 (NEX-427, #613): no commits that left a PR at
+/// a base change, no closing links of landed PRs. Run it first in a
+/// test that sets `user_version` to 80. The other `UNDO_` texts undo it
+/// too.
 const UNDO_81: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 ";
 
-/// Undoes step 80 (NEX-426): no issue fields, and no update time with
-/// an issue's detail. Run it first in a test that sets `user_version` to
-/// 79. The other `UNDO_` texts undo it too.
+/// Undoes steps 82 to 80 (NEX-427, #613, NEX-426): no commits that left
+/// at a base change, no closing links of landed PRs, no issue fields,
+/// and no update time with an issue's detail. Run it first in a test
+/// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 ";
@@ -44,6 +58,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
@@ -54,6 +70,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
@@ -65,6 +83,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
@@ -80,6 +100,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUMN updated_ms;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
@@ -96,6 +118,7 @@ ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
 /// first in a test that sets `user_version` below 75 and does not run
 /// `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_75: &str = "
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE review_comments DROP COLUMN published_at_ms;
 ";
@@ -103,6 +126,7 @@ ALTER TABLE review_comments DROP COLUMN published_at_ms;
 /// Undoes step 74 (NEX-421): no issues. Run it first in a test that
 /// sets `user_version` below 74, after `UNDO_75`.
 const UNDO_74: &str = "
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE issue_triage; DROP TABLE issue_members;
 DROP TABLE issue_comment_fts; DROP TABLE issue_comment_trigram; DROP TABLE issue_comments;
@@ -119,6 +143,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
@@ -143,6 +169,7 @@ ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 /// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
 /// it first in a test that sets `user_version` below 69, after `UNDO_70`.
 const UNDO_69: &str = "
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
 DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
@@ -167,6 +194,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_version_reads DROP COLUMN base_ref;
+DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
@@ -1448,8 +1477,8 @@ async fn an_open_says_when_it_rebuilt_the_cache() {
 
     // The cache as the release before the last step left it.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_80).unwrap();
-    conn.pragma_update(None, "user_version", 79).unwrap();
+    conn.execute_batch(UNDO_82).unwrap();
+    conn.pragma_update(None, "user_version", 81).unwrap();
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(c.rebuilt(), None, "an upgrade");
@@ -16436,6 +16465,7 @@ mod xray {
         });
         Facts {
             base_oid: oid('0'),
+            base_ref: None,
             opened_at_ms: 100,
             events_listed: events.len() as u64,
             events_total: events.len() as u64,
@@ -16760,6 +16790,410 @@ mod xray {
         drop(conn);
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         assert_eq!(base_changes(&c).await, [(None, None, false)]);
+    }
+
+    /// The base branches of NEX-427's reads: `B_1` goes from the first to
+    /// the second, `B_2` from the second to the third.
+    const BRANCHES: [&str; 3] = ["main", "hook-impl", "release"];
+
+    /// NEX-427: a list read with its timeline: the commits `cs` (the
+    /// last is the head) of `total`, on base commit `base.0` of branch
+    /// `base.1`, with the events `events` (`B_n`: a base change from
+    /// `BRANCHES[n - 1]` to `BRANCHES[n]`, `F…`: a head force push, `R…`:
+    /// a force push of the base), all of them listed.
+    fn retarget_read(
+        cs: &[char],
+        total: u64,
+        at: i64,
+        (base, branch): (char, &str),
+        events: &[&str],
+    ) -> CommitList {
+        use crate::xray::versions::{EventKind, Facts, TimelineEvent};
+        let events: Vec<TimelineEvent> = events
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let base = id.starts_with('B');
+                TimelineEvent {
+                    id: (*id).to_owned(),
+                    kind: match id.as_bytes()[0] {
+                        b'B' => EventKind::BaseChange,
+                        b'R' => EventKind::BaseForcePush,
+                        _ => EventKind::HeadForcePush,
+                    },
+                    at_ms: 200 + i as i64,
+                    actor: Some("lena".into()),
+                    before: (!base).then(|| oid('9')),
+                    before_headline: None,
+                    before_ci: None,
+                    after: (!base).then(|| oid(*cs.last().unwrap())),
+                    after_ci: None,
+                    from_ref: base.then(|| branch_of(id, 1).into()),
+                    to_ref: base.then(|| branch_of(id, 0).into()),
+                    automatic: false,
+                }
+            })
+            .collect();
+        let mut l = list(cs, total, at);
+        l.versions = Some(Facts {
+            base_oid: oid(base),
+            base_ref: Some(branch.into()),
+            opened_at_ms: 100,
+            events_listed: events.len() as u64,
+            events_total: events.len() as u64,
+            events,
+            reviews: vec![],
+            reviews_listed: 0,
+            reviews_total: 0,
+        });
+        l
+    }
+
+    /// The branch base change `B_n` goes to (`back` 0) or from (1).
+    fn branch_of(id: &str, back: usize) -> &'static str {
+        let n: usize = id[2..].parse().unwrap();
+        BRANCHES[n - back]
+    }
+
+    fn left_of(stored: &crate::xray::Stored) -> Vec<(String, Vec<String>)> {
+        stored
+            .left
+            .iter()
+            .map(|(e, oids)| (e.clone(), oids.clone()))
+            .collect()
+    }
+
+    /// NEX-427: when a base change is the only news between two whole
+    /// reads under one head, the commits the first list held and the
+    /// second lacks left the PR with it (j178/prek#3014: 3c85595 left
+    /// when the base changed from `main` to `hook-impl`). The store keeps
+    /// them after the list is replaced again, also by a cut or a
+    /// force-pushed read, and a later read never rewrites them. A base
+    /// change that took no commit is stored with none: known, not
+    /// unknown.
+    #[tokio::test]
+    async fn a_base_change_keeps_the_commits_that_left() {
+        let (_dir, cache) = seeded("xray-left").await;
+        let before = retarget_read(&['a', 'b', 'c', 'd'], 4, 1_000, ('0', "main"), &["F_1"]);
+        assert!(cache.record_pr_commits(id(1, 1), before).await.unwrap());
+        assert_eq!(left_of(&cache.xray(id(1, 1)).await.unwrap()), []);
+        let after = retarget_read(&['a', 'd'], 2, 2_000, ('1', "hook-impl"), &["F_1", "B_1"]);
+        assert!(cache.record_pr_commits(id(1, 1), after).await.unwrap());
+        let known = vec![("B_1".to_owned(), vec![oid('b'), oid('c')])];
+        assert_eq!(left_of(&cache.xray(id(1, 1)).await.unwrap()), known);
+
+        // The same answer again, a cut read, and a force push: the list
+        // is replaced, what left stays.
+        let again = retarget_read(&['a', 'd'], 2, 3_000, ('1', "hook-impl"), &["F_1", "B_1"]);
+        assert!(cache.record_pr_commits(id(1, 1), again).await.unwrap());
+        let cut = retarget_read(&['a', 'd'], 5, 4_000, ('1', "hook-impl"), &["F_1", "B_1"]);
+        assert!(cache.record_pr_commits(id(1, 1), cut).await.unwrap());
+        let pushed = retarget_read(
+            &['a', 'e'],
+            2,
+            5_000,
+            ('1', "hook-impl"),
+            &["F_1", "B_1", "F_2"],
+        );
+        assert!(cache.record_pr_commits(id(1, 1), pushed).await.unwrap());
+        assert_eq!(left_of(&cache.xray(id(1, 1)).await.unwrap()), known);
+
+        // A second base change that took no commit: none left.
+        let none = retarget_read(
+            &['a', 'e'],
+            2,
+            6_000,
+            ('2', "release"),
+            &["F_1", "B_1", "F_2", "B_2"],
+        );
+        assert!(cache.record_pr_commits(id(1, 1), none).await.unwrap());
+        let mut both = known.clone();
+        both.push(("B_2".to_owned(), vec![]));
+        assert_eq!(left_of(&cache.xray(id(1, 1)).await.unwrap()), both);
+    }
+
+    /// NEX-427: without a whole list from just before the base change,
+    /// under the same head and on the old base, which commits left is
+    /// not known: the store keeps nothing for it, never "none".
+    #[tokio::test]
+    async fn which_commits_left_is_not_known_without_a_whole_list_from_before() {
+        let after = || retarget_read(&['a', 'd'], 2, 2_000, ('1', "hook-impl"), &["B_1"]);
+        let cases: Vec<(&str, Option<CommitList>, CommitList)> = vec![
+            // The base changed before the first read.
+            ("xray-left-first", None, after()),
+            // GitHub cut the list before (2 of 5): a commit not listed may
+            // still be in the PR.
+            (
+                "xray-left-cut-before",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    5,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                after(),
+            ),
+            // The list after is cut.
+            (
+                "xray-left-cut-after",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                retarget_read(&['a', 'd'], 3, 2_000, ('1', "hook-impl"), &["B_1"]),
+            ),
+            // A force push with the base change: a new head.
+            (
+                "xray-left-force-push",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                retarget_read(&['a', 'e'], 2, 2_000, ('1', "hook-impl"), &["F_1", "B_1"]),
+            ),
+            // A push with the base change: a new head, no force push.
+            (
+                "xray-left-push",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                retarget_read(&['a', 'd', 'e'], 3, 2_000, ('1', "hook-impl"), &["B_1"]),
+            ),
+            // The base was force-pushed since the list before; its base
+            // change is older.
+            (
+                "xray-left-base-force-push",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('1', "hook-impl"),
+                    &["B_1"],
+                )),
+                retarget_read(&['a', 'd'], 2, 2_000, ('2', "hook-impl"), &["B_1", "R_1"]),
+            ),
+            // The list before was read just after the base change, on
+            // the new branch, before GitHub listed the event; then that
+            // branch took b in (review of #618). The bases differ and
+            // the event is new, but b did not leave with the change.
+            (
+                "xray-left-base-moved",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('1', "hook-impl"),
+                    &[],
+                )),
+                retarget_read(&['a', 'd'], 2, 2_000, ('2', "hook-impl"), &["B_1"]),
+            ),
+            // The read after is on another branch than the change names.
+            (
+                "xray-left-other-branch",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                retarget_read(&['a', 'd'], 2, 2_000, ('2', "release"), &["B_1"]),
+            ),
+            // The branch of the read before is not known (stored before
+            // step 82, or GitHub gave none).
+            (
+                "xray-left-no-branch",
+                Some({
+                    let mut l = retarget_read(&['a', 'b', 'd'], 3, 1_000, ('0', "main"), &[]);
+                    l.versions.as_mut().unwrap().base_ref = None;
+                    l
+                }),
+                after(),
+            ),
+            // No branch names at all: an event GitHub gave none for, and
+            // reads with none. Two unknowns are not a match.
+            (
+                "xray-left-no-names",
+                Some({
+                    let mut l = retarget_read(&['a', 'b', 'd'], 3, 1_000, ('0', "main"), &[]);
+                    l.versions.as_mut().unwrap().base_ref = None;
+                    l
+                }),
+                {
+                    let mut l = after();
+                    let v = l.versions.as_mut().unwrap();
+                    v.base_ref = None;
+                    v.events[0].from_ref = None;
+                    v.events[0].to_ref = None;
+                    l
+                },
+            ),
+            // The list before was read after the base change, before
+            // GitHub listed the event: the same base.
+            (
+                "xray-left-same-base",
+                Some(retarget_read(
+                    &['a', 'd'],
+                    2,
+                    1_000,
+                    ('1', "hook-impl"),
+                    &[],
+                )),
+                after(),
+            ),
+            // Two base changes since the list before.
+            (
+                "xray-left-two-changes",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                retarget_read(&['a', 'd'], 2, 2_000, ('1', "hook-impl"), &["B_1", "B_2"]),
+            ),
+            // The read before listed only some of its events.
+            (
+                "xray-left-events-cut",
+                Some({
+                    let mut l = retarget_read(&['a', 'b', 'd'], 3, 1_000, ('0', "main"), &[]);
+                    l.versions.as_mut().unwrap().events_total = 1;
+                    l
+                }),
+                after(),
+            ),
+            // The read after listed only some of its events.
+            (
+                "xray-left-events-cut-after",
+                Some(retarget_read(
+                    &['a', 'b', 'd'],
+                    3,
+                    1_000,
+                    ('0', "main"),
+                    &[],
+                )),
+                {
+                    let mut l = after();
+                    l.versions.as_mut().unwrap().events_total = 2;
+                    l
+                },
+            ),
+            // A list stored before ngt read versions.
+            (
+                "xray-left-no-versions",
+                Some(list(&['a', 'b', 'd'], 3, 1_000)),
+                after(),
+            ),
+        ];
+        for (name, before, after) in cases {
+            let (_dir, cache) = seeded(name).await;
+            if let Some(before) = before {
+                assert!(cache.record_pr_commits(id(1, 1), before).await.unwrap());
+            }
+            assert!(
+                cache.record_pr_commits(id(1, 1), after).await.unwrap(),
+                "{name}"
+            );
+            let stored = cache.xray(id(1, 1)).await.unwrap();
+            assert_eq!(left_of(&stored), [], "{name}");
+        }
+    }
+
+    /// NEX-427: the schema refuses rows of commits that left that the
+    /// code must never write, and keeps what it stored.
+    #[tokio::test]
+    async fn the_schema_refuses_bad_rows_of_commits_that_left() {
+        let (_dir, cache) = seeded("xray-left-schema").await;
+        let before = retarget_read(&['a', 'b', 'd'], 3, 1_000, ('0', "main"), &[]);
+        assert!(cache.record_pr_commits(id(1, 1), before).await.unwrap());
+        let after = retarget_read(&['a', 'd'], 2, 2_000, ('1', "hook-impl"), &["B_1"]);
+        assert!(cache.record_pr_commits(id(1, 1), after).await.unwrap());
+        let conn = Connection::open(cache.path()).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let o = oid('f');
+        for bad in [
+            "UPDATE pr_base_change_reads SET fetched_at_ms = 3000".to_owned(),
+            "UPDATE pr_base_change_left SET position = 5".to_owned(),
+            "UPDATE pr_base_change_reads SET head_oid = 'HEAD'".to_owned(),
+            "UPDATE pr_version_reads SET base_ref = ''".to_owned(),
+            format!(
+                "INSERT INTO pr_base_change_reads VALUES
+                 ((SELECT pk FROM pull_requests), 'B_2', '{o}', '{o}', '{}', 0)",
+                oid('e')
+            ),
+            format!(
+                "INSERT INTO pr_base_change_reads VALUES
+                 ((SELECT pk FROM pull_requests), 'B_2', '{o}', '{o}', '{o}', 1)"
+            ),
+            format!(
+                "INSERT INTO pr_base_change_reads VALUES
+                 ((SELECT pk FROM pull_requests), '', '{o}', '{o}', '{}', 1)",
+                oid('e')
+            ),
+            format!("INSERT INTO pr_base_change_left VALUES ((SELECT pk FROM pull_requests), 'B_9', 0, '{o}')"),
+            "INSERT INTO pr_base_change_left VALUES ((SELECT pk FROM pull_requests), 'B_1', 1, 'x')"
+                .to_owned(),
+            format!(
+                "INSERT INTO pr_base_change_left VALUES ((SELECT pk FROM pull_requests), 'B_1', 1, '{}')",
+                oid('b')
+            ),
+            format!("INSERT INTO pr_base_change_left VALUES ((SELECT pk FROM pull_requests), 'B_1', -1, '{o}')"),
+        ] {
+            assert!(conn.execute_batch(&bad).is_err(), "{bad}");
+        }
+        drop(conn);
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(left_of(&stored), [("B_1".to_owned(), vec![oid('b')])]);
+    }
+
+    /// Step 82 (NEX-427) upgrades a cache in place: a stored list keeps
+    /// its rows, its base changes have no commits that left (not known),
+    /// and its base branch is not known. So the first base change after
+    /// the upgrade is not known either; that read stores its branch, and
+    /// the next base change is known.
+    #[tokio::test]
+    async fn step_82_upgrades_in_place() {
+        let dir = Dir::new("xray-left-upgrade");
+        let path = {
+            let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+                .await
+                .unwrap();
+            let before = retarget_read(&['a', 'b', 'd'], 3, 1_000, ('0', "main"), &[]);
+            assert!(c.record_pr_commits(id(1, 1), before).await.unwrap());
+            c.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_82).unwrap();
+        conn.execute_batch("PRAGMA user_version = 81;").unwrap();
+        drop(conn);
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = c.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.commits.unwrap().total, 3);
+        assert_eq!(stored.versions.unwrap().facts.base_ref, None);
+        assert_eq!(left_of(&c.xray(id(1, 1)).await.unwrap()), []);
+        let after = retarget_read(&['a', 'd'], 2, 2_000, ('1', "hook-impl"), &["B_1"]);
+        assert!(c.record_pr_commits(id(1, 1), after).await.unwrap());
+        assert_eq!(left_of(&c.xray(id(1, 1)).await.unwrap()), []);
+        let next = retarget_read(&['d'], 1, 3_000, ('2', "release"), &["B_1", "B_2"]);
+        assert!(c.record_pr_commits(id(1, 1), next).await.unwrap());
+        assert_eq!(
+            left_of(&c.xray(id(1, 1)).await.unwrap()),
+            [("B_2".to_owned(), vec![oid('a')])]
+        );
     }
 
     /// A list stored before step 43 has no versions after the upgrade:

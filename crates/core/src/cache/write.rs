@@ -2423,6 +2423,8 @@ pub(super) fn record_pr_commits(
             return Ok(false);
         }
     }
+    // Taken from the stored list before this read replaces it (NEX-427).
+    let left = base_change_left(&tx, pk, list)?;
     // GitHub lists the commits on the head that are not on the base
     // (`baseRefOid`). For the same head and base, a shorter list is an
     // old copy. A base not known (a list stored before NEX-233) is the
@@ -2497,9 +2499,162 @@ pub(super) fn record_pr_commits(
     if let Some(v) = &list.versions {
         record_version_facts(&tx, pk, v, list.fetched_at_ms)?;
     }
+    if let Some(left) = left {
+        record_base_change_left(&tx, pk, &left, list.fetched_at_ms)?;
+    }
     tx.commit()
         .map_err(|e| Error::cache("commit a commit list", e))?;
     Ok(true)
+}
+
+/// What two reads of a PR's commit list tell about one base change
+/// (NEX-427).
+struct BaseChangeLeft<'a> {
+    event_id: &'a str,
+    head_oid: &'a str,
+    from_base_oid: String,
+    to_base_oid: &'a str,
+    /// In the order of the list before.
+    oids: Vec<String>,
+}
+
+/// The commits that left the PR with a base change: those of the stored
+/// list that `list` lacks. Known only when both reads are whole (every
+/// commit and every timeline event GitHub counted is there), under the
+/// same head, on two base commits, the only event `list` holds that the
+/// stored read did not is one base change, and the stored read was on
+/// the branch that change left (`from_ref`) and `list` on the one it
+/// went to (`to_ref`). Otherwise `None`: not known. A force push gives a
+/// new head (and a new event), a cut list may lack a commit that is
+/// still in the PR, and a list read after the base change, before
+/// GitHub listed it, already has the new branch: its later commits are
+/// the new branch moving, not the base change (review of #618). Branch
+/// names, not times: GitHub's event time and ngt's clock differ.
+fn base_change_left<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    pk: i64,
+    list: &'a crate::xray::CommitList,
+) -> Result<Option<BaseChangeLeft<'a>>> {
+    use crate::xray::versions::EventKind;
+    let Some(v) = &list.versions else {
+        return Ok(None);
+    };
+    let whole = list.commits.len() as u64 == list.total && v.events.len() as u64 == v.events_total;
+    if !whole || !v.events.iter().any(|e| e.kind == EventKind::BaseChange) {
+        return Ok(None);
+    }
+    type Before = (String, i64, i64, String, i64, Option<String>);
+    let before: Option<Before> = tx
+        .query_row(
+            "SELECT l.head_oid, l.listed, l.total, r.base_oid, r.events_total, r.base_ref
+             FROM pr_commit_lists l JOIN pr_version_reads r ON r.pr_pk = l.pr_pk
+             WHERE l.pr_pk = ?1",
+            [pk],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the list before a base change", e))?;
+    let Some((head, listed, total, base, events_total, base_ref)) = before else {
+        return Ok(None);
+    };
+    if head != list.head_oid || listed != total || base == v.base_oid {
+        return Ok(None);
+    }
+    let old_events: std::collections::HashSet<String> = tx
+        .prepare_cached("SELECT event_id FROM pr_timeline_events WHERE pr_pk = ?1")
+        .and_then(|mut s| {
+            s.query_map([pk], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()
+        })
+        .map_err(|e| Error::cache("read the events before a base change", e))?;
+    if to_i64(old_events.len() as u64, "events")? != events_total {
+        return Ok(None);
+    }
+    let mut new = v.events.iter().filter(|e| !old_events.contains(&e.id));
+    let (Some(event), None) = (new.next(), new.next()) else {
+        return Ok(None);
+    };
+    let named = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+    if event.kind != EventKind::BaseChange
+        || !named(&base_ref, &event.from_ref)
+        || !named(&v.base_ref, &event.to_ref)
+    {
+        return Ok(None);
+    }
+    let after: std::collections::HashSet<&str> =
+        list.commits.iter().map(|c| c.oid.as_str()).collect();
+    let oids = tx
+        .prepare_cached("SELECT oid FROM pr_commit_list_commits WHERE pr_pk = ?1 ORDER BY position")
+        .and_then(|mut s| {
+            s.query_map([pk], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read the list before a base change", e))?
+        .into_iter()
+        .filter(|o| !after.contains(o.as_str()))
+        .collect();
+    Ok(Some(BaseChangeLeft {
+        event_id: &event.id,
+        head_oid: &list.head_oid,
+        from_base_oid: base,
+        to_base_oid: &v.base_oid,
+        oids,
+    }))
+}
+
+/// Store what two reads told about a base change. A base change keeps
+/// what it first stored: a later read never rewrites it.
+fn record_base_change_left(
+    tx: &rusqlite::Transaction<'_>,
+    pk: i64,
+    left: &BaseChangeLeft<'_>,
+    fetched_at_ms: i64,
+) -> Result<()> {
+    let new = tx
+        .execute(
+            "INSERT INTO pr_base_change_reads
+               (pr_pk, event_id, head_oid, from_base_oid, to_base_oid, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (pr_pk, event_id) DO NOTHING",
+            params![
+                pk,
+                left.event_id,
+                left.head_oid,
+                left.from_base_oid,
+                left.to_base_oid,
+                fetched_at_ms
+            ],
+        )
+        .map_err(|e| Error::cache("store a base change read", e))?;
+    if new == 0 {
+        return Ok(());
+    }
+    let mut insert = tx
+        .prepare_cached(
+            "INSERT INTO pr_base_change_left (pr_pk, event_id, position, oid)
+             VALUES (?1, ?2, ?3, ?4)",
+        )
+        .map_err(|e| Error::cache("prepare commits that left", e))?;
+    for (i, oid) in left.oids.iter().enumerate() {
+        insert
+            .execute(params![
+                pk,
+                left.event_id,
+                to_i64(i as u64, "position")?,
+                oid
+            ])
+            .map_err(|e| Error::cache("store a commit that left", e))?;
+    }
+    Ok(())
 }
 
 /// How long after the first refusal a read with fewer force pushes is
@@ -2515,8 +2670,8 @@ fn record_version_facts(
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO pr_version_reads (pr_pk, base_oid, opened_at_ms, events_listed, events_total,
-                                       reviews_listed, reviews_total, fetched_at_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                       reviews_listed, reviews_total, fetched_at_ms, base_ref)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             pk,
             v.base_oid,
@@ -2526,6 +2681,7 @@ fn record_version_facts(
             to_i64(v.reviews_listed, "reviews listed")?,
             to_i64(v.reviews_total, "reviews total")?,
             fetched_at_ms,
+            v.base_ref,
         ],
     )
     .map_err(|e| Error::cache("store a version read", e))?;

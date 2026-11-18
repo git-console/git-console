@@ -243,6 +243,7 @@ mod tests {
             unplaced_reviews: Vec::new(),
             facts: Facts {
                 base_oid: "2b".repeat(20),
+                base_ref: None,
                 opened_at_ms: 0,
                 events: Vec::new(),
                 events_listed: 0,

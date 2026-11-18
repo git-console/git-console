@@ -202,6 +202,10 @@ pub struct Review {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub base_oid: String,
+    /// The base branch's name at the read (`baseRefName`), host text
+    /// (NEX-427). `None`: not known (GitHub gave none, or the read was
+    /// stored before ngt asked).
+    pub base_ref: Option<String>,
     /// When the PR was opened.
     pub opened_at_ms: i64,
     /// Oldest first.
@@ -976,6 +980,7 @@ mod tests {
     fn facts(events: Vec<TimelineEvent>, reviews: Vec<Review>) -> Facts {
         Facts {
             base_oid: oid('0'),
+            base_ref: None,
             opened_at_ms: 100,
             events_listed: events.len() as u64,
             events_total: events.len() as u64,

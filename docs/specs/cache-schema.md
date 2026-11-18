@@ -583,6 +583,23 @@ ALTER TABLE pr_timeline_events ADD COLUMN to_ref TEXT    -- `currentRefName` or 
   CHECK (to_ref IS NULL OR (kind = 'base_change' AND to_ref <> ''));      -- NULL: not known
 ALTER TABLE pr_timeline_events ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0  -- 1: GitHub
   CHECK (automatic = 0 OR (automatic = 1 AND kind = 'base_change'));          --   made it
+-- Schema step 82 (NEX-427): the commits that left a PR at a base change,
+-- rule 82. Oid CHECKs as in `schema.rs`; triggers refuse every UPDATE.
+ALTER TABLE pr_version_reads ADD COLUMN base_ref TEXT  -- `baseRefName`, host text;
+  CHECK (base_ref IS NULL OR base_ref <> '');          --   NULL: not known
+CREATE TABLE pr_base_change_reads (     -- two whole reads saw the base change
+  pr_pk INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,               -- GitHub's node ID of the base change
+  head_oid TEXT NOT NULL,               -- the one head of both reads
+  from_base_oid TEXT NOT NULL, to_base_oid TEXT NOT NULL,  -- different (CHECK)
+  fetched_at_ms INTEGER NOT NULL CHECK (fetched_at_ms > 0),  -- the read after
+  PRIMARY KEY (pr_pk, event_id));
+CREATE TABLE pr_base_change_left (      -- none: no commit left
+  pr_pk INTEGER NOT NULL, event_id TEXT NOT NULL,
+  position INTEGER NOT NULL,            -- in the list before
+  oid TEXT NOT NULL,
+  PRIMARY KEY (pr_pk, event_id, position), UNIQUE (pr_pk, event_id, oid),
+  FOREIGN KEY (pr_pk, event_id) REFERENCES pr_base_change_reads ON DELETE CASCADE);
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -2696,6 +2713,52 @@ only when the stored field of its own direction is 0.
       transaction.
     - The events prune drops the rows (both tables) of a PR no landed
       commit names.
+82. The commits that left a PR at a base change (schema step 82,
+    NEX-427).
+    - GitHub lists the commits on the PR's head that are not on its base
+      (`baseRefOid`). A base change with no push can make the list
+      shorter under the same head (rule 43, NEX-239): j178/prek#3014
+      went from 11 commits to 10 when its base changed from `main` to
+      `hook-impl`, and 3c85595 left. The list is replaced on each read,
+      so the commits that left are kept apart, per base change.
+    - When a read of the commits replaces a stored one, in the same
+      transaction, the commits of the stored list that the new list
+      lacks are stored for the base change, in the order of the stored
+      list, only when all of these hold: both lists are whole (`listed`
+      equals `total`); both reads hold every timeline event GitHub
+      counted; both are for the same head; the base commits differ; the
+      only event the new read holds that the stored one did not is one
+      base change (by GitHub's node ID); and the stored read was on the
+      branch that change left and the new read on the branch it went to.
+      A read row with no commits: none left.
+    - The branches come from `baseRefName`, stored with each read in
+      `pr_version_reads.base_ref` (host text, compared in Rust only), and
+      from the event's `from_ref` and `to_ref` (rule 76; `oldBase` and
+      `newBase` for one GitHub made, the same short names). Branch names,
+      not times: GitHub's event time and ngt's clock differ. Without the
+      branch check, a list read just after the base change, on the new
+      branch but before GitHub listed the event, would count the new
+      branch's later commits as left with the change (review of #618).
+    - The commits that left are the difference between the two reads.
+      A commit that the new base took in between the base change and
+      the read after it counts as left too. It is in the new base, so
+      the line stays true.
+    - Else nothing is stored: not known, never none. That covers a base
+      change before ngt's first read (the list before is gone), a cut
+      list or timeline, a push or a force push with the base change (a
+      new head), two base changes or a base force push between the
+      reads, a list read after the base change but before GitHub listed
+      the event (the new branch), a read whose branch is not known, and
+      a list stored before ngt read versions.
+    - Rows are keyed by the PR and the event's node ID, never by branch
+      names. They are written once (`ON CONFLICT DO NOTHING`; triggers
+      refuse every UPDATE): a later read, whole, cut or failed, never
+      changes or removes them. They go when the PR goes.
+    - The x-ray shows them under the base change (`docs/specs/cli.md`).
+      A cache that upgrades to step 82 holds no rows: each base change
+      stored before is not known. Its stored read has no branch either,
+      so the first base change after the upgrade is not known; the next
+      read stores the branch.
 
 ### Background detail batches
 

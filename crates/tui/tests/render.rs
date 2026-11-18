@@ -26313,6 +26313,7 @@ mod xray_view {
             patch: None,
         };
         Stored {
+            left: Default::default(),
             steps: Default::default(),
             commits: Some(CommitList {
                 head_oid: oid('c'),
@@ -27091,6 +27092,7 @@ mod xray_view {
         }
         let facts = Facts {
             base_oid: oid('0'),
+            base_ref: None,
             opened_at_ms: NOW - 5 * DAY,
             events: vec![TimelineEvent {
                 id: "HRFPE_1".into(),
@@ -27425,7 +27427,8 @@ mod xray_view {
             &rows,
             "── base changed automatically from hook-impl to main · 1h ago ──",
         );
-        assert_eq!(auto, by_hand + 1, "{}", rows.join("\n"));
+        // Each with its line of commits that left (NEX-427).
+        assert_eq!(auto, by_hand + 2, "{}", rows.join("\n"));
     }
 
     /// NEX-401: a base change between two pushes sits between their
@@ -27448,6 +27451,12 @@ mod xray_view {
         };
         let (v1, base, v2, rows) = at(NOW - 4 * DAY - HOUR);
         assert!(v1 < base && base < v2, "{}", rows.join("\n"));
+        // With its line of commits that left under it (NEX-427).
+        assert!(
+            rows[base + 1].contains("commits that left with the base change"),
+            "{}",
+            rows.join("\n")
+        );
         let (_, base, v2, rows) = at(NOW - 4 * DAY);
         assert!(v2 < base, "{}", rows.join("\n"));
     }
@@ -27525,6 +27534,103 @@ mod xray_view {
     fn a_base_change_ascii_80x24() {
         let named = retargeted(Some("main"), Some("hook-impl"));
         insta::assert_snapshot!(retargeted_tree(IconSet::Ascii, named).screen(80, 24));
+    }
+
+    /// `retargeted` (main to hook-impl) where two whole reads under one
+    /// head saw `left` leave the PR with the base change (NEX-427).
+    fn left_with(left: &[char]) -> Stored {
+        let mut s = retargeted(Some("main"), Some("hook-impl"));
+        s.left
+            .insert("BRCE_1".into(), left.iter().map(|c| oid(*c)).collect());
+        s
+    }
+
+    /// NEX-427: under the base change, the commits that left the PR with
+    /// it, and the branch they are in now.
+    #[test]
+    fn commits_that_left_with_a_base_change_80x24() {
+        let h = retargeted_tree(IconSet::Unicode, left_with(&['3']));
+        let screen = h.screen(80, 24);
+        let rows: Vec<&str> = screen.lines().collect();
+        let base = row_of(
+            &rows.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
+            "base changed from main to hook-impl",
+        );
+        assert!(
+            rows[base + 1].contains("      3333333 left with the base change: now in hook-impl"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn commits_that_left_with_a_base_change_200x50() {
+        let h = retargeted_tree(IconSet::Unicode, left_with(&['3']));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn commits_that_left_with_a_base_change_ascii_80x24() {
+        let h = retargeted_tree(IconSet::Ascii, left_with(&['3']));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-427: at most three oids, then how many more; a base change
+    /// that took no commit says so; one with no whole list from just
+    /// before it says that it is not known, never none. The row opens
+    /// nothing.
+    #[test]
+    fn a_line_of_commits_that_left_says_what_is_known() {
+        let line = |s: Stored| {
+            let mut h = retargeted_tree(IconSet::Unicode, s);
+            let rows = tree_rows(&mut h);
+            let base = row_of(&rows, "base changed from main to hook-impl");
+            rows[base + 1].clone()
+        };
+        assert_eq!(
+            line(left_with(&['3', '4', '5', '6', '7'])),
+            "      3333333 4444444 5555555 +2 left with the base change: now in hook-impl"
+        );
+        assert_eq!(
+            line(left_with(&[])),
+            "      no commit left with the base change"
+        );
+        assert_eq!(
+            line(retargeted(Some("main"), Some("hook-impl"))),
+            "      commits that left with the base change: not known"
+        );
+        // Without the new branch's name, no name is made up; a name is
+        // host text, cleaned.
+        let mut s = retargeted(Some("main"), None);
+        s.left.insert("BRCE_1".into(), vec![oid('3')]);
+        let mut h = retargeted_tree(IconSet::Unicode, s);
+        let rows = tree_rows(&mut h);
+        assert_eq!(
+            rows[row_of(&rows, "base changed from main") + 1],
+            "      3333333 left with the base change"
+        );
+        let mut s = retargeted(Some("main"), Some("hook\u{202e}-impl"));
+        s.left.insert("BRCE_1".into(), vec![oid('3')]);
+        let mut h = retargeted_tree(IconSet::Unicode, s);
+        let rows = tree_rows(&mut h);
+        assert_eq!(
+            rows[row_of(&rows, "base changed from main") + 1],
+            "      3333333 left with the base change: now in hook -impl"
+        );
+
+        // Enter on the line opens nothing.
+        let mut h = retargeted_tree(IconSet::Unicode, left_with(&['3']));
+        to_base(&mut h);
+        h.press(KeyCode::Char('j'));
+        let before = h.screen(120, 30);
+        assert!(
+            before.lines().any(|l| l.contains("›     3333333 left")),
+            "{before}"
+        );
+        assert!(!before.contains("enter open"), "{before}");
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "x-ray");
+        assert_eq!(h.screen(120, 30), before);
     }
 
     /// Two stacked branch names of 55 cells (NEX-401).

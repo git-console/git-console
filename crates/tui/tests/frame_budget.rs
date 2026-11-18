@@ -4276,7 +4276,9 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
 /// NEX-233: the same tree with 51 versions over its 250 commits: the
 /// first replaced by a force push, then 50 force pushes of 5 commits
 /// each, with CI on each head and 100 reviews, and a base change after
-/// each force push (NEX-401): 50 rows between the versions.
+/// each force push (NEX-401): 50 rows between the versions, each with
+/// its line of commits that left (NEX-427): five (three shown and a
+/// count), none, or not known.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_tree_with_versions_repaints_within_budget() {
@@ -4291,7 +4293,7 @@ fn full_tree(with_versions: bool) {
     // one row.
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('G')));
-    for _ in 0..if with_versions { 370 } else { 260 } {
+    for _ in 0..if with_versions { 420 } else { 260 } {
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_key(KeyEvent::from(KeyCode::Char('k')));
     }
@@ -4649,6 +4651,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
             .collect();
         let facts = Facts {
             base_oid: oid(8_000),
+            base_ref: None,
             opened_at_ms: queue::NOW - 60 * 3_600_000,
             events_listed: 100,
             events_total: 100,
@@ -4666,7 +4669,20 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         list.versions = Some(facts);
         v
     });
+    let left = if with_versions {
+        (0..50u64)
+            .filter(|k| k % 3 != 2)
+            .map(|k| {
+                let n = if k % 3 == 0 { 5 } else { 0 };
+                let oids = (0..n).map(|i| oid(7_000 + 5 * k + i)).collect();
+                (format!("BRCE_{k}"), oids)
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
     let stored = std::sync::Arc::new(Stored {
+        left,
         steps: Default::default(),
         commits: Some(list),
         files,

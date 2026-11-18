@@ -275,6 +275,11 @@ pub struct Stored {
     /// stored compares, by the two heads (NEX-346). A pair not here is
     /// not compared.
     pub steps: BTreeMap<(String, String), compare::Step>,
+    /// The commits that left the PR at a base change (NEX-427), by
+    /// GitHub's event ID, as full oids in the order of the list before.
+    /// Empty: none left. A base change not here: not known (no whole
+    /// list from just before it under the same head).
+    pub left: BTreeMap<String, Vec<String>>,
 }
 
 /// Why a thread's commit is not known.
@@ -795,6 +800,7 @@ mod tests {
         assert_eq!(l.against(Some(&b), base(&e, 9)), None, "no base read");
         l.versions = Some(versions::Facts {
             base_oid: f.clone(),
+            base_ref: None,
             opened_at_ms: 1,
             events: Vec::new(),
             events_listed: 0,

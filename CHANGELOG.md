@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The x-ray says which commits left a PR at a base change (NEX-427):
+  one line under the base change, such as `3c85595 left with the base
+  change: now in hook-impl`, or `no commit left with the base change`.
+  ngt knows this only from two whole reads of the PR's commits under
+  one head, one before and one after the base change; else the line
+  says `not known`, never none. A base change before ngt's first read of
+  the PR is not known.
 - Landed's release heads and `closes #n` tags now know the issues of
   PRs that no list or PR view read: the landed sync reads the closing
   links of landed PRs, released ones first, at most 100 a repo per sync.

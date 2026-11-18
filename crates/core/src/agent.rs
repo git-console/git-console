@@ -7069,6 +7069,7 @@ mod golden {
                 facts: None,
             };
             let stored = Stored {
+                left: Default::default(),
                 steps: Default::default(),
                 commits: Some(CommitList {
                     head_oid: "b".repeat(40),
@@ -7109,6 +7110,7 @@ mod golden {
                 read.commits.as_mut().unwrap().fetched_at_ms = list_at;
                 read.commits.as_mut().unwrap().versions = Some(crate::xray::versions::Facts {
                     base_oid: "f".repeat(40),
+                    base_ref: None,
                     opened_at_ms: 1,
                     events: Vec::new(),
                     events_listed: 0,
@@ -7172,6 +7174,7 @@ mod golden {
                 }
                 let facts = Facts {
                     base_oid: "0".repeat(40),
+                    base_ref: None,
                     opened_at_ms: 1,
                     events: vec![TimelineEvent {
                         id: "HRFPE_1".into(),
@@ -7206,6 +7209,7 @@ mod golden {
                 let versions = crate::xray::Versions::derive(&list, &facts, None, &mine);
                 list.versions = Some(facts);
                 let with_versions = Stored {
+                    left: Default::default(),
                     steps: Default::default(),
                     commits: Some(list),
                     files: Default::default(),

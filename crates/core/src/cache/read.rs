@@ -7550,6 +7550,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
         }
         None => None,
     };
+    let left = base_change_left(&tx, pk)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     // Each version's step from the one before it (NEX-346): stored
     // compares only. A compare of two commits never changes, so each is
@@ -7571,7 +7572,36 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
         files,
         versions,
         steps,
+        left,
     })
+}
+
+/// The commits that left the PR at each base change ngt saw (NEX-427),
+/// by GitHub's event ID, in the order of the list before. A base change
+/// not here: not known.
+fn base_change_left(
+    conn: &Connection,
+    pk: i64,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT r.event_id, l.oid FROM pr_base_change_reads r
+             LEFT JOIN pr_base_change_left l ON l.pr_pk = r.pr_pk AND l.event_id = r.event_id
+             WHERE r.pr_pk = ?1 ORDER BY r.event_id, l.position",
+        )
+        .map_err(|e| Error::cache("prepare commits that left", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read commits that left", e))?;
+    let mut left = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (event, oid) in rows {
+        let oids = left.entry(event).or_default();
+        oids.extend(oid);
+    }
+    Ok(left)
 }
 
 fn ci_state(s: &str) -> Result<crate::xray::versions::CiState> {
@@ -7586,12 +7616,12 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
     let read = conn
         .query_row(
             "SELECT base_oid, opened_at_ms, events_listed, events_total, reviews_listed,
-                    reviews_total
+                    reviews_total, base_ref
              FROM pr_version_reads WHERE pr_pk = ?1",
             [pk],
             |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
+                    (r.get::<_, String>(0)?, r.get::<_, Option<String>>(6)?),
                     r.get::<_, i64>(1)?,
                     r.get::<_, i64>(2)?,
                     r.get::<_, i64>(3)?,
@@ -7602,7 +7632,7 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
         )
         .optional()
         .map_err(|e| Error::cache("read a version read", e))?;
-    let Some((base_oid, opened_at_ms, el, et, rl, rt)) = read else {
+    let Some(((base_oid, base_ref), opened_at_ms, el, et, rl, rt)) = read else {
         return Ok(None);
     };
     let mut stmt = conn
@@ -7682,6 +7712,7 @@ fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versi
     }
     Ok(Some(Facts {
         base_oid,
+        base_ref,
         opened_at_ms,
         events,
         events_listed: count(el, "events listed")?,

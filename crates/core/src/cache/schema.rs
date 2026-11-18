@@ -2389,6 +2389,55 @@ CREATE TABLE landed_pr_closes_failed (
   PRIMARY KEY (repo_db_id, pr_number)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 82 (NEX-427): the commits that left a PR at a base change.
+    // `pr_version_reads.base_ref`: the base branch's name at the read
+    // (`baseRefName`), host text; NULL: not known (GitHub gave none, or
+    // stored before this step). A `pr_base_change_reads` row says that
+    // ngt read the PR's whole commit list under one head before and
+    // after the base change `event_id` (GitHub's node ID), on two
+    // different base commits, on the branches the change names, and
+    // that this base change was the only new timeline event between
+    // them.
+    // `pr_base_change_left` holds the commits of the list before that
+    // the list after lacks, in the order of the list before. A read row
+    // with no commits: none left. No read row: not known. Rows are
+    // written once and never changed: a later read of the list does not
+    // touch them, and they go with the PR.
+    r#"
+ALTER TABLE pr_version_reads ADD COLUMN base_ref TEXT CHECK (base_ref IS NULL OR base_ref <> '');
+
+CREATE TABLE pr_base_change_reads (
+  pr_pk         INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  event_id      TEXT NOT NULL CHECK (event_id <> ''),
+  head_oid      TEXT NOT NULL
+                CHECK (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'),
+  from_base_oid TEXT NOT NULL
+                CHECK (length(from_base_oid) IN (40, 64) AND from_base_oid NOT GLOB '*[^0-9a-f]*'),
+  to_base_oid   TEXT NOT NULL
+                CHECK (length(to_base_oid) IN (40, 64) AND to_base_oid NOT GLOB '*[^0-9a-f]*'),
+  fetched_at_ms INTEGER NOT NULL CHECK (fetched_at_ms > 0),
+  CHECK (from_base_oid <> to_base_oid),
+  PRIMARY KEY (pr_pk, event_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE pr_base_change_left (
+  pr_pk    INTEGER NOT NULL,
+  event_id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 0),
+  oid      TEXT NOT NULL CHECK (length(oid) IN (40, 64) AND oid NOT GLOB '*[^0-9a-f]*'),
+  PRIMARY KEY (pr_pk, event_id, position),
+  UNIQUE (pr_pk, event_id, oid),
+  FOREIGN KEY (pr_pk, event_id) REFERENCES pr_base_change_reads (pr_pk, event_id)
+    ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER pr_base_change_reads_stay BEFORE UPDATE ON pr_base_change_reads BEGIN
+  SELECT RAISE(ABORT, 'a base change read is written once');
+END;
+CREATE TRIGGER pr_base_change_left_stays BEFORE UPDATE ON pr_base_change_left BEGIN
+  SELECT RAISE(ABORT, 'a commit that left is written once');
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

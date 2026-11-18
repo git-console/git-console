@@ -107,7 +107,7 @@ const SKIPPED: &[(&str, &str)] = &[
     ),
     (
         "pr_commits_prek_3014_main.json",
-        "the answer before a base change, rebuilt from the answer after it (NEX-239); its shape is replayed by pr_commits_prek_3014.json",
+        "the answer before a base change, rebuilt from the answer after it (NEX-239), with baseRefName main (NEX-427); its shape is replayed by pr_commits_prek_3014.json",
     ),
     (
         "pr_commits_prek_3014_hook_impl.json",

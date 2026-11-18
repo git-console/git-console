@@ -16688,6 +16688,7 @@ mod origin {
             fetched_at_ms: clock(),
             versions: Some(Facts {
                 base_oid: oid('0'),
+                base_ref: None,
                 opened_at_ms: 100,
                 events_listed: 2,
                 events_total: 2,
@@ -18069,6 +18070,7 @@ mod xray {
             fetched_at_ms: at,
             versions: Some(crate::xray::versions::Facts {
                 base_oid: node["baseRefOid"].as_str().unwrap().into(),
+                base_ref: None,
                 opened_at_ms: 1,
                 events: Vec::new(),
                 events_listed: 0,

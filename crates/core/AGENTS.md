@@ -519,6 +519,16 @@ actionable.
   detail is not older (review of #565). Both bases are GitHub's
   `baseRefOid` (the base at the PR's last update, NEX-387), so they
   compare; neither is the branch tip now.
+- The commits that left at a base change (NEX-427) are known only from
+  the list the store is about to replace: `base_change_left` reads it
+  before the upsert of `record_pr_commits`, inside its transaction.
+  The rule is cache rule 82 (whole lists and timelines, one head, two
+  base commits, the base change the only new event, the reads on its
+  `from_ref` and `to_ref` branches). A differing base oid alone does
+  not prove a base change: the new branch moves too (review of #618).
+  Compare branch names, never GitHub's event time with ngt's clock. Old timeline rows go
+  with each replace; keep NEX-427 rows on `pull_requests`, never on
+  `pr_timeline_events`, or the next read deletes them.
 - `:xray pr` (NEX-33): a thread's first comment's `originalCommit` can
   name a commit a force push removed (3 of 12 threads on
   ratatui/ratatui#1997). Call it "no longer in the PR" only when the

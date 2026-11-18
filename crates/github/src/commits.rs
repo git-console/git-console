@@ -46,6 +46,7 @@ struct Node {
     commits: Option<Page>,
     // First page only.
     base_ref_oid: Option<String>,
+    base_ref_name: Option<String>,
     created_at: Option<String>,
     timeline_items: Option<Timeline>,
     reviews: Option<Reviews>,
@@ -207,6 +208,7 @@ fn ci(rollup: Option<Rollup>) -> Option<CiState> {
 fn read_versions(
     host: &str,
     base: Option<String>,
+    base_ref: Option<String>,
     created: Option<String>,
     timeline: Option<Timeline>,
     reviews: Option<Reviews>,
@@ -292,6 +294,8 @@ fn read_versions(
     }
     Ok(Facts {
         base_oid,
+        // Host text; empty or left out: not known (NEX-427).
+        base_ref: base_ref.filter(|n| !n.is_empty()),
         opened_at_ms,
         events_listed,
         events_total: timeline.filtered_count.max(events_listed),
@@ -362,6 +366,7 @@ fn read_page(host: &str, data: Data, first: bool) -> Result<Read> {
         Some(read_versions(
             host,
             node.base_ref_oid,
+            node.base_ref_name,
             node.created_at,
             node.timeline_items,
             node.reviews,
@@ -973,11 +978,21 @@ mod tests {
         assert!(list.position(gone).is_none(), "the commit left the PR");
         let facts = stored.versions.unwrap().facts;
         assert_eq!(facts.base_oid, gone, "the new base is hook-impl's tip");
+        assert_eq!(facts.base_ref.as_deref(), Some("hook-impl"));
         // The base change keeps its branch names in the store (NEX-401).
         let e = &facts.events[0];
         assert_eq!(
             (e.kind, e.from_ref.as_deref(), e.to_ref.as_deref()),
             (EventKind::BaseChange, Some("main"), Some("hook-impl"))
+        );
+        // Both lists are whole under one head, the base change is the
+        // only new event, and the reads are on the branches it names
+        // (`main`, then `hook-impl`): 3c85595 left the PR with it
+        // (NEX-427). The commit fixtures gained `baseRefName` by hand,
+        // with each PR's base branch then.
+        assert_eq!(
+            stored.left.into_iter().collect::<Vec<_>>(),
+            [(e.id.clone(), vec![gone.to_owned()])]
         );
     }
 

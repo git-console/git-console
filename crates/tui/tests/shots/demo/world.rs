@@ -1464,6 +1464,7 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
         .collect();
     let facts = Facts {
         base_oid: landing_oid(REBASED),
+        base_ref: None,
         opened_at_ms: NOW - find(4812).opened,
         events: vec![TimelineEvent {
             id: "HRFPE_1".into(),
@@ -1537,6 +1538,7 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
 +    }
 +";
     Stored {
+        left: Default::default(),
         steps: [
             ((reviewed_head(4812), commit_oid(2)), step(&[AMENDED])),
             ((commit_oid(2), commit_oid(3)), step(&[TEST_PATCH])),

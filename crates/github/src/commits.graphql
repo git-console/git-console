@@ -4,6 +4,7 @@ query ($id: ID!, $after: String, $first: Boolean!) {
     ... on PullRequest {
       headRefOid
       baseRefOid @include(if: $first)
+      baseRefName @include(if: $first)
       createdAt @include(if: $first)
       commits(first: 100, after: $after) {
         totalCount

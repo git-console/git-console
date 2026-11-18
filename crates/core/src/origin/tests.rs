@@ -234,6 +234,7 @@ fn versions(vs: Vec<Version>) -> Versions {
         unplaced_reviews: Vec::new(),
         facts: Facts {
             base_oid: oid('0'),
+            base_ref: None,
             opened_at_ms: 0,
             events: Vec::new(),
             events_listed: 0,
