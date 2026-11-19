@@ -1154,21 +1154,46 @@ only when the stored field of its own direction is 0.
     (`baseRef.refUpdateRule`) and rulesets (`baseRef.rules`) together, and
     whether threads must be resolved. Both can be read without write
     access. NULL: not asked (a snapshot from before this step).
+    - Each required check keeps its source (`BaseRules::checks`, #631):
+      a ruleset's check names the app it takes (`integrationId`: `app`
+      with the app's database ID, as `pr_checks.app_id` holds it; `null`:
+      `any`). Branch protection names its app only to admins in GraphQL
+      (`branchProtectionRule`) and in REST (`branches/{b}`, one more
+      request per read), so its checks are `unknown`. JSON only: no
+      schema step. A snapshot stored before #631 has no `checks`: each
+      name is `unknown`.
     - The state comes from GitHub only. CLEAN, HAS_HOOKS and UNSTABLE are
       "ready"; a queued PR is "in merge queue" (its state stays UNKNOWN);
       BLOCKED, BEHIND and DIRTY are "blocked"; UNKNOWN and values ngt does
       not know are "unknown", never "ready".
     - `merge::waits` explains a blocked state from what else ngt stores:
       draft, conflicts, behind, the newest run of each required check
-      (failing, not reported yet, running; by name: when two apps
-      report a required check of one name, a failure of either fails
-      it, rule 85, #631), workflows that wait for
+      (failing, not reported yet, running), workflows that wait for
       approval, the review decision, and unresolved threads when the rules
       require resolving them. Nothing that explains it is `unexplained`.
       A part ngt does not know for the row's head claims nothing; the
       facts count only while the snapshot is for the row's head.
     - GitHub computes the state lazily: an open PR whose state is UNKNOWN
       is read again after 5 s, at most 3 times in a row.
+    - Which runs count for a required check (`merge::required`, #631).
+      Each rule of the name counts on its own, and the name fails when
+      one rule fails, else is not reported when one rule has nothing,
+      else runs when one rule runs:
+      - `any` or `unknown`: the newest run of each app with the name
+        (rule 85). A failure of any app's run fails it; no run of the
+        name is "not reported".
+      - `app`: a run whose app is known counts only when it is that
+        app; a run of another known app never counts, failed or passed.
+        A check whose app is not known (a commit status, for which
+        GitHub gives no app; a private app; a check stored before step
+        85) counts by name, as before #631 and as rule 85 matches
+        (grafana's `policy-bot` and home-assistant's `ha-bot` are
+        statuses that rulesets bind to an app). With no counting run,
+        the check is "not reported".
+      - `ci <PR>` marks a check `required` the same way: `true` for a
+        check of an `any` or `unknown` rule's name, of a bound rule's
+        app, or with no known app; `false` for another known app's check
+        when every rule of the name takes another app.
 
 28. Rows that look current but are not (NEX-91).
     - `section_members.last_seen_ms` is the start of the last fetch that
@@ -2850,10 +2875,12 @@ only when the stored field of its own direction is 0.
     - A check's median (rule 50) groups another app's check by its app
       too, with no app as one more group. An Actions job is keyed by its
       workflow alone, so its runs stored before this step still count.
-    - A required check (rule 27, `merge::waits`) is matched by name:
-      the rule's app is not read (#631). When two apps report a
-      required check of one name, a failure of either fails it; before
-      this step, only the newer run counted.
+    - A required check (rule 27, `merge::waits`) counts the apps its
+      rule takes (#631). A rule with any source, or whose app ngt did
+      not read (branch protection), counts each app's run: a failure of
+      either fails it; before this step, only the newer run counted. A
+      rule bound to one app leaves out only another known app's run; a
+      check with no app counts by name, as `same_job` matches.
     - The field costs no point: the detail read and the base tip read
       stay at 1 point (grafana#137900, cli/cli#14474, pytorch#196435,
       2026-11-19). `App.databaseId` is in every supported GHES schema

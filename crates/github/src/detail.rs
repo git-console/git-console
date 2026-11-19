@@ -443,8 +443,12 @@ struct GqlRuleParams {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GqlRequiredCheck {
     context: String,
+    /// The app the ruleset takes this check from: its database ID, as
+    /// `checkSuite.app.databaseId` (#631). `null`: any source.
+    integration_id: Option<i64>,
 }
 
 /// What the answer said about merging (NEX-79); `None` when it did not
@@ -472,17 +476,27 @@ fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
     })
 }
 
-/// A branch's protection and rulesets together.
+/// A branch's protection and rulesets together. Each required check
+/// keeps its source (#631): a ruleset names its app; branch protection
+/// names it only to admins (`branchProtectionRule`) and in REST, so its
+/// checks are `Source::Unknown`.
 fn base_rules(base: GqlBaseRef) -> ngt_core::merge::BaseRules {
-    use ngt_core::merge::BaseRules;
+    use ngt_core::merge::{BaseRules, RequiredCheck, Source};
     let mut r = BaseRules {
         complete: true,
         ..BaseRules::default()
     };
     let mut approvals = 0;
     if let Some(u) = base.ref_update_rule {
-        r.required_checks
-            .extend(u.required_status_check_contexts.into_iter().flatten());
+        r.checks.extend(
+            u.required_status_check_contexts
+                .into_iter()
+                .flatten()
+                .map(|name| RequiredCheck {
+                    name,
+                    source: Source::Unknown,
+                }),
+        );
         approvals = approvals.max(u.required_approving_review_count.unwrap_or(0));
         r.threads_must_resolve |= u.requires_conversation_resolution;
     }
@@ -496,12 +510,24 @@ fn base_rules(base: GqlBaseRef) -> ngt_core::merge::BaseRules {
         {
             approvals = approvals.max(p.required_approving_review_count.unwrap_or(0));
             r.threads_must_resolve |= p.required_review_thread_resolution;
-            r.required_checks
-                .extend(p.required_status_checks.into_iter().map(|c| c.context));
+            r.checks
+                .extend(p.required_status_checks.into_iter().map(|c| RequiredCheck {
+                    name: c.context,
+                    // GitHub's REST API says -1 for "any source".
+                    source: match c.integration_id.and_then(|id| u64::try_from(id).ok()) {
+                        Some(id) if id > 0 => Source::App(id),
+                        _ => Source::Any,
+                    },
+                }));
         }
     }
     let mut seen = std::collections::HashSet::new();
-    r.required_checks.retain(|c| seen.insert(c.clone()));
+    r.checks.retain(|c| seen.insert(c.clone()));
+    for c in &r.checks {
+        if !r.required_checks.contains(&c.name) {
+            r.required_checks.push(c.name.clone());
+        }
+    }
     r.required_approvals = (approvals > 0).then_some(approvals);
     r
 }
@@ -1780,6 +1806,54 @@ mod ruleset_tests {
         assert_eq!(rules.required_approvals, Some(2));
         assert!(rules.complete);
         assert!(!rules.threads_must_resolve);
+        // Each ruleset check names GitHub Actions (#631).
+        assert!(
+            rules
+                .checks
+                .iter()
+                .all(|c| c.source == ngt_core::merge::Source::App(15368)),
+            "{:?}",
+            rules.checks
+        );
+    }
+
+    /// #631: a ruleset binds a required check to one app
+    /// (`integrationId`), or takes it from any source (`null`). Branch
+    /// protection names no app: its checks are `Unknown`. grafana's
+    /// main, read live 2026-11-19.
+    #[test]
+    fn a_ruleset_names_the_app_of_a_required_check() {
+        use ngt_core::merge::{RequiredCheck, Source};
+        #[derive(Deserialize)]
+        struct Repo {
+            #[serde(rename = "ref")]
+            base: GqlBaseRef,
+        }
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/base_rules_grafana_main.json"
+        ))
+        .unwrap();
+        let repo: Repo = serde_json::from_value(v["data"]["repository"].clone()).unwrap();
+        let mut base = repo.base;
+        base.ref_update_rule
+            .as_mut()
+            .unwrap()
+            .required_status_check_contexts = vec![Some("policy-bot".into()), Some("dco".into())];
+        let rules = base_rules(base);
+        let check = |name: &str, source| RequiredCheck {
+            name: name.into(),
+            source,
+        };
+        assert_eq!(
+            rules.checks,
+            [
+                check("policy-bot", Source::Unknown),
+                check("dco", Source::Unknown),
+                check("policy-bot", Source::App(3_306_711)),
+                check("license/cla", Source::Any),
+            ]
+        );
+        assert_eq!(rules.required_checks, ["policy-bot", "dco", "license/cla"]);
     }
 }
 

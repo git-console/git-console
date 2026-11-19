@@ -7517,7 +7517,7 @@ mod waiting {
 /// reads as not asked, never as "nothing blocks".
 #[tokio::test]
 async fn merge_facts_round_trip() {
-    use crate::merge::{BaseRules, MergeFacts, QueueEntry};
+    use crate::merge::{BaseRules, MergeFacts, QueueEntry, RequiredCheck, Source};
     let dir = Dir::new("merge-facts");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
@@ -7535,7 +7535,17 @@ async fn merge_facts_round_trip() {
             eta_secs: None,
         }),
         rules: Some(BaseRules {
-            required_checks: vec!["build".into()],
+            required_checks: vec!["build".into(), "cla".into()],
+            checks: vec![
+                RequiredCheck {
+                    name: "build".into(),
+                    source: Source::App(15368),
+                },
+                RequiredCheck {
+                    name: "cla".into(),
+                    source: Source::Any,
+                },
+            ],
             required_approvals: Some(1),
             threads_must_resolve: false,
             complete: true,

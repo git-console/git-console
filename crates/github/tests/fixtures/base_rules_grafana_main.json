@@ -1,0 +1,92 @@
+{
+  "data": {
+    "repository": {
+      "ref": {
+        "refUpdateRule": {
+          "requiredApprovingReviewCount": 1,
+          "requiredStatusCheckContexts": [],
+          "requiresConversationResolution": false
+        },
+        "rules": {
+          "totalCount": 12,
+          "nodes": [
+            {
+              "type": "WORKFLOWS",
+              "parameters": {
+                "__typename": "WorkflowsParameters"
+              }
+            },
+            {
+              "type": "WORKFLOWS",
+              "parameters": {
+                "__typename": "WorkflowsParameters"
+              }
+            },
+            {
+              "type": "PULL_REQUEST",
+              "parameters": {
+                "__typename": "PullRequestParameters",
+                "requiredApprovingReviewCount": 1,
+                "requiredReviewThreadResolution": false
+              }
+            },
+            {
+              "type": "WORKFLOWS",
+              "parameters": {
+                "__typename": "WorkflowsParameters"
+              }
+            },
+            {
+              "type": "NON_FAST_FORWARD",
+              "parameters": null
+            },
+            {
+              "type": "DELETION",
+              "parameters": null
+            },
+            {
+              "type": "REQUIRED_STATUS_CHECKS",
+              "parameters": {
+                "__typename": "RequiredStatusChecksParameters",
+                "requiredStatusChecks": [
+                  {
+                    "context": "policy-bot",
+                    "integrationId": 3306711
+                  },
+                  {
+                    "context": "license/cla",
+                    "integrationId": null
+                  }
+                ]
+              }
+            },
+            {
+              "type": "REQUIRED_SIGNATURES",
+              "parameters": null
+            },
+            {
+              "type": "PULL_REQUEST",
+              "parameters": {
+                "__typename": "PullRequestParameters",
+                "requiredApprovingReviewCount": 1,
+                "requiredReviewThreadResolution": false
+              }
+            },
+            {
+              "type": "NON_FAST_FORWARD",
+              "parameters": null
+            },
+            {
+              "type": "REQUIRED_LINEAR_HISTORY",
+              "parameters": null
+            },
+            {
+              "type": "DELETION",
+              "parameters": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -590,3 +590,15 @@ actionable.
   to the detail costs no point (1 for one PR, 23 for a batch of 20, 58
   for 50, before and after; dry run on cli/cli). A reply in a thread
   is a review with an empty body.
+- A required check's app (#631, live 2026-11-19): a ruleset gives it
+  in GraphQL (`RequiredStatusChecksParameters.requiredStatusChecks {
+  integrationId }`, `null`: any source; no extra point). Branch
+  protection does not: `refUpdateRule` has names only, and
+  `Ref.branchProtectionRule` is `null` for a non-admin. REST
+  `GET /repos/{o}/{r}/branches/{b}` gives
+  `protection.required_status_checks.checks[].app_id` to anyone (one
+  core request, about 0.5 s). A commit status has no app anywhere:
+  GraphQL `StatusContext.creator` and REST `creator` are the app's bot
+  user (its own ID), and a private app answers 404 on `/apps/{slug}`.
+  Rulesets bind statuses to apps too: home-assistant/core `ha-bot`
+  (app 97978), grafana `policy-bot` (app 3306711).

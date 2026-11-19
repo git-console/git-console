@@ -177,6 +177,13 @@ actionable.
   with no workflow). A check seen with no app is the same check when
   the next read brings its app (`changes::without_app`): the upgrade
   must mark nothing.
+- A required check matches by its rule's source (#631):
+  `BaseRules::checks` holds one `Source` per rule (`Any`, `App(id)`,
+  `Unknown`). Ask `BaseRules::requires` per check; never match
+  `required_checks` by name alone. Under a bound rule only a known
+  other app is left out; a check with no app (a status, a private app)
+  counts by name, as `same_job` does (a status bound to an app is
+  common: grafana `policy-bot`, home-assistant `ha-bot`).
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).

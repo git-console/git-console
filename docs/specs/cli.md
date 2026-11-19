@@ -999,10 +999,12 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `conclusion` are GitHub's, verbatim, so `unknown` says what GitHub
   sent. Each check (and each check of a board row) has `required`
   (NEX-406): `true` when the base branch's rules name it, as `pr
-  status`'s `required_checks` (by name; a rule that binds a check to one
-  app is not told apart, so another app's check of that name also says
-  `true`); `false`
-  when those rules were read whole and do not; `null` where `pr status`
+  status`'s `required_checks`, and take its app (#631: a ruleset can
+  take one app's check of the name; branch protection and other rules
+  take any app's; a check with no known app, such as a commit status or
+  a private app, matches by name); `false`
+  when those rules were read whole and do not, or take only another
+  known app's check of the name; `null` where `pr status`
   says `required_checks` is `"unknown"`: the rules were not read for the
   PR's head, or GitHub listed them in part. `attempt` is the workflow
   run's attempt (1, or more after a re-run; `null` for another app's

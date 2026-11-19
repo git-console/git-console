@@ -327,8 +327,14 @@ tool copies the matching section into the GitHub release notes.
   gives none, or a check stored before this change) matches by name
   only when the commit has no run of that app. Two apps' checks of one
   name are also two checks in the PR view, `ci` and the checks view, so
-  another app's newer pass no longer hides a failure; a required check
-  is still matched by name, so a failure of either app's check fails it.
+  another app's newer pass no longer hides a failure. A ruleset that
+  takes a required check from one app (#631) never counts another
+  known app's check of the name, in the merge blockers and in `ci`'s
+  `required`: it neither fails nor passes the rule. A check with no
+  known app (a commit status, a private app) still counts by name. A
+  rule with any source, and branch protection (whose app GitHub shows
+  only to admins), count every app's check of the name, so a failure
+  of either fails it.
 - `/` filters the checks view, overlap, the path view and the x-ray
   tree (NEX-389), with the keys of the lists' `/`: Esc puts back a
   filter you refine, then clears it, and the cursor stays on its item.

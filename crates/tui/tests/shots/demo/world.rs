@@ -887,6 +887,7 @@ fn detail(p: &Pr) -> PrDetailView {
                 eta_secs: Some(300),
             }),
             rules: Some(BaseRules {
+                checks: Vec::new(),
                 required_checks: vec!["build".into(), "test (linux)".into(), "test (macos)".into()],
                 required_approvals: Some(1),
                 threads_must_resolve: true,

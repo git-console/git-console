@@ -17006,6 +17006,7 @@ mod merge_line {
             mergeable: Some("MERGEABLE".into()),
             queue: None,
             rules: Some(BaseRules {
+                checks: Vec::new(),
                 required_checks: vec!["test (linux)".into(), "test (macos)".into(), "e2e".into()],
                 required_approvals: Some(2),
                 threads_must_resolve: true,

@@ -4564,16 +4564,20 @@ pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "des
 
 /// Whether a check must pass before the PR can merge (NEX-406): its name
 /// is one of the base branch's required checks that `pr status` names
-/// (`required_checks`), matched by name as `merge` matches them for the
-/// blockers. `None` where `pr status` says `"unknown"`: the rules were
-/// not read for the row's head, or GitHub listed them in part, so a name
-/// may be missing.
+/// (`required_checks`), and its app is the one the rule takes, as `merge`
+/// matches them for the blockers (#631): another known app's check of
+/// the name is not required; a check with no known app matches by name.
+/// `None` where `pr status` says `"unknown"`: the rules were not read
+/// for the row's head, or GitHub listed them in part, so a name may be
+/// missing.
 fn required_of<'a>(
     pr: &crate::cache::PrSummary,
     detail: &'a crate::cache::PrDetailView,
-) -> impl Fn(&str) -> Option<bool> + 'a {
-    let known = required_checks(pr, Some(detail));
-    move |name| known.map(|names| names.iter().any(|n| n == name))
+) -> impl Fn(&crate::cache::CheckRecord) -> Option<bool> + 'a {
+    let rules = head_facts(pr, Some(detail))
+        .and_then(|f| f.rules.as_ref())
+        .filter(|r| r.complete);
+    move |c| rules.map(|r| r.requires(&c.name, c.app_id))
 }
 
 /// One stored check as GitHub reported it, with ngt's word for it.
@@ -4700,7 +4704,7 @@ pub fn ci_board_records(
             let shown = look
                 .into_iter()
                 .take(at_most)
-                .map(|(o, c)| check_facts(o, c, required(&c.name)))
+                .map(|(o, c)| check_facts(o, c, required(c)))
                 .collect::<Vec<_>>();
             (shown, left_out)
         });
@@ -4876,7 +4880,7 @@ pub fn ci_checks_records(
     let mut checks: Vec<C> = sorted
         .into_iter()
         .map(|(o, c)| {
-            let f = check_facts(o, c, required(&c.name));
+            let f = check_facts(o, c, required(c));
             C::Check(Box::new(r::CiCheck {
                 name: f.name,
                 workflow: f.workflow,
@@ -5881,6 +5885,39 @@ mod golden {
                 .unwrap()
                 .contains(&"description".into())
         );
+    }
+
+    /// #631: a rule that takes one app's check marks that app's check
+    /// required, and a check whose app is not known (a status, a private
+    /// app), by name as before. Only another known app's check of the
+    /// name is not required.
+    #[test]
+    fn a_check_of_another_app_is_not_required() {
+        use crate::merge::{BaseRules, MergeFacts, RequiredCheck, Source};
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let mut detail = checks_detail(1, |_| ("COMPLETED", Some("FAILURE")));
+        let name = detail.checks[0].name.clone();
+        detail.merge = Some(MergeFacts {
+            rules: Some(BaseRules {
+                required_checks: vec![name.clone()],
+                checks: vec![RequiredCheck {
+                    name,
+                    source: Source::App(1),
+                }],
+                complete: true,
+                ..BaseRules::default()
+            }),
+            ..MergeFacts::default()
+        });
+        let required = |app: Option<u64>| {
+            let mut d = detail.clone();
+            d.checks[0].app_id = app;
+            ci_checks_records("me@github.com", &pr, &d, false, 10, &vis)[1]["required"].clone()
+        };
+        assert_eq!(required(Some(1)), Value::Bool(true));
+        assert_eq!(required(Some(2)), Value::Bool(false));
+        assert_eq!(required(None), Value::Bool(true));
     }
 
     /// NEX-416 (review of #594): `--needs-look` also stops at

@@ -126,6 +126,11 @@ pub struct QueueEntry {
 pub struct BaseRules {
     /// Check and status names that must pass.
     pub required_checks: Vec<String>,
+    /// Where each required check must come from (#631): one entry per
+    /// rule, so a name can have more than one. A name with no entry
+    /// (rules stored before #631) is `Source::Unknown`.
+    #[serde(default)]
+    pub checks: Vec<RequiredCheck>,
     /// Approving reviews required; `None`: no such rule.
     pub required_approvals: Option<u32>,
     /// Conversations must be resolved before merging.
@@ -133,6 +138,60 @@ pub struct BaseRules {
     /// False when the answer listed only some of the rulesets: then a
     /// required check can be missing from `required_checks`.
     pub complete: bool,
+}
+
+/// A required check and the source a rule binds it to (#631).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RequiredCheck {
+    pub name: String,
+    pub source: Source,
+}
+
+/// Which checks of a required name count for a rule (#631).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// The rule takes the name from any app or status.
+    Any,
+    /// The rule takes only this app's check run: the app's database ID,
+    /// as `CheckRecord::app_id` holds it. A check whose app is known and
+    /// differs never counts; one whose app is not known counts by name.
+    App(u64),
+    /// The rule can name an app, but ngt did not read it: branch
+    /// protection (GraphQL gives its app to admins only; REST would cost
+    /// one more request per read) and rules stored before #631. ngt
+    /// matches by name, as for `Any`.
+    Unknown,
+}
+
+impl BaseRules {
+    /// The sources the rules give `name`; `Unknown` when they give none.
+    fn sources(&self, name: &str) -> Vec<Source> {
+        let v: Vec<Source> = self
+            .checks
+            .iter()
+            .filter(|c| c.name == name)
+            .map(|c| c.source)
+            .collect();
+        if v.is_empty() {
+            vec![Source::Unknown]
+        } else {
+            v
+        }
+    }
+
+    /// Whether a check of `name` from app `app_id` must pass (#631):
+    /// false when no rule names it, or when every rule that names it
+    /// takes another app and the check's app is known. A check whose app
+    /// is not known (a commit status, a private app, a check stored
+    /// before ngt read apps) is matched by name, as rule 85 does.
+    pub fn requires(&self, name: &str, app_id: Option<u64>) -> bool {
+        self.required_checks.iter().any(|n| n == name)
+            && self.sources(name).into_iter().any(|source| match source {
+                Source::Any | Source::Unknown => true,
+                Source::App(a) => app_id.is_none_or(|b| a == b),
+            })
+    }
 }
 
 /// Can the PR merge, as GitHub says.
@@ -432,10 +491,12 @@ fn blockers(f: &MergeFacts, cx: &Context<'_>) -> Vec<Blocker> {
 
 /// The required checks that failed, never reported, or still run, by the
 /// newest run of each check (NEX-89). A check and a status with the same
-/// name must both pass (GitHub docs). Skipped and neutral pass. A rule
-/// names a check without its app here (#631): when two apps report a
-/// check of that name, each app's newest run counts, and a failure of
-/// either fails the rule (NEX-396; before, only the newer run counted).
+/// name must both pass (GitHub docs). Skipped and neutral pass. Each rule
+/// counts the checks of its source (#631): a rule that takes any source
+/// (or whose app ngt did not read) counts each app's newest run, and a
+/// failure of any fails it (NEX-396). A rule bound to one app never
+/// counts a run of another known app; a check whose app is not known (a
+/// status, a private app) counts by name, as before #631.
 fn required(
     r: &BaseRules,
     checks: &[CheckRecord],
@@ -444,23 +505,34 @@ fn required(
     let (kept, _) = newest(checks, events);
     let (mut failing, mut missing, mut pending) = (Vec::new(), Vec::new(), Vec::new());
     for name in &r.required_checks {
-        let outcomes: Vec<Outcome> = kept
-            .iter()
-            .filter(|c| c.name == *name)
-            .map(|c| outcome(c))
-            .collect();
-        if outcomes.is_empty() {
-            // Only a complete rule set and check list can say "never
-            // reported".
-            if r.complete {
-                missing.push(name.clone());
+        let named: Vec<&CheckRecord> = kept.iter().copied().filter(|c| c.name == *name).collect();
+        let (mut failed, mut absent, mut running) = (false, false, false);
+        for source in r.sources(name) {
+            let counted: Vec<&CheckRecord> = match source {
+                Source::Any | Source::Unknown => named.clone(),
+                Source::App(a) => named
+                    .iter()
+                    .copied()
+                    .filter(|c| c.app_id.is_none_or(|b| b == a))
+                    .collect(),
+            };
+            if counted.is_empty() {
+                // Only a complete rule set and check list can say "never
+                // reported".
+                absent |= r.complete;
+                continue;
             }
-        } else if outcomes
-            .iter()
-            .any(|o| matches!(o, Outcome::Failed | Outcome::Cancelled))
-        {
+            let outcomes: Vec<Outcome> = counted.iter().map(|c| outcome(c)).collect();
+            failed |= outcomes
+                .iter()
+                .any(|o| matches!(o, Outcome::Failed | Outcome::Cancelled));
+            running |= outcomes.contains(&Outcome::Running);
+        }
+        if failed {
             failing.push(name.clone());
-        } else if outcomes.contains(&Outcome::Running) {
+        } else if absent {
+            missing.push(name.clone());
+        } else if running {
             pending.push(name.clone());
         }
     }
@@ -574,6 +646,7 @@ mod tests {
             mergeable: Some("MERGEABLE".into()),
             queue: None,
             rules: Some(BaseRules {
+                checks: Vec::new(),
                 required_checks: required.iter().map(|s| (*s).to_owned()).collect(),
                 required_approvals: Some(2),
                 threads_must_resolve: true,
@@ -753,6 +826,150 @@ mod tests {
             waits(Some(&f), &Context::default()).0,
             Verdict::InQueue(QueueEntry { position: 1, .. })
         ));
+    }
+
+    /// A check run of app `app` with no workflow, or with `app: None`, a
+    /// check whose app is not known (a private app).
+    fn by_app(id: u64, name: &str, app: Option<u64>, conclusion: &str) -> CheckRecord {
+        CheckRecord {
+            app_id: app,
+            workflow: None,
+            event: None,
+            ..run(id, name, "COMPLETED", Some(conclusion))
+        }
+    }
+
+    fn status(id: u64, name: &str, state: &str) -> CheckRecord {
+        CheckRecord {
+            kind: CheckKind::Status,
+            key: format!("status:{id}"),
+            workflow: None,
+            event: None,
+            status: None,
+            ..run(id, name, "COMPLETED", Some(state))
+        }
+    }
+
+    fn bound(required: &[(&str, Source)]) -> MergeFacts {
+        let mut f = facts("BLOCKED", &[]);
+        let r = f.rules.as_mut().unwrap();
+        for (name, source) in required {
+            if !r.required_checks.iter().any(|n| n == name) {
+                r.required_checks.push((*name).to_owned());
+            }
+            r.checks.push(RequiredCheck {
+                name: (*name).to_owned(),
+                source: *source,
+            });
+        }
+        f
+    }
+
+    fn check_blockers(f: &MergeFacts, checks: &[CheckRecord]) -> Vec<Blocker> {
+        let cx = Context {
+            checks: Some((checks, true)),
+            ..Context::default()
+        };
+        waits(Some(f), &cx).1
+    }
+
+    /// #631: two apps report `build`, and the rule takes app 1's. Only
+    /// app 1's run decides: app 2's failure does not fail the rule, app
+    /// 2's pass does not pass it, and with no run of app 1 the check is
+    /// not reported.
+    #[test]
+    fn a_rule_bound_to_one_app_counts_only_its_runs() {
+        let rule = bound(&[("build", Source::App(1))]);
+        let failing = Blocker::RequiredChecksFailing(vec!["build".into()]);
+        let missing = Blocker::RequiredChecksMissing(vec!["build".into()]);
+        let passes = [
+            by_app(1, "build", Some(1), "SUCCESS"),
+            by_app(2, "build", Some(2), "FAILURE"),
+        ];
+        assert_eq!(check_blockers(&rule, &passes), [Blocker::Unexplained]);
+        let fails = [
+            by_app(1, "build", Some(1), "FAILURE"),
+            by_app(2, "build", Some(2), "SUCCESS"),
+        ];
+        assert_eq!(check_blockers(&rule, &fails), [failing]);
+        let other = [by_app(2, "build", Some(2), "SUCCESS")];
+        assert_eq!(check_blockers(&rule, &other), [missing]);
+        // Per check, as `ngt ci` marks them.
+        let r = rule.rules.as_ref().unwrap();
+        assert!(r.requires("build", Some(1)));
+        assert!(!r.requires("build", Some(2)));
+        assert!(!r.requires("lint", Some(1)));
+    }
+
+    /// #631: a rule that takes any source counts each app's newest run,
+    /// as NEX-396 does: a failure of either fails it. Rules stored before
+    /// #631, and branch protection, name no source: the same.
+    #[test]
+    fn a_rule_with_any_source_counts_every_app() {
+        let checks = [
+            by_app(1, "build", Some(1), "SUCCESS"),
+            by_app(2, "build", Some(2), "FAILURE"),
+        ];
+        let failing = Blocker::RequiredChecksFailing(vec!["build".into()]);
+        for rule in [
+            bound(&[("build", Source::Any)]),
+            bound(&[("build", Source::Unknown)]),
+            facts("BLOCKED", &["build"]),
+        ] {
+            assert_eq!(
+                check_blockers(&rule, &checks),
+                std::slice::from_ref(&failing)
+            );
+            let r = rule.rules.as_ref().unwrap();
+            assert!(r.requires("build", Some(2)));
+            assert!(r.requires("build", None));
+        }
+        // Rules stored before #631 have no `checks`: each name is Unknown.
+        let old: BaseRules = serde_json::from_str(
+            r#"{"required_checks":["build"],"required_approvals":null,"threads_must_resolve":false,"complete":true}"#,
+        )
+        .unwrap();
+        assert_eq!(old.sources("build"), [Source::Unknown]);
+        // Branch protection takes any source, a ruleset app 1: both
+        // rules hold, so app 2's failure still fails the check.
+        let both = bound(&[("build", Source::Unknown), ("build", Source::App(1))]);
+        assert_eq!(check_blockers(&both, &checks), [failing]);
+    }
+
+    /// #631: a rule takes app 1's `build`, and a `build` has no app ngt
+    /// knows: a commit status (GraphQL gives none; grafana's
+    /// `policy-bot`, home-assistant's `ha-bot`), or a private app's run.
+    /// It counts by name, as before #631: a pending status still reads
+    /// "running", a failed one "failing". Only a known other app's run
+    /// is left out.
+    #[test]
+    fn a_check_of_an_unknown_app_counts_by_name_for_a_bound_rule() {
+        let rule = bound(&[("build", Source::App(1))]);
+        let named = |b: fn(Vec<String>) -> Blocker| b(vec!["build".into()]);
+        let running = named(Blocker::RequiredChecksPending);
+        let failing = named(Blocker::RequiredChecksFailing);
+        assert_eq!(
+            check_blockers(&rule, &[status(1, "build", "PENDING")]),
+            [running]
+        );
+        assert_eq!(
+            check_blockers(&rule, &[status(1, "build", "FAILURE")]),
+            std::slice::from_ref(&failing)
+        );
+        assert_eq!(
+            check_blockers(&rule, &[status(1, "build", "SUCCESS")]),
+            [Blocker::Unexplained]
+        );
+        let private = [by_app(1, "build", None, "FAILURE")];
+        assert_eq!(check_blockers(&rule, &private), [failing]);
+        // Another known app's failure next to a passing status: only the
+        // status counts.
+        let mixed = [
+            status(1, "build", "SUCCESS"),
+            by_app(2, "build", Some(2), "FAILURE"),
+        ];
+        assert_eq!(check_blockers(&rule, &mixed), [Blocker::Unexplained]);
+        assert!(rule.rules.as_ref().unwrap().requires("build", None));
     }
 
     /// What ngt does not know for this head claims nothing.

@@ -1,7 +1,8 @@
 # What a branch requires before a merge (NEX-79): its protection and its
 # rulesets. A non-member can read both. The PR detail reads it for the
 # PR's base; for a layer of a native stack, `detail::STACK_BASE` reads it
-# for the stack's base (NEX-131).
+# for the stack's base (NEX-131). A ruleset's required check names its
+# app (`integrationId`, #631); `refUpdateRule` gives names only.
 fragment BaseRules on Ref {
   refUpdateRule {
     requiredApprovingReviewCount requiredStatusCheckContexts
@@ -16,7 +17,7 @@ fragment BaseRules on Ref {
         ... on PullRequestParameters {
           requiredApprovingReviewCount requiredReviewThreadResolution
         }
-        ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+        ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } }
       }
     }
   }

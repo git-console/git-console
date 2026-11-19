@@ -427,6 +427,19 @@ fn cases() -> Vec<Case> {
             replay: by_number("zephyrproject-rtos", "zephyr", 120_221),
         },
         Case {
+            fixtures: &["base_rules_grafana_main.json"],
+            replay: Replay::Graphql(
+                concat!(
+                    "query { repository(owner: \"grafana\", name: \"grafana\") {\n",
+                    "  ref(qualifiedName: \"refs/heads/main\") { ...BaseRules }\n",
+                    "} }\n",
+                    include_str!("base_rules.graphql")
+                )
+                .into(),
+                json!({}),
+            ),
+        },
+        Case {
             fixtures: &[
                 "checks_page_pytorch_196435_2.json",
                 "checks_page_pytorch_196435_3.json",
