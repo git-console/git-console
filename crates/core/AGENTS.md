@@ -193,7 +193,9 @@ actionable.
   keeps the runs; review of #636).
   "Not reported yet" still needs the rules: only reported checks have
   `isRequired`. A test that builds a `CheckRecord` sets
-  `is_required: None` unless it tests this.
+  `is_required: None` unless it tests this. `agent::required_of` gives
+  `required` with its source, which agents read as `required_from`
+  (#637): keep both behind the same head gate.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).

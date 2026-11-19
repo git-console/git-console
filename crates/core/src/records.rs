@@ -1681,6 +1681,8 @@ pub struct CheckAnnotation {
     /// The check's name, as in its `job` record.
     pub check: String,
     pub job_id: Option<u64>,
+    /// As in its `job` record (#637).
+    pub app_id: Option<u64>,
     pub path: String,
     pub line: u32,
     pub end_line: u32,
@@ -1707,6 +1709,11 @@ pub struct FailedJob {
     /// The GitHub Actions job; `null` for another app's check or a commit
     /// status, which have no log here.
     pub job_id: Option<u64>,
+    /// The app that reported the check: its database ID on the host
+    /// (#637, NEX-396). Two apps' checks of one name are two jobs.
+    /// `null`: not known (a commit status, a private app, for which
+    /// GitHub gives none, or a check stored before ngt read apps).
+    pub app_id: Option<u64>,
     /// GitHub's conclusion or state, verbatim.
     pub conclusion: String,
     /// The check's page on the host.
@@ -1904,6 +1911,11 @@ pub struct CheckFacts {
     /// status` says `required_checks` is unknown: the rules were not
     /// read for the PR's head, or GitHub listed them in part.
     pub required: Option<bool>,
+    /// Where `required` came from (#637): `github` (GitHub's
+    /// `isRequired`, asked by a read of this PR alone) or `rules` (ngt
+    /// matched the base branch's rules: a background read of many PRs
+    /// cannot ask). `null` when `required` is `null`.
+    pub required_from: Option<&'static str>,
     /// A check run's workflow run attempt: 1 for the first run, more after
     /// a re-run (NEX-406). `null`: not a workflow run, read from a GitHub
     /// Enterprise Server (ngt does not ask: 3.19 to 3.21 lack it), or
@@ -2106,6 +2118,8 @@ pub struct CiCheck {
     pub url: Option<String>,
     /// As in `CheckFacts` (NEX-406).
     pub required: Option<bool>,
+    /// As in `CheckFacts` (#637).
+    pub required_from: Option<&'static str>,
     pub attempt: Option<u32>,
     pub description: Option<String>,
     pub trust: Trust,

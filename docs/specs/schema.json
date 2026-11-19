@@ -501,6 +501,15 @@
         "CheckAnnotation": {
           "description": "A check run's annotation on a file and line.",
           "properties": {
+            "app_id": {
+              "description": "As in its `job` record (#637).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "check": {
               "description": "The check's name, as in its `job` record.",
               "type": "string"
@@ -543,6 +552,7 @@
           "required": [
             "check",
             "job_id",
+            "app_id",
             "path",
             "line",
             "end_line",
@@ -1344,6 +1354,15 @@
                 }
               ]
             },
+            "app_id": {
+              "description": "The app that reported the check: its database ID on the host\n(#637, NEX-396). Two apps' checks of one name are two jobs.\n`null`: not known (a commit status, a private app, for which\nGitHub gives none, or a check stored before ngt read apps).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "base_error": {
               "anyOf": [
                 {
@@ -1486,6 +1505,7 @@
             "check",
             "workflow",
             "job_id",
+            "app_id",
             "conclusion",
             "url",
             "log",
@@ -2931,6 +2951,13 @@
                 "null"
               ]
             },
+            "required_from": {
+              "description": "Where `required` came from (#637): `github` (GitHub's\n`isRequired`, asked by a read of this PR alone) or `rules` (ngt\nmatched the base branch's rules: a background read of many PRs\ncannot ask). `null` when `required` is `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "started_at_ms": {
               "format": "int64",
               "type": [
@@ -2976,6 +3003,7 @@
             "completed_at_ms",
             "url",
             "required",
+            "required_from",
             "attempt",
             "description"
           ],
@@ -3788,6 +3816,13 @@
                 "null"
               ]
             },
+            "required_from": {
+              "description": "As in `CheckFacts` (#637).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "started_at_ms": {
               "format": "int64",
               "type": [
@@ -3834,6 +3869,7 @@
             "completed_at_ms",
             "url",
             "required",
+            "required_from",
             "attempt",
             "description",
             "trust"
@@ -4127,6 +4163,15 @@
         "CheckAnnotation": {
           "description": "A check run's annotation on a file and line.",
           "properties": {
+            "app_id": {
+              "description": "As in its `job` record (#637).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "check": {
               "description": "The check's name, as in its `job` record.",
               "type": "string"
@@ -4169,6 +4214,7 @@
           "required": [
             "check",
             "job_id",
+            "app_id",
             "path",
             "line",
             "end_line",
@@ -4199,6 +4245,15 @@
                 {
                   "type": "null"
                 }
+              ]
+            },
+            "app_id": {
+              "description": "The app that reported the check: its database ID on the host\n(#637, NEX-396). Two apps' checks of one name are two jobs.\n`null`: not known (a commit status, a private app, for which\nGitHub gives none, or a check stored before ngt read apps).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
               ]
             },
             "base_error": {
@@ -4343,6 +4398,7 @@
             "check",
             "workflow",
             "job_id",
+            "app_id",
             "conclusion",
             "url",
             "log",

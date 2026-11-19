@@ -4052,6 +4052,7 @@ pub fn annotation_records(job: &crate::failures::JobOut, trust: Trust) -> Vec<r:
         .map(|a| r::CheckAnnotation {
             check: check.clone(),
             job_id: job.read.job_id,
+            app_id: job.read.check.app_id,
             path: clean(&a.path),
             line: a.start_line,
             end_line: a.end_line,
@@ -4094,6 +4095,7 @@ pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::Fail
         check: clean(&c.name),
         workflow: c.workflow.as_deref().map(clean),
         job_id: job.read.job_id,
+        app_id: c.app_id,
         conclusion: c
             .conclusion
             .clone()
@@ -4571,21 +4573,21 @@ pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "des
 /// `None` for checks of an older head than the row's (`checks_stale`),
 /// and for a check not asked where `pr status` says `"unknown"`: the
 /// rules were not read for the row's head, or GitHub listed them in
-/// part, so a name may be missing.
+/// part, so a name may be missing. With the value, where it came from
+/// (#637): `"github"` (`isRequired`) or `"rules"`.
 fn required_of<'a>(
     pr: &crate::cache::PrSummary,
     detail: &'a crate::cache::PrDetailView,
-) -> impl Fn(&crate::cache::CheckRecord) -> Option<bool> + 'a {
+) -> impl Fn(&crate::cache::CheckRecord) -> Option<(bool, &'static str)> + 'a {
     let head = pr.details.as_ref().and_then(|r| r.head_sha.as_deref());
     // Checks of an older head say nothing for this one (`checks_stale`).
     let same_head = detail.head_sha.is_some() && detail.head_sha.as_deref() == head;
     let rules = head_facts(pr, Some(detail))
         .and_then(|f| f.rules.as_ref())
         .filter(|r| r.complete);
-    move |c| {
-        c.is_required
-            .filter(|_| same_head)
-            .or_else(|| rules.map(|r| r.requires(c)))
+    move |c| match c.is_required.filter(|_| same_head) {
+        Some(is) => Some((is, "github")),
+        None => rules.map(|r| (r.requires(c), "rules")),
     }
 }
 
@@ -4593,7 +4595,7 @@ fn required_of<'a>(
 fn check_facts(
     o: crate::checks::Outcome,
     c: &crate::cache::CheckRecord,
-    required: Option<bool>,
+    required: Option<(bool, &'static str)>,
 ) -> r::CheckFacts {
     r::CheckFacts {
         name: clean(&c.name),
@@ -4609,7 +4611,8 @@ fn check_facts(
         started_at_ms: c.started_at_ms,
         completed_at_ms: c.completed_at_ms,
         url: c.url.as_deref().map(clean),
-        required,
+        required: required.map(|(is, _)| is),
+        required_from: required.map(|(_, from)| from),
         attempt: c.attempt,
         description: c.description.as_deref().map(clean),
     }
@@ -4902,6 +4905,7 @@ pub fn ci_checks_records(
                 completed_at_ms: f.completed_at_ms,
                 url: f.url,
                 required: f.required,
+                required_from: f.required_from,
                 attempt: f.attempt,
                 description: f.description,
                 trust,
@@ -5951,6 +5955,148 @@ mod golden {
         let rows = ci_checks_records("me@github.com", &pr, &old, false, 10, &vis);
         assert_eq!(rows[0]["checks_stale"], Value::Bool(true), "{}", rows[0]);
         assert_eq!(rows[1]["required"], Value::Null);
+    }
+
+    /// #637: each check says where `required` came from: `github` where
+    /// the read asked `isRequired`, `rules` where the base rules decided,
+    /// `null` where `required` is `null` (rules not read, or an older
+    /// head, also with GitHub's word stored). The board's rows say the
+    /// same.
+    #[test]
+    fn a_check_says_where_required_came_from() {
+        use crate::merge::{BaseRules, MergeFacts};
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let detail = checks_detail(2, |i| match i {
+            0 => ("COMPLETED", Some("FAILURE")),
+            _ => ("COMPLETED", Some("SUCCESS")),
+        });
+        let failing = detail.checks[0].name.clone();
+        let case = |rules: bool, asked: [Option<bool>; 2], head: Option<String>| {
+            let mut d = detail.clone();
+            d.merge = rules.then(|| MergeFacts {
+                rules: Some(BaseRules {
+                    required_checks: vec![failing.clone()],
+                    complete: true,
+                    ..BaseRules::default()
+                }),
+                ..MergeFacts::default()
+            });
+            for (c, is) in d.checks.iter_mut().zip(asked) {
+                c.is_required = is;
+            }
+            if let Some(h) = head {
+                d.head_sha = Some(h);
+            }
+            let records = ci_checks_records("me@github.com", &pr, &d, false, 10, &vis);
+            let checks: Vec<(Value, Value)> = records[1..records.len() - 1]
+                .iter()
+                .map(|c| (c["required"].clone(), c["required_from"].clone()))
+                .collect();
+            let board = crate::ci::CiBoard {
+                mine: vec![crate::ci::BoardRow {
+                    pr: pr.clone(),
+                    ci: ngt_proto::CiState::Failure,
+                    detail: Some(d),
+                }],
+                mine_total: 1,
+                ..crate::ci::CiBoard::default()
+            };
+            let rows = ci_board_records("me@github.com", &board, 10, &vis, None);
+            let first = &rows[1]["checks"][0];
+            assert_eq!(
+                (first["required"].clone(), first["required_from"].clone()),
+                checks[0],
+                "the board's row says what `ci <PR>` says"
+            );
+            checks
+        };
+        let (t, f, null) = (Value::Bool(true), Value::Bool(false), Value::Null);
+        let (github, rules) = (Value::from("github"), Value::from("rules"));
+        // Not asked: the rules decide, worst first.
+        assert_eq!(
+            case(true, [None, None], None),
+            [(t.clone(), rules.clone()), (f.clone(), rules.clone())]
+        );
+        // Asked for one check only: GitHub's word for it, and the rules
+        // for the other. GitHub's `false` beats a rule that names it.
+        assert_eq!(
+            case(true, [Some(false), None], None),
+            [(f.clone(), github.clone()), (f.clone(), rules.clone())]
+        );
+        // GitHub's word with no rules read.
+        assert_eq!(
+            case(false, [Some(true), None], None),
+            [(t, github), (null.clone(), null.clone())]
+        );
+        // Neither: both `null`.
+        assert_eq!(
+            case(false, [None, None], None),
+            [(null.clone(), null.clone()), (null.clone(), null.clone())]
+        );
+        // An older head: `null`, also with GitHub's word stored.
+        assert_eq!(
+            case(true, [Some(true), Some(false)], Some("b".repeat(40))),
+            [(null.clone(), null.clone()), (null.clone(), null)]
+        );
+    }
+
+    /// #637: `annotation` and `job` records name the app of their check
+    /// (its database ID), so two apps' failed `build` checks differ;
+    /// `null` where the app is not known (a status, a private app).
+    #[test]
+    fn annotations_and_jobs_name_their_app() {
+        use crate::cache::CheckKind;
+        use crate::failures::{Annotation, JobOut, JobRead};
+        let job = |key: &str, kind: CheckKind, app: Option<u64>| {
+            let mut check = checks_detail(1, |_| ("COMPLETED", Some("FAILURE"))).checks[0].clone();
+            (check.key, check.kind, check.app_id) = (key.into(), kind, app);
+            check.name = "build".into();
+            JobOut {
+                read: JobRead {
+                    check,
+                    job_id: None,
+                    annotations: Some(Ok(vec![])),
+                    log: None,
+                    skipped: false,
+                },
+                annotations: vec![Annotation {
+                    path: "src/lib.rs".into(),
+                    start_line: 9,
+                    end_line: 9,
+                    level: "failure".into(),
+                    title: "mismatched types".into(),
+                    message: "expected `String`".into(),
+                }],
+                excerpt: None,
+                log_total: None,
+                log_skipped: None,
+                origin: None,
+            }
+        };
+        let trust = Trust::host_text(crate::records::Confidentiality::Public);
+        for (job, app) in [
+            (
+                job("run:1", CheckKind::Run, Some(15368)),
+                Value::from(15368),
+            ),
+            (
+                job("run:2", CheckKind::Run, Some(257293)),
+                Value::from(257293),
+            ),
+            (job("run:3", CheckKind::Run, None), Value::Null),
+            (job("status:S_1", CheckKind::Status, None), Value::Null),
+        ] {
+            let annotations = annotation_records(&job, trust);
+            assert_eq!(annotations.len(), 1);
+            assert_eq!(
+                serde_json::to_value(&annotations[0]).unwrap()["app_id"],
+                app
+            );
+            let rec = serde_json::to_value(failed_job_record(&job, trust)).unwrap();
+            assert_eq!(rec["app_id"], app);
+            assert_eq!(rec["check"], "build");
+        }
     }
 
     /// NEX-416 (review of #594): `--needs-look` also stops at
@@ -7079,7 +7225,11 @@ mod golden {
                        2026-09-12T23:56:21.4Z ##[error]Process completed with exit code 101.\n";
             let reads = vec![
                 JobRead {
-                    check: check("run:5", "build", Some("CI")),
+                    // GitHub Actions' app (#637); the others have none.
+                    check: CheckRecord {
+                        app_id: Some(15368),
+                        ..check("run:5", "build", Some("CI"))
+                    },
                     job_id: Some(5),
                     annotations: Some(Ok(vec![
                         Annotation {
