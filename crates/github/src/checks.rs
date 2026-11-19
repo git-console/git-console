@@ -144,7 +144,16 @@ fn capped(s: String) -> String {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckSuite {
+    app: Option<CheckApp>,
     workflow_run: Option<WorkflowRun>,
+}
+
+/// The app that made a check run: its database ID tells two apps'
+/// checks of one name apart (NEX-396).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckApp {
+    database_id: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -397,7 +406,10 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
     };
     match c.typename.as_str() {
         "CheckRun" => {
-            let run = c.check_suite.and_then(|s| s.workflow_run);
+            let (app, run) = match c.check_suite {
+                Some(s) => (s.app, s.workflow_run),
+                None => (None, None),
+            };
             Ok(Some(CheckRecord {
                 key: format!(
                     "run:{}",
@@ -414,6 +426,7 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
                 completed_at_ms: time(c.completed_at, "check end time")?,
                 url: c.details_url,
                 description: c.title.map(capped),
+                app_id: app.and_then(|a| a.database_id).filter(|id| *id > 0),
             }))
         }
         "StatusContext" => Ok(Some(CheckRecord {
@@ -432,6 +445,7 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
             url: c.target_url,
             attempt: None,
             description: c.description.map(capped),
+            app_id: None,
         })),
         _ => {
             tracing::warn!("unknown check kind; not shown");
@@ -579,6 +593,25 @@ mod tests {
         let uv = page("uv_23223");
         assert_eq!(uv.len(), 6);
         assert!(uv.iter().all(|c| c.attempt == Some(2)), "{uv:?}");
+    }
+
+    /// NEX-396 (grafana#137900, app IDs read live 2026-11-19): each check
+    /// run keeps its app's database ID, the one `checkSuite.app` gives on
+    /// the base too. Socket Security's two checks share their app; a
+    /// commit status has none. Semgrep's app is private to grafana:
+    /// GraphQL gives no app for it (REST does), so it has none. A fixture
+    /// from before NEX-396 has no app.
+    #[test]
+    fn a_check_run_keeps_its_app() {
+        let grafana = page("grafana_137900");
+        let app = |name: &str| grafana.iter().find(|c| c.name == name).unwrap().app_id;
+        assert_eq!(app("signed-commits"), Some(15_368), "GitHub Actions");
+        assert_eq!(app("Cursor Bugbot"), Some(1_210_556));
+        assert_eq!(app("Socket Security: Pull Request Alerts"), Some(156_372));
+        assert_eq!(app("Socket Security: Project Report"), Some(156_372));
+        assert_eq!(app("semgrep-cloud-platform/scan"), None, "a private app");
+        assert_eq!(app("policy-bot"), None, "a status");
+        assert!(page("uv_23223").iter().all(|c| c.app_id.is_none()));
     }
 
     /// pytorch#196435 has 340 contexts; its one failure is on page 3.

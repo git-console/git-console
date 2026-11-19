@@ -587,6 +587,7 @@ fn check(id: u64, name: &str, conclusion: Option<&str>, started: i64, took: i64)
         _ => "Tests",
     };
     CheckRecord {
+        app_id: None,
         key: format!("run:{id}"),
         kind: CheckKind::Run,
         name: name.into(),

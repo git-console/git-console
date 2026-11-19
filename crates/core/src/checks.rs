@@ -82,9 +82,18 @@ pub fn raw(c: &CheckRecord) -> String {
 }
 
 /// What makes two runs the same check (NEX-89): its kind, name,
-/// workflow and event. A re-run or a new push gives a new run of the same
-/// check; the run's key changes, this does not.
-pub type Same<'a> = (CheckKind, &'a str, Option<&'a str>, Option<&'a str>);
+/// workflow, event and app. A re-run or a new push gives a new run of the
+/// same check; the run's key changes, this does not. Two apps can report
+/// a check of one name: they are two checks (NEX-396). Within one read,
+/// no app (a private app) and an app are two apps; a detail stored
+/// before ngt read apps has none for any check.
+pub type Same<'a> = (
+    CheckKind,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<u64>,
+);
 
 pub fn same(c: &CheckRecord) -> Same<'_> {
     (
@@ -92,6 +101,7 @@ pub fn same(c: &CheckRecord) -> Same<'_> {
         c.name.as_str(),
         c.workflow.as_deref(),
         c.event.as_deref(),
+        c.app_id,
     )
 }
 
@@ -155,6 +165,7 @@ mod tests {
 
     fn run(status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
+            app_id: None,
             key: "run:1".into(),
             kind: CheckKind::Run,
             name: "n".into(),
@@ -239,6 +250,31 @@ mod tests {
         assert_eq!((keys, replaced), (vec!["run:9", "run:4", "run:12"], 2));
         // Checks stored before events were read are all kept.
         assert_eq!(newest(&checks, false), (checks.iter().collect(), 0));
+    }
+
+    /// NEX-396: CodSpeed and Socket Security both report `build`, which
+    /// has no workflow and no event. Socket's newer pass does not hide
+    /// CodSpeed's failure; CodSpeed's re-run replaces its older run.
+    /// Checks stored before ngt read apps have none: one check, as before.
+    #[test]
+    fn two_apps_checks_of_one_name_are_two_checks() {
+        let app = |id: u64, app: Option<u64>, conclusion: &str| CheckRecord {
+            key: format!("run:{id}"),
+            name: "build".into(),
+            app_id: app,
+            ..run("COMPLETED", Some(conclusion))
+        };
+        let checks = [
+            app(1, Some(257_293), "SUCCESS"),
+            app(2, Some(257_293), "FAILURE"),
+            app(3, Some(156_372), "SUCCESS"),
+        ];
+        let (kept, replaced) = newest(&checks, true);
+        let keys: Vec<&str> = kept.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!((keys, replaced), (vec!["run:2", "run:3"], 1));
+        let old = [app(1, None, "FAILURE"), app(2, None, "SUCCESS")];
+        let (kept, replaced) = newest(&old, true);
+        assert_eq!((kept[0].key.as_str(), replaced), ("run:2", 1));
     }
 
     #[test]

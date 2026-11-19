@@ -413,6 +413,9 @@ pub enum RollupContext {
         conclusion: Option<String>,
         /// The app that made it, such as "CodSpeed" or "GitHub Actions".
         app: Option<String>,
+        /// The app's database ID: the app's key across commits, as a
+        /// rename keeps it (NEX-396). `None`: GitHub gave none.
+        app_id: Option<u64>,
         /// Its Actions workflow and the event that started it; `None`
         /// for another app.
         workflow: Option<String>,
@@ -489,6 +492,7 @@ fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
                 app,
                 workflow,
                 event,
+                ..
             } => {
                 if matches!(event.as_deref(), Some("push" | "merge_group")) != push {
                     continue;
@@ -3642,6 +3646,7 @@ mod tests {
     fn failing_checks_name_what_the_runs_do_not() {
         let run = |id: u64, name: &str, conclusion: &str, app: &str, wf: Option<(&str, &str)>| {
             RollupContext::Run {
+                app_id: None,
                 id,
                 name: name.into(),
                 conclusion: Some(conclusion.into()),

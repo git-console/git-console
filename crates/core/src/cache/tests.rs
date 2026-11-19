@@ -25,12 +25,20 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 83 (NEX-372): no digest of a PR's words. Run it first
-/// in a test that sets `user_version` to 82. The other `UNDO_` texts
-/// undo it too, except those that only follow another one (`UNDO_69`,
+/// Undoes step 85 (NEX-396): no app of a check. Run it first in a
+/// test that sets `user_version` to 84. The other `UNDO_` texts undo it
+/// too, except those that only follow another one (`UNDO_69`,
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
-/// EXISTS`.
+/// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
+const UNDO_85: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+";
+
+/// Undoes steps 85 and 83 (NEX-396, NEX-372): no app of a check, no
+/// digest of a PR's words. Run it first in a test that sets
+/// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ";
 
@@ -39,6 +47,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
@@ -49,6 +58,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -60,6 +70,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -71,6 +82,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -84,6 +96,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -98,6 +111,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -116,6 +130,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -160,6 +175,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -212,6 +228,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -2484,6 +2501,7 @@ async fn sync_slots_have_one_winner() {
 
 fn check(key: &str, conclusion: &str) -> CheckRecord {
     CheckRecord {
+        app_id: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: format!("job {key}"),
@@ -2961,6 +2979,72 @@ async fn a_check_shows_against_the_median_of_its_passing_runs() {
     );
 }
 
+/// Review of #629 (NEX-396): two apps report `build` (no workflow). Each
+/// app's check shows against its own app's runs; a check with no app
+/// (a private app) against the runs with no app. An Actions job is keyed
+/// by its workflow: runs stored before ngt read apps still count for it.
+#[tokio::test]
+async fn each_apps_check_shows_against_its_own_median() {
+    use crate::cache::read::CheckMedian;
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    let dir = Dir::new("check-medians-apps");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let run = |key: &str, app: Option<u64>, workflow: Option<&str>, ms: i64| CheckRecord {
+        name: "build".into(),
+        workflow: workflow.map(Into::into),
+        app_id: app,
+        started_at_ms: Some(NOW - DAY - ms),
+        completed_at_ms: Some(NOW - DAY),
+        ..check(key, "SUCCESS")
+    };
+    let at = |number: u64, head: char, checks: Vec<CheckRecord>| {
+        let mut d = detail(checks, vec![]);
+        d.pr = with_ci(pr(1, number, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(head.to_string().repeat(40));
+        d
+    };
+    let mut others = Vec::new();
+    for i in 0..3 {
+        others.push(run(&format!("run:{}", 10 + i), Some(257_293), None, 1_000));
+        others.push(run(&format!("run:{}", 20 + i), Some(156_372), None, 9_000));
+        others.push(run(&format!("run:{}", 30 + i), None, None, 50_000));
+        // Stored before ngt read apps.
+        others.push(run(&format!("run:{}", 40 + i), None, Some("CI"), 7_000));
+    }
+    cache
+        .record_pr_detail(NOW - DAY, at(2, 'b', others))
+        .await
+        .unwrap();
+    let mine = at(
+        1,
+        'a',
+        vec![
+            run("run:1", Some(257_293), None, 1),
+            run("run:2", Some(156_372), None, 1),
+            run("run:3", None, None, 1),
+            run("run:4", Some(15_368), Some("CI"), 1),
+        ],
+    );
+    cache.record_pr_detail(NOW, mine).await.unwrap();
+    let d = stored(&cache).await;
+    let by: Vec<(&str, Option<i64>)> = d
+        .checks
+        .iter()
+        .map(|c| c.key.as_str())
+        .zip(d.check_medians.iter().map(|m| m.map(|m: CheckMedian| m.ms)))
+        .collect();
+    assert_eq!(
+        by,
+        [
+            ("run:1", Some(1_000)),
+            ("run:2", Some(9_000)),
+            ("run:3", Some(50_000)),
+            ("run:4", Some(7_000)),
+        ]
+    );
+}
+
 /// NEX-26: a detail fetch is stored and read back exactly; never fetched
 /// reads as `None` (unknown), not as "no checks".
 #[tokio::test]
@@ -3095,6 +3179,68 @@ async fn a_check_stored_before_its_attempt_reads_with_none() {
             .await;
         assert!(refused.is_err(), "{bad:?}");
         assert_eq!(facts(stored(&cache).await), good);
+    }
+}
+
+/// NEX-396: step 85 stores the app of a check run, in `pr_checks` and
+/// `check_history`. A check stored before it reads with no app (`null`,
+/// never a guess), so `ci failures` matches it by name; the next detail
+/// read stores the app. The schema refuses an app ID of 0 or on a commit
+/// status, and a refused write leaves the stored detail as it was.
+#[tokio::test]
+async fn a_check_stored_before_its_app_reads_with_none() {
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dir = Dir::new("check-app-upgrade");
+    let at = |c: CheckRecord| {
+        let mut d = detail(vec![c], vec![]);
+        d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(HEAD.into());
+        d
+    };
+    let mut c = check("run:1", "FAILURE");
+    c.workflow = None;
+    c.app_id = Some(257_293);
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        cache.record_pr_detail(200, at(c.clone())).await.unwrap();
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // The cache as the release before the step left it.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_85).unwrap();
+    conn.execute_batch("PRAGMA user_version = 84;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let apps =
+        |d: PrDetailView| -> Vec<Option<u64>> { d.checks.iter().map(|c| c.app_id).collect() };
+    let history = || async {
+        let runs = cache.check_runs(1, vec![HEAD.into()]).await.unwrap();
+        runs.iter().map(|r| r.app_id).collect::<Vec<_>>()
+    };
+    assert_eq!(apps(stored(&cache).await), [None]);
+    assert_eq!(history().await, [None]);
+    cache.record_pr_detail(300, at(c.clone())).await.unwrap();
+    assert_eq!(apps(stored(&cache).await), [Some(257_293)]);
+    assert_eq!(history().await, [Some(257_293)]);
+    for bad in [
+        CheckRecord {
+            app_id: Some(0),
+            ..c.clone()
+        },
+        CheckRecord {
+            key: "status:ci/legacy".into(),
+            kind: CheckKind::Status,
+            ..c.clone()
+        },
+    ] {
+        let refused = cache.record_pr_detail(400, at(bad.clone())).await;
+        assert!(refused.is_err(), "{bad:?}");
+        assert_eq!(apps(stored(&cache).await), [Some(257_293)]);
     }
 }
 

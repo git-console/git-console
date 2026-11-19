@@ -1806,6 +1806,7 @@ mod tests {
             head_sha: row.details.as_ref().unwrap().head_sha.clone(),
             checks: (1..=2)
                 .map(|i| CheckRecord {
+                    app_id: None,
                     key: format!("run:{i}"),
                     kind: CheckKind::Run,
                     name: "build".into(),

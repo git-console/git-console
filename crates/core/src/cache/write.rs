@@ -150,6 +150,12 @@ pub struct CheckRecord {
     /// commit status's description, verbatim (NEX-406). `None`: GitHub
     /// gave none, or the check was stored before ngt read it.
     pub description: Option<String>,
+    /// The database ID of the app that made a check run
+    /// (`checkSuite.app.databaseId`): it tells two apps' checks of one
+    /// name apart, and a rename keeps it (NEX-396). `None` for a commit
+    /// status, when GitHub gave no app, or for a check stored before ngt
+    /// read it.
+    pub app_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -960,6 +966,11 @@ pub(super) fn hold_events(conn: &Connection, until_ms: i64) -> Result<()> {
     Ok(())
 }
 
+/// A check's app ID as SQLite stores it (NEX-396).
+fn app_id(c: &CheckRecord) -> Result<Option<i64>> {
+    c.app_id.map(|id| to_i64(id, "app ID")).transpose()
+}
+
 /// Days a finished check run stays in `check_history` (NEX-263).
 pub const CHECK_HISTORY_DAYS: i64 = 30;
 
@@ -991,15 +1002,24 @@ fn record_check_history(
             execute_cached(
                 tx,
                 "INSERT INTO check_history (repo_db_id, check_key, name, workflow, head_oid,
-                                            conclusion, started_at_ms, completed_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                                            conclusion, started_at_ms, completed_at_ms, app_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (repo_db_id, check_key) DO UPDATE SET
                    name = excluded.name, workflow = excluded.workflow,
                    head_oid = excluded.head_oid, conclusion = excluded.conclusion,
                    started_at_ms = excluded.started_at_ms,
-                   completed_at_ms = excluded.completed_at_ms",
+                   completed_at_ms = excluded.completed_at_ms,
+                   app_id = excluded.app_id",
                 params![
-                    repo, c.key, c.name, c.workflow, head, conclusion, start, end
+                    repo,
+                    c.key,
+                    c.name,
+                    c.workflow,
+                    head,
+                    conclusion,
+                    start,
+                    end,
+                    app_id(c)?
                 ],
             )
             .map_err(|e| Error::cache("store a check's history", e))?;
@@ -1154,8 +1174,8 @@ pub(super) fn record_pr_detail(
             &tx,
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
                                     started_at_ms, completed_at_ms, url, event, attempt,
-                                    description)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                    description, app_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 pk,
                 c.key,
@@ -1173,6 +1193,7 @@ pub(super) fn record_pr_detail(
                 c.event,
                 c.attempt,
                 c.description,
+                app_id(c)?,
             ],
         )
         .map_err(|e| Error::cache("store a check", e))?;

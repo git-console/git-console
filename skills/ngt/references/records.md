@@ -267,8 +267,9 @@ records fits in `--max-bytes` (32768 by default).
 | `end` | `jobs`, `annotations`, `bytes` (text printed), `truncated` (something did not fit, or a job was not read) |
 
 Is the failure the PR's? (NEX-386) Each `job` says how the same job
-(workflow and job name, another app's check name, or a status's
-context) is on the tip of the PR's base branch now, read at
+(workflow and job name, another app's check name from the same app (a
+check with no app, such as a private app's, matches by name only when
+the commit has no run of the job's app), or a status's context) is on the tip of the PR's base branch now, read at
 `base_read_at_ms` (`base_oid` is that tip):
 
 | `base_state` | Meaning |

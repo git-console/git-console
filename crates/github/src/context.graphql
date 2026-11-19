@@ -2,13 +2,14 @@
 # NEX-89). Its own file: GitHub rejects a query with an unused fragment,
 # and the page query needs only this one. `title` and `description` say
 # why a check is red without a log read; `runAttempt` counts re-runs
-# (NEX-406). `context_server.graphql` is this file without `runAttempt`:
+# (NEX-406). The app's `databaseId` tells two apps' checks of one name
+# apart (NEX-396). `context_server.graphql` is this file without `runAttempt`:
 # GitHub Enterprise Server 3.19 to 3.21 refuse a query that names it.
 fragment Context on StatusCheckRollupContext {
   __typename
   ... on CheckRun {
     databaseId name status conclusion startedAt completedAt detailsUrl title
-    checkSuite { workflowRun { event runAttempt workflow { name } } }
+    checkSuite { app { databaseId } workflowRun { event runAttempt workflow { name } } }
   }
   ... on StatusContext { id context state targetUrl createdAt description }
 }

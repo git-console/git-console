@@ -8,6 +8,7 @@ fn oid(c: char) -> String {
 
 fn run(id: u64, workflow: Option<&str>, name: &str, conclusion: Option<&str>) -> RollupContext {
     RollupContext::Run {
+        app_id: None,
         id,
         name: name.into(),
         conclusion: conclusion.map(Into::into),
@@ -27,6 +28,7 @@ fn run(id: u64, workflow: Option<&str>, name: &str, conclusion: Option<&str>) ->
 fn job(workflow: Option<&str>, name: &str) -> Key {
     Key::Run {
         workflow: workflow.map(Into::into),
+        app: None,
         name: name.into(),
     }
 }
@@ -252,6 +254,7 @@ fn stored(head: char, run_id: u64, conclusion: &str) -> StoredRun {
         run_id,
         name: "build (macos-latest)".into(),
         workflow: WF.map(Into::into),
+        app_id: None,
         conclusion: conclusion.into(),
     }
 }
@@ -437,6 +440,7 @@ fn a_status_is_read_from_the_heads_contexts() {
 fn a_green_push_run_does_not_hide_a_red_pull_request_run() {
     let k = job(Some("CI"), "test");
     let ran = |id: u64, event: &str, conclusion: &str| RollupContext::Run {
+        app_id: None,
         id,
         name: "test".into(),
         conclusion: Some(conclusion.into()),
@@ -445,6 +449,7 @@ fn a_green_push_run_does_not_hide_a_red_pull_request_run() {
         event: Some(event.into()),
     };
     let check = |key: &str, event: &str| CheckRecord {
+        app_id: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: "test".into(),
@@ -505,6 +510,181 @@ fn stored_as(head: char, run_id: u64, name: &str, conclusion: &str) -> StoredRun
         run_id,
         name: name.into(),
         workflow: Some("CI".into()),
+        app_id: None,
         conclusion: conclusion.into(),
     }
+}
+
+/// Two apps' checks (IDs as on GitHub: CodSpeed and Socket Security).
+const CODSPEED: u64 = 257_293;
+const SOCKET: u64 = 156_372;
+
+/// A check run of another app, `app`, named `build`.
+fn of_app(id: u64, app: Option<u64>, conclusion: &str) -> RollupContext {
+    RollupContext::Run {
+        id,
+        name: "build".into(),
+        conclusion: Some(conclusion.into()),
+        app: None,
+        app_id: app,
+        workflow: None,
+        event: None,
+    }
+}
+
+fn app_job(app: Option<u64>) -> Key {
+    Key::Run {
+        workflow: None,
+        app,
+        name: "build".into(),
+    }
+}
+
+/// NEX-396: two apps report a check named `build`. Each is its own job
+/// on the base tip and below it: the other app's newer run does not
+/// decide. A third app's `build` is not run there. A key with no app (a
+/// check stored before ngt read apps) matches by name, as before.
+#[test]
+fn two_apps_checks_of_one_name_are_two_jobs_on_the_base() {
+    let keep = Retention::default();
+    let t = tip(vec![
+        of_app(1, Some(CODSPEED), "SUCCESS"),
+        of_app(2, Some(SOCKET), "FAILURE"),
+    ]);
+    let state = |k: Key| base_state(&t, &k, keep, NOW);
+    assert_eq!(state(app_job(Some(CODSPEED))), BaseState::Green);
+    assert_eq!(state(app_job(Some(SOCKET))), BaseState::Red);
+    assert_eq!(state(app_job(Some(1_210_556))), BaseState::NotRun);
+    assert_eq!(state(app_job(None)), BaseState::Red, "the newest by name");
+    // A context with no app matches each app's key by name.
+    let unknown = tip(vec![of_app(1, None, "FAILURE")]);
+    assert_eq!(
+        base_state(&unknown, &app_job(Some(CODSPEED)), keep, NOW),
+        BaseState::Red
+    );
+    // Below the tip: the newest run of the same app.
+    let below = vec![(
+        oid('1'),
+        vec![
+            of_app(3, Some(CODSPEED), "FAILURE"),
+            of_app(4, Some(SOCKET), "SUCCESS"),
+        ],
+    )];
+    let parents = [oid('1')];
+    let found = finished(&parents, &below, &app_job(Some(CODSPEED)));
+    assert_eq!(found.unwrap().map(|f| f.state), Some(BaseState::Red));
+}
+
+/// NEX-396: the PR's stored runs and the heads read now keep two apps'
+/// checks of one name apart. v1 stored CodSpeed's `build` green and
+/// Socket's red (newer); v2's head, read now, has CodSpeed's cancelled
+/// and Socket's green (newer). CodSpeed's job was last green at v1.
+/// A run stored before ngt read apps matches by name.
+#[test]
+fn two_apps_checks_of_one_name_have_their_own_push_range() {
+    let stored_app = |head: char, run_id: u64, app: Option<u64>, conclusion: &str| StoredRun {
+        head: oid(head),
+        run_id,
+        name: "build".into(),
+        workflow: None,
+        app_id: app,
+        conclusion: conclusion.into(),
+    };
+    let vs = versions(vec![
+        version(Some(1), Some('1')),
+        version(Some(2), Some('2')),
+        version(Some(3), Some('3')),
+    ]);
+    let k = app_job(Some(CODSPEED));
+    let mut heads = Heads::new(
+        &[
+            stored_app('1', 10, Some(CODSPEED), "SUCCESS"),
+            stored_app('1', 11, Some(SOCKET), "FAILURE"),
+        ],
+        &HashSet::new(),
+    );
+    assert_eq!(
+        heads_to_read(&vs, std::slice::from_ref(&k), &heads),
+        [oid('2')]
+    );
+    heads.add_read(
+        &[oid('2')],
+        vec![(
+            oid('2'),
+            vec![
+                of_app(20, Some(CODSPEED), "CANCELLED"),
+                of_app(21, Some(SOCKET), "SUCCESS"),
+            ],
+        )],
+    );
+    let r = range(&vs, false, &heads, &k, None);
+    assert_eq!(r.last_green.as_ref().and_then(|p| p.version), Some(1));
+    assert_eq!(numbers(&r.between), [Some(2)]);
+    assert!(r.complete);
+    let socket = range(&vs, false, &heads, &app_job(Some(SOCKET)), None);
+    assert_eq!(socket.last_green.as_ref().and_then(|p| p.version), Some(2));
+
+    // Stored before the schema step: no app, so the newest by name.
+    let old = Heads::new(
+        &[
+            stored_app('1', 10, None, "SUCCESS"),
+            stored_app('1', 11, None, "FAILURE"),
+            stored_app('2', 20, None, "SUCCESS"),
+        ],
+        &HashSet::new(),
+    );
+    let r = range(&vs, false, &old, &k, None);
+    assert_eq!(r.last_green.as_ref().and_then(|p| p.version), Some(2));
+    let r = range(&vs, false, &old, &app_job(None), None);
+    assert_eq!(r.last_green.as_ref().and_then(|p| p.version), Some(2));
+}
+
+/// Review of #629: a private app's check has no app ID (GraphQL gives
+/// none), but it is not the failed job's app. The PR's failed `build`
+/// is CodSpeed's; the base tip has CodSpeed's red `build` (run 100) and
+/// a private app's green `build` (run 200, newer). CodSpeed's own run
+/// decides: red. With no run of CodSpeed there, the name decides. On the
+/// PR's older pushes the stored runs follow the same rule.
+#[test]
+fn the_same_apps_run_comes_before_a_run_with_no_app() {
+    let keep = Retention::default();
+    let t = tip(vec![
+        of_app(100, Some(CODSPEED), "FAILURE"),
+        of_app(200, None, "SUCCESS"),
+    ]);
+    assert_eq!(
+        base_state(&t, &app_job(Some(CODSPEED)), keep, NOW),
+        BaseState::Red
+    );
+    assert_eq!(
+        base_state(&t, &app_job(Some(SOCKET)), keep, NOW),
+        BaseState::Green,
+        "no run of Socket: by name"
+    );
+    assert_eq!(base_state(&t, &app_job(None), keep, NOW), BaseState::Green);
+
+    let stored = |run_id: u64, app: Option<u64>, conclusion: &str| StoredRun {
+        head: oid('1'),
+        run_id,
+        name: "build".into(),
+        workflow: None,
+        app_id: app,
+        conclusion: conclusion.into(),
+    };
+    let vs = versions(vec![
+        version(Some(1), Some('1')),
+        version(Some(2), Some('2')),
+    ]);
+    let heads = Heads::new(
+        &[
+            stored(100, Some(CODSPEED), "FAILURE"),
+            stored(200, None, "SUCCESS"),
+        ],
+        &HashSet::new(),
+    );
+    let r = range(&vs, false, &heads, &app_job(Some(CODSPEED)), None);
+    assert_eq!(r.first_red.as_ref().and_then(|p| p.version), Some(1));
+    assert_eq!(r.last_green, None);
+    let r = range(&vs, false, &heads, &app_job(None), None);
+    assert_eq!(r.last_green.as_ref().and_then(|p| p.version), Some(1));
 }

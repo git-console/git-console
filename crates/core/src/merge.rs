@@ -432,7 +432,10 @@ fn blockers(f: &MergeFacts, cx: &Context<'_>) -> Vec<Blocker> {
 
 /// The required checks that failed, never reported, or still run, by the
 /// newest run of each check (NEX-89). A check and a status with the same
-/// name must both pass (GitHub docs). Skipped and neutral pass.
+/// name must both pass (GitHub docs). Skipped and neutral pass. A rule
+/// names a check without its app here (#631): when two apps report a
+/// check of that name, each app's newest run counts, and a failure of
+/// either fails the rule (NEX-396; before, only the newer run counted).
 fn required(
     r: &BaseRules,
     checks: &[CheckRecord],
@@ -549,6 +552,7 @@ mod tests {
 
     fn run(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
+            app_id: None,
             key: format!("run:{id}"),
             kind: CheckKind::Run,
             name: name.into(),

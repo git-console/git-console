@@ -53,6 +53,7 @@ impl JobInfo {
     /// them, which `checks::outcome` knows.
     pub fn check(&self, workflow: &str, event: &str) -> crate::cache::CheckRecord {
         crate::cache::CheckRecord {
+            app_id: None,
             key: format!("run:{}", self.id),
             kind: crate::cache::CheckKind::Run,
             name: self.name.clone(),

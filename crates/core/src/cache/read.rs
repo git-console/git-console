@@ -354,7 +354,8 @@ pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode
 }
 
 /// A check's median duration when it passes (NEX-263): its repo's runs of
-/// the same name and workflow that succeeded on other heads in the
+/// the same name and workflow (for another app's check, also of the same
+/// app, NEX-396) that succeeded on other heads in the
 /// `CHECK_HISTORY_DAYS` before the detail's fetch, from `check_history`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckMedian {
@@ -380,7 +381,7 @@ fn check_medians(
     let since = fetched_at_ms - super::write::CHECK_HISTORY_DAYS * 86_400_000;
     let mut stmt = conn
         .prepare_cached(
-            "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms
+            "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms, h.app_id
              FROM check_history h
              WHERE h.repo_db_id = (SELECT repo_db_id FROM pull_requests WHERE pk = ?1)
                AND h.conclusion = 'SUCCESS'
@@ -389,19 +390,26 @@ fn check_medians(
                AND h.name IN (SELECT name FROM pr_checks WHERE pr_pk = ?1)",
         )
         .map_err(|e| Error::cache("prepare check medians", e))?;
-    let mut by: HashMap<(String, Option<String>), Vec<i64>> = HashMap::new();
+    // An Actions job is keyed by its workflow; another app's check by its
+    // app too, with no app as one more app (NEX-396). Runs stored before
+    // ngt read apps keep counting for Actions jobs.
+    let app = |workflow: &Option<String>, app: Option<i64>| app.filter(|_| workflow.is_none());
+    let mut by: HashMap<(String, Option<String>, Option<i64>), Vec<i64>> = HashMap::new();
     let rows = stmt
         .query_map(params![pk, since, head], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Option<String>>(1)?,
                 r.get::<_, i64>(2)?,
+                r.get::<_, Option<i64>>(3)?,
             ))
         })
         .map_err(|e| Error::cache("read check medians", e))?;
     for row in rows {
-        let (name, workflow, ms) = row.map_err(|e| Error::cache("read check medians", e))?;
-        by.entry((name, workflow)).or_default().push(ms);
+        let (name, workflow, ms, app_id) =
+            row.map_err(|e| Error::cache("read check medians", e))?;
+        let app = app(&workflow, app_id);
+        by.entry((name, workflow, app)).or_default().push(ms);
     }
     Ok(checks
         .iter()
@@ -409,7 +417,8 @@ fn check_medians(
             if c.kind != CheckKind::Run {
                 return None;
             }
-            let runs = by.get_mut(&(c.name.clone(), c.workflow.clone()))?;
+            let key_app = app(&c.workflow, c.app_id.and_then(|id| i64::try_from(id).ok()));
+            let runs = by.get_mut(&(c.name.clone(), c.workflow.clone(), key_app))?;
             if runs.len() < MEDIAN_FROM {
                 return None;
             }
@@ -438,7 +447,7 @@ pub(super) fn check_runs(
     let repo = to_i64(repo_db_id, "repo ID")?;
     let mut stmt = conn
         .prepare_cached(
-            "SELECT check_key, name, workflow, conclusion FROM check_history
+            "SELECT check_key, name, workflow, conclusion, app_id FROM check_history
              WHERE repo_db_id = ?1 AND head_oid = ?2",
         )
         .map_err(|e| Error::cache("prepare check runs", e))?;
@@ -451,11 +460,13 @@ pub(super) fn check_runs(
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, String>(3)?,
+                    // The schema holds it above 0.
+                    r.get::<_, Option<i64>>(4)?.map(i64::unsigned_abs),
                 ))
             })
             .map_err(|e| Error::cache("read check runs", e))?;
         for row in rows {
-            let (key, name, workflow, conclusion) =
+            let (key, name, workflow, conclusion, app_id) =
                 row.map_err(|e| Error::cache("read check runs", e))?;
             let run_id = key
                 .strip_prefix("run:")
@@ -466,6 +477,7 @@ pub(super) fn check_runs(
                 run_id,
                 name,
                 workflow,
+                app_id,
                 conclusion,
             });
         }
@@ -4097,7 +4109,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
     let mut stmt = conn
         .prepare(
             "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
-                    completed_at_ms, url, event, attempt, description
+                    completed_at_ms, url, event, attempt, description, app_id
              FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
         )
         .map_err(err("read checks"))?;
@@ -4120,6 +4132,8 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                 event: r.get(9)?,
                 attempt: r.get(10)?,
                 description: r.get(11)?,
+                // The schema holds it above 0.
+                app_id: r.get::<_, Option<i64>>(12)?.map(i64::unsigned_abs),
             })
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)

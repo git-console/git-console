@@ -1408,6 +1408,7 @@ mod tests {
     fn a_failed_job_says_its_base_state_and_push_range() {
         use crate::origin::{Base, BaseState, Finished, Push, Range};
         let check = crate::cache::CheckRecord {
+            app_id: None,
             key: "run:1".into(),
             kind: crate::cache::CheckKind::Run,
             name: "test".into(),

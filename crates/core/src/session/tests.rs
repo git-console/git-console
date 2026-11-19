@@ -3098,6 +3098,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         pr: pr(number),
         merge_oid: None,
         checks: vec![crate::cache::CheckRecord {
+            app_id: None,
             key: "run:1".into(),
             kind: crate::cache::CheckKind::Run,
             name: "test".into(),
@@ -11083,6 +11084,7 @@ mod landed {
                 o('b'),
                 vec![
                     RollupContext::Run {
+                        app_id: None,
                         id: 129_540_029_319,
                         name: "Source lints".into(),
                         conclusion: Some("SUCCESS".into()),
@@ -11159,6 +11161,7 @@ mod landed {
         state.rollup_contexts.lock().unwrap().push_back(Ok(vec![(
             o('b'),
             vec![RollupContext::Run {
+                app_id: None,
                 id: 129_540_029_400,
                 name: "CodSpeed Performance Analysis".into(),
                 conclusion: Some("FAILURE".into()),
@@ -16666,6 +16669,7 @@ mod origin {
 
     fn ci_job(conclusion: Option<&str>) -> RollupContext {
         RollupContext::Run {
+            app_id: None,
             id: 1,
             name: "test".into(),
             conclusion: conclusion.map(Into::into),
@@ -16850,6 +16854,100 @@ mod origin {
         assert_eq!(job["push_range"]["last_green"]["version"], 1);
         assert_eq!(job["push_range"]["pushes_between"][0]["version"], 2);
         assert_eq!(job["push_range"]["complete"], true);
+    }
+
+    /// NEX-396: CodSpeed (app 257293) and Socket Security (app 156372)
+    /// both report a check named `build`. Only CodSpeed's failed on the
+    /// PR's head. On the base tip CodSpeed's passed and Socket's failed
+    /// later; at v1 (stored) CodSpeed's passed and Socket's failed; v2
+    /// (read now) cancelled CodSpeed's and passed Socket's. CodSpeed's
+    /// job is green on the base and was last green at v1: the other
+    /// app's runs never decide. The app goes through the cache: v1's
+    /// runs are read back from `check_history`, the head's checks from
+    /// `pr_checks`.
+    #[tokio::test(start_paused = true)]
+    async fn two_apps_checks_of_one_name_are_two_jobs() {
+        const CODSPEED: u64 = 257_293;
+        const SOCKET: u64 = 156_372;
+        fresh_clock();
+        let dir = Dir::new("failures-origin-apps");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // PR 1 at `head`: CodSpeed's and Socket's `build`.
+        let at_apps = |head: char, codspeed: &str, socket: &str| {
+            let mut d = at(head, codspeed);
+            let mut c = d.checks[0].clone();
+            c.workflow = None;
+            c.event = None;
+            c.name = "build".into();
+            c.key = format!("run:{}1", head as u32);
+            c.app_id = Some(CODSPEED);
+            let mut other = c.clone();
+            other.key = format!("run:{}2", head as u32);
+            other.app_id = Some(SOCKET);
+            other.conclusion = Some(socket.into());
+            d.checks = vec![c, other];
+            d.checks_total = 2;
+            d
+        };
+        let app_run = |id: u64, app: u64, conclusion: &str| RollupContext::Run {
+            id,
+            name: "build".into(),
+            conclusion: Some(conclusion.into()),
+            app: None,
+            app_id: Some(app),
+            workflow: None,
+            event: None,
+        };
+        cache
+            .record_pr_detail(clock(), at_apps('1', "SUCCESS", "FAILURE"))
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        state
+            .by_number
+            .lock()
+            .unwrap()
+            .push_back(Ok(at_apps('3', "FAILURE", "SUCCESS")));
+        state
+            .branch_tips
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(BranchTip {
+                oid: oid('b'),
+                committed_at_ms: Some(clock()),
+                parents: vec![oid('p')],
+                contexts: vec![
+                    app_run(1, CODSPEED, "SUCCESS"),
+                    app_run(2, SOCKET, "FAILURE"),
+                ],
+                complete: true,
+            })));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(commits('3')));
+        state.rollup_contexts.lock().unwrap().push_back(Ok(vec![(
+            oid('2'),
+            vec![
+                app_run(3, CODSPEED, "CANCELLED"),
+                app_run(4, SOCKET, "SUCCESS"),
+            ],
+        )]));
+        let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+        let fake = Fake(state.clone());
+        let report = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+            .await
+            .unwrap();
+        assert_eq!(report.jobs.len(), 1);
+        assert_eq!(*state.contexts_asked.lock().unwrap(), [vec![oid('2')]]);
+        let (base, range) = report.jobs[0].origin.clone().unwrap();
+        assert_eq!(base.state, BaseState::Green);
+        let v = |p: Option<crate::origin::Push>| p.and_then(|p| p.version);
+        assert_eq!(v(range.last_green), Some(1));
+        assert_eq!(v(range.first_red), Some(3));
+        assert_eq!(range.between.len(), 1);
+        assert!(range.complete && range.error.is_none());
     }
 
     /// Each read that fails is told on the job, and the command still

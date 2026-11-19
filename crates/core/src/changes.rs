@@ -153,16 +153,28 @@ fn pushed(a: &PrDetailsView, b: &PrDetailsView) -> bool {
 
 /// A check by what makes runs the same check (`checks::same`), owned:
 /// a re-run or a new push keeps it, as the checks view keeps its row.
-pub type CheckId = (CheckKind, String, Option<String>, Option<String>);
+pub type CheckId = (
+    CheckKind,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<u64>,
+);
 
 pub fn check_id(c: &CheckRecord) -> CheckId {
-    let (kind, name, workflow, event) = crate::checks::same(c);
+    let (kind, name, workflow, event, app) = crate::checks::same(c);
     (
         kind,
         name.to_owned(),
         workflow.map(str::to_owned),
         event.map(str::to_owned),
+        app,
     )
+}
+
+/// `id` as a check stored before ngt read apps holds it (NEX-396).
+pub fn without_app(id: &CheckId) -> CheckId {
+    (id.0, id.1.clone(), id.2.clone(), id.3.clone(), None)
 }
 
 /// The checks of `new` that changed, against `seen`: each check read
@@ -171,7 +183,8 @@ pub fn check_id(c: &CheckRecord) -> CheckId {
 /// can leave a read and come back: only a check never seen is new (an
 /// update). One that failed since a known state escalates. While no
 /// check was seen, a read marks nothing, as a first read. `seen` takes
-/// in `new`.
+/// in `new`. A check seen with no app (stored before ngt read apps,
+/// NEX-396) is the same check as the read that brings its app.
 pub fn checks(
     seen: &mut std::collections::HashMap<CheckId, Outcome>,
     new: &[(Outcome, &CheckRecord)],
@@ -180,6 +193,12 @@ pub fn checks(
     let mut out = Vec::new();
     for (o, c) in new {
         let id = check_id(c);
+        if id.4.is_some()
+            && !seen.contains_key(&id)
+            && let Some(was) = seen.remove(&without_app(&id))
+        {
+            seen.insert(id.clone(), was);
+        }
         let change = match seen.get(&id) {
             None => Some(Change::Update),
             Some(Outcome::Failed | Outcome::Unknown) => None,
@@ -595,6 +614,7 @@ mod tests {
 
     fn check(name: &str, status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
+            app_id: None,
             key: format!("run:{}", name.len()),
             kind: CheckKind::Run,
             name: name.into(),

@@ -21,6 +21,9 @@
               "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433402/job/132879942709",
               "title": null,
               "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
                 "workflowRun": {
                   "event": "pull_request_target",
                   "runAttempt": 1,
@@ -41,6 +44,9 @@
               "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433413/job/132879943556",
               "title": null,
               "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
                 "workflowRun": {
                   "event": "pull_request_target",
                   "runAttempt": 1,
@@ -61,6 +67,9 @@
               "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433390/job/132879943419",
               "title": null,
               "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
                 "workflowRun": {
                   "event": "pull_request_target",
                   "runAttempt": 1,
@@ -81,6 +90,9 @@
               "detailsUrl": "https://github.com/grafana/grafana/actions/runs/43736433427/job/132879943250",
               "title": null,
               "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
                 "workflowRun": {
                   "event": "pull_request_target",
                   "runAttempt": 1,
@@ -119,6 +131,9 @@
               "detailsUrl": "https://cursor.com/docs/bugbot",
               "title": "Bugbot Review",
               "checkSuite": {
+                "app": {
+                  "databaseId": 1210556
+                },
                 "workflowRun": null
               }
             },
@@ -133,6 +148,9 @@
               "detailsUrl": "https://socket.dev/dashboard/org/grafana/sbom/5a76c8dd-4bc5-4836-84cf-73073cbbbdff",
               "title": "Project Report: Success",
               "checkSuite": {
+                "app": {
+                  "databaseId": 156372
+                },
                 "workflowRun": null
               }
             },
@@ -147,6 +165,9 @@
               "detailsUrl": "https://socket.dev",
               "title": "Pull Request #137900 Alerts: Skipped",
               "checkSuite": {
+                "app": {
+                  "databaseId": 156372
+                },
                 "workflowRun": null
               }
             },
@@ -170,6 +191,7 @@
               "detailsUrl": "https://semgrep.dev/orgs/grafana_labs/projects/3521502/scans/269325310",
               "title": null,
               "checkSuite": {
+                "app": null,
                 "workflowRun": null
               }
             }

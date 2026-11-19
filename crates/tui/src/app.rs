@@ -5412,6 +5412,7 @@ mod tests {
         let mut view = crate::components::ci::CiView::new(pr.clone(), jiff::tz::TimeZone::UTC);
         if loaded {
             let check = |n: u64, name: &str, conclusion: Option<&str>| CheckRecord {
+                app_id: None,
                 key: format!("run:{n}"),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -5476,6 +5477,7 @@ mod tests {
     fn log_view(loaded: bool) -> crate::components::log::LogView {
         use ngt_core::cache::{CheckKind, CheckRecord};
         let check = CheckRecord {
+            app_id: None,
             key: "run:7".into(),
             kind: CheckKind::Run,
             name: "test".into(),

@@ -319,7 +319,16 @@ tool copies the matching section into the GitHub release notes.
   point, more for a tip with over 100 checks), the PR's commits when the
   cache has none for its head, and the runs of at most 10 older heads;
   `ngt ci failures --help` gives the bounds. `agent-context --sync` and the MCP
-  `ci_failures` tool carry the same fields.
+  `ci_failures` tool carry the same fields. Another app's check is the
+  same job only from the same app (NEX-396): ngt reads each check run's
+  app by its database ID, which a rename keeps (no extra rate-limit
+  point; schema step 85). A run of the job's own app counts when the
+  commit has one; a check with no app (a private app, for which GitHub
+  gives none, or a check stored before this change) matches by name
+  only when the commit has no run of that app. Two apps' checks of one
+  name are also two checks in the PR view, `ci` and the checks view, so
+  another app's newer pass no longer hides a failure; a required check
+  is still matched by name, so a failure of either app's check fails it.
 - `/` filters the checks view, overlap, the path view and the x-ray
   tree (NEX-389), with the keys of the lists' `/`: Esc puts back a
   filter you refine, then clears it, and the cursor stays on its item.

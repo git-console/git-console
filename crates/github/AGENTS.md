@@ -464,6 +464,21 @@ actionable.
   commit's contexts while its workflow runs (microsoft/vscode "Code
   OSS", 2026-11-14: 26 jobs while running, 28 when done). A missing job
   is "no such job" only after the commit's CI ended (review of #560).
+- A check run's app (NEX-396, live 2026-11-19): key it on
+  `checkSuite { app { databaseId } }`; a rename changes `name` and
+  `slug`. The PR's checks (`context.graphql`) and the base's rollup
+  (`rollups::CONTEXT`) must read the same field, or no key matches.
+  GraphQL answers `app: null` for a private app (grafana's own
+  "semgrep-cloud-platform/scan"; REST `check-runs/{id}` names app
+  3931086): that is no app, never an error. GitHub Actions is app
+  15368. The field adds no point to the detail or the tip read. To add
+  an app to an old fixture, read it live by check run ID
+  (`repos/{o}/{r}/check-runs/{id}`, `.app.id`), and check with GraphQL
+  that the app is not private.
+- `scripts/check_graphql_schemas.py` fails on the day a GHES release
+  appears in `enterprise-dates.json` before github/docs has its schema
+  (GHES 3.23, 2026-11-19: 404). Leave that version out by hand to
+  check a PR's documents.
 - `timelineItems(itemTypes: [...])` (NEX-384, live 2026-11-14):
   `totalCount` counts the whole timeline (600 on kubernetes#137050 for
   0 asked events); `filteredCount` counts the asked types. Compare the

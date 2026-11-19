@@ -469,6 +469,8 @@ CREATE TABLE check_history (             -- finished check runs, 30 days (rule 5
   completed_at_ms INTEGER NOT NULL,      -- never before started_at_ms
   PRIMARY KEY (repo_db_id, check_key));
 CREATE INDEX check_history_end ON check_history (completed_at_ms);
+ALTER TABLE check_history ADD COLUMN app_id INTEGER;  -- rule 85: the app's database ID; NULL: not known
+ALTER TABLE pr_checks ADD COLUMN app_id INTEGER;      -- rule 85: a check run's app; NULL: not known
 ALTER TABLE pull_requests ADD COLUMN asked_updated_ms INTEGER;  -- rule 51: the update read for
 ALTER TABLE pull_requests ADD COLUMN asked_read_ms INTEGER;     -- when; NULL with the one above
 ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER;       -- my request; NULL: not known
@@ -1118,8 +1120,9 @@ only when the stored field of its own direction is 0.
       rollup asked alone, so opening a PR never changes its CI state.
     - `pr_checks.event` holds the event of a run's workflow. The PR view
       counts only the newest run of a check: same name, workflow and
-      event; the higher run ID is newer (`core::checks::newest`, the rule
-      of `gh pr checks`). `events_known = 0` marks checks stored before
+      event (and app, rule 85); the higher run ID is newer
+      (`core::checks::newest`, the rule of `gh pr checks`).
+      `events_known = 0` marks checks stored before
       this step: nothing is dropped then. The PR detail reads every page
       of contexts (at most 20).
     - The rollup ignores workflows that wait for a maintainer's approval
@@ -1157,7 +1160,9 @@ only when the stored field of its own direction is 0.
       not know are "unknown", never "ready".
     - `merge::waits` explains a blocked state from what else ngt stores:
       draft, conflicts, behind, the newest run of each required check
-      (failing, not reported yet, running), workflows that wait for
+      (failing, not reported yet, running; by name: when two apps
+      report a required check of one name, a failure of either fails
+      it, rule 85, #631), workflows that wait for
       approval, the review decision, and unresolved threads when the rules
       require resolving them. Nothing that explains it is `unexplained`.
       A part ngt does not know for the row's head claims nothing; the
@@ -2816,6 +2821,43 @@ only when the stored field of its own direction is 0.
       6 ms instead of 12 ms; the file grew by 1 MB of 47 MB.
     - `CREATE INDEX IF NOT EXISTS`: a test that sets `user_version`
       back runs the step again.
+85. A check run's app (schema step 85, NEX-396).
+    - `pr_checks.app_id` and `check_history.app_id`: the database ID of
+      the app that made a check run (`checkSuite { app { databaseId } }`
+      in the detail's checks; the base's rollup reads the same field).
+      The ID, not the name: an app's name and slug change when it is
+      renamed. CHECKs refuse an ID of 0 or less, and one on a commit
+      status.
+    - NULL: a commit status, a check GitHub gave no app for (a private
+      app: GraphQL answers `app: null` for grafana's own Semgrep app,
+      REST names it), or a check stored before this step. Nothing marks
+      the rows stored before: a NULL means "not known" in each case.
+    - Two apps can report a check of one name. `ci failures` matches a
+      failed job to the base tip and to the PR's older pushes by
+      workflow, name and app (`origin::Key::same_job`, `origin::of_job`):
+      a run of the same app counts when the commit has one; a run of
+      another known app never counts; only when the commit has no run
+      of the job's app, or the job has no app, do runs with no app count
+      by name, as before (review of #629: a private app's newer pass
+      must not hide the same app's failure).
+    - The PR view's newest run of a check (`core::checks::newest`, rule
+      26) counts the app too: another app's newer pass no longer hides a
+      failure. Within one read, no app (a private app) and an app are
+      two apps; a detail stored before this step has no app for any
+      check. The checks view's change marks (`changes::checks`) and its
+      cursor take a check seen with no app as the same check when the
+      next read brings its app, so the upgrade marks nothing.
+    - A check's median (rule 50) groups another app's check by its app
+      too, with no app as one more group. An Actions job is keyed by its
+      workflow alone, so its runs stored before this step still count.
+    - A required check (rule 27, `merge::waits`) is matched by name:
+      the rule's app is not read (#631). When two apps report a
+      required check of one name, a failure of either fails it; before
+      this step, only the newer run counted.
+    - The field costs no point: the detail read and the base tip read
+      stay at 1 point (grafana#137900, cli/cli#14474, pytorch#196435,
+      2026-11-19). `App.databaseId` is in every supported GHES schema
+      (3.19 to 3.22).
 
 ### Background detail batches
 

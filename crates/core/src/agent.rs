@@ -5653,6 +5653,7 @@ mod golden {
     ) -> crate::cache::PrDetailView {
         use crate::cache::{CheckKind, CheckRecord, PrDetailView};
         let check = |i: usize| CheckRecord {
+            app_id: None,
             key: format!("run:{}", 54_987_654_000u64 + i as u64),
             kind: CheckKind::Run,
             name: format!(
@@ -6987,6 +6988,7 @@ mod golden {
             use crate::cache::{CheckKind, CheckRecord};
             use crate::failures::{Annotation, JobRead};
             let check = |key: &str, name: &str, workflow: Option<&str>| CheckRecord {
+                app_id: None,
                 key: key.into(),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -7237,6 +7239,7 @@ mod golden {
             use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
             use ngt_proto::CiState;
             let run = |id: u64, name: &str, status: &str, conclusion: Option<&str>| CheckRecord {
+                app_id: None,
                 key: format!("run:{id}"),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -7266,6 +7269,7 @@ mod golden {
                     run(5, "e2e", "COMPLETED", Some("CANCELLED")),
                     run(6, "new", "COMPLETED", Some("SOMETHING_NEW")),
                     CheckRecord {
+                        app_id: None,
                         key: "status:S_1".into(),
                         kind: CheckKind::Status,
                         name: "ci/legacy".into(),

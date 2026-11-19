@@ -13,7 +13,9 @@
 //! A job is the same on two commits when its key is the same: the
 //! Actions workflow and job name, another app's check name, or a
 //! status's context. The event is not in the key: a PR runs
-//! `pull_request`, the base `push` or `merge_group`.
+//! `pull_request`, the base `push` or `merge_group`. Two apps can name
+//! a check alike: when both sides know the app, the apps must be equal
+//! (`Key::same_job`, NEX-396).
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,13 +31,16 @@ pub const LOOK_BACK: usize = 5;
 /// commits, 2 points (doc 59).
 pub const MAX_HEADS: usize = 10;
 
-/// A check's name across commits.
+/// A check's name across commits. Compare two keys with `same_job`:
+/// a key with no app matches a key with one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
     /// A check run: its Actions workflow (`None` for another app's
-    /// check) and its name. A matrix job's name holds its values.
+    /// check), the database ID of its app (`None`: not known, NEX-396)
+    /// and its name. A matrix job's name holds its values.
     Run {
         workflow: Option<String>,
+        app: Option<u64>,
         name: String,
     },
     /// A commit status, by its context.
@@ -47,6 +52,7 @@ impl Key {
         match c.kind {
             CheckKind::Run => Self::Run {
                 workflow: c.workflow.clone(),
+                app: c.app_id,
                 name: c.name.clone(),
             },
             CheckKind::Status => Self::Status(c.name.clone()),
@@ -55,13 +61,68 @@ impl Key {
 
     fn of_context(c: &RollupContext) -> Self {
         match c {
-            RollupContext::Run { name, workflow, .. } => Self::Run {
+            RollupContext::Run {
+                name,
+                workflow,
+                app_id,
+                ..
+            } => Self::Run {
                 workflow: workflow.clone(),
+                app: *app_id,
                 name: name.clone(),
             },
             RollupContext::Status { context, .. } => Self::Status(context.clone()),
         }
     }
+
+    /// Whether two keys name the same job. When both know their app, the
+    /// apps must be equal: two apps can report a check of one name
+    /// (NEX-396). A key with no app (a check stored before ngt read
+    /// apps, or one GitHub gave no app) matches by workflow and name, as
+    /// before.
+    pub fn same_job(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Run {
+                    workflow: w1,
+                    app: a1,
+                    name: n1,
+                },
+                Self::Run {
+                    workflow: w2,
+                    app: a2,
+                    name: n2,
+                },
+            ) => w1 == w2 && n1 == n2 && (a1.is_none() || a2.is_none() || a1 == a2),
+            (Self::Status(a), Self::Status(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Both keys name their app, and it is the same one.
+    fn same_app(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Run { app: Some(a), .. }, Self::Run { app: Some(b), .. }) if a == b
+        )
+    }
+}
+
+/// The runs of `key` among `runs` (by `same_job`). When some of them are
+/// of the key's own app, only those: a run with no app is a private app's
+/// or one stored before ngt read apps, and it must not hide the newer
+/// result of the same app (review of #629). Else every run of the name.
+fn of_job<'a, T>(runs: &'a [T], key: &Key, key_of: impl Fn(&T) -> Key) -> Vec<&'a T> {
+    let all: Vec<(&T, Key)> = runs
+        .iter()
+        .map(|r| (r, key_of(r)))
+        .filter(|(_, k)| k.same_job(key))
+        .collect();
+    let by_app = all.iter().any(|(_, k)| k.same_app(key));
+    all.into_iter()
+        .filter(|(_, k)| !by_app || k.same_app(key))
+        .map(|(r, _)| r)
+        .collect()
 }
 
 /// How one run of a job ended.
@@ -111,13 +172,14 @@ fn outcome_of(c: &RollupContext) -> Outcome {
 /// failed run. On the PR's own commits a workflow can run for `push` and
 /// for `pull_request` (the merge with the base), and a green push run
 /// must not hide a red one of the PR's event: runs of `event` come
-/// first when the commit has any. The base passes `None`.
+/// first when the commit has any. The base passes `None`. Runs of the
+/// key's own app come first too (`of_job`).
 fn newest(contexts: &[RollupContext], key: &Key, event: Option<&str>) -> Option<Outcome> {
-    let of_key = || contexts.iter().filter(|c| Key::of_context(c) == *key);
+    let of_key = of_job(contexts, key, Key::of_context);
     let same_event = |c: &&RollupContext| matches!(c, RollupContext::Run { event: Some(e), .. } if Some(e.as_str()) == event);
-    let prefer = event.is_some() && of_key().any(|c| same_event(&c));
+    let prefer = event.is_some() && of_key.iter().any(same_event);
     let mut best: Option<(u64, Outcome)> = None;
-    for c in of_key().filter(|c| !prefer || same_event(c)) {
+    for c in of_key.into_iter().filter(|c| !prefer || same_event(c)) {
         let id = match c {
             RollupContext::Run { id, .. } => *id,
             RollupContext::Status { .. } => 0,
@@ -328,17 +390,20 @@ pub struct StoredRun {
     pub run_id: u64,
     pub name: String,
     pub workflow: Option<String>,
+    /// The app's database ID; `None`: not known (NEX-396).
+    pub app_id: Option<u64>,
     pub conclusion: String,
 }
 
 /// What is known of the jobs on the PR's version heads.
 #[derive(Debug, Default)]
 pub struct Heads {
-    /// The newest stored run of each job on each head: (run ID, outcome).
-    /// `check_history` keeps no event, so a job that runs for more than
-    /// one event on the PR's head (`push` and `pull_request`) is not
-    /// taken from it: its heads are read.
-    stored: HashMap<(String, Key), (u64, Outcome)>,
+    /// The stored runs on each head: (job, run ID, outcome). A job's
+    /// newest matching run counts (`Key::same_job`). `check_history`
+    /// keeps no event, so a job that runs for more than one event on the
+    /// PR's head (`push` and `pull_request`) is not taken from it: its
+    /// heads are read.
+    stored: HashMap<String, Vec<(Key, u64, Outcome)>>,
     /// The contexts of the heads read now.
     read: HashMap<String, Vec<RollupContext>>,
     /// Heads asked for that the answer left out.
@@ -353,19 +418,17 @@ impl Heads {
         for r in runs {
             let key = Key::Run {
                 workflow: r.workflow.clone(),
+                app: r.app_id,
                 name: r.name.clone(),
             };
-            if mixed.contains(&key) {
+            if mixed.iter().any(|m| m.same_job(&key)) {
                 continue;
             }
             let outcome = run_outcome(Some(&r.conclusion));
-            let e = out
-                .stored
-                .entry((r.head.clone(), key))
-                .or_insert((r.run_id, outcome));
-            if r.run_id >= e.0 {
-                *e = (r.run_id, outcome);
-            }
+            out.stored
+                .entry(r.head.clone())
+                .or_default()
+                .push((key, r.run_id, outcome));
         }
         out
     }
@@ -382,10 +445,13 @@ impl Heads {
         }
     }
 
+    /// The outcome of the newest stored run of `key` on `head`; runs of
+    /// the key's own app come first (`of_job`).
     fn stored(&self, head: &str, key: &Key) -> Option<Outcome> {
-        self.stored
-            .get(&(head.to_owned(), key.clone()))
-            .map(|(_, o)| *o)
+        of_job(self.stored.get(head)?, key, |(k, _, _)| k.clone())
+            .into_iter()
+            .max_by_key(|(_, id, _)| *id)
+            .map(|(_, _, o)| *o)
     }
 }
 

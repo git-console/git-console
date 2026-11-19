@@ -31,7 +31,7 @@ pub const CONTEXT_PAGES: usize = 5;
 const CONTEXT: &str = "__typename
   ... on CheckRun {
     databaseId name conclusion
-    checkSuite { app { name } workflowRun { event workflow { name } } }
+    checkSuite { app { databaseId name } workflowRun { event workflow { name } } }
   }
   ... on StatusContext { context state }";
 
@@ -143,7 +143,9 @@ struct Suite {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct App {
+    database_id: Option<u64>,
     name: String,
 }
 
@@ -168,14 +170,18 @@ impl Context {
                 check_suite,
             } => {
                 let (app, run) = match check_suite {
-                    Some(s) => (s.app.map(|a| a.name), s.workflow_run),
+                    Some(s) => (s.app, s.workflow_run),
                     None => (None, None),
                 };
                 RollupContext::Run {
                     id: database_id.unwrap_or(0),
                     name,
                     conclusion,
-                    app,
+                    app_id: app
+                        .as_ref()
+                        .and_then(|a| a.database_id)
+                        .filter(|id| *id > 0),
+                    app: app.map(|a| a.name),
                     workflow: run
                         .as_ref()
                         .and_then(|r| r.workflow.as_ref())

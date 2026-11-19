@@ -2477,6 +2477,18 @@ CREATE INDEX IF NOT EXISTS runs_failed ON workflow_runs (repo_db_id, head_sha)
 CREATE INDEX IF NOT EXISTS events_landings ON events (repo_db_id, git_ref, occurred_at_ms)
   WHERE kind IN ('push', 'pr_merge', 'merge_queue_merge', 'force_push');
 "#,
+    // Step 85 (NEX-396): the database ID of the app that made a check
+    // run (`checkSuite.app.databaseId`), so `ci failures` tells two
+    // apps' checks of one name apart. The ID, not the name: an app's
+    // name and slug change when it is renamed. NULL: a commit status,
+    // GitHub gave no app, or the check was stored before this step; such
+    // a check matches by its name alone.
+    r#"
+ALTER TABLE pr_checks ADD COLUMN app_id INTEGER
+  CHECK (app_id IS NULL OR (app_id > 0 AND kind = 'run'));
+ALTER TABLE check_history ADD COLUMN app_id INTEGER
+  CHECK (app_id IS NULL OR app_id > 0);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

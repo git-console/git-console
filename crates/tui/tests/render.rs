@@ -1125,6 +1125,7 @@ fn keys_and_focus_reach_the_session() {
 
 fn check(key: &str, name: &str, status: &str, conclusion: Option<&str>, ago: i64) -> CheckRecord {
     CheckRecord {
+        app_id: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: name.into(),
@@ -17414,6 +17415,7 @@ mod ci_view {
             run("run:4", "lint", Some("Lint"), Some("SKIPPED"), 3 * MIN),
             run("run:5", "codecov/patch", None, Some("NEUTRAL"), 4 * MIN),
             CheckRecord {
+                app_id: None,
                 key: "status:S_1".into(),
                 kind: CheckKind::Status,
                 name: "netlify/deploy-preview".into(),
@@ -35987,6 +35989,44 @@ mod change_tints {
         };
         assert!(line("test (macos)").starts_with('›'), "{screen}");
         assert!(line("a-lint").starts_with('✦'), "{screen}");
+    }
+
+    /// Review of #629 (NEX-396): the stored detail from before ngt read
+    /// apps has none; the next read brings each run's app. That read
+    /// changes no check: nothing is marked or tinted, and the cursor
+    /// stays on its check.
+    #[test]
+    fn a_read_that_adds_apps_changes_no_check() {
+        let mut h = checks_view(toned());
+        // The cursor on `test (macos)`.
+        h.press(KeyCode::Char('j'));
+        let before = tints(&h, 120, 30);
+        let mut next = super::ci_view::detail();
+        for c in &mut next.detail.as_mut().unwrap().checks {
+            if c.kind == CheckKind::Run {
+                c.app_id = Some(15_368);
+            }
+        }
+        h.app.update(&Update::Pr(Box::new(next)));
+        let screen = tints(&h, 120, 30);
+        assert!(!screen.contains('✦'), "{screen}");
+        let t = toned();
+        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let tinted = [at(Change::Escalation), at(Change::Update)];
+        let buf = h.drawn(120, 30).buffer().clone();
+        assert!(
+            buf.content.iter().all(|c| !tinted.contains(&Some(c.bg))),
+            "{screen}"
+        );
+        let line = |screen: &str, name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap()
+                .to_owned()
+        };
+        assert!(line(&before, "test (macos)").starts_with('›'), "{before}");
+        assert!(line(&screen, "test (macos)").starts_with('›'), "{screen}");
     }
 
     /// The checks view's first read: `ci_view::detail()`.

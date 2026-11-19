@@ -426,9 +426,24 @@ impl CiView {
         let at = keep
             .and_then(|k| {
                 // By what makes it the same check: a re-run's key differs.
-                let k = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref());
-                self.rows.iter().position(|r| {
-                    matches!(r, Row::Check(i) if ngt_core::checks::same(&self.checks[*i].1) == k)
+                let find = |k: &CheckId| {
+                    let k = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref(), k.4);
+                    self.rows.iter().position(|r| {
+                        matches!(r, Row::Check(i) if ngt_core::checks::same(&self.checks[*i].1) == k)
+                    })
+                };
+                // A check chosen before ngt read apps has none (NEX-396).
+                find(&k).or_else(|| {
+                    let mut found = None;
+                    if k.4.is_none() {
+                        found = self.rows.iter().position(|r| {
+                            matches!(r, Row::Check(i)
+                                if ngt_core::changes::without_app(
+                                    &ngt_core::changes::check_id(&self.checks[*i].1),
+                                ) == k)
+                        });
+                    }
+                    found
                 })
             })
             .unwrap_or(0);

@@ -168,6 +168,15 @@ actionable.
   `a_step_two_cache_upgrades_and_keeps_its_data` (`UNDO_58`), and by
   an `UNDO_<step>` run first in each test that sets `user_version`
   below it: re-running an `ADD COLUMN` step fails (NEX-382).
+- Two apps can report a check of one name (NEX-396). Compare
+  `origin::Key`s with `same_job`, never `==`, and pick runs with
+  `origin::of_job`: a key with no app (a check stored before step 85,
+  or a private app) matches by name, but never hides a run of the
+  job's own app. `checks::same` holds the app too; a new place that
+  groups checks by name takes it from there (the medians do, for checks
+  with no workflow). A check seen with no app is the same check when
+  the next read brings its app (`changes::without_app`): the upgrade
+  must mark nothing.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).

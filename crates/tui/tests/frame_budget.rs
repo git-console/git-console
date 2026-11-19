@@ -3226,6 +3226,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
     let checks: Vec<CheckRecord> = (0..2_000u64)
         .map(|i| CheckRecord {
+            app_id: None,
             key: format!("run:{i}"),
             kind: CheckKind::Run,
             name: format!("job {i} (ubuntu-latest, stable)"),
@@ -3490,6 +3491,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let checks: Vec<CheckRecord> = (0..60u64)
         .map(|i| CheckRecord {
+            app_id: None,
             key: format!("run:{i}"),
             kind: CheckKind::Run,
             name: format!("job {i} (ubuntu-latest, stable)"),
@@ -3711,6 +3713,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
     let checks = vec![ngt_core::cache::CheckRecord {
+        app_id: None,
         key: "run:9".into(),
         kind: ngt_core::cache::CheckKind::Run,
         name: "test".into(),
@@ -4861,6 +4864,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
     let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
     let checks: Vec<CheckRecord> = (0..100)
         .map(|i| CheckRecord {
+            app_id: None,
             key: format!("run:{}", i + 1),
             kind: CheckKind::Run,
             name: format!("job {i}"),
@@ -4957,6 +4961,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
     let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
     let checks: Vec<CheckRecord> = (0..100)
         .map(|i| CheckRecord {
+            app_id: None,
             key: format!("run:{}", i + 1),
             kind: CheckKind::Run,
             name: format!("job {i}"),

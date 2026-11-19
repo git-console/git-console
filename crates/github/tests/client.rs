@@ -11021,6 +11021,7 @@ mod base_tip {
     fn job(workflow: &str, name: &str) -> Key {
         Key::Run {
             workflow: Some(workflow.into()),
+            app: None,
             name: name.into(),
         }
     }
@@ -11080,6 +11081,26 @@ mod base_tip {
         assert_eq!(base_state(&cli, &failed, keep, now), BaseState::Green);
         let other = job("Unit and Integration Tests", "integration-tests (freebsd)");
         assert_eq!(base_state(&cli, &other, keep, now), BaseState::NotRun);
+        // NEX-396: each context keeps its app's database ID, as a PR's
+        // check does (GitHub Actions: 15368). The failed job's app
+        // matches; another app's check of that name would not.
+        assert!(cli.contexts.iter().all(|c| matches!(
+            c,
+            ngt_core::landed::RollupContext::Run {
+                app_id: Some(15_368),
+                ..
+            }
+        )));
+        let of_app = |app: u64| Key::Run {
+            workflow: Some("Unit and Integration Tests".into()),
+            app: Some(app),
+            name: "integration-tests (macos-latest)".into(),
+        };
+        assert_eq!(
+            base_state(&cli, &of_app(15_368), keep, now),
+            BaseState::Green
+        );
+        assert_eq!(base_state(&cli, &of_app(1), keep, now), BaseState::NotRun);
 
         let rust = gh.branch_tip("R_rust", "main").await.unwrap().unwrap();
         assert_eq!((rust.contexts.len(), rust.complete), (93, true));
