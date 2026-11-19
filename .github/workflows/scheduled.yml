@@ -20,6 +20,8 @@ jobs:
     name: cargo-deny advisories
     if: (github.event_name == 'workflow_dispatch' && !inputs.portability) || github.event.schedule == '17 6 * * *'
     runs-on: ubuntu-latest
+    # About 1 minute in its passing runs (2026-11-13 to 11-15).
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,6 +118,8 @@ jobs:
     name: fixture contract and GraphQL schemas
     if: (github.event_name == 'workflow_dispatch' && !inputs.portability) || github.event.schedule == '41 6 * * 1'
     runs-on: ubuntu-latest
+    # About 4 minutes in its passing runs (2026-10-20 to 11-09).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
