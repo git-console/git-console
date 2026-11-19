@@ -4109,7 +4109,8 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
     let mut stmt = conn
         .prepare(
             "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
-                    completed_at_ms, url, event, attempt, description, app_id
+                    completed_at_ms, url, event, attempt, description, app_id,
+                    is_required
              FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
         )
         .map_err(err("read checks"))?;
@@ -4134,6 +4135,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                 description: r.get(11)?,
                 // The schema holds it above 0.
                 app_id: r.get::<_, Option<i64>>(12)?.map(i64::unsigned_abs),
+                is_required: r.get(13)?,
             })
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)

@@ -429,6 +429,7 @@ mod tests {
     fn jobs_share_the_budget_and_a_skipped_job_truncates() {
         let check = |n: u64| CheckRecord {
             app_id: None,
+            is_required: None,
             key: format!("run:{n}"),
             kind: crate::cache::CheckKind::Run,
             name: format!("job {n}"),

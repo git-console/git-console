@@ -1807,6 +1807,7 @@ mod tests {
             checks: (1..=2)
                 .map(|i| CheckRecord {
                     app_id: None,
+                    is_required: None,
                     key: format!("run:{i}"),
                     kind: CheckKind::Run,
                     name: "build".into(),

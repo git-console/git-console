@@ -2925,7 +2925,7 @@
               "type": "string"
             },
             "required": {
-              "description": "It must pass before the PR can merge (NEX-406): its name is one\nof the base branch's required checks, as `pr status` names them\n(`required_checks`). `false`: the rules, read whole, do not name\nit. `null` where `pr status` says `required_checks` is unknown:\nthe rules were not read for the PR's head, or GitHub listed them\nin part.",
+              "description": "It must pass before the PR can merge (NEX-406): GitHub's\n`isRequired` where the read asked it (#634); else its name is one\nof the base branch's required checks, as `pr status` names them\n(`required_checks`), from the app the rule takes (#631). `false`:\nthe rules, read whole, do not take it. `null` for checks of an\nolder head (`checks_stale`), and for a check not asked where `pr\nstatus` says `required_checks` is unknown: the rules were not\nread for the PR's head, or GitHub listed them in part.",
               "type": [
                 "boolean",
                 "null"

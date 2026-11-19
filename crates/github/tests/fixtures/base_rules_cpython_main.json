@@ -1,0 +1,25 @@
+{
+  "data": {
+    "repository": {
+      "ref": {
+        "refUpdateRule": {
+          "requiredApprovingReviewCount": 0,
+          "requiredStatusCheckContexts": [
+            "All required checks pass",
+            "bedevere/issue-number",
+            "bedevere/news",
+            "CLA Signing",
+            "DO-NOT-MERGE",
+            "Unresolved review",
+            "lint"
+          ],
+          "requiresConversationResolution": false
+        },
+        "rules": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      }
+    }
+  }
+}

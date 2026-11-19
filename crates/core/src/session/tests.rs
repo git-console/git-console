@@ -3099,6 +3099,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         merge_oid: None,
         checks: vec![crate::cache::CheckRecord {
             app_id: None,
+            is_required: None,
             key: "run:1".into(),
             kind: crate::cache::CheckKind::Run,
             name: "test".into(),

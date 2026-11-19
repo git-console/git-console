@@ -471,6 +471,7 @@ CREATE TABLE check_history (             -- finished check runs, 30 days (rule 5
 CREATE INDEX check_history_end ON check_history (completed_at_ms);
 ALTER TABLE check_history ADD COLUMN app_id INTEGER;  -- rule 85: the app's database ID; NULL: not known
 ALTER TABLE pr_checks ADD COLUMN app_id INTEGER;      -- rule 85: a check run's app; NULL: not known
+ALTER TABLE pr_checks ADD COLUMN is_required INTEGER; -- rule 86: GitHub's isRequired, 0 or 1; NULL: not asked
 ALTER TABLE pull_requests ADD COLUMN asked_updated_ms INTEGER;  -- rule 51: the update read for
 ALTER TABLE pull_requests ADD COLUMN asked_read_ms INTEGER;     -- when; NULL with the one above
 ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER;       -- my request; NULL: not known
@@ -1175,10 +1176,27 @@ only when the stored field of its own direction is 0.
       facts count only while the snapshot is for the row's head.
     - GitHub computes the state lazily: an open PR whose state is UNKNOWN
       is read again after 5 s, at most 3 times in a row.
-    - Which runs count for a required check (`merge::required`, #631).
-      Each rule of the name counts on its own, and the name fails when
-      one rule fails, else is not reported when one rule has nothing,
-      else runs when one rule runs:
+    - GitHub's word first (`merge::required`, #634, rule 86): a check
+      whose read asked `isRequired` counts when GitHub says `true` and
+      never when it says `false`, whatever the rules below say. A check
+      GitHub marks `true` that no rule ngt read names (a rule ngt cannot
+      read, or rules listed in part) counts too, under its own name: its
+      failure is `required_checks_failing`, its run
+      `required_checks_pending`. A check not asked (NULL) counts by the
+      rules below. "Not reported" still comes from the rules only:
+      `isRequired` exists only on checks that reported. A rule has
+      reported when a check it takes by its source did. For a bound or
+      a branch-protection rule, a check GitHub marks `false` does not
+      report it (the rule is bound to another app: GitHub waits for
+      another check). A rule that takes any source has reported with any
+      check of its name, also one GitHub marks `false` (review of #636).
+    - `ci <PR>` gives GitHub's word only for checks of the row's head;
+      checks of an older head (`checks_stale`) say `null`, as for the
+      rules.
+    - Which runs count for a required check not asked (`merge::required`,
+      #631). Each rule of the name counts on its own, and the name fails
+      when one rule fails, else is not reported when one rule has
+      nothing, else runs when one rule runs:
       - `any` or `unknown`: the newest run of each app with the name
         (rule 85). A failure of any app's run fails it; no run of the
         name is "not reported".
@@ -1190,7 +1208,8 @@ only when the stored field of its own direction is 0.
         (grafana's `policy-bot` and home-assistant's `ha-bot` are
         statuses that rulesets bind to an app). With no counting run,
         the check is "not reported".
-      - `ci <PR>` marks a check `required` the same way: `true` for a
+      - `ci <PR>` marks a check `required` the same way: GitHub's
+        `isRequired` where the read asked it (#634); else `true` for a
         check of an `any` or `unknown` rule's name, of a bound rule's
         app, or with no known app; `false` for another known app's check
         when every rule of the name takes another app.
@@ -2885,6 +2904,40 @@ only when the stored field of its own direction is 0.
       stay at 1 point (grafana#137900, cli/cli#14474, pytorch#196435,
       2026-11-19). `App.databaseId` is in every supported GHES schema
       (3.19 to 3.22).
+    - Where a read asked GitHub's `isRequired` (rule 86), it decides a
+      required check before the apps do.
+86. GitHub's word that a check is required (schema step 86, #634).
+    - `pr_checks.is_required`: GitHub's `isRequired` of the check for
+      its PR (`CheckRun` and `StatusContext` alike): 1 must pass before
+      the PR can merge, 0 need not. A CHECK refuses any other value.
+      It answers what the rules leave open: a commit status under a rule
+      bound to an app (GitHub gives no app for a status), a private
+      app's run (`app: null`), and branch protection, whose app ngt
+      does not read (rule 27).
+    - NULL: not asked, or stored before this step. `isRequired` needs
+      one PR (`pullRequestId` or `pullRequestNumber`); GitHub refuses
+      it with no PR. The single detail read (by ID or by number) and
+      every checks page ask it; the background batch of up to three PRs
+      cannot, and switches it off (`@include(if: $required)`, false
+      there). The base tip's rollup has no PR and never asks.
+    - A read that did not ask never writes NULL over an answer: the
+      detail write keeps the stored answer of the same `check_key` of
+      the PR, but only while the PR's base branch
+      (`pull_requests.base_ref`) and the base's rules (`merge_json`) are
+      those of the new read (review of #636). GitHub's answer depends
+      on both: a stacked PR retargeted to `main` keeps its runs, and a
+      kept "not required" would hide what `main` requires. With another
+      base or other rules the check reads NULL, and the rules decide. A
+      check that only a batch read saw stays NULL until a single read
+      asks. A read that asked replaces the answer.
+    - Use: rule 27 (`merge::required`, `BaseRules::requires`) and
+      `ci <PR>`'s `required`. `:next` snoozes do not change: a row's
+      fingerprint holds the head, the CI rollup state and the review,
+      not the required checks.
+    - Cost: no extra point (grafana#138305, 117 contexts: 1 → 1;
+      junegunn/fzf#4722, 1 context: 1 → 1; 2026-11-19), and up to
+      about 0.3 s more on 100 contexts. Every supported GHES schema
+      (3.19 to 3.22) has the field: no version gate.
 
 ### Background detail batches
 

@@ -602,3 +602,12 @@ actionable.
   user (its own ID), and a private app answers 404 on `/apps/{slug}`.
   Rulesets bind statuses to apps too: home-assistant/core `ha-bot`
   (app 97978), grafana `policy-bot` (app 3306711).
+- `isRequired` (#634, live 2026-11-19) on `CheckRun` and
+  `StatusContext` needs `pullRequestId` or `pullRequestNumber`: with
+  neither, GitHub answers "A pull request ID or pull request number is
+  required" for every context and nulls the nodes. Two nullable
+  variables with one given work. The `Context` fragment asks it with
+  `@include(if: $required)`: each document that uses the fragment
+  declares `$pr: ID, $number: Int, $required: Boolean = …`; the batch
+  (`nodes(ids:)`) sets false. A contract replay of a fixture recorded
+  without the field passes `"required": false`, or the shapes differ.

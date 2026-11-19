@@ -415,6 +415,7 @@ fn every_thread_of(
     let checks = (0..100)
         .map(|i| CheckRecord {
             app_id: None,
+            is_required: None,
             key: format!("run:{}", i + 1),
             kind: CheckKind::Run,
             name: format!("job {i}"),

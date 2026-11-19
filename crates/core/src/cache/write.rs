@@ -156,6 +156,10 @@ pub struct CheckRecord {
     /// status, when GitHub gave no app, or for a check stored before ngt
     /// read it.
     pub app_id: Option<u64>,
+    /// GitHub's word that the check must pass before this PR can merge
+    /// (`isRequired`, #634). `None`: not asked (a background batch read,
+    /// which has no single PR to ask for), or stored before ngt asked.
+    pub is_required: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -966,6 +970,41 @@ pub(super) fn hold_events(conn: &Connection, until_ms: i64) -> Result<()> {
     Ok(())
 }
 
+/// Whether the stored PR has the base branch and the base rules of `d`
+/// (#634, review of #636): a retarget or a rule change can change
+/// GitHub's `isRequired` while the check runs stay. A rule set that does
+/// not parse is not the same.
+fn same_base_and_rules(tx: &rusqlite::Transaction<'_>, d: &PrDetailRecord) -> Result<bool> {
+    let repo = to_i64(d.pr.repo.db_id, "repo ID")?;
+    let number = to_i64(d.pr.number, "PR number")?;
+    let stored: Option<(Option<String>, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT p.base_ref, s.merge_json
+             FROM pull_requests p LEFT JOIN pr_detail_state s ON s.pr_pk = p.pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+        )
+        .and_then(|mut q| q.query_row(params![repo, number], |r| Ok((r.get(0)?, r.get(1)?))))
+        .optional()
+        .map_err(|e| Error::cache("read the stored base", e))?;
+    let Some((base, merge)) = stored else {
+        return Ok(false);
+    };
+    let rules = match merge {
+        Some(json) => match serde_json::from_str::<crate::merge::MergeFacts>(&json) {
+            Ok(f) => f.rules,
+            Err(e) => {
+                // The kind only: the JSON holds check names (host text).
+                tracing::warn!("stored merge facts do not parse: {:?}", e.classify());
+                return Ok(false);
+            }
+        },
+        None => None,
+    };
+    let new_base = d.pr.details.as_ref().and_then(|x| x.base_ref.clone());
+    let new_rules = d.merge.as_ref().and_then(|m| m.rules.clone());
+    Ok(base == new_base && rules == new_rules)
+}
+
 /// A check's app ID as SQLite stores it (NEX-396).
 fn app_id(c: &CheckRecord) -> Result<Option<i64>> {
     c.app_id.map(|id| to_i64(id, "app ID")).transpose()
@@ -1048,6 +1087,10 @@ pub(super) fn record_pr_detail(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
+    // GitHub's `isRequired` depends on the base branch and its rules
+    // (#634): a stored answer may stand for a read that did not ask only
+    // while both are the same. Read them before this write changes them.
+    let same_base = same_base_and_rules(&tx, d)?;
     let pk = upsert_pr(&tx, host, &d.pr, started)?.pk;
     let stored: Option<(i64, Option<String>, i64)> = tx
         .query_row(
@@ -1165,7 +1208,23 @@ pub(super) fn record_pr_detail(
     )
     .map_err(|e| Error::cache("record detail state", e))?;
 
+    // A read that did not ask GitHub's `isRequired` (a batch) keeps the
+    // stored answer of the same check (#634): "not asked" is not "no".
+    // Only for the same base and rules: else the rules decide.
+    let mut asked: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     if !keep_checks {
+        if same_base && d.checks.iter().any(|c| c.is_required.is_none()) {
+            let mut q = tx
+                .prepare_cached(
+                    "SELECT check_key, is_required FROM pr_checks
+                     WHERE pr_pk = ?1 AND is_required IS NOT NULL",
+                )
+                .map_err(|e| Error::cache("read checks' required state", e))?;
+            asked = q
+                .query_map([pk], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+                .and_then(Iterator::collect)
+                .map_err(|e| Error::cache("read checks' required state", e))?;
+        }
         tx.execute("DELETE FROM pr_checks WHERE pr_pk = ?1", [pk])
             .map_err(|e| Error::cache("replace checks", e))?;
     }
@@ -1174,8 +1233,8 @@ pub(super) fn record_pr_detail(
             &tx,
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
                                     started_at_ms, completed_at_ms, url, event, attempt,
-                                    description, app_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                    description, app_id, is_required)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 pk,
                 c.key,
@@ -1194,6 +1253,7 @@ pub(super) fn record_pr_detail(
                 c.attempt,
                 c.description,
                 app_id(c)?,
+                c.is_required.or_else(|| asked.get(&c.key).copied()),
             ],
         )
         .map_err(|e| Error::cache("store a check", e))?;

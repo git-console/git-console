@@ -1,0 +1,1474 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Commit",
+      "statusCheckRollup": {
+        "contexts": {
+          "totalCount": 63,
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "NjM"
+          },
+          "nodes": [
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258524055,
+              "name": "DO-NOT-MERGE",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:01Z",
+              "completedAt": "2026-11-19T01:05:07Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111613/job/135258524055",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Check labels"
+                  }
+                }
+              },
+              "isRequired": true
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525819,
+              "name": "lint",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:21Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111822/job/135258525819",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Lint"
+                  }
+                }
+              },
+              "isRequired": true
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258526381,
+              "name": "Change detection / Create context from changed files",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:02Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258526381",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525406,
+              "name": "Run mypy on Lib/_pyrepl",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:05Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525406",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258526301,
+              "name": "Run mypy on Lib/test/libregrtest",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258526301",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525833,
+              "name": "Run mypy on Lib/tomllib",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525833",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525837,
+              "name": "Run mypy on Tools/build",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525837",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525888,
+              "name": "Run mypy on Tools/cases_generator",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:07Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525888",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525746,
+              "name": "Run mypy on Tools/check-c-api-docs",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:07Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525746",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258526137,
+              "name": "Run mypy on Tools/clinic",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258526137",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525907,
+              "name": "Run mypy on Tools/jit",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:05Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525907",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525839,
+              "name": "Run mypy on Tools/peg_generator",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:51Z",
+              "completedAt": "2026-11-19T01:05:19Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111823/job/135258525839",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "mypy"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628305,
+              "name": "Docs / Docs",
+              "status": "COMPLETED",
+              "conclusion": "FAILURE",
+              "startedAt": "2026-11-19T01:05:05Z",
+              "completedAt": "2026-11-19T01:06:52Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628305",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258524510,
+              "name": "Unresolved review",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:04:57Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111613/job/135258524510",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Check labels"
+                  }
+                }
+              },
+              "isRequired": true
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258525213,
+              "name": "lockfile",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:04:50Z",
+              "completedAt": "2026-11-19T01:05:04Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111822/job/135258525213",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Lint"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628225,
+              "name": "Docs / Doctest",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:11:47Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628225",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628115,
+              "name": "Docs / Check EPUB",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:07:15Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628115",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135259456277,
+              "name": "Docs / Check for removed HTML IDs",
+              "status": "COMPLETED",
+              "conclusion": "SKIPPED",
+              "startedAt": "2026-11-19T01:06:52Z",
+              "completedAt": "2026-11-19T01:06:52Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135259456277",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258625828,
+              "name": "Check if Autoconf files are up to date",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:06:02Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258625828",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258625707,
+              "name": "Check if generated files are up to date",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:08:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258625707",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626778,
+              "name": "C API Docs / Check if all C APIs are documented",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:05:09Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626778",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627403,
+              "name": "Windows / Build and test (x64, switch-case)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:21:53Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627403",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627236,
+              "name": "Windows (free-threading) / Build and test (x64, switch-case)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:33:15Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627236",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627484,
+              "name": "Windows / Build and test (Win32, switch-case)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:22:23Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627484",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627477,
+              "name": "Windows / Build and test (arm64, switch-case)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:26:18Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627477",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627551,
+              "name": "Windows (free-threading) / Build and test (arm64, switch-case)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:43:00Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627551",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627445,
+              "name": "Windows / Build and test (x64, tail-call)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:17:47Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627445",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627545,
+              "name": "Windows (free-threading) / Build and test (x64, tail-call)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:19:39Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627545",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627206,
+              "name": "macOS / build and test (macos-26)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:14:54Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627206",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627160,
+              "name": "macOS (free-threading) / build and test (macos-26)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:06Z",
+              "completedAt": "2026-11-19T01:30:09Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627160",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627203,
+              "name": "macOS / build and test (macos-26-intel)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:05Z",
+              "completedAt": "2026-11-19T01:31:01Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627203",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627851,
+              "name": "Ubuntu / build and test (ubuntu-26.04)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:16:02Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627851",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627883,
+              "name": "Ubuntu / build and test (ubuntu-26.04-arm)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:07Z",
+              "completedAt": "2026-11-19T01:17:28Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627883",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627721,
+              "name": "Ubuntu (free-threading) / build and test (ubuntu-26.04)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:23:17Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627721",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627911,
+              "name": "Ubuntu (free-threading) / build and test (ubuntu-26.04-arm)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:07Z",
+              "completedAt": "2026-11-19T01:15:25Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627911",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627827,
+              "name": "Ubuntu  (bolt) / build and test (ubuntu-26.04)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:29:48Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627827",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626545,
+              "name": "Ubuntu (installed) / build, install and test",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:06Z",
+              "completedAt": "2026-11-19T01:11:10Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626545",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626136,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, openssl, 1.1.1w)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:07:33Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626136",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626219,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, openssl, 3.4.8)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:05Z",
+              "completedAt": "2026-11-19T01:08:18Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626219",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626110,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, openssl, 3.5.9)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:07:20Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626110",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626276,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, openssl, 3.6.5)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:08:08Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626276",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626221,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, openssl, 4.0.3)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:07:34Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626221",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626271,
+              "name": "Ubuntu SSL tests (ubuntu-26.04, aws-lc, 5.10.0)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:07:41Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626271",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626722,
+              "name": "Android (aarch64)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:05Z",
+              "completedAt": "2026-11-19T01:09:40Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626722",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626122,
+              "name": "Android (x86_64)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:24:40Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626122",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626040,
+              "name": "iOS",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:31:11Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626040",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626012,
+              "name": "iOS (free-threading)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:34:06Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626012",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626915,
+              "name": "Emscripten / build and test",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:05Z",
+              "completedAt": "2026-11-19T01:23:43Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626915",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627186,
+              "name": "WASI / build and test",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:07Z",
+              "completedAt": "2026-11-19T01:10:02Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627186",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258625847,
+              "name": "Hypothesis tests on Ubuntu",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:03Z",
+              "completedAt": "2026-11-19T01:13:42Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258625847",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626638,
+              "name": "Lazy imports enabled / Run Tests with lazy_imports=all",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:14:20Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626638",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628012,
+              "name": "Sanitizers / TSan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:16:45Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628012",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628098,
+              "name": "Sanitizers / TSan (free-threading)",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:26:28Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628098",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258627901,
+              "name": "Sanitizers / ASan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:21:04Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258627901",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628060,
+              "name": "Sanitizers / UBSan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:25:47Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628060",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628173,
+              "name": "Sanitizers / MSan",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:33:47Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628173",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258626077,
+              "name": "Cross build Linux",
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "startedAt": "2026-11-19T01:05:04Z",
+              "completedAt": "2026-11-19T01:08:26Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258626077",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135258628792,
+              "name": "CIFuzz${{ '' }}",
+              "status": "COMPLETED",
+              "conclusion": "SKIPPED",
+              "startedAt": "2026-11-19T01:05:02Z",
+              "completedAt": "2026-11-19T01:05:02Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135258628792",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": false
+            },
+            {
+              "__typename": "CheckRun",
+              "databaseId": 135274836462,
+              "name": "All required checks pass",
+              "status": "COMPLETED",
+              "conclusion": "FAILURE",
+              "startedAt": "2026-11-19T01:43:02Z",
+              "completedAt": "2026-11-19T01:43:04Z",
+              "detailsUrl": "https://github.com/python/cpython/actions/runs/44434111815/job/135274836462",
+              "title": null,
+              "checkSuite": {
+                "app": {
+                  "databaseId": 15368
+                },
+                "workflowRun": {
+                  "event": "pull_request",
+                  "runAttempt": 1,
+                  "workflow": {
+                    "name": "Tests"
+                  }
+                }
+              },
+              "isRequired": true
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOBN0Z8c8AAAANz8PZNA",
+              "context": "CLA Signing",
+              "state": "SUCCESS",
+              "targetUrl": null,
+              "createdAt": "2026-11-19T01:04:46Z",
+              "description": "The Contributor License Agreement is signed.",
+              "isRequired": true
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOBN0Z8c8AAAANz8PeUA",
+              "context": "bedevere/issue-number",
+              "state": "SUCCESS",
+              "targetUrl": "https://github.com/python/cpython/issues/162197",
+              "createdAt": "2026-11-19T01:04:47Z",
+              "description": "Issue number 162197 found",
+              "isRequired": true
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOBN0Z8c8AAAANz8PnSQ",
+              "context": "bedevere/news",
+              "state": "SUCCESS",
+              "targetUrl": null,
+              "createdAt": "2026-11-19T01:04:49Z",
+              "description": "News entry found in Misc/NEWS.d",
+              "isRequired": true
+            },
+            {
+              "__typename": "StatusContext",
+              "id": "SC_kwDOBN0Z8c8AAAANz8UTfg",
+              "context": "docs/readthedocs.org:cpython-previews",
+              "state": "SUCCESS",
+              "targetUrl": "https://app.readthedocs.org/projects/cpython-previews/builds/36000342/",
+              "createdAt": "2026-11-19T01:06:02Z",
+              "description": "Read the Docs build skipped.",
+              "isRequired": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

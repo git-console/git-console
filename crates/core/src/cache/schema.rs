@@ -2489,6 +2489,14 @@ ALTER TABLE pr_checks ADD COLUMN app_id INTEGER
 ALTER TABLE check_history ADD COLUMN app_id INTEGER
   CHECK (app_id IS NULL OR app_id > 0);
 "#,
+    // Step 86 (#634): GitHub's `isRequired` of a check for its PR: 1
+    // must pass before the PR can merge, 0 need not. NULL: not asked (a
+    // background batch read, which has no single PR to ask for), or
+    // stored before this step; `merge` then matches the base's rules.
+    r#"
+ALTER TABLE pr_checks ADD COLUMN is_required INTEGER
+  CHECK (is_required IS NULL OR is_required IN (0, 1));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

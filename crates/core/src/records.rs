@@ -1895,12 +1895,14 @@ pub struct CheckFacts {
     pub completed_at_ms: Option<i64>,
     /// The check's page on the host.
     pub url: Option<String>,
-    /// It must pass before the PR can merge (NEX-406): its name is one
+    /// It must pass before the PR can merge (NEX-406): GitHub's
+    /// `isRequired` where the read asked it (#634); else its name is one
     /// of the base branch's required checks, as `pr status` names them
-    /// (`required_checks`). `false`: the rules, read whole, do not name
-    /// it. `null` where `pr status` says `required_checks` is unknown:
-    /// the rules were not read for the PR's head, or GitHub listed them
-    /// in part.
+    /// (`required_checks`), from the app the rule takes (#631). `false`:
+    /// the rules, read whole, do not take it. `null` for checks of an
+    /// older head (`checks_stale`), and for a check not asked where `pr
+    /// status` says `required_checks` is unknown: the rules were not
+    /// read for the PR's head, or GitHub listed them in part.
     pub required: Option<bool>,
     /// A check run's workflow run attempt: 1 for the first run, more after
     /// a re-run (NEX-406). `null`: not a workflow run, read from a GitHub

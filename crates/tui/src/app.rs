@@ -5413,6 +5413,7 @@ mod tests {
         if loaded {
             let check = |n: u64, name: &str, conclusion: Option<&str>| CheckRecord {
                 app_id: None,
+                is_required: None,
                 key: format!("run:{n}"),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -5478,6 +5479,7 @@ mod tests {
         use ngt_core::cache::{CheckKind, CheckRecord};
         let check = CheckRecord {
             app_id: None,
+            is_required: None,
             key: "run:7".into(),
             kind: CheckKind::Run,
             name: "test".into(),

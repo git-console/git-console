@@ -1574,6 +1574,74 @@ async fn a_missing_pr_by_number_is_not_found() {
     mock.assert_async().await;
 }
 
+/// #634: GitHub's `isRequired` needs one PR. A detail read asks it for
+/// its PR on the first answer and on every checks page; a batch of PRs
+/// does not ask (`$required` is false there).
+mod required_checks {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_detail_read_asks_each_check_page_for_its_pr() {
+        let (server, gh) = setup().await;
+        let mut first: Value =
+            serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
+        let id = first["data"]["node"]["id"].as_str().unwrap().to_owned();
+        let commit = &mut first["data"]["node"]["commits"]["nodes"][0]["commit"];
+        commit["id"] = json!("C_head");
+        commit["ci"]["contexts"]["totalCount"] = json!(1000);
+        commit["ci"]["contexts"]["pageInfo"] = json!({ "hasNextPage": true, "endCursor": "MA==" });
+        let page: Value = serde_json::from_str(include_str!(
+            "fixtures/checks_page_home_assistant_193367.json"
+        ))
+        .unwrap();
+        let detail = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("$required: Boolean = true")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "PR_x", "pr": "PR_x" } }).to_string(),
+                    );
+                then.status(200).json_body(first);
+            })
+            .await;
+        let checks = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("contexts(first: 100, after: $after)")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "C_head", "after": "MA==", "pr": id } })
+                            .to_string(),
+                    );
+                then.status(200).json_body(page);
+            })
+            .await;
+        let d = gh.pr_detail("PR_x").await.unwrap();
+        detail.assert_async().await;
+        checks.assert_async().await;
+        let bot = d.checks.iter().find(|c| c.name == "ha-bot").unwrap();
+        assert_eq!(bot.is_required, Some(true));
+    }
+
+    /// The batch has no single PR to ask for: its documents switch the
+    /// field off, and every single-PR read switches it on.
+    #[test]
+    fn only_a_read_of_one_pr_asks() {
+        use ngt_github::detail;
+        for q in [
+            detail::QUERY,
+            detail::QUERY_NO_STACK,
+            detail::BY_NUMBER,
+            detail::BY_NUMBER_NO_STACK,
+        ] {
+            assert!(q.contains("$required: Boolean = true"), "{q}");
+            assert!(q.contains("isRequired(pullRequestId: $pr, pullRequestNumber: $number)"));
+        }
+        for q in [detail::BATCH, detail::BATCH_NO_STACK] {
+            assert!(q.contains("$required: Boolean = false"), "{q}");
+        }
+    }
+}
+
 mod writes {
     use super::*;
     use ngt_core::review::{PendingReview, Reviewer, Write, WriteContext, WriteKind, WriteTarget};

@@ -615,6 +615,7 @@ mod tests {
     fn check(name: &str, status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
             app_id: None,
+            is_required: None,
             key: format!("run:{}", name.len()),
             kind: CheckKind::Run,
             name: name.into(),

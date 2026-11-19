@@ -588,6 +588,7 @@ fn check(id: u64, name: &str, conclusion: Option<&str>, started: i64, took: i64)
     };
     CheckRecord {
         app_id: None,
+        is_required: None,
         key: format!("run:{id}"),
         kind: CheckKind::Run,
         name: name.into(),

@@ -180,17 +180,35 @@ impl BaseRules {
         }
     }
 
-    /// Whether a check of `name` from app `app_id` must pass (#631):
-    /// false when no rule names it, or when every rule that names it
-    /// takes another app and the check's app is known. A check whose app
-    /// is not known (a commit status, a private app, a check stored
-    /// before ngt read apps) is matched by name, as rule 85 does.
-    pub fn requires(&self, name: &str, app_id: Option<u64>) -> bool {
+    /// Whether check `c` must pass before the PR can merge. GitHub's
+    /// `isRequired` decides when the read asked it (#634). Else the rules
+    /// decide (#631): false when no rule names it, or when every rule that
+    /// names it takes another app and the check's app is known. A check
+    /// whose app is not known (a commit status, a private app, a check
+    /// stored before ngt read apps) is matched by name, as rule 85 does.
+    pub fn requires(&self, c: &CheckRecord) -> bool {
+        c.is_required
+            .unwrap_or_else(|| self.takes(&c.name, c.app_id))
+    }
+
+    /// Whether a rule takes a check of `name` from app `app_id` (#631).
+    fn takes(&self, name: &str, app_id: Option<u64>) -> bool {
         self.required_checks.iter().any(|n| n == name)
-            && self.sources(name).into_iter().any(|source| match source {
-                Source::Any | Source::Unknown => true,
-                Source::App(a) => app_id.is_none_or(|b| a == b),
-            })
+            && self
+                .sources(name)
+                .into_iter()
+                .any(|source| source.takes(app_id))
+    }
+}
+
+impl Source {
+    /// Whether a rule of this source takes a check from app `app_id`
+    /// (#631): a check whose app is not known matches by name.
+    fn takes(self, app_id: Option<u64>) -> bool {
+        match self {
+            Self::Any | Self::Unknown => true,
+            Self::App(a) => app_id.is_none_or(|b| a == b),
+        }
     }
 }
 
@@ -491,12 +509,24 @@ fn blockers(f: &MergeFacts, cx: &Context<'_>) -> Vec<Blocker> {
 
 /// The required checks that failed, never reported, or still run, by the
 /// newest run of each check (NEX-89). A check and a status with the same
-/// name must both pass (GitHub docs). Skipped and neutral pass. Each rule
-/// counts the checks of its source (#631): a rule that takes any source
-/// (or whose app ngt did not read) counts each app's newest run, and a
-/// failure of any fails it (NEX-396). A rule bound to one app never
-/// counts a run of another known app; a check whose app is not known (a
-/// status, a private app) counts by name, as before #631.
+/// name must both pass (GitHub docs). Skipped and neutral pass.
+///
+/// Which checks count: GitHub's `isRequired` for the PR, where the read
+/// asked it (#634). A check it marks `true` counts, also when no rule ngt
+/// read names it (a rule ngt cannot read, rules listed in part); one it
+/// marks `false` never counts. A check not asked counts by the rules
+/// (#631): a rule that takes any source (or whose app ngt did not read)
+/// counts each app's newest run, and a failure of any fails it
+/// (NEX-396); a rule bound to one app never counts a run of another
+/// known app; a check whose app is not known (a status, a private app)
+/// counts by name.
+///
+/// "Never reported" needs the rules: `isRequired` exists only on checks
+/// that reported. A rule has reported when a check it takes by its
+/// source did. For a bound or a branch-protection rule, not a check
+/// GitHub marks `false`: GitHub waits for another one. A rule that takes
+/// any source has reported with any check of its name (review of #636).
+/// A name only GitHub marks (no rule) has reported by then.
 fn required(
     r: &BaseRules,
     checks: &[CheckRecord],
@@ -504,36 +534,34 @@ fn required(
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (kept, _) = newest(checks, events);
     let (mut failing, mut missing, mut pending) = (Vec::new(), Vec::new(), Vec::new());
-    for name in &r.required_checks {
-        let named: Vec<&CheckRecord> = kept.iter().copied().filter(|c| c.name == *name).collect();
-        let (mut failed, mut absent, mut running) = (false, false, false);
-        for source in r.sources(name) {
-            let counted: Vec<&CheckRecord> = match source {
-                Source::Any | Source::Unknown => named.clone(),
-                Source::App(a) => named
-                    .iter()
-                    .copied()
-                    .filter(|c| c.app_id.is_none_or(|b| b == a))
-                    .collect(),
-            };
-            if counted.is_empty() {
-                // Only a complete rule set and check list can say "never
-                // reported".
-                absent |= r.complete;
-                continue;
-            }
-            let outcomes: Vec<Outcome> = counted.iter().map(|c| outcome(c)).collect();
-            failed |= outcomes
-                .iter()
-                .any(|o| matches!(o, Outcome::Failed | Outcome::Cancelled));
-            running |= outcomes.contains(&Outcome::Running);
+    let mut names: Vec<&str> = r.required_checks.iter().map(String::as_str).collect();
+    for c in &kept {
+        if c.is_required == Some(true) && !names.contains(&c.name.as_str()) {
+            names.push(&c.name);
         }
-        if failed {
-            failing.push(name.clone());
+    }
+    for name in names {
+        let named = || kept.iter().copied().filter(|c| c.name == name);
+        let outcomes: Vec<Outcome> = named().filter(|c| r.requires(c)).map(outcome).collect();
+        // Only a complete rule set and check list can say "never
+        // reported".
+        let absent = r.complete
+            && r.required_checks.iter().any(|n| n == name)
+            && r.sources(name).into_iter().any(|source| {
+                !named().any(|c| {
+                    (c.is_required != Some(false) || source == Source::Any)
+                        && source.takes(c.app_id)
+                })
+            });
+        if outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Failed | Outcome::Cancelled))
+        {
+            failing.push(name.to_owned());
         } else if absent {
-            missing.push(name.clone());
-        } else if running {
-            pending.push(name.clone());
+            missing.push(name.to_owned());
+        } else if outcomes.contains(&Outcome::Running) {
+            pending.push(name.to_owned());
         }
     }
     (failing, missing, pending)
@@ -625,6 +653,7 @@ mod tests {
     fn run(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
             app_id: None,
+            is_required: None,
             key: format!("run:{id}"),
             kind: CheckKind::Run,
             name: name.into(),
@@ -896,9 +925,9 @@ mod tests {
         assert_eq!(check_blockers(&rule, &other), [missing]);
         // Per check, as `ngt ci` marks them.
         let r = rule.rules.as_ref().unwrap();
-        assert!(r.requires("build", Some(1)));
-        assert!(!r.requires("build", Some(2)));
-        assert!(!r.requires("lint", Some(1)));
+        assert!(r.takes("build", Some(1)));
+        assert!(!r.takes("build", Some(2)));
+        assert!(!r.takes("lint", Some(1)));
     }
 
     /// #631: a rule that takes any source counts each app's newest run,
@@ -921,8 +950,8 @@ mod tests {
                 std::slice::from_ref(&failing)
             );
             let r = rule.rules.as_ref().unwrap();
-            assert!(r.requires("build", Some(2)));
-            assert!(r.requires("build", None));
+            assert!(r.takes("build", Some(2)));
+            assert!(r.takes("build", None));
         }
         // Rules stored before #631 have no `checks`: each name is Unknown.
         let old: BaseRules = serde_json::from_str(
@@ -969,7 +998,142 @@ mod tests {
             by_app(2, "build", Some(2), "FAILURE"),
         ];
         assert_eq!(check_blockers(&rule, &mixed), [Blocker::Unexplained]);
-        assert!(rule.rules.as_ref().unwrap().requires("build", None));
+        assert!(rule.rules.as_ref().unwrap().takes("build", None));
+    }
+
+    /// `c` with GitHub's `isRequired` for the PR (#634).
+    fn marked(c: CheckRecord, required: bool) -> CheckRecord {
+        CheckRecord {
+            is_required: Some(required),
+            ..c
+        }
+    }
+
+    /// #634: branch protection names `build` but not its app (ngt reads
+    /// no app there, `Source::Unknown`). GitHub's `isRequired` says
+    /// which check the rule takes. App 2's run that GitHub marks `false`
+    /// never counts, failed or passed; a status it marks `true` decides.
+    /// With only the unmarked run, the check is not reported yet.
+    #[test]
+    fn github_s_word_decides_a_check_under_branch_protection() {
+        let rule = bound(&[("build", Source::Unknown)]);
+        let named = |b: fn(Vec<String>) -> Blocker| b(vec!["build".into()]);
+        let other = marked(by_app(2, "build", Some(2), "FAILURE"), false);
+        let passes = [marked(status(1, "build", "SUCCESS"), true), other.clone()];
+        assert_eq!(check_blockers(&rule, &passes), [Blocker::Unexplained]);
+        let runs = [marked(status(1, "build", "PENDING"), true), other.clone()];
+        assert_eq!(
+            check_blockers(&rule, &runs),
+            [named(Blocker::RequiredChecksPending)]
+        );
+        let fails = [marked(status(1, "build", "FAILURE"), true), other];
+        assert_eq!(
+            check_blockers(&rule, &fails),
+            [named(Blocker::RequiredChecksFailing)]
+        );
+        let alone = [marked(by_app(2, "build", Some(2), "SUCCESS"), false)];
+        assert_eq!(
+            check_blockers(&rule, &alone),
+            [named(Blocker::RequiredChecksMissing)]
+        );
+        // Per check, as `ngt ci` marks them.
+        let r = rule.rules.as_ref().unwrap();
+        assert!(r.requires(&marked(status(1, "build", "SUCCESS"), true)));
+        assert!(!r.requires(&marked(by_app(2, "build", Some(2), "SUCCESS"), false)));
+    }
+
+    /// #634: a rule bound to app 1, and another source posts a status of
+    /// the same name. ngt knows no app for a status, so the rules alone
+    /// count it (#631); GitHub marks it `false`, and it does not count.
+    #[test]
+    fn a_check_github_marks_not_required_never_counts() {
+        let rule = bound(&[("build", Source::App(1))]);
+        let checks = [
+            marked(by_app(1, "build", Some(1), "SUCCESS"), true),
+            marked(status(2, "build", "FAILURE"), false),
+        ];
+        assert_eq!(check_blockers(&rule, &checks), [Blocker::Unexplained]);
+        let r = rule.rules.as_ref().unwrap();
+        assert!(!r.requires(&checks[1]));
+    }
+
+    /// #634: GitHub marks a check required that no rule ngt read names
+    /// (a rule ngt cannot read, or rules listed in part). It counts: its
+    /// failure fails the PR, and it runs while pending. It reported, so
+    /// it is never "not reported yet".
+    #[test]
+    fn a_check_github_marks_required_counts_with_no_rule() {
+        let named = |b: fn(Vec<String>) -> Blocker| b(vec!["policy-bot".into()]);
+        for complete in [true, false] {
+            let mut rule = bound(&[("lint", Source::Any)]);
+            rule.rules.as_mut().unwrap().complete = complete;
+            let lint = marked(by_app(1, "lint", Some(1), "SUCCESS"), true);
+            let fails = [
+                lint.clone(),
+                marked(status(2, "policy-bot", "FAILURE"), true),
+            ];
+            assert_eq!(
+                check_blockers(&rule, &fails),
+                [named(Blocker::RequiredChecksFailing)]
+            );
+            let runs = [
+                lint.clone(),
+                marked(status(2, "policy-bot", "PENDING"), true),
+            ];
+            assert_eq!(
+                check_blockers(&rule, &runs),
+                [named(Blocker::RequiredChecksPending)]
+            );
+            // An unmarked check of a name no rule names stays free.
+            let free = [lint, status(2, "policy-bot", "FAILURE")];
+            assert_eq!(check_blockers(&rule, &free), [Blocker::Unexplained]);
+            let r = rule.rules.as_ref().unwrap();
+            assert!(r.requires(&marked(status(2, "policy-bot", "FAILURE"), true)));
+        }
+    }
+
+    /// Review of #636: a rule that takes any source, and a check of its
+    /// name that GitHub marks not required. The check reported, and
+    /// GitHub does not apply the rule here: it is not "missing". It does
+    /// not count either. Bound and branch-protection rules keep their
+    /// meaning: GitHub waits for another check there.
+    #[test]
+    fn a_rule_with_any_source_is_reported_by_a_check_marked_false() {
+        let alone = [marked(by_app(2, "build", Some(2), "FAILURE"), false)];
+        let any = bound(&[("build", Source::Any)]);
+        assert_eq!(check_blockers(&any, &alone), [Blocker::Unexplained]);
+        let missing = Blocker::RequiredChecksMissing(vec!["build".into()]);
+        for rule in [
+            bound(&[("build", Source::App(1))]),
+            bound(&[("build", Source::Unknown)]),
+        ] {
+            assert_eq!(
+                check_blockers(&rule, &alone),
+                std::slice::from_ref(&missing)
+            );
+        }
+    }
+
+    /// #634: a check stored before ngt asked GitHub (`is_required:
+    /// None`) falls back to the rules, as #631 matches them, also next
+    /// to checks GitHub marked.
+    #[test]
+    fn a_check_not_asked_falls_back_to_the_rules() {
+        let rule = bound(&[("build", Source::App(1)), ("lint", Source::Unknown)]);
+        let checks = [
+            marked(by_app(1, "build", Some(1), "SUCCESS"), true),
+            // Not asked: another known app's run does not count …
+            by_app(2, "build", Some(2), "FAILURE"),
+            // … a status counts by name.
+            status(3, "lint", "FAILURE"),
+        ];
+        assert_eq!(
+            check_blockers(&rule, &checks),
+            [Blocker::RequiredChecksFailing(vec!["lint".into()])]
+        );
+        let r = rule.rules.as_ref().unwrap();
+        assert!(!r.requires(&checks[1]));
+        assert!(r.requires(&checks[2]));
     }
 
     /// What ngt does not know for this head claims nothing.

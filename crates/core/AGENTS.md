@@ -184,6 +184,16 @@ actionable.
   other app is left out; a check with no app (a status, a private app)
   counts by name, as `same_job` does (a status bound to an app is
   common: grafana `policy-bot`, home-assistant `ha-bot`).
+- GitHub's `isRequired` (#634, `CheckRecord::is_required`, step 86)
+  decides a check before the rules: `BaseRules::requires(&check)`
+  reads it. `None` is "not asked" (the background batch cannot ask:
+  `isRequired` needs one PR), never `false`; the detail write keeps a
+  stored answer of the same `check_key` when the new read did not ask,
+  only for the same base branch and the same `BaseRules` (a retarget
+  keeps the runs; review of #636).
+  "Not reported yet" still needs the rules: only reported checks have
+  `isRequired`. A test that builds a `CheckRecord` sets
+  `is_required: None` unless it tests this.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).

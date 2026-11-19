@@ -166,6 +166,7 @@ mod tests {
     fn run(status: &str, conclusion: Option<&str>) -> CheckRecord {
         CheckRecord {
             app_id: None,
+            is_required: None,
             key: "run:1".into(),
             kind: CheckKind::Run,
             name: "n".into(),

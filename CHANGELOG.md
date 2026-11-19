@@ -334,7 +334,14 @@ tool copies the matching section into the GitHub release notes.
   known app (a commit status, a private app) still counts by name. A
   rule with any source, and branch protection (whose app GitHub shows
   only to admins), count every app's check of the name, so a failure
-  of either fails it.
+  of either fails it. Where the read asks it, GitHub's own `isRequired`
+  decides each check first (#634; no extra rate-limit point; schema
+  step 86): a status or another app's check GitHub marks not required
+  never counts, and one it marks required counts even when no rule ngt
+  can read names it. The PR view's read, `pr status --sync`, `ci
+  --sync` and every checks page ask; a background batch of PRs cannot,
+  keeps a stored answer of the same check while the base branch and its
+  rules stay the same, and else falls back to the rules.
 - `/` filters the checks view, overlap, the path view and the x-ray
   tree (NEX-389), with the keys of the lists' `/`: Esc puts back a
   filter you refine, then clears it, and the cursor stays on its item.

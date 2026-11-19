@@ -13,10 +13,12 @@ use crate::client::Client;
 use crate::time::parse_ms;
 
 /// The next page of a commit's contexts, by the commit's node ID.
+/// `$pr` is the PR's node ID: each check says whether that PR requires
+/// it (`isRequired`, #634).
 macro_rules! page {
     ($context:literal) => {
         concat!(
-            "query ($id: ID!, $after: String!) {\n",
+            "query ($id: ID!, $after: String!, $pr: ID, $number: Int, $required: Boolean = true) {\n",
             "  node(id: $id) { __typename ... on Commit { statusCheckRollup {\n",
             "    contexts(first: 100, after: $after) {\n",
             "      totalCount pageInfo { hasNextPage endCursor } nodes { ...Context }\n",
@@ -126,6 +128,9 @@ struct GqlCheck {
     target_url: Option<String>,
     created_at: Option<String>,
     description: Option<String>,
+    /// Both kinds: GitHub's `isRequired` for the PR (#634); missing when
+    /// not asked.
+    is_required: Option<bool>,
 }
 
 /// The most characters of a check's description ngt keeps (NEX-406):
@@ -237,9 +242,10 @@ impl Read {
         Ok(())
     }
 
-    /// Read up to `pages` more pages. Pages are not one snapshot: the
-    /// count of the last page is the total.
-    pub async fn more(&mut self, client: &Client, pages: usize) -> Result<()> {
+    /// Read up to `pages` more pages of the checks of PR `pr` (its node
+    /// ID). Pages are not one snapshot: the count of the last page is the
+    /// total.
+    pub async fn more(&mut self, client: &Client, pr: &str, pages: usize) -> Result<()> {
         #[derive(Deserialize)]
         struct Data {
             node: Option<PageNode>,
@@ -260,7 +266,10 @@ impl Read {
         {
             used += 1;
             let answer = client
-                .graphql::<Data>(document, serde_json::json!({ "id": id, "after": after }))
+                .graphql::<Data>(
+                    document,
+                    serde_json::json!({ "id": id, "after": after, "pr": pr }),
+                )
                 .await?;
             let bad = |what: &str| Error::Host {
                 host: client.host().to_string(),
@@ -427,6 +436,7 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
                 url: c.details_url,
                 description: c.title.map(capped),
                 app_id: app.and_then(|a| a.database_id).filter(|id| *id > 0),
+                is_required: c.is_required,
             }))
         }
         "StatusContext" => Ok(Some(CheckRecord {
@@ -446,6 +456,7 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
             attempt: None,
             description: c.description.map(capped),
             app_id: None,
+            is_required: c.is_required,
         })),
         _ => {
             tracing::warn!("unknown check kind; not shown");
@@ -455,7 +466,7 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ngt_core::checks::newest;
     use ngt_proto::{CiState, Host};
@@ -486,6 +497,10 @@ mod tests {
             "waiting" => include_str!("../tests/fixtures/waiting_three_prs.json"),
             "grafana_137900" => include_str!("../tests/fixtures/checks_page_grafana_137900.json"),
             "uv_23223" => include_str!("../tests/fixtures/checks_page_uv_23223.json"),
+            "home_assistant_193367" => {
+                include_str!("../tests/fixtures/checks_page_home_assistant_193367.json")
+            }
+            "cpython_162252" => include_str!("../tests/fixtures/checks_page_cpython_162252.json"),
             _ => unreachable!(),
         };
         serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
@@ -557,7 +572,11 @@ mod tests {
 
     /// One page of real contexts, as `Read::add` keeps them.
     fn page(name: &str) -> Vec<CheckRecord> {
-        let contexts = fixture(name)["node"]["statusCheckRollup"]["contexts"].clone();
+        records(fixture(name)["node"]["statusCheckRollup"]["contexts"].clone())
+    }
+
+    /// The checks of one recorded page's `contexts`.
+    pub(crate) fn records(contexts: serde_json::Value) -> Vec<CheckRecord> {
         let mut read = Read {
             checks: Vec::new(),
             total: 0,
@@ -567,6 +586,57 @@ mod tests {
         read.add(serde_json::from_value(contexts).unwrap(), None)
             .unwrap();
         read.checks
+    }
+
+    /// #634 (real answers, 2026-11-19): GitHub's `isRequired` for the PR
+    /// is kept per check, for a check run and a commit status alike
+    /// (home-assistant/core#193367: the `ha-bot` status and three Actions
+    /// checks; cpython#162252: three statuses and four Actions checks).
+    /// A page recorded without it has none: not asked.
+    #[test]
+    fn a_check_keeps_github_s_required_word() {
+        let required = |name: &str| -> Vec<String> {
+            let mut v: Vec<String> = page(name)
+                .into_iter()
+                .filter(|c| c.is_required == Some(true))
+                .map(|c| c.name)
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(
+            required("home_assistant_193367"),
+            [
+                "Check all requirements",
+                "Check hassfest",
+                "Collect information & changes data",
+                "ha-bot"
+            ]
+        );
+        assert_eq!(
+            required("cpython_162252"),
+            [
+                "All required checks pass",
+                "CLA Signing",
+                "DO-NOT-MERGE",
+                "Unresolved review",
+                "bedevere/issue-number",
+                "bedevere/news",
+                "lint"
+            ]
+        );
+        let ha = page("home_assistant_193367");
+        assert!(
+            ha.iter().all(|c| c.is_required.is_some()),
+            "every check asked"
+        );
+        let bot = ha.iter().find(|c| c.name == "ha-bot").unwrap();
+        assert_eq!(bot.kind, CheckKind::Status);
+        assert!(
+            page("grafana_137900")
+                .iter()
+                .all(|c| c.is_required.is_none())
+        );
     }
 
     /// NEX-406 (real answers, 2026-11-15): a check run's output title and

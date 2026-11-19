@@ -115,15 +115,21 @@ const SKIPPED: &[(&str, &str)] = &[
     ),
 ];
 
+/// The detail fixtures were recorded before #634 asked `isRequired`:
+/// their replays do not ask it either (`required: false`), so the shapes
+/// compare.
 fn by_number(owner: &str, name: &str, number: u64) -> Replay {
     Replay::Graphql(
         crate::detail::BY_NUMBER.into(),
-        json!({ "owner": owner, "name": name, "number": number }),
+        json!({ "owner": owner, "name": name, "number": number, "required": false }),
     )
 }
 
 fn by_id(id: &str) -> Replay {
-    Replay::Graphql(crate::detail::QUERY.into(), json!({ "id": id }))
+    Replay::Graphql(
+        crate::detail::QUERY.into(),
+        json!({ "id": id, "required": false }),
+    )
 }
 
 /// cli/cli's node ID. Old-format IDs still resolve.
@@ -439,6 +445,68 @@ fn cases() -> Vec<Case> {
                 json!({}),
             ),
         },
+        // #634: the base rules behind the `isRequired` pages below:
+        // home-assistant/core's dev (rulesets bound to apps) and cpython's
+        // main (branch protection only).
+        Case {
+            fixtures: &["base_rules_home_assistant_dev.json"],
+            replay: Replay::Graphql(
+                concat!(
+                    "query { repository(owner: \"home-assistant\", name: \"core\") {\n",
+                    "  ref(qualifiedName: \"refs/heads/dev\") { ...BaseRules }\n",
+                    "} }\n",
+                    include_str!("base_rules.graphql")
+                )
+                .into(),
+                json!({}),
+            ),
+        },
+        Case {
+            fixtures: &["base_rules_cpython_main.json"],
+            replay: Replay::Graphql(
+                concat!(
+                    "query { repository(owner: \"python\", name: \"cpython\") {\n",
+                    "  ref(qualifiedName: \"refs/heads/main\") { ...BaseRules }\n",
+                    "} }\n",
+                    include_str!("base_rules.graphql")
+                )
+                .into(),
+                json!({}),
+            ),
+        },
+        // Review of #636: the detail's first page of checks with
+        // `isRequired` asked, as a single read sends it.
+        Case {
+            fixtures: &["pr_detail_home_assistant_193367_required.json"],
+            replay: Replay::Graphql(
+                crate::detail::BY_NUMBER.into(),
+                json!({ "owner": "home-assistant", "name": "core", "number": 193_367 }),
+            ),
+        },
+        // #634: each check's `isRequired` for its PR (a status and check
+        // runs). The head can move; a new head has the same shape.
+        Case {
+            fixtures: &["checks_page_home_assistant_193367.json"],
+            replay: Replay::Graphql(
+                crate::checks::PAGE.into(),
+                json!({
+                    "id": "C_kwDOAMSrodoAKDUyMzkwOTcyMDEzNWY0Yzc4MGFlNDliYzM2MDI0Y2YzMDNmZDhhOGM",
+                    "after": "MA==",
+                    "pr": "PR_kwDOAMSroc8AAAABQVRljw",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["checks_page_cpython_162252.json"],
+            replay: Replay::Graphql(
+                crate::checks::PAGE.into(),
+                json!({
+                    "id": "C_kwDOBN0Z8doAKDViY2M3MjdmMTcyOTBiY2ViZmE3ZmYxYTZjNWMwOWI5ZDQwNDgwZjk",
+                    "after": "MA==",
+                    "pr": "PR_kwDOBN0Z8c8AAAABQRK0dA",
+                }),
+            ),
+        },
         Case {
             fixtures: &[
                 "checks_page_pytorch_196435_2.json",
@@ -450,6 +518,8 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "C_kwDOA-j9z9oAKDY1ODhlOGY0M2E1MDgxNjY4NGU1NzBmMzc0NzU1OTFkNjhlYmNlMjg",
                     "after": "MTAw",
+                    // Recorded before #634: no `isRequired`.
+                    "required": false,
                 }),
             ),
         },
@@ -462,6 +532,8 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "C_kwDOAOaWjdoAKDM5NzIzMzRjOTk0ODIxNTI3OGM4MWMwNjRjNjFhZjZhNTgyZDQyNGY",
                     "after": "MA==",
+                    // Recorded before #634: no `isRequired`.
+                    "required": false,
                 }),
             ),
         },
@@ -472,6 +544,8 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "C_kwDOKbIFZdoAKDBjODA2YTMyMjNkMjA1NGRmYzliODFjODI3MGU1YmIwZDBjYjA4MjQ",
                     "after": "MA==",
+                    // Recorded before #634: no `isRequired`.
+                    "required": false,
                 }),
             ),
         },
@@ -762,6 +836,8 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "C_kwDOKbIFZdoAKGI0OTJjM2M1OWExYTJmYjQwM2VhMjU3NzRkZDFiY2YwYzNkZjE3MTU",
                     "after": "MTAw",
+                    // Recorded before #634: no `isRequired`.
+                    "required": false,
                 }),
             ),
         },
@@ -784,6 +860,8 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "C_kwDOKbIFZdoAKGVlY2IyNTFlNmQ2NjUwOThkZjRmOTc4MjQ1NjdmMjE4YWMzNDdlZmE",
                     "after": "MTAw",
+                    // Recorded before #634: no `isRequired`.
+                    "required": false,
                 }),
             ),
         },

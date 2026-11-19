@@ -395,7 +395,8 @@ impl Provider for GitHub {
             .client
             .graphql::<detail::DetailData>(
                 self.queries.detail,
-                serde_json::json!({ "id": node_id }),
+                // The PR asks `isRequired` of its checks (#634).
+                serde_json::json!({ "id": node_id, "pr": node_id }),
             )
             .await?;
         let stack = detail::stack_id(&answer.data);

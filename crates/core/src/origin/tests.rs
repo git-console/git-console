@@ -450,6 +450,7 @@ fn a_green_push_run_does_not_hide_a_red_pull_request_run() {
     };
     let check = |key: &str, event: &str| CheckRecord {
         app_id: None,
+        is_required: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: "test".into(),

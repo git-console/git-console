@@ -1,0 +1,60 @@
+{
+  "data": {
+    "repository": {
+      "ref": {
+        "refUpdateRule": null,
+        "rules": {
+          "totalCount": 5,
+          "nodes": [
+            {
+              "type": "REQUIRED_STATUS_CHECKS",
+              "parameters": {
+                "__typename": "RequiredStatusChecksParameters",
+                "requiredStatusChecks": [
+                  {
+                    "context": "Collect information & changes data",
+                    "integrationId": 15368
+                  },
+                  {
+                    "context": "Check all requirements",
+                    "integrationId": 15368
+                  },
+                  {
+                    "context": "Check hassfest",
+                    "integrationId": 15368
+                  },
+                  {
+                    "context": "ha-bot",
+                    "integrationId": 97978
+                  }
+                ]
+              }
+            },
+            {
+              "type": "PULL_REQUEST",
+              "parameters": {
+                "__typename": "PullRequestParameters",
+                "requiredApprovingReviewCount": 1,
+                "requiredReviewThreadResolution": false
+              }
+            },
+            {
+              "type": "COPILOT_CODE_REVIEW",
+              "parameters": {
+                "__typename": "CopilotCodeReviewParameters"
+              }
+            },
+            {
+              "type": "NON_FAST_FORWARD",
+              "parameters": null
+            },
+            {
+              "type": "DELETION",
+              "parameters": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

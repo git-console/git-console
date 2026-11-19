@@ -1126,6 +1126,7 @@ fn keys_and_focus_reach_the_session() {
 fn check(key: &str, name: &str, status: &str, conclusion: Option<&str>, ago: i64) -> CheckRecord {
     CheckRecord {
         app_id: None,
+        is_required: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: name.into(),
@@ -17417,6 +17418,7 @@ mod ci_view {
             run("run:5", "codecov/patch", None, Some("NEUTRAL"), 4 * MIN),
             CheckRecord {
                 app_id: None,
+                is_required: None,
                 key: "status:S_1".into(),
                 kind: CheckKind::Status,
                 name: "netlify/deploy-preview".into(),

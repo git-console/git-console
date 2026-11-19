@@ -4562,22 +4562,31 @@ fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
 /// Fields of `ngt ci <PR>` that hold host text.
 pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "description"];
 
-/// Whether a check must pass before the PR can merge (NEX-406): its name
+/// Whether a check must pass before the PR can merge (NEX-406). GitHub's
+/// `isRequired` for the PR, where the read asked it (#634). Else its name
 /// is one of the base branch's required checks that `pr status` names
 /// (`required_checks`), and its app is the one the rule takes, as `merge`
 /// matches them for the blockers (#631): another known app's check of
 /// the name is not required; a check with no known app matches by name.
-/// `None` where `pr status` says `"unknown"`: the rules were not read
-/// for the row's head, or GitHub listed them in part, so a name may be
-/// missing.
+/// `None` for checks of an older head than the row's (`checks_stale`),
+/// and for a check not asked where `pr status` says `"unknown"`: the
+/// rules were not read for the row's head, or GitHub listed them in
+/// part, so a name may be missing.
 fn required_of<'a>(
     pr: &crate::cache::PrSummary,
     detail: &'a crate::cache::PrDetailView,
 ) -> impl Fn(&crate::cache::CheckRecord) -> Option<bool> + 'a {
+    let head = pr.details.as_ref().and_then(|r| r.head_sha.as_deref());
+    // Checks of an older head say nothing for this one (`checks_stale`).
+    let same_head = detail.head_sha.is_some() && detail.head_sha.as_deref() == head;
     let rules = head_facts(pr, Some(detail))
         .and_then(|f| f.rules.as_ref())
         .filter(|r| r.complete);
-    move |c| rules.map(|r| r.requires(&c.name, c.app_id))
+    move |c| {
+        c.is_required
+            .filter(|_| same_head)
+            .or_else(|| rules.map(|r| r.requires(c)))
+    }
 }
 
 /// One stored check as GitHub reported it, with ngt's word for it.
@@ -5658,6 +5667,7 @@ mod golden {
         use crate::cache::{CheckKind, CheckRecord, PrDetailView};
         let check = |i: usize| CheckRecord {
             app_id: None,
+            is_required: None,
             key: format!("run:{}", 54_987_654_000u64 + i as u64),
             kind: CheckKind::Run,
             name: format!(
@@ -5918,6 +5928,29 @@ mod golden {
         assert_eq!(required(Some(1)), Value::Bool(true));
         assert_eq!(required(Some(2)), Value::Bool(false));
         assert_eq!(required(None), Value::Bool(true));
+        // GitHub's `isRequired` decides where the read asked it (#634):
+        // app 2's check it marks required, a status it marks not, and
+        // also with the rules not read whole.
+        let marked = |app: Option<u64>, is: bool, complete: bool| {
+            let mut d = detail.clone();
+            d.checks[0].app_id = app;
+            d.checks[0].is_required = Some(is);
+            let rules = d.merge.as_mut().and_then(|f| f.rules.as_mut()).unwrap();
+            rules.complete = complete;
+            ci_checks_records("me@github.com", &pr, &d, false, 10, &vis)[1]["required"].clone()
+        };
+        for complete in [true, false] {
+            assert_eq!(marked(Some(2), true, complete), Value::Bool(true));
+            assert_eq!(marked(None, false, complete), Value::Bool(false));
+        }
+        // Checks of an older head (`checks_stale`): `null`, as for the
+        // rules, also where GitHub's word was stored (review of #636).
+        let mut old = detail.clone();
+        old.head_sha = Some("b".repeat(40));
+        old.checks[0].is_required = Some(true);
+        let rows = ci_checks_records("me@github.com", &pr, &old, false, 10, &vis);
+        assert_eq!(rows[0]["checks_stale"], Value::Bool(true), "{}", rows[0]);
+        assert_eq!(rows[1]["required"], Value::Null);
     }
 
     /// NEX-416 (review of #594): `--needs-look` also stops at
@@ -7026,6 +7059,7 @@ mod golden {
             use crate::failures::{Annotation, JobRead};
             let check = |key: &str, name: &str, workflow: Option<&str>| CheckRecord {
                 app_id: None,
+                is_required: None,
                 key: key.into(),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -7277,6 +7311,7 @@ mod golden {
             use ngt_proto::CiState;
             let run = |id: u64, name: &str, status: &str, conclusion: Option<&str>| CheckRecord {
                 app_id: None,
+                is_required: None,
                 key: format!("run:{id}"),
                 kind: CheckKind::Run,
                 name: name.into(),
@@ -7307,6 +7342,7 @@ mod golden {
                     run(6, "new", "COMPLETED", Some("SOMETHING_NEW")),
                     CheckRecord {
                         app_id: None,
+                        is_required: None,
                         key: "status:S_1".into(),
                         kind: CheckKind::Status,
                         name: "ci/legacy".into(),

@@ -5,11 +5,20 @@
 # (NEX-406). The app's `databaseId` tells two apps' checks of one name
 # apart (NEX-396). `context_server.graphql` is this file without `runAttempt`:
 # GitHub Enterprise Server 3.19 to 3.21 refuse a query that names it.
+# `isRequired` is GitHub's word that the check must pass before the PR
+# merges (#634; GHES 3.19 to 3.22 have it). It needs the PR, by `$pr` (node
+# ID) or `$number`: every query that uses this fragment declares `$pr: ID,
+# $number: Int, $required: Boolean`. A batch of PRs has no single PR, and
+# sets `$required` to false; GitHub refuses the field with no PR.
 fragment Context on StatusCheckRollupContext {
   __typename
   ... on CheckRun {
     databaseId name status conclusion startedAt completedAt detailsUrl title
     checkSuite { app { databaseId } workflowRun { event workflow { name } } }
+    isRequired(pullRequestId: $pr, pullRequestNumber: $number) @include(if: $required)
   }
-  ... on StatusContext { id context state targetUrl createdAt description }
+  ... on StatusContext {
+    id context state targetUrl createdAt description
+    isRequired(pullRequestId: $pr, pullRequestNumber: $number) @include(if: $required)
+  }
 }

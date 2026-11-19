@@ -998,15 +998,22 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `running`, `unknown`, `cancelled`, `passing`, `skipped`); `status` and
   `conclusion` are GitHub's, verbatim, so `unknown` says what GitHub
   sent. Each check (and each check of a board row) has `required`
-  (NEX-406): `true` when the base branch's rules name it, as `pr
-  status`'s `required_checks`, and take its app (#631: a ruleset can
-  take one app's check of the name; branch protection and other rules
-  take any app's; a check with no known app, such as a commit status or
-  a private app, matches by name); `false`
-  when those rules were read whole and do not, or take only another
-  known app's check of the name; `null` where `pr status`
+  (NEX-406): GitHub's own `isRequired` for the PR where the detail read
+  asked it (#634: the PR view's read, `pr status --sync`, `ci --sync`
+  and each checks page ask; a background batch of PRs cannot, and a
+  check it alone saw falls back to the rules). Else `true` when the
+  base branch's rules name it, as `pr status`'s `required_checks`, and
+  take its app (#631: a ruleset can take one app's check of the name;
+  branch protection and other rules take any app's; a check with no
+  known app, such as a commit status or a private app, matches by
+  name); `false` when those rules were read whole and do not, or take
+  only another known app's check of the name; `null` where `pr status`
   says `required_checks` is `"unknown"`: the rules were not read for the
-  PR's head, or GitHub listed them in part. `attempt` is the workflow
+  PR's head, or GitHub listed them in part, and for every check of an
+  older head (`checks_stale: true`), also where GitHub's word was
+  stored. A check GitHub marks
+  required can be missing from `required_checks` (a rule ngt cannot
+  read): it still counts in `pr status`'s check blockers. `attempt` is the workflow
   run's attempt (1, or more after a re-run; `null` for another app's
   check, a status, or a GitHub Enterprise Server, where ngt does not ask
   for it: 3.19 to 3.21 refuse the field) and `description` what the

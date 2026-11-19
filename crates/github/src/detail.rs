@@ -39,7 +39,9 @@ macro_rules! detail_fragments {
 /// One PR by its node ID: the refresh of an open PR. With its stack, for
 /// github.com and GHE.com (NEX-193).
 pub const QUERY: &str = concat!(
-    "query ($id: ID!) { node(id: $id) { __typename ...Detail ...StackLayers } }\n",
+    "query ($id: ID!, $pr: ID, $number: Int, $required: Boolean = true) {\n",
+    "  node(id: $id) { __typename ...Detail ...StackLayers }\n",
+    "}\n",
     detail_fragments!("context.graphql"),
     include_str!("stack_layers.graphql")
 );
@@ -48,18 +50,26 @@ pub const QUERY: &str = concat!(
 /// it refuses a whole query that names `stack` (NEX-193), or, before
 /// 3.22, `runAttempt` (NEX-406).
 pub const QUERY_NO_STACK: &str = concat!(
-    "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
+    "query ($id: ID!, $pr: ID, $number: Int, $required: Boolean = true) {\n",
+    "  node(id: $id) { __typename ...Detail }\n",
+    "}\n",
     detail_fragments!("context_server.graphql")
 );
 
-/// Bounded background detail reads, with the same fields as one detail.
+/// Bounded background detail reads, with the same fields as one detail,
+/// but no `isRequired` (#634): it needs one PR, and a batch has up to
+/// three. The cache keeps a stored answer of the same check.
 pub const BATCH: &str = concat!(
-    "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail ...StackLayers } }\n",
+    "query ($ids: [ID!]!, $pr: ID, $number: Int, $required: Boolean = false) {\n",
+    "  nodes(ids: $ids) { __typename ...Detail ...StackLayers }\n",
+    "}\n",
     detail_fragments!("context.graphql"),
     include_str!("stack_layers.graphql")
 );
 pub const BATCH_NO_STACK: &str = concat!(
-    "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail } }\n",
+    "query ($ids: [ID!]!, $pr: ID, $number: Int, $required: Boolean = false) {\n",
+    "  nodes(ids: $ids) { __typename ...Detail }\n",
+    "}\n",
     detail_fragments!("context_server.graphql")
 );
 
@@ -71,7 +81,7 @@ pub struct BatchData {
 /// One PR by owner, name and number: `:pr show owner/repo#123` when the
 /// PR is not in the cache (NEX-42). Same fields, same cost.
 pub const BY_NUMBER: &str = concat!(
-    "query ($owner: String!, $name: String!, $number: Int!) {\n",
+    "query ($owner: String!, $name: String!, $number: Int!, $pr: ID, $required: Boolean = true) {\n",
     "  repository(owner: $owner, name: $name) {\n",
     "    pullRequest(number: $number) { __typename ...Detail ...StackLayers }\n",
     "  }\n",
@@ -82,7 +92,7 @@ pub const BY_NUMBER: &str = concat!(
 
 /// `BY_NUMBER` for a host without native stacks (NEX-193).
 pub const BY_NUMBER_NO_STACK: &str = concat!(
-    "query ($owner: String!, $name: String!, $number: Int!) {\n",
+    "query ($owner: String!, $name: String!, $number: Int!, $pr: ID, $required: Boolean = true) {\n",
     "  repository(owner: $owner, name: $name) {\n",
     "    pullRequest(number: $number) { __typename ...Detail }\n",
     "  }\n",
@@ -1011,7 +1021,8 @@ pub async fn more(
 ) -> Result<PrDetailRecord> {
     let mut read = left.checks;
     read.checks = std::mem::take(&mut d.checks);
-    read.more(client, checks::DETAIL_PAGES).await?;
+    read.more(client, &d.pr.node_id, checks::DETAIL_PAGES)
+        .await?;
     d.checks = read.checks;
     d.checks_total = read.total;
     more_threads(client, &mut d, left.threads).await?;
@@ -1854,6 +1865,104 @@ mod ruleset_tests {
             ]
         );
         assert_eq!(rules.required_checks, ["policy-bot", "dco", "license/cla"]);
+    }
+
+    /// Review of #636 (home-assistant/core#193367, read live
+    /// 2026-11-19 by `BY_NUMBER` with `isRequired` asked): the first
+    /// page's checks keep GitHub's word, and the detail's own rules and
+    /// checks name the blocker GitHub's merge state implies.
+    #[test]
+    fn a_detail_read_keeps_github_s_required_word() {
+        use ngt_core::merge::{Blocker, Context, waits};
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/pr_detail_home_assistant_193367_required.json"
+        ))
+        .unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        assert_eq!(d.checks.len(), 37);
+        assert!(d.checks.iter().all(|c| c.is_required.is_some()));
+        let mut required: Vec<&str> = d
+            .checks
+            .iter()
+            .filter(|c| c.is_required == Some(true))
+            .map(|c| c.name.as_str())
+            .collect();
+        required.sort_unstable();
+        assert_eq!(
+            required,
+            [
+                "Check all requirements",
+                "Check hassfest",
+                "Collect information & changes data",
+                "ha-bot"
+            ]
+        );
+        let cx = Context {
+            checks: Some((&d.checks, true)),
+            ..Context::default()
+        };
+        let blockers = waits(d.merge.as_ref(), &cx).1;
+        assert!(
+            blockers.contains(&Blocker::RequiredChecksFailing(vec!["ha-bot".into()])),
+            "{blockers:?}"
+        );
+    }
+
+    /// #634, real answers read live 2026-11-19: the base's rules and the
+    /// PR's checks with GitHub's `isRequired`. home-assistant/core's dev
+    /// binds `ha-bot` (a status) to app 97978; cpython's main is branch
+    /// protection, names only (`Source::Unknown`). Both PRs were BLOCKED
+    /// on GitHub; ngt names the failing check GitHub marks required.
+    #[test]
+    fn github_s_required_word_and_the_rules_name_the_blocker() {
+        use ngt_core::merge::{Blocker, Context, MergeFacts, Source, waits};
+        #[derive(Deserialize)]
+        struct Repo {
+            #[serde(rename = "ref")]
+            base: GqlBaseRef,
+        }
+        let json = |text: &str| -> serde_json::Value { serde_json::from_str(text).unwrap() };
+        for (rules, page, source, failing) in [
+            (
+                include_str!("../tests/fixtures/base_rules_home_assistant_dev.json"),
+                include_str!("../tests/fixtures/checks_page_home_assistant_193367.json"),
+                Source::App(97_978),
+                "ha-bot",
+            ),
+            (
+                include_str!("../tests/fixtures/base_rules_cpython_main.json"),
+                include_str!("../tests/fixtures/checks_page_cpython_162252.json"),
+                Source::Unknown,
+                "All required checks pass",
+            ),
+        ] {
+            let repo: Repo =
+                serde_json::from_value(json(rules)["data"]["repository"].clone()).unwrap();
+            let rules = base_rules(repo.base);
+            assert!(rules.complete);
+            let checks = crate::checks::tests::records(
+                json(page)["data"]["node"]["statusCheckRollup"]["contexts"].clone(),
+            );
+            let rule = rules.checks.iter().find(|c| c.name == failing);
+            assert_eq!(rule.map(|c| c.source), Some(source));
+            for c in &checks {
+                assert_eq!(rules.requires(c), c.is_required.unwrap(), "{}", c.name);
+            }
+            let facts = MergeFacts {
+                state: Some("BLOCKED".into()),
+                rules: Some(rules),
+                ..MergeFacts::default()
+            };
+            let cx = Context {
+                checks: Some((&checks, true)),
+                ..Context::default()
+            };
+            assert_eq!(
+                waits(Some(&facts), &cx).1,
+                [Blocker::RequiredChecksFailing(vec![failing.into()])]
+            );
+        }
     }
 }
 

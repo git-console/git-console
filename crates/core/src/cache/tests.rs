@@ -25,12 +25,20 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 85 (NEX-396): no app of a check. Run it first in a
+/// Undoes step 86 (#634): no `isRequired` of a check. Run it first in
+/// a test that sets `user_version` to 85. The other `UNDO_` texts undo
+/// it too, as for `UNDO_85`.
+const UNDO_86: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
+";
+
+/// Undoes steps 86 and 85 (#634, NEX-396): no app of a check. Run it first in a
 /// test that sets `user_version` to 84. The other `UNDO_` texts undo it
 /// too, except those that only follow another one (`UNDO_69`,
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ";
 
@@ -38,6 +46,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ";
@@ -47,6 +56,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -58,6 +68,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -70,6 +81,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -82,6 +94,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -96,6 +109,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -111,6 +125,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -130,6 +145,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -175,6 +191,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -228,6 +245,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
@@ -2502,6 +2520,7 @@ async fn sync_slots_have_one_winner() {
 fn check(key: &str, conclusion: &str) -> CheckRecord {
     CheckRecord {
         app_id: None,
+        is_required: None,
         key: key.into(),
         kind: CheckKind::Run,
         name: format!("job {key}"),
@@ -3242,6 +3261,185 @@ async fn a_check_stored_before_its_app_reads_with_none() {
         assert!(refused.is_err(), "{bad:?}");
         assert_eq!(apps(stored(&cache).await), [Some(257_293)]);
     }
+}
+
+/// #634: step 86 stores GitHub's `isRequired` of each check. A check
+/// stored before it reads `None` (not asked), so `merge` falls back to
+/// the rules. A read that did not ask (a background batch) keeps the
+/// stored answer of the same check; a read that asked replaces it. The
+/// schema refuses any value but 0, 1 and NULL.
+#[tokio::test]
+async fn a_check_keeps_github_s_required_word_until_asked_again() {
+    const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let dir = Dir::new("check-is-required");
+    let at = |checks: Vec<CheckRecord>| {
+        let mut d = detail(checks, vec![]);
+        d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(HEAD.into());
+        d
+    };
+    let marked = |key: &str, is: Option<bool>| CheckRecord {
+        is_required: is,
+        ..check(key, "SUCCESS")
+    };
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_pr_detail(200, at(vec![marked("run:1", None)]))
+            .await
+            .unwrap();
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // The cache as the release before the step left it.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_86).unwrap();
+    conn.execute_batch("PRAGMA user_version = 85;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let words = |d: PrDetailView| -> Vec<(String, Option<bool>)> {
+        d.checks
+            .iter()
+            .map(|c| (c.key.clone(), c.is_required))
+            .collect()
+    };
+    let want = |v: &[(&str, Option<bool>)]| -> Vec<(String, Option<bool>)> {
+        v.iter().map(|(k, w)| ((*k).to_owned(), *w)).collect()
+    };
+    assert_eq!(words(stored(&cache).await), want(&[("run:1", None)]));
+    // A read that asked.
+    cache
+        .record_pr_detail(
+            300,
+            at(vec![
+                marked("run:1", Some(true)),
+                marked("run:2", Some(false)),
+                marked("run:3", None),
+            ]),
+        )
+        .await
+        .unwrap();
+    let asked = want(&[
+        ("run:1", Some(true)),
+        ("run:2", Some(false)),
+        ("run:3", None),
+    ]);
+    assert_eq!(words(stored(&cache).await), asked);
+    // A read that did not ask keeps each stored answer; a new check
+    // stays not asked.
+    cache
+        .record_pr_detail(
+            400,
+            at(vec![
+                marked("run:1", None),
+                marked("run:2", None),
+                marked("run:4", None),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        words(stored(&cache).await),
+        want(&[
+            ("run:1", Some(true)),
+            ("run:2", Some(false)),
+            ("run:4", None)
+        ])
+    );
+    // A read that asked again replaces the answer.
+    cache
+        .record_pr_detail(
+            500,
+            at(vec![
+                marked("run:1", Some(false)),
+                marked("run:2", Some(true)),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        words(stored(&cache).await),
+        want(&[("run:1", Some(false)), ("run:2", Some(true))])
+    );
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let refused = conn.execute("UPDATE pr_checks SET is_required = 2", []);
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+/// Review of #636: GitHub's `isRequired` depends on the base branch and
+/// its rules. A stacked PR retargeted from `feature-a` (no rules) to
+/// `main` (requires `build`) keeps its runs, but a kept 0 would say
+/// "not required" against the new rules. A read that did not ask keeps
+/// a stored answer only for the same base and the same rules; else the
+/// check reads `None`, and the rules decide.
+#[tokio::test]
+async fn a_kept_required_word_needs_the_same_base_and_rules() {
+    use crate::merge::{BaseRules, MergeFacts};
+    const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let dir = Dir::new("check-is-required-base");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let rules = |names: &[&str]| MergeFacts {
+        state: Some("BLOCKED".into()),
+        rules: Some(BaseRules {
+            required_checks: names.iter().map(|n| (*n).to_owned()).collect(),
+            complete: true,
+            ..BaseRules::default()
+        }),
+        ..MergeFacts::default()
+    };
+    let at = |base: &str, merge: MergeFacts, is: Option<bool>| {
+        let mut d = detail(
+            vec![CheckRecord {
+                is_required: is,
+                ..check("run:1", "SUCCESS")
+            }],
+            vec![],
+        );
+        d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+        let x = d.pr.details.as_mut().unwrap();
+        x.head_sha = Some(HEAD.into());
+        x.base_ref = Some(base.into());
+        d.merge = Some(merge);
+        d
+    };
+    let word = |d: PrDetailView| d.checks[0].is_required;
+    // Asked on `feature-a`: not required.
+    cache
+        .record_pr_detail(200, at("feature-a", rules(&[]), Some(false)))
+        .await
+        .unwrap();
+    // The same base and rules, not asked: kept.
+    cache
+        .record_pr_detail(300, at("feature-a", rules(&[]), None))
+        .await
+        .unwrap();
+    assert_eq!(word(stored(&cache).await), Some(false));
+    // Retargeted to `main`, not asked: the rules decide.
+    cache
+        .record_pr_detail(400, at("main", rules(&["build"]), None))
+        .await
+        .unwrap();
+    assert_eq!(word(stored(&cache).await), None);
+    // Asked on `main`, then the rules change on the same base.
+    cache
+        .record_pr_detail(500, at("main", rules(&["build"]), Some(true)))
+        .await
+        .unwrap();
+    cache
+        .record_pr_detail(600, at("main", rules(&[]), None))
+        .await
+        .unwrap();
+    assert_eq!(word(stored(&cache).await), None);
 }
 
 /// #418: a detail read keeps threads and comments by their host IDs. An
