@@ -214,7 +214,10 @@ actionable.
   planner has statistics. p95: list 0.4 ms, `:next` inputs 0.2 ms,
   activity 1 day 1.6 ms (7 days 9.3 ms, 90 days 46 ms), landed 1 day
   4.9 ms (30 days 31 ms), CI board 15 ms, search 14 ms
-  (`an_old_busy_cache_reads_fast`, ignored; run by hand). A PR opened
+  (`an_old_busy_cache_reads_fast`, ignored; run by hand). Since NEX-316
+  it holds a chain, and the landed reads have Health, red streaks and
+  releases: p95 landed 1 day 47 ms, 30 days 91 ms, CI board 32 ms
+  (NEX-378, 2026-11-19, load about 2). A PR opened
   during zephyr's 2,028-PR sync showed its detail after 4.8 s: one search
   page, not the whole sync.
 - Feed reads do one statement per kind of fact, not one per row
@@ -835,15 +838,47 @@ actionable.
   through `landed::links_since` (or `pr_links` with a merged list).
 
 - Landed health (NEX-316, `landed::health`): the walk reads the whole
-  chain in `REACH` per feed read (two statements: the chain's landings,
-  and every run of the repos in scope, placed on the chain in Rust).
-  `an_old_busy_cache_reads_fast` had no `main_chain` before NEX-316, so
-  the red streaks and the walk cost nothing there; with a chain, the
-  1-day landed read is about 90 ms on a loaded laptop before health and
-  about 125 ms with it. A rule test proves its rule only if its fixture
+  chain in `REACH` per feed read, from `Reach` (every landing in
+  reach) and `ChainRuns` (every run on the chain), both shared with
+  the rows (NEX-378, below). A rule test proves its rule only if its fixture
   can tell the rule from a near miss: a start that is not known because
   nothing came before passes with or without the cut rule, so the
   fixture puts a stored pass before the commit not reached.
+- The landed feed read (NEX-378) took 98 ms (1 day) and 155 ms (30
+  days) at p95 on the busy cache, load about 2. Measured per statement
+  with temporary timers (release, `an_old_busy_cache_reads_fast`),
+  1 day: the branches 42 ms (30 `landed_rows` calls, each reading
+  every run of its repo for the red streaks), the rows' red streaks
+  27 ms, Health 27 ms (chain 10, runs 14); 30 days added the failed
+  count 20 ms, CI times 19 ms, landing events 11 ms. After: 47 ms and
+  91 ms. How:
+  - One read transaction shares what `landed_rows` reads per repo or
+    commit (`RowFacts`: workflow results, rollups, tags, red streaks).
+    Never keep it past the transaction.
+  - `ChainRuns` reads every run on the chain once, from `main_chain`
+    (not from every run: a third of the lookups); the red streaks
+    (`results_of`) and Health take it. `workflow_results` stays for
+    reads without the window's facts;
+    `red_streaks_from_one_read_equal_the_repo_reads` holds the two
+    equal, also for a streak that started past `REACH`.
+  - `Reach` reads every landing in reach once: Health walks it, and
+    each branch's newest rows are picked from it (`LANDED_ORDER`, with
+    the row ID last so both paths agree) and read in one `landed_rows`
+    call. The `:ci` board keeps one statement per branch.
+  - Branch rows get red streaks only on the two rows `ci::branch` and
+    a repo's tip read (`Streaks::Branch`).
+  - With a limit, `landed_rows` picks its rows from `c`, `e` and `r`
+    first and joins the other tables for those rows only.
+  - Step 84's partial indexes (failed runs, landing events): a partial
+    index works only for a query with its condition word for word.
+  - A time bound on the runs would cut nothing: the landed sync prunes
+    runs older than `REACH` + 1 day and chain rows below the oldest
+    landing in reach. Red streaks need the whole chain anyway.
+  - To prove such a change keeps every result, dump the Debug of each
+    `landed_feed` and `ci_board` answer (an env var in a temporary
+    hook) on `main` and on the branch, run the same tests one thread at
+    a time, and compare. `ci_board`'s `branch_synced_at_ms` is a
+    `HashMap`: compare it as a map.
 - A landed sync knows only the events stored when it runs. A busy repo's
   first events page holds about a day (oven-sh/bun: 300 events), and
   older events come in later syncs. Anything a walk adds to the stored

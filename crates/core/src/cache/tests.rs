@@ -13531,6 +13531,294 @@ mod flow_rows {
         assert_eq!(health.streaks().count(), 5);
     }
 
+    /// NEX-378: a feed read with the window's facts reads the chains'
+    /// runs once, for its rows, its branches and Health; a read without
+    /// them, and the `:ci` board, read each repo's runs alone. Both give
+    /// the same rows and branches, also where a bound on the runs would
+    /// cut: a streak that turned red 35 days ago, past `REACH`, after a
+    /// green run 40 days ago; a run at the reach's edge; a run created
+    /// before its landing (a clock step); a newest run cancelled before
+    /// any job; a pass on a re-run; a renamed workflow; a merge queue's
+    /// run off the chain; two repos with the same workflow ID. The last
+    /// sync was 10 days ago, so the prune kept the old runs.
+    #[tokio::test]
+    async fn red_streaks_from_one_read_equal_the_repo_reads() {
+        use crate::landed::{AttemptJobs, ChainUpdate, EarlierAttempt, RunFacts, RunsRead};
+        const MIN: i64 = 60_000;
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let synced = T - 10 * DAY;
+        // Minutes before T, oldest first: event ID and commit.
+        let chain = [
+            (57_500, 'a'),
+            (50_400, 'b'),
+            (43_201, 'e'),
+            (43_199, 'f'),
+            (28_800, 'c'),
+            (20_000, 'g'),
+            (19_000, 'h'),
+            (18_000, 'i'),
+            (17_000, 'j'),
+        ];
+        let (_dir, cache) = setup(
+            "one-runs-read",
+            chain
+                .iter()
+                .map(|(id, c)| ev(*id, "pr_merge", main, *c))
+                .collect(),
+        )
+        .await;
+        let at = |id: u64| T - id as i64 * MIN;
+        let ran =
+            |id: u64, wf: u64, name: &str, c: char, conclusion: &str, created: i64| WorkflowRun {
+                created_at_ms: created,
+                ..run(id, wf, name, c, conclusion, 1)
+            };
+        let mut runs = vec![
+            ran(1, 1, "CI", 'a', "success", at(57_500) + MIN),
+            ran(2, 1, "CI", 'b', "failure", at(50_400) + MIN),
+            // At the reach's edge, on a landing just past it.
+            ran(
+                3,
+                1,
+                "CI",
+                'e',
+                "failure",
+                T - crate::landed::REACH.as_millis() as i64,
+            ),
+            ran(4, 1, "CI", 'f', "failure", at(43_199) + MIN),
+            ran(5, 2, "Lint", 'f', "failure", at(43_199) + MIN),
+            // Cancelled before any job: no run, the failure stands.
+            ran(6, 2, "Lint", 'f', "cancelled", at(43_199) + 2 * MIN),
+            // Created before its landing: a clock step.
+            ran(7, 1, "CI", 'c', "failure", at(28_800) - 5 * MIN),
+            ran(8, 1, "CI", 'g', "failure", at(20_000) + MIN),
+            WorkflowRun {
+                attempt: 2,
+                ..ran(9, 1, "CI", 'h', "success", at(19_000) + MIN)
+            },
+            ran(10, 1, "CI", 'i', "failure", at(18_000) + MIN),
+            ran(11, 1, "Build", 'j', "success", at(17_000) + MIN),
+            ran(12, 2, "Lint", 'j', "success", at(17_000) + MIN),
+        ];
+        // A merge queue's run on a commit off the chain.
+        runs.push(WorkflowRun {
+            event: "merge_group".into(),
+            ..ran(13, 1, "CI", 'q', "success", at(20_000) + MIN)
+        });
+        let ids: Vec<u64> = chain.iter().map(|(id, _)| *id).collect();
+        let commits = chain
+            .iter()
+            .map(|(id, c)| commit(*id, *c, 0, PrLink::Pr(*id), None))
+            .collect();
+        let complete = Some(RunsRead {
+            etag: None,
+            since_ms: Some(T - 45 * DAY),
+        });
+        let mut l = landed(commits, &ids, runs);
+        l.push = complete.clone();
+        l.queue = complete.clone();
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: chain
+                .iter()
+                .enumerate()
+                .map(|(i, (_, c))| (oid(*c), i as i64 + 1))
+                .collect(),
+        });
+        cache.record_landed(l, synced, synced).await.unwrap();
+        let mut facts = landed(vec![], &[], vec![]);
+        facts.run_facts = RunFacts {
+            earlier: vec![EarlierAttempt {
+                run_id: 9,
+                attempt: 2,
+                failed: true,
+            }],
+            jobs: vec![AttemptJobs {
+                run_id: 6,
+                attempt: 1,
+                jobs: 0,
+            }],
+        };
+        cache.record_landed(facts, synced, synced).await.unwrap();
+        // org/repo2: red since 35 days ago, past `REACH`, and red now; a
+        // newer landing `p` whose CI still runs sits above the red tip, so
+        // `ci::branch` reads the newest settled row, not the first one.
+        cache
+            .record_section_fetch(fetch("s2", T - 1, true, vec![pr(2, 9, "Nine", 10)]))
+            .await
+            .unwrap();
+        let two = [(57_000, 'k'), (50_000, 'm'), (16_000, 'n'), (15_000, 'p')];
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 2,
+                    events: two
+                        .iter()
+                        .map(|(id, c)| EventRecord {
+                            repo_db_id: 2,
+                            ..ev(*id, "pr_merge", main, *c)
+                        })
+                        .collect(),
+                    etag: None,
+                    complete_since_ms: Some(T - 45 * DAY),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                synced,
+                synced,
+            )
+            .await
+            .unwrap();
+        let mut l = landed(
+            two.iter()
+                .map(|(id, c)| commit(*id, *c, 0, PrLink::Pr(*id), None))
+                .collect(),
+            &two.map(|(id, _)| id),
+            vec![
+                ran(20, 1, "CI", 'k', "success", at(57_000) + MIN),
+                ran(21, 1, "CI", 'm', "failure", at(50_000) + MIN),
+                ran(22, 1, "CI", 'n', "failure", at(16_000) + MIN),
+                WorkflowRun {
+                    status: "in_progress".into(),
+                    conclusion: None,
+                    ..ran(23, 1, "CI", 'p', "success", at(15_000) + MIN)
+                },
+            ],
+        );
+        l.repo_db_id = 2;
+        l.push = complete.clone();
+        l.queue = complete;
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('k'), 1), (oid('m'), 2), (oid('n'), 3), (oid('p'), 4)],
+        });
+        cache.record_landed(l, synced, synced).await.unwrap();
+        let read = |facts: bool| {
+            cache.landed_feed(
+                crate::landed::Filter::default(),
+                T - 15 * DAY,
+                T,
+                vec![1, 2],
+                facts,
+            )
+        };
+        let one = read(true).await.unwrap();
+        let each = read(false).await.unwrap();
+        assert_eq!(one.rows.len(), 6);
+        assert_eq!(one.rows, each.rows);
+        // g's streak reaches back past `REACH` to a's green run.
+        let g = one.rows.iter().find(|r| r.oid == oid('g')).unwrap();
+        assert_eq!(
+            g.red
+                .iter()
+                .map(|w| (w.red_since.clone(), w.last_green.clone()))
+                .collect::<Vec<_>>(),
+            [(Some(oid('b')), Some(oid('a')))]
+        );
+        // The branches, as the `:ci` board reads them repo by repo.
+        let board = cache.ci_board(vec![1, 2], None, 50, T).await.unwrap();
+        let main = one.facts.unwrap().main;
+        assert_eq!(main.red, board.red);
+        assert_eq!(
+            main.red
+                .iter()
+                .map(|b| (b.tip.oid.clone(), b.red_since.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                oid('n'),
+                crate::ci::RedSince::Commit {
+                    oid: oid('m'),
+                    at_ms: Some(at(50_000))
+                }
+            )]
+        );
+    }
+
+    /// NEX-378: the window's count of failed landings looks up only the
+    /// failed runs (`runs_failed`), and its count of landing events not
+    /// mapped reads only the branch's landing events (`events_landings`),
+    /// on a fresh cache and with the busy cache's statistics. SQLite uses
+    /// a partial index only when the query's condition is the index's,
+    /// word for word: a change to `failed_ci` or `LANDING_KINDS` alone
+    /// makes these reads every run and every event of the window again.
+    #[tokio::test]
+    async fn the_window_counts_use_their_partial_indexes() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("landed-plans", vec![ev(10, "pr_merge", main, 'a')]).await;
+        cache
+            .record_landed(
+                landed(
+                    vec![commit(10, 'a', 0, PrLink::Pr(10), None)],
+                    &[10],
+                    vec![run(1, 1, "CI", 'a', "failure", 1)],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        async fn plans(cache: &Cache) -> (Vec<String>, Vec<String>) {
+            cache
+                .call(|conn| {
+                    let plan = |sql: &str| -> Vec<String> {
+                        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                        stmt.query_map(rusqlite::params_from_iter(vec![None::<i64>; 4]), |r| {
+                            r.get::<_, String>(3)
+                        })
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect()
+                    };
+                    Ok((
+                        plan(&read::landed_counts_sql(&read::landed_scope(None))),
+                        plan(&read::landing_events_sql()),
+                    ))
+                })
+                .await
+                .unwrap()
+        }
+        let check = |(counts, events): (Vec<String>, Vec<String>)| {
+            assert!(
+                counts.iter().any(|l| l.contains("USING INDEX runs_failed")),
+                "{counts:?}"
+            );
+            assert!(
+                events
+                    .iter()
+                    .any(|l| l.starts_with("SEARCH e USING INDEX events_landings")),
+                "{events:?}"
+            );
+        };
+        check(plans(&cache).await);
+        // The statistics of the busy cache (`an_old_busy_cache_reads_fast`).
+        cache
+            .call(|conn| {
+                conn.execute_batch(
+                    "ANALYZE;
+                     DELETE FROM sqlite_stat1
+                     WHERE tbl IN ('events', 'workflow_runs', 'landed_commits');
+                     INSERT INTO sqlite_stat1 VALUES
+                       ('workflow_runs', 'runs_failed', '2700 90 3'),
+                       ('workflow_runs', 'runs_by_commit', '27000 900 3'),
+                       ('events', 'events_landings', '27000 900 900 1'),
+                       ('events', 'events_seq', '108000 1'),
+                       ('events', 'events_time', '108000 30'),
+                       ('events', 'events_repo_time', '108000 3600 1'),
+                       ('events', 'sqlite_autoindex_events_1', '108000 1'),
+                       ('landed_commits', 'landed_by_event', '9000 1'),
+                       ('landed_commits', 'sqlite_autoindex_landed_commits_1', '9000 300 1');
+                     ANALYZE sqlite_schema;",
+                )
+                .map_err(|e| crate::Error::cache("fake statistics", e))
+            })
+            .await
+            .unwrap();
+        check(plans(&cache).await);
+    }
+
     /// NEX-316 live check (oven-sh/bun, 2026-11-12): the stored chain
     /// reached back only part of the window, and older landings, some of
     /// them red, were stored off it. The walk sees only the chain, so a

@@ -2795,6 +2795,27 @@ only when the stored field of its own direction is 0.
       PRs of 100 words each (about 6 MB), parsing the conversations took
       11.5 ms of the cache thread on each read; the digest takes about
       1 ms (release, 2026-11-18).
+84. Two partial indexes for the landed window's counts (schema step 84,
+    NEX-378). No new data: they change plans only.
+    - `runs_failed ON workflow_runs (repo_db_id, head_sha) WHERE
+      conclusion IN ('failure', 'timed_out', 'startup_failure')`: the
+      window's failed count (`failed_ci`) looks up a commit's failed
+      runs without reading the rows of the runs that passed.
+    - `events_landings ON events (repo_db_id, git_ref, occurred_at_ms)
+      WHERE kind IN ('push', 'pr_merge', 'merge_queue_merge',
+      'force_push')`: the count of landing events not mapped yet reads
+      only the default branch's landing events, not every event of the
+      window.
+    - SQLite uses a partial index only when the query's condition holds
+      the index's condition word for word. `failed_ci` and
+      `landed::LANDING_KINDS` keep the same words;
+      `the_window_counts_use_their_partial_indexes` checks both plans,
+      on a fresh cache and with a busy cache's statistics.
+    - On the busy cache (`an_old_busy_cache_reads_fast`, 30 days), the
+      failed count took 15 ms instead of 21 ms and the landing events
+      6 ms instead of 12 ms; the file grew by 1 MB of 47 MB.
+    - `CREATE INDEX IF NOT EXISTS`: a test that sets `user_version`
+      back runs the step again.
 
 ### Background detail batches
 

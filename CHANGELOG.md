@@ -1387,6 +1387,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Landed reads faster on a busy cache (NEX-378): the window's rows,
+  its branches and its Health read each run of the chain once, and
+  each landing in reach once. On a cache with 30 busy repos, a 1-day
+  read took 47 ms instead of 98 ms, a 30-day read 91 ms instead of
+  155 ms. Schema step 84 adds two small indexes; the data shown does
+  not change.
 - `ngt next --limit N` and MCP `next`'s `limit` count issue rows too
   (NEX-426): the first N rows in lane order, PRs and issues, and
   `end.count` counts both. An agent that wants N PRs filters `type: pr`.

@@ -701,9 +701,32 @@ struct BranchRows {
     unsynced: usize,
 }
 
-/// Each synced repo of `world`.
-fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows> {
+/// Each synced repo of `world`. `facts`: what the read transaction
+/// read before (NEX-378).
+fn branch_rows(
+    tx: &Connection,
+    world: &[u64],
+    now_ms: i64,
+    facts: &mut RowFacts,
+) -> Result<BranchRows> {
     let from = now_ms - crate::landed::REACH.as_millis() as i64;
+    let (mut out, in_sync) = branch_state(tx, world)?;
+    for repo in &in_sync {
+        out.repos.push(landed_rows(
+            tx,
+            "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
+            "LIMIT ?3",
+            params![repo, from, crate::ci::BRANCH_ROWS as i64],
+            facts,
+            Streaks::Branch { now_ms },
+        )?);
+    }
+    Ok(out)
+}
+
+/// The landed sync state of each repo of `world`, without rows, and the
+/// repos that have a landed sync row, in `world`'s order.
+fn branch_state(tx: &Connection, world: &[u64]) -> Result<(BranchRows, Vec<i64>)> {
     let mut in_sync = Vec::new();
     let mut synced = Vec::new();
     let mut never = false;
@@ -742,23 +765,17 @@ fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows
             }
         }
     }
-    let mut repos = Vec::with_capacity(in_sync.len());
-    for repo in &in_sync {
-        repos.push(landed_rows(
-            tx,
-            "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
-            "LIMIT ?3",
-            params![repo, from, crate::ci::BRANCH_ROWS as i64],
-        )?);
-    }
-    Ok(BranchRows {
-        repos,
-        synced,
-        never,
-        oldest,
-        failing,
-        unsynced,
-    })
+    Ok((
+        BranchRows {
+            repos: Vec::with_capacity(in_sync.len()),
+            synced,
+            never,
+            oldest,
+            failing,
+            unsynced,
+        },
+        in_sync,
+    ))
 }
 
 /// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
@@ -798,7 +815,7 @@ pub(super) fn ci_board(
         oldest,
         failing,
         unsynced,
-    } = branch_rows(&tx, world, now_ms)?;
+    } = branch_rows(&tx, world, now_ms, &mut RowFacts::default())?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
     let branch_synced_at_ms = repos
@@ -837,7 +854,8 @@ pub(super) fn red_mains(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let BranchRows { repos, synced, .. } = branch_rows(&tx, world, now_ms)?;
+    let BranchRows { repos, synced, .. } =
+        branch_rows(&tx, world, now_ms, &mut RowFacts::default())?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let synced_at: std::collections::HashMap<String, Option<i64>> = repos
         .iter()
@@ -2030,6 +2048,8 @@ pub(super) fn pr_landing(
            AND ((c.pr_state = 'pr' AND c.pr_number = ?2) OR c.oid = ?3)",
         "",
         params![repo, to_i64(id.number, "PR number")?, merge],
+        &mut RowFacts::default(),
+        Streaks::All,
     )?;
     let (branch, synced) = conn
         .query_row(
@@ -5372,18 +5392,45 @@ pub(super) fn pushes_to_read(
     Ok((node_id, pushes))
 }
 
+/// The order of landed rows: newest landing first. The row ID last:
+/// `Reach::branch_rows` picks by the same order (NEX-378).
+const LANDED_ORDER: &str = "e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
+                      c.position ASC, c.rowid ASC";
+
 /// Landed commits with their CI and release, newest landing first
 /// (NEX-50, NEX-51). `filter` is a `WHERE` over `landed_commits c`,
 /// `events e` and `repos r`; `limit` a `LIMIT` clause or nothing.
+/// `facts`: what earlier calls in the same read transaction read;
+/// `streaks`: the rows that get red streaks (NEX-378).
 fn landed_rows<P: rusqlite::Params>(
     conn: &Connection,
     filter: &str,
     limit: &str,
     values: P,
+    facts: &mut RowFacts,
+    streaks: Streaks,
 ) -> Result<Vec<crate::landed::LandedRow>> {
     use crate::landed::{Ci, LandedRow, PrLink, RevertLink, WorkflowRun, ci_of};
+    // With a limit, pick the rows from the three tables the filter
+    // names, then join the other eight for those rows only (NEX-378):
+    // the joins ran for every row before the limit (on the busy cache,
+    // 9,000 rows for the 30-day window's 500).
+    let filter = if limit.is_empty() {
+        filter.to_owned()
+    } else {
+        format!(
+            "WHERE c.rowid IN (
+               SELECT c.rowid FROM landed_commits c
+               JOIN events e ON e.event_key = c.event_key
+               JOIN repos r ON r.repo_db_id = c.repo_db_id
+               {filter}
+               ORDER BY {LANDED_ORDER}
+               {limit})"
+        )
+    };
+    // Cached: the `:ci` board runs it once per branch (NEX-378).
     let mut stmt = conn
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
                     s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
@@ -5423,9 +5470,7 @@ fn landed_rows<P: rusqlite::Params>(
              LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
              LEFT JOIN main_chain tm ON tm.repo_db_id = c.repo_db_id AND tm.oid = c.reverts_oid
              {filter}
-             ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
-                      c.position ASC
-             {limit}"
+             ORDER BY {LANDED_ORDER}"
         ))
         .map_err(|e| Error::cache("prepare landed feed", e))?;
     let mut unread_of = conn
@@ -5604,12 +5649,7 @@ fn landed_rows<P: rusqlite::Params>(
         }
     }
     let mut rows = Vec::with_capacity(raw.len());
-    let mut results: std::collections::HashMap<i64, Results> = Default::default();
-    let mut rollup_results: std::collections::HashMap<i64, RollupResults> = Default::default();
-    // Per repo: a row stored before revert links exists (NEX-69).
-    let mut unread: std::collections::HashMap<i64, bool> = Default::default();
-    type Releases = (Vec<crate::landed::StoredTag>, crate::landed::TagState);
-    let mut releases: std::collections::HashMap<i64, Releases> = Default::default();
+    let mut red_asked: Vec<RedAsk> = Vec::new();
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
@@ -5701,7 +5741,6 @@ fn landed_rows<P: rusqlite::Params>(
             Vec::new()
         };
         let mut failed: Vec<String> = Vec::new();
-        let mut red = Vec::new();
         if ci == Ci::Fail {
             let mut newest: std::collections::HashMap<u64, &WorkflowRun> = Default::default();
             for r in &runs {
@@ -5722,54 +5761,24 @@ fn landed_rows<P: rusqlite::Params>(
             red_runs.sort_by(|a, b| a.name.cmp(&b.name).then(a.workflow_id.cmp(&b.workflow_id)));
             failed = red_runs.iter().map(|r| r.name.clone()).collect();
             // What changed since each was green (NEX-68): only on the
-            // chain, and on the tip's own row.
+            // chain, and on the tip's own row. Read after the rows, for
+            // the rows the caller shows (NEX-378).
             if let Some(at_seq) = seq.filter(|_| ci_on.is_none()) {
-                let results = match results.entry(repo_id) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(workflow_results(conn, repo_id)?)
-                    }
-                };
-                // Both lists must be complete, as for a commit's CI.
-                let complete_ms = match (push, queue) {
-                    (Some(p), Some(q)) => Some(p.max(q)),
-                    _ => None,
-                };
-                for r in red_runs {
-                    let Some(runs) = results.get(&r.workflow_id) else {
-                        continue;
-                    };
-                    red.push(red_workflow(
-                        conn,
-                        repo_id,
-                        &r.name,
-                        runs,
-                        at_seq,
-                        complete_ms,
-                    )?);
-                }
-                // NEX-356: a check the runs do not name (Buildkite,
-                // CodSpeed) is red since the stored rollups say.
-                let rollups = match rollup_results.entry(repo_id) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(RollupResults::read(conn, repo_id)?)
-                    }
-                };
-                for check in &failed_checks {
-                    if red.iter().any(|w| w.name == check.name) {
-                        continue;
-                    }
-                    let (runs, from_ms) = rollups.of(&check.name);
-                    red.push(red_workflow(
-                        conn,
-                        repo_id,
-                        &check.name,
-                        &runs,
-                        at_seq,
-                        from_ms,
-                    )?);
-                }
+                red_asked.push(RedAsk {
+                    row: rows.len(),
+                    key: key.clone(),
+                    at_seq,
+                    workflows: red_runs
+                        .iter()
+                        .map(|r| (r.workflow_id, r.name.clone()))
+                        .collect(),
+                    checks: failed_checks.iter().map(|c| c.name.clone()).collect(),
+                    // Both lists must be complete, as for a commit's CI.
+                    complete_ms: match (push, queue) {
+                        (Some(p), Some(q)) => Some(p.max(q)),
+                        _ => None,
+                    },
+                });
             }
         }
         let reverts = match (known, target) {
@@ -5787,7 +5796,7 @@ fn landed_rows<P: rusqlite::Params>(
             },
             // A row not read yet could name it: unknown, not "none".
             None => {
-                let unread = match unread.entry(repo_id) {
+                let unread = match facts.unread.entry(repo_id) {
                     std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                     std::collections::hash_map::Entry::Vacant(e) => *e.insert(
                         unread_of
@@ -5802,7 +5811,7 @@ fn landed_rows<P: rusqlite::Params>(
                 }
             }
         };
-        let (tags, held) = match releases.entry(repo_id) {
+        let (tags, held) = match facts.releases.entry(repo_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
@@ -5833,7 +5842,7 @@ fn landed_rows<P: rusqlite::Params>(
             },
             ci,
             failed,
-            red,
+            red: Vec::new(),
             pr_facts: match (number, pr_title) {
                 (Some(_), Some(title)) => Some(crate::landed::PrFacts {
                     title,
@@ -5867,6 +5876,29 @@ fn landed_rows<P: rusqlite::Params>(
             closes: Vec::new(),
         });
     }
+    // The red streaks (NEX-68): of every red row, or of the two rows of
+    // each branch that `ci::branch` and a repo's tip read.
+    let shown: Option<std::collections::HashSet<usize>> = match streaks {
+        Streaks::All => None,
+        Streaks::Branch { now_ms } => {
+            let mut first: std::collections::HashMap<u64, usize> = Default::default();
+            let mut settled: std::collections::HashMap<u64, usize> = Default::default();
+            for (i, r) in rows.iter().enumerate() {
+                first.entry(r.repo_db_id).or_insert(i);
+                if matches!(r.ci_at(now_ms), Ci::Pass | Ci::Fail) {
+                    settled.entry(r.repo_db_id).or_insert(i);
+                }
+            }
+            Some(first.into_values().chain(settled.into_values()).collect())
+        }
+    };
+    for ask in red_asked {
+        if shown.as_ref().is_some_and(|rows| !rows.contains(&ask.row)) {
+            continue;
+        }
+        let row = ask.row;
+        rows[row].red = red_streaks(conn, facts, ask)?;
+    }
     // The issues each landing's PR closes (NEX-422), in one read.
     let keys: Vec<(u64, u64)> = rows
         .iter()
@@ -5892,6 +5924,422 @@ fn landed_rows<P: rusqlite::Params>(
 /// number (NEX-68).
 type Results =
     std::collections::HashMap<u64, std::collections::BTreeMap<i64, crate::landed::Finished>>;
+
+/// Which rows of `landed_rows` get their red streaks (NEX-378).
+#[derive(Debug, Clone, Copy)]
+enum Streaks {
+    /// Every red row on the chain.
+    All,
+    /// Branches' rows: only each repo's newest row and its newest row
+    /// with settled CI at `now_ms`, the only rows `ci::branch` and a
+    /// repo's tip (`RepoReleases::tip`) read. The others' streaks cost a
+    /// read each and are never shown.
+    Branch { now_ms: i64 },
+}
+
+/// What a red row's streaks need (NEX-68), asked in `landed_rows`.
+struct RedAsk {
+    /// The row's index.
+    row: usize,
+    /// Its repo and commit.
+    key: (i64, String),
+    /// Its chain number.
+    at_seq: i64,
+    /// Its red workflows, by ID and name, sorted by name.
+    workflows: Vec<(u64, String)>,
+    /// The failed checks GitHub's rollup names.
+    checks: Vec<String>,
+    /// From when both runs lists are complete.
+    complete_ms: Option<i64>,
+}
+
+/// A red row's streaks: each red workflow's, then each failed check's
+/// that the runs do not name. A commit can be a row of the window and of
+/// its branch in one read: its streaks are read once (NEX-378).
+fn red_streaks(
+    conn: &Connection,
+    facts: &mut RowFacts,
+    ask: RedAsk,
+) -> Result<Vec<crate::landed::RedWorkflow>> {
+    if let Some(known) = facts.red.get(&ask.key) {
+        return Ok(known.clone());
+    }
+    let repo = ask.key.0;
+    let mut red = Vec::new();
+    let results = facts.results(conn, repo)?;
+    for (workflow, name) in &ask.workflows {
+        let Some(runs) = results.get(workflow) else {
+            continue;
+        };
+        red.push(red_workflow(
+            conn,
+            repo,
+            name,
+            runs,
+            ask.at_seq,
+            ask.complete_ms,
+        )?);
+    }
+    // NEX-356: a check the runs do not name (Buildkite, CodSpeed) is red
+    // since the stored rollups say.
+    let rollups = facts.rollups(conn, repo)?;
+    for check in &ask.checks {
+        if red.iter().any(|w| w.name == *check) {
+            continue;
+        }
+        let (runs, from_ms) = rollups.of(check);
+        red.push(red_workflow(conn, repo, check, &runs, ask.at_seq, from_ms)?);
+    }
+    facts.red.insert(ask.key, red.clone());
+    Ok(red)
+}
+
+/// One landing in `REACH` (NEX-378).
+struct Reached {
+    rowid: i64,
+    oid: String,
+    /// Its place on the stored chain; `None`: not on it.
+    seq: Option<i64>,
+    pr_state: String,
+    pr_number: Option<i64>,
+    at_ms: i64,
+    /// The landed rows' order after the time (`LANDED_ORDER`).
+    event_order: i64,
+    position: i64,
+    rollup_read: bool,
+    rollup_state: Option<String>,
+    rollup_failed: Option<String>,
+    rollup_failed_push: Option<String>,
+}
+
+impl Reached {
+    fn pr(&self) -> Result<crate::landed::PrLink> {
+        use crate::landed::PrLink;
+        Ok(match (self.pr_state.as_str(), self.pr_number) {
+            ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+            ("none", _) => PrLink::None,
+            _ => PrLink::Unknown,
+        })
+    }
+}
+
+/// One repo's landings in `REACH`.
+struct RepoReach {
+    name: String,
+    /// From when both runs lists are complete.
+    runs_from_ms: Option<i64>,
+    /// In the order of the landed commits' key (repo, commit).
+    landings: Vec<Reached>,
+}
+
+/// Every landing in `REACH` of the repos in scope, read once per feed
+/// read (NEX-378): Health walks them, and each branch's newest rows are
+/// picked from them. Before, Health read them in two statements (on the
+/// chain and off it) and each branch in a statement of its own.
+struct Reach {
+    repos: std::collections::BTreeMap<i64, RepoReach>,
+}
+
+impl Reach {
+    fn read(tx: &Connection, repos: &[u64], now_ms: i64) -> Result<Self> {
+        let ids = serde_json::to_string(repos).map_err(|e| Error::Internal(e.to_string()))?;
+        let from_ms = now_ms.saturating_sub(crate::landed::REACH.as_millis() as i64);
+        let mut out = std::collections::BTreeMap::new();
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT r.repo_db_id, r.full_name, s.push_since_ms, s.queue_since_ms
+                     FROM json_each(?1) j
+                     CROSS JOIN repos r ON r.repo_db_id = j.value
+                     LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id",
+                )
+                .map_err(|e| Error::cache("prepare reach repos", e))?;
+            let rows = stmt
+                .query_map([&ids], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                })
+                .map_err(|e| Error::cache("read reach repos", e))?;
+            for row in rows {
+                let (repo, name, push, queue) =
+                    row.map_err(|e| Error::cache("read reach repo", e))?;
+                out.insert(
+                    repo,
+                    RepoReach {
+                        name,
+                        runs_from_ms: match (push, queue) {
+                            (Some(p), Some(q)) => Some(p.max(q)),
+                            _ => None,
+                        },
+                        landings: Vec::new(),
+                    },
+                );
+            }
+        }
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT c.repo_db_id, c.rowid, c.oid, m.seq, c.pr_state, c.pr_number,
+                        e.occurred_at_ms, CAST(substr(e.event_key, 10) AS INTEGER), c.position,
+                        c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
+                        c.rollup_failed_push
+                 FROM json_each(?1) j
+                 CROSS JOIN landed_commits c ON c.repo_db_id = j.value
+                 JOIN events e ON e.event_key = c.event_key
+                 LEFT JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.oid
+                 WHERE e.occurred_at_ms >= ?2",
+            )
+            .map_err(|e| Error::cache("prepare reach", e))?;
+        let rows = stmt
+            .query_map(params![ids, from_ms], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    Reached {
+                        rowid: r.get(1)?,
+                        oid: r.get(2)?,
+                        seq: r.get(3)?,
+                        pr_state: r.get(4)?,
+                        pr_number: r.get(5)?,
+                        at_ms: r.get(6)?,
+                        event_order: r.get(7)?,
+                        position: r.get(8)?,
+                        rollup_read: r.get(9)?,
+                        rollup_state: r.get(10)?,
+                        rollup_failed: r.get(11)?,
+                        rollup_failed_push: r.get(12)?,
+                    },
+                ))
+            })
+            .map_err(|e| Error::cache("read reach", e))?;
+        for row in rows {
+            let (repo, landing) = row.map_err(|e| Error::cache("read reach landing", e))?;
+            if let Some(r) = out.get_mut(&repo) {
+                r.landings.push(landing);
+            }
+        }
+        Ok(Self { repos: out })
+    }
+
+    /// Each repo's newest `ci::BRANCH_ROWS` landings in `LANDED_ORDER`,
+    /// as `branch_rows` reads them, for the repos of `in_sync`, in one
+    /// `landed_rows` read.
+    fn branch_rows(
+        &self,
+        tx: &Connection,
+        in_sync: &[i64],
+        now_ms: i64,
+        facts: &mut RowFacts,
+    ) -> Result<Vec<Vec<crate::landed::LandedRow>>> {
+        let mut picked: Vec<i64> = Vec::new();
+        for repo in in_sync {
+            let Some(r) = self.repos.get(repo) else {
+                continue;
+            };
+            let mut newest: Vec<&Reached> = r.landings.iter().collect();
+            newest.sort_by(|a, b| {
+                b.at_ms
+                    .cmp(&a.at_ms)
+                    .then(b.event_order.cmp(&a.event_order))
+                    .then(a.position.cmp(&b.position))
+                    .then(a.rowid.cmp(&b.rowid))
+            });
+            picked.extend(newest.iter().take(crate::ci::BRANCH_ROWS).map(|l| l.rowid));
+        }
+        let picked = serde_json::to_string(&picked).map_err(|e| Error::Internal(e.to_string()))?;
+        let rows = landed_rows(
+            tx,
+            "WHERE c.rowid IN (SELECT value FROM json_each(?1))",
+            "",
+            params![picked],
+            facts,
+            Streaks::Branch { now_ms },
+        )?;
+        let mut by_repo: std::collections::HashMap<u64, Vec<crate::landed::LandedRow>> =
+            Default::default();
+        for row in rows {
+            by_repo.entry(row.repo_db_id).or_default().push(row);
+        }
+        in_sync
+            .iter()
+            .map(|repo| {
+                Ok(by_repo
+                    .remove(&positive(*repo, "repo ID")?)
+                    .unwrap_or_default())
+            })
+            .collect()
+    }
+}
+
+/// What `landed_rows` reads beyond its rows, per repo or per commit,
+/// kept for one read transaction (NEX-378). A feed read calls
+/// `landed_rows` for the window and again for each branch, and each
+/// call read every run of a repo with a red row again. One transaction
+/// sees one state, so a fact read once holds for every call in it.
+/// Never keep it past the transaction.
+#[derive(Default)]
+struct RowFacts<'a> {
+    /// The chain's runs of the repos in scope, when the read took them
+    /// once for the red streaks and Health.
+    chain: Option<&'a ChainRuns>,
+    results: std::collections::HashMap<i64, Results>,
+    rollups: std::collections::HashMap<i64, RollupResults>,
+    /// Per repo: a row stored before revert links exists (NEX-69).
+    unread: std::collections::HashMap<i64, bool>,
+    releases:
+        std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
+    /// Each commit's red streaks, by repo and commit.
+    red: std::collections::HashMap<(i64, String), Vec<crate::landed::RedWorkflow>>,
+}
+
+impl<'a> RowFacts<'a> {
+    fn new(chain: Option<&'a ChainRuns>) -> Self {
+        Self {
+            chain,
+            ..Default::default()
+        }
+    }
+
+    /// One repo's workflow results: from the chain's runs when the read
+    /// took them, else from the cache.
+    fn results(&mut self, conn: &Connection, repo: i64) -> Result<&Results> {
+        Ok(match self.results.entry(repo) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let results = match self.chain.and_then(|c| c.of(repo)) {
+                    Some(runs) => results_of(runs),
+                    None => workflow_results(conn, repo)?,
+                };
+                e.insert(results)
+            }
+        })
+    }
+
+    /// One repo's settled rollups on its chain.
+    fn rollups(&mut self, conn: &Connection, repo: i64) -> Result<&RollupResults> {
+        Ok(match self.rollups.entry(repo) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(RollupResults::read(conn, repo)?)
+            }
+        })
+    }
+}
+
+/// One run on a commit of the stored chain (NEX-378).
+struct ChainRun {
+    seq: i64,
+    workflow_id: u64,
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+    created_at_ms: i64,
+    run_id: i64,
+    attempt: i64,
+    /// ngt saw an earlier attempt of it fail.
+    failed_attempt: bool,
+}
+
+/// Every run on a stored chain commit of some repos, read once per feed
+/// read for the red streaks and Health (NEX-378). Both read every run
+/// of the chain: a streak can start before the window and before
+/// `REACH`. A run cancelled before any job is no run (NEX-335). Runs on
+/// commits off the chain (a merge queue's) are left out.
+struct ChainRuns {
+    /// By repo, in the order of `runs_by_commit`.
+    runs: std::collections::HashMap<i64, Vec<ChainRun>>,
+}
+
+impl ChainRuns {
+    fn read(tx: &Connection, repos: &[u64]) -> Result<Self> {
+        let ids = serde_json::to_string(repos).map_err(|e| Error::Internal(e.to_string()))?;
+        let mut runs: std::collections::HashMap<i64, Vec<ChainRun>> = repos
+            .iter()
+            .map(|id| Ok((to_i64(*id, "repo ID")?, Vec::new())))
+            .collect::<Result<_>>()?;
+        // From the chain, not from every run: a third of the lookups on
+        // the busy cache, and none for a merge queue's runs. CROSS JOIN
+        // keeps the order of `runs_by_commit` (repo, commit, run): a
+        // workflow's newest name is the first of its newest runs
+        // (`window_health`).
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT w.repo_db_id, m.seq, w.workflow_id, w.name, w.status, w.conclusion,
+                        w.created_at_ms, w.run_id, w.attempt, w.failed_attempt IS NOT NULL
+                 FROM json_each(?1) j
+                 CROSS JOIN main_chain m ON m.repo_db_id = j.value
+                 CROSS JOIN workflow_runs w ON w.repo_db_id = m.repo_db_id AND w.head_sha = m.oid
+                 WHERE w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0",
+            )
+            .map_err(|e| Error::cache("prepare chain runs", e))?;
+        let found = stmt
+            .query_map([&ids], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(2)?,
+                    ChainRun {
+                        seq: r.get(1)?,
+                        workflow_id: 0,
+                        name: r.get(3)?,
+                        status: r.get(4)?,
+                        conclusion: r.get(5)?,
+                        created_at_ms: r.get(6)?,
+                        run_id: r.get(7)?,
+                        attempt: r.get(8)?,
+                        failed_attempt: r.get(9)?,
+                    },
+                ))
+            })
+            .map_err(|e| Error::cache("read chain runs", e))?;
+        for row in found {
+            let (repo, workflow, mut run) = row.map_err(|e| Error::cache("read chain run", e))?;
+            run.workflow_id = positive(workflow, "workflow ID")?;
+            runs.entry(repo).or_default().push(run);
+        }
+        Ok(Self { runs })
+    }
+
+    /// The runs of `repo`; `None`: the read did not cover it.
+    fn of(&self, repo: i64) -> Option<&[ChainRun]> {
+        self.runs.get(&repo).map(Vec::as_slice)
+    }
+}
+
+/// `workflow_results` from the chain's runs (NEX-378): the newest
+/// finished run of each workflow on each commit, by creation, run and
+/// attempt. `red_streaks_from_one_read_equal_the_repo_reads` holds the
+/// two equal.
+fn results_of(runs: &[ChainRun]) -> Results {
+    let mut newest: std::collections::HashMap<(u64, i64), &ChainRun> = Default::default();
+    for r in runs.iter().filter(|r| {
+        r.status == "completed"
+            && matches!(
+                r.conclusion.as_deref(),
+                Some("success" | "neutral" | "failure" | "timed_out" | "startup_failure")
+            )
+    }) {
+        let e = newest.entry((r.workflow_id, r.seq)).or_insert(r);
+        if (r.created_at_ms, r.run_id, r.attempt) > (e.created_at_ms, e.run_id, e.attempt) {
+            *e = r;
+        }
+    }
+    let mut out = Results::new();
+    for ((workflow, seq), r) in newest {
+        let green = matches!(r.conclusion.as_deref(), Some("success" | "neutral"));
+        out.entry(workflow).or_default().insert(
+            seq,
+            crate::landed::Finished {
+                green,
+                // NEX-335: green only after a failed attempt.
+                retried: green && r.failed_attempt,
+                created_at_ms: r.created_at_ms,
+            },
+        );
+    }
+    out
+}
 
 /// Stored failed checks (NEX-333), as a JSON array; `None`: not read.
 fn stored_checks(json: Option<&str>) -> Result<Vec<crate::landed::FailedCheck>> {
@@ -5989,7 +6437,8 @@ impl RollupResults {
 }
 
 /// The newest finished result of each workflow on each chain commit.
-/// Cancelled, skipped and unfinished runs are no result.
+/// Cancelled, skipped and unfinished runs are no result. `results_of`
+/// gives the same from `ChainRuns`.
 fn workflow_results(conn: &Connection, repo: i64) -> Result<Results> {
     let mut stmt = conn
         .prepare_cached(
@@ -6045,23 +6494,23 @@ fn red_workflow(
     use crate::landed::{CHANGES_SHOWN, Change, PrLink, RedWorkflow, streak};
     // Without complete lists, nothing before this run is known.
     let s = streak(runs, at, complete_ms.unwrap_or(i64::MAX));
+    // Cached statements: a feed read takes the streaks of many rows
+    // (NEX-378).
     let oid_at = |seq: i64| -> Result<String> {
-        conn.query_row(
-            "SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq = ?2",
-            params![repo, seq],
-            |r| r.get(0),
-        )
-        .map_err(|e| Error::cache("read chain commit", e))
+        conn.prepare_cached("SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq = ?2")
+            .and_then(|mut s| s.query_row(params![repo, seq], |r| r.get(0)))
+            .map_err(|e| Error::cache("read chain commit", e))
     };
     let (changes, changes_total) = match s.last_green {
         None => (Vec::new(), 0),
         Some(green) => {
             let total: i64 = conn
-                .query_row(
+                .prepare_cached(
                     "SELECT count(*) FROM main_chain WHERE repo_db_id = ?1 AND seq > ?2 AND seq <= ?3",
-                    params![repo, green, s.first_red],
-                    |r| r.get(0),
                 )
+                .and_then(|mut st| {
+                    st.query_row(params![repo, green, s.first_red], |r| r.get(0))
+                })
                 .map_err(|e| Error::cache("count red range", e))?;
             let mut stmt = conn
                 .prepare_cached(
@@ -6104,15 +6553,16 @@ fn red_workflow(
     let first_red_at_ms = match s.last_green {
         None => None,
         Some(_) => conn
-            .query_row(
+            .prepare_cached(
                 "SELECT e.occurred_at_ms FROM main_chain m
                  JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
                  JOIN events e ON e.event_key = c.event_key
                  WHERE m.repo_db_id = ?1 AND m.seq = ?2",
-                params![repo, s.first_red],
-                |r| r.get(0),
             )
-            .optional()
+            .and_then(|mut st| {
+                st.query_row(params![repo, s.first_red], |r| r.get(0))
+                    .optional()
+            })
             .map_err(|e| Error::cache("read first red landing", e))?,
     };
     Ok(RedWorkflow {
@@ -6429,6 +6879,65 @@ pub(super) fn landing_runs(
 const AFTER_LANDED_MARK: &str = "c.mapped_seq > (SELECT min(value) FROM json_each(?4))
     AND c.mapped_seq > json_extract(?4, '$.\"' || c.repo_db_id || '\"')";
 
+/// The landings of a landed read: of the repos in ?1, the one ?2 names
+/// if any, from ?3 on; with `after`, only those mapped after it.
+pub(super) fn landed_scope(after: Option<i64>) -> String {
+    // The cursor is ngt's own number, never host text.
+    let after = after
+        .map(|a| format!(" AND c.mapped_seq > {a}"))
+        .unwrap_or_default();
+    format!(
+        "c.repo_db_id IN (SELECT value FROM json_each(?1))
+        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+        AND e.occurred_at_ms >= ?3{after}"
+    )
+}
+
+/// Landed commits and the failed ones (`failed_ci`, NEX-266) by hour,
+/// in `scope` (`landed_scope`), and the new ones by the marks in ?4.
+pub(super) fn landed_counts_sql(scope: &str) -> String {
+    use crate::landed::HOUR_MS;
+    let failed_ci = failed_ci();
+    format!(
+        "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
+                count(*) FILTER (WHERE {failed_ci}),
+                count(*) FILTER (WHERE {AFTER_LANDED_MARK})
+         FROM landed_commits c
+         JOIN events e ON e.event_key = c.event_key
+         JOIN repos r ON r.repo_db_id = c.repo_db_id
+         WHERE {scope}
+         GROUP BY 1"
+    )
+}
+
+/// Landing events on known default branches by hour (?4 ms) and state,
+/// of the repos in ?1, the one ?2 names if any, from ?3 on. The kinds
+/// are literals, as the partial index `events_landings` (step 84,
+/// NEX-378) holds them: SQLite uses it only for the same words.
+pub(super) fn landing_events_sql() -> String {
+    let kinds = crate::landed::LANDING_KINDS
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT e.occurred_at_ms / ?4,
+                count(*) FILTER (WHERE l.state IS NULL),
+                count(*) FILTER (WHERE l.state = 'unreached'),
+                count(*) FILTER (WHERE l.state = 'gone')
+         FROM events e
+         JOIN landed_sync s ON s.repo_db_id = e.repo_db_id
+         JOIN repos r ON r.repo_db_id = e.repo_db_id
+         LEFT JOIN landed_events l ON l.event_key = e.event_key
+         WHERE e.repo_db_id IN (SELECT value FROM json_each(?1))
+           AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+           AND e.occurred_at_ms >= ?3
+           AND e.git_ref = 'refs/heads/' || s.branch
+           AND e.kind IN ({kinds})
+         GROUP BY 1"
+    )
+}
+
 /// What landed in my world from `w.since_ms` on (NEX-50); with
 /// `w.after`, only the landings mapped after that cursor ("since I last
 /// looked", NEX-380). `w.marks`: each repo's mark, whose later landings
@@ -6445,7 +6954,7 @@ pub(super) fn landed_feed(
     let since_ms = w
         .since_ms
         .unwrap_or_else(|| now_ms - crate::landed::REACH.as_millis() as i64);
-    use crate::landed::{Feed, LANDING_KINDS};
+    use crate::landed::Feed;
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
@@ -6455,25 +6964,26 @@ pub(super) fn landed_feed(
         .collect::<Result<_>>()?;
     let world_json =
         serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
-    let kinds =
-        serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    // The cursor is ngt's own number, never host text.
-    let after = w
-        .after
-        .map(|a| format!(" AND c.mapped_seq > {a}"))
-        .unwrap_or_default();
-    let scope = format!(
-        "c.repo_db_id IN (SELECT value FROM json_each(?1))
-        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-        AND e.occurred_at_ms >= ?3{after}"
-    );
+    let scope = landed_scope(w.after);
     let scope = scope.as_str();
+    // The window's facts read every run of the chains in scope, and the
+    // rows' red streaks read them too: read them once (NEX-378).
+    let in_scope = facts
+        .then(|| scope_repos(&tx, &world_json, f.repo.as_deref()))
+        .transpose()?;
+    let chain = in_scope
+        .as_deref()
+        .map(|repos| ChainRuns::read(&tx, repos))
+        .transpose()?;
+    let mut row_facts = RowFacts::new(chain.as_ref());
     let mut rows = landed_rows(
         &tx,
         &format!("WHERE {scope}"),
         "LIMIT ?4",
         params![world_json, f.repo, since_ms, limit_i],
+        &mut row_facts,
+        Streaks::All,
     )?;
     for r in &mut rows {
         r.new = w
@@ -6491,19 +7001,8 @@ pub(super) fn landed_feed(
     let mut by_hour: Vec<(i64, i64, i64)> = Vec::new();
     let mut new_count = 0i64;
     {
-        use crate::landed::HOUR_MS;
-        let failed_ci = failed_ci();
         let mut stmt = tx
-            .prepare(&format!(
-                "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
-                        count(*) FILTER (WHERE {failed_ci}),
-                        count(*) FILTER (WHERE {AFTER_LANDED_MARK})
-                 FROM landed_commits c
-                 JOIN events e ON e.event_key = c.event_key
-                 JOIN repos r ON r.repo_db_id = c.repo_db_id
-                 WHERE {scope}
-                 GROUP BY 1"
-            ))
+            .prepare(&landed_counts_sql(scope))
             .map_err(|e| Error::cache("prepare landed counts", e))?;
         let found = stmt
             .query_map(params![world_json, f.repo, since_ms, marks], |r| {
@@ -6525,26 +7024,11 @@ pub(super) fn landed_feed(
     let (mut pending, mut unreached, mut gone) = (0i64, 0i64, 0i64);
     {
         let mut stmt = tx
-            .prepare_cached(
-                "SELECT e.occurred_at_ms / ?5,
-                        count(*) FILTER (WHERE l.state IS NULL),
-                        count(*) FILTER (WHERE l.state = 'unreached'),
-                        count(*) FILTER (WHERE l.state = 'gone')
-                 FROM events e
-                 JOIN landed_sync s ON s.repo_db_id = e.repo_db_id
-                 JOIN repos r ON r.repo_db_id = e.repo_db_id
-                 LEFT JOIN landed_events l ON l.event_key = e.event_key
-                 WHERE e.repo_db_id IN (SELECT value FROM json_each(?1))
-                   AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-                   AND e.occurred_at_ms >= ?3
-                   AND e.git_ref = 'refs/heads/' || s.branch
-                   AND e.kind IN (SELECT value FROM json_each(?4))
-                 GROUP BY 1",
-            )
+            .prepare_cached(&landing_events_sql())
             .map_err(|e| Error::cache("prepare landed events", e))?;
         let found = stmt
             .query_map(
-                params![world_json, f.repo, since_ms, kinds, crate::landed::HOUR_MS],
+                params![world_json, f.repo, since_ms, crate::landed::HOUR_MS],
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
@@ -6634,8 +7118,17 @@ pub(super) fn landed_feed(
         synced
     };
     let complete_since_ms = if complete_never > 0 { None } else { complete };
-    let facts = if facts {
-        let mut w = window_facts(&tx, scope, f, &world_json, since_ms, now_ms)?;
+    let facts = if let (Some(in_scope), Some(chain)) = (&in_scope, &chain) {
+        let mut w = window_facts(
+            &tx,
+            scope,
+            f,
+            &world_json,
+            (since_ms, now_ms),
+            in_scope,
+            chain,
+            &mut row_facts,
+        )?;
         // An hour is read when both the events and the landings of every
         // repo were read after it (review of #318: the landed sync can
         // end after the event read it maps).
@@ -6708,15 +7201,43 @@ pub(super) fn landed_feed(
     })
 }
 
+/// The repos in scope of a landed read: of the world, the one `repo`
+/// names, if any.
+fn scope_repos(tx: &Connection, world_json: &str, repo: Option<&str>) -> Result<Vec<u64>> {
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT repo_db_id FROM repos
+             WHERE repo_db_id IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR full_name = ?2 COLLATE NOCASE)
+             ORDER BY repo_db_id",
+        )
+        .map_err(|e| Error::cache("prepare landed scope", e))?;
+    let ids = stmt
+        .query_map(params![world_json, repo], |r| r.get::<_, i64>(0))
+        .map_err(|e| Error::cache("read landed scope", e))?;
+    ids.map(|id| {
+        positive(
+            id.map_err(|e| Error::cache("read landed scope", e))?,
+            "repo ID",
+        )
+    })
+    .collect()
+}
+
 /// The window's facts beyond its rows (NEX-262): reverted landings, how
-/// long CI took, and each branch in scope now.
+/// long CI took, and each branch in scope now. `in_scope`: the repos in
+/// scope; `chain`: their chains' runs; `row_facts`: what the read
+/// transaction read for its rows (NEX-378).
+#[allow(clippy::too_many_arguments)]
 fn window_facts(
     tx: &Connection,
     scope: &str,
     f: &crate::landed::Filter,
     world_json: &str,
-    since_ms: i64,
-    now_ms: i64,
+    (since_ms, now_ms): (i64, i64),
+    in_scope: &[u64],
+    chain: &ChainRuns,
+    row_facts: &mut RowFacts,
 ) -> Result<crate::landed::WindowFacts> {
     // Reverted by a stored landed commit, as a row's tag says (NEX-262).
     let reverted: i64 = tx
@@ -6735,27 +7256,11 @@ fn window_facts(
         .map_err(|e| Error::cache("count reverted landings", e))?;
     let took = window_took(tx, scope, params![world_json, f.repo, since_ms])?;
     // Each branch in scope now, by the `:ci` board's rule (NEX-262).
-    let in_scope: Vec<u64> = {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT repo_db_id FROM repos
-                 WHERE repo_db_id IN (SELECT value FROM json_each(?1))
-                   AND (?2 IS NULL OR full_name = ?2 COLLATE NOCASE)
-                 ORDER BY repo_db_id",
-            )
-            .map_err(|e| Error::cache("prepare landed scope", e))?;
-        let ids = stmt
-            .query_map(params![world_json, f.repo], |r| r.get::<_, i64>(0))
-            .map_err(|e| Error::cache("read landed scope", e))?;
-        ids.map(|id| {
-            positive(
-                id.map_err(|e| Error::cache("read landed scope", e))?,
-                "repo ID",
-            )
-        })
-        .collect::<Result<_>>()?
-    };
-    let branch_repos = branch_rows(tx, &in_scope, now_ms)?.repos;
+    // Every landing in reach, for each branch's newest rows and Health
+    // (NEX-378).
+    let reach = Reach::read(tx, in_scope, now_ms)?;
+    let (_, in_sync) = branch_state(tx, in_scope)?;
+    let branch_repos = reach.branch_rows(tx, &in_sync, now_ms, row_facts)?;
     // Each repo's newest landing in reach (NEX-313): no landing in reach
     // is a quiet branch, whose releases ngt no longer reads.
     let mut tips: std::collections::HashMap<String, crate::landed::LandedRow> = branch_repos
@@ -6776,7 +7281,7 @@ fn window_facts(
         .into_iter()
         .flatten()
         .collect();
-    let health = std::sync::Arc::new(window_health(tx, &in_scope, since_ms, now_ms)?);
+    let health = std::sync::Arc::new(window_health(&reach, chain, since_ms, now_ms)?);
     Ok(crate::landed::WindowFacts {
         reverted: reverted.max(0) as u64,
         took,
@@ -6792,18 +7297,16 @@ fn window_facts(
 /// only. The walk reads the whole chain in `REACH`: a streak open at the
 /// window's start began before it.
 fn window_health(
-    tx: &Connection,
-    repos: &[u64],
+    reach: &Reach,
+    chain_runs: &ChainRuns,
     since_ms: i64,
     now_ms: i64,
 ) -> Result<crate::landed::health::Health> {
+    use crate::landed::Rollup;
     use crate::landed::health::{
         Check, Health, Mark, Now, Point, no_run_mark, rollup_mark, run_mark,
     };
-    use crate::landed::{PrLink, REACH, Rollup};
     use std::collections::{BTreeMap, HashMap};
-    let ids = serde_json::to_string(repos).map_err(|e| Error::Internal(e.to_string()))?;
-    let from_ms = now_ms.saturating_sub(REACH.as_millis() as i64);
     // One landing on a chain: its place, the point a streak names, its
     // rollup and the failed names of it, and whether both runs lists
     // reach back to it.
@@ -6816,86 +7319,44 @@ fn window_health(
         reached: bool,
     }
     let mut chains: BTreeMap<i64, (String, Vec<(i64, Landing)>)> = BTreeMap::new();
-    {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT m.repo_db_id, r.full_name, m.seq, m.oid, c.pr_state, c.pr_number,
-                        e.occurred_at_ms, c.rollup_read_ms IS NOT NULL, c.rollup_state,
-                        c.rollup_failed, c.rollup_failed_push,
-                        e.occurred_at_ms >= max(s.push_since_ms, s.queue_since_ms)
-                 FROM json_each(?1) j
-                 CROSS JOIN main_chain m ON m.repo_db_id = j.value
-                 JOIN repos r ON r.repo_db_id = m.repo_db_id
-                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
-                 JOIN events e ON e.event_key = c.event_key
-                 LEFT JOIN landed_sync s ON s.repo_db_id = m.repo_db_id
-                 WHERE e.occurred_at_ms >= ?2",
-            )
-            .map_err(|e| Error::cache("prepare health chain", e))?;
-        type Raw = (
-            (i64, String, i64, String, String, Option<i64>, i64),
-            (
-                bool,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<bool>,
-            ),
-        );
-        let rows = stmt
-            .query_map(params![ids, from_ms], |r| {
-                Ok((
-                    (
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ),
-                    (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
-                ))
-            })
-            .map_err(|e| Error::cache("read health chain", e))?;
-        for row in rows {
-            let (
-                (repo, name, seq, oid, pr_state, pr_number, at),
-                (read, state, failed, push, complete),
-            ): Raw = row.map_err(|e| Error::cache("read health landing", e))?;
-            let pr = match (pr_state.as_str(), pr_number) {
-                ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
-                ("none", _) => PrLink::None,
-                _ => PrLink::Unknown,
+    // Landings in reach stored below the chain's oldest commit (the
+    // chain does not reach them yet; live check on oven-sh/bun).
+    let mut off_chain: Vec<(i64, &Reached)> = Vec::new();
+    for (repo, landings) in &reach.repos {
+        for l in &landings.landings {
+            let Some(seq) = l.seq else {
+                off_chain.push((*repo, l));
+                continue;
             };
-            let rollup = Rollup::of(read, state.as_deref());
+            let rollup = Rollup::of(l.rollup_read, l.rollup_state.as_deref());
             // Failed names, when read: other checks, then the failed
             // push workflows (NEX-356).
-            let failed = match (failed.as_deref(), rollup) {
+            let failed = match (l.rollup_failed.as_deref(), rollup) {
                 (Some(f), Rollup::Failure) => Some(
                     stored_checks(Some(f))?
                         .into_iter()
-                        .chain(stored_checks(push.as_deref())?)
+                        .chain(stored_checks(l.rollup_failed_push.as_deref())?)
                         .map(|c| c.name)
                         .collect(),
                 ),
                 _ => None,
             };
             chains
-                .entry(repo)
-                .or_insert_with(|| (name, Vec::new()))
+                .entry(*repo)
+                .or_insert_with(|| (landings.name.clone(), Vec::new()))
                 .1
                 .push((
                     seq,
                     Landing {
                         point: Point {
-                            oid,
-                            pr,
-                            landed_at_ms: at,
+                            oid: l.oid.clone(),
+                            pr: l.pr()?,
+                            landed_at_ms: l.at_ms,
                         },
                         rollup,
                         failed,
-                        complete: complete.unwrap_or(false),
+                        // Both runs lists reach back to it.
+                        complete: landings.runs_from_ms.is_some_and(|from| l.at_ms >= from),
                         reached: true,
                     },
                 ));
@@ -6905,38 +7366,14 @@ fn window_health(
     for (_, chain) in chains.values_mut() {
         chain.sort_unstable_by_key(|(seq, _)| *seq);
     }
-    // A landing in reach stored below the chain's oldest commit (the
-    // chain does not reach it yet; live check on oven-sh/bun): the walk
-    // cannot place it, so a streak there is not seen. It goes before the
-    // chain as a landing not reached: every check's mark there is not
-    // known (live check, NEX-316).
+    // The walk cannot place a landing below the chain, so a streak there
+    // is not seen. The newest of them goes before the chain as a landing not
+    // reached: every check's mark there is not known (live check,
+    // NEX-316).
     {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT c.repo_db_id, c.oid, c.pr_state, c.pr_number, e.occurred_at_ms
-                 FROM json_each(?1) j
-                 CROSS JOIN landed_commits c ON c.repo_db_id = j.value
-                 JOIN events e ON e.event_key = c.event_key
-                 WHERE e.occurred_at_ms >= ?2
-                   AND NOT EXISTS (SELECT 1 FROM main_chain m
-                                   WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)",
-            )
-            .map_err(|e| Error::cache("prepare health landings off the chain", e))?;
-        let rows = stmt
-            .query_map(params![ids, from_ms], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, i64>(4)?,
-                ))
-            })
-            .map_err(|e| Error::cache("read health landings off the chain", e))?;
         let mut below: HashMap<i64, Point> = HashMap::new();
-        for row in rows {
-            let (repo, oid, pr_state, pr_number, at) =
-                row.map_err(|e| Error::cache("read health landing off the chain", e))?;
+        for (repo, l) in off_chain {
+            let at = l.at_ms;
             let Some((_, chain)) = chains.get(&repo) else {
                 continue;
             };
@@ -6946,16 +7383,11 @@ fn window_health(
             {
                 continue;
             }
-            let pr = match (pr_state.as_str(), pr_number) {
-                ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
-                ("none", _) => PrLink::None,
-                _ => PrLink::Unknown,
-            };
             below.insert(
                 repo,
                 Point {
-                    oid,
-                    pr,
+                    oid: l.oid.clone(),
+                    pr: l.pr()?,
                     landed_at_ms: at,
                 },
             );
@@ -6979,73 +7411,51 @@ fn window_health(
             }
         }
     }
-    // Each chain commit's place.
-    let mut places: HashMap<(i64, &str), i64> = HashMap::new();
-    for (repo, (_, chain)) in &chains {
-        for (seq, l) in chain.iter().filter(|(_, l)| l.reached) {
-            places.insert((*repo, l.point.oid.as_str()), *seq);
-        }
-    }
-    // The newest run of each workflow on each chain commit, as `ci_of`
-    // counts runs: a run cancelled before any job is no run (NEX-335).
-    // Runs on commits off the chain (a merge queue's) are left out.
-    type Run = (i64, i64, i64, String, String, Option<String>, bool);
-    let mut runs: HashMap<i64, BTreeMap<(u64, i64), Run>> = HashMap::new();
-    let mut names: HashMap<i64, BTreeMap<u64, (i64, String)>> = HashMap::new();
-    {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT w.repo_db_id, w.head_sha, w.workflow_id, w.name, w.status, w.conclusion,
-                        w.created_at_ms, w.run_id, w.attempt, w.failed_attempt IS NOT NULL
-                 FROM json_each(?1) j
-                 CROSS JOIN workflow_runs w ON w.repo_db_id = j.value
-                 WHERE w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0",
-            )
-            .map_err(|e| Error::cache("prepare health runs", e))?;
-        let found = stmt
-            .query_map([&ids], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    (
-                        r.get::<_, i64>(6)?,
-                        r.get::<_, i64>(7)?,
-                        r.get::<_, i64>(8)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                        r.get::<_, bool>(9)?,
-                    ),
-                ))
-            })
-            .map_err(|e| Error::cache("read health runs", e))?;
-        for row in found {
-            let (repo, sha, workflow, run) = row.map_err(|e| Error::cache("read health run", e))?;
-            let Some(&seq) = places.get(&(repo, sha.as_str())) else {
+    // The chain commits in reach (a landing stored below the chain has
+    // a place of its own, before the chain: no run is on it).
+    let reached: std::collections::HashSet<(i64, i64)> = chains
+        .iter()
+        .flat_map(|(repo, (_, chain))| {
+            chain
+                .iter()
+                .filter(|(_, l)| l.reached)
+                .map(move |(seq, _)| (*repo, *seq))
+        })
+        .collect();
+    // The newest run of each workflow on each chain commit in reach, as
+    // `ci_of` counts runs (NEX-335; `ChainRuns` leaves out the runs that
+    // are no run).
+    let mut runs: HashMap<i64, BTreeMap<(u64, i64), &ChainRun>> = HashMap::new();
+    let mut names: HashMap<i64, BTreeMap<u64, (i64, &str)>> = HashMap::new();
+    for repo in chains.keys() {
+        for run in chain_runs.of(*repo).into_iter().flatten() {
+            if !reached.contains(&(*repo, run.seq)) {
                 continue;
-            };
-            let workflow = positive(workflow, "workflow ID")?;
+            }
+            let workflow = run.workflow_id;
             // The newest name of each workflow.
-            match names.entry(repo).or_default().entry(workflow) {
+            match names.entry(*repo).or_default().entry(workflow) {
                 std::collections::btree_map::Entry::Vacant(e) => {
-                    e.insert((run.0, run.3.clone()));
+                    e.insert((run.created_at_ms, &run.name));
                 }
-                std::collections::btree_map::Entry::Occupied(mut e) if run.0 > e.get().0 => {
-                    e.insert((run.0, run.3.clone()));
+                std::collections::btree_map::Entry::Occupied(mut e)
+                    if run.created_at_ms > e.get().0 =>
+                {
+                    e.insert((run.created_at_ms, &run.name));
                 }
                 std::collections::btree_map::Entry::Occupied(_) => {}
             }
-            let newest = runs.entry(repo).or_default();
-            match newest.get(&(workflow, seq)) {
-                Some(old) if (old.0, old.1, old.2) >= (run.0, run.1, run.2) => {}
+            let newest = runs.entry(*repo).or_default();
+            match newest.get(&(workflow, run.seq)) {
+                Some(old)
+                    if (old.created_at_ms, old.run_id, old.attempt)
+                        >= (run.created_at_ms, run.run_id, run.attempt) => {}
                 _ => {
-                    newest.insert((workflow, seq), run);
+                    newest.insert((workflow, run.seq), run);
                 }
             }
         }
     }
-    drop(places);
     let mut checks = Vec::new();
     for (repo, (name, chain)) in &chains {
         let runs = runs.remove(repo).unwrap_or_default();
@@ -7056,8 +7466,8 @@ fn window_health(
                 .map(|(seq, l)| {
                     let mark = match runs.get(&(*workflow, *seq)) {
                         _ if !l.reached => Mark::NotKnown,
-                        Some((.., status, conclusion, failed_attempt)) => {
-                            run_mark(status, conclusion.as_deref(), *failed_attempt)
+                        Some(run) => {
+                            run_mark(&run.status, run.conclusion.as_deref(), run.failed_attempt)
                         }
                         None => no_run_mark(l.complete, l.failed.as_deref(), wf_name),
                     };
@@ -7264,7 +7674,8 @@ fn release_fixes(
 /// Only failed and cancelled runs are looked at: ranking every run
 /// doubled the 30-day read. A run cancelled before any job ran is no run;
 /// a commit inside a push with no run and no check of its own has its
-/// tip's CI (NEX-335).
+/// tip's CI (NEX-335). The failed conclusions are word for word the
+/// condition of the partial index `runs_failed` (step 84, NEX-378).
 fn failed_ci() -> String {
     // The commit whose runs and rollup count.
     const ON: &str = "CASE
@@ -8469,6 +8880,8 @@ pub(super) fn path_stored(
             "WHERE c.repo_db_id = ?1 AND c.oid IN (SELECT value FROM json_each(?2))",
             "",
             params![repo, json],
+            &mut RowFacts::default(),
+            Streaks::All,
         )?
     };
     // Open PRs whose cut list names the path touch it (rule 37: a cut

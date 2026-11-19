@@ -2461,6 +2461,22 @@ ALTER TABLE pr_detail_state ADD COLUMN asks_json TEXT CHECK (asks_json IS NULL O
   AND (json_extract(asks_json, '$.state') <> 'asked'
        OR json_extract(asks_json, '$.first') <= json_extract(asks_json, '$.newest'))));
 "#,
+    // Step 84 (NEX-378): two partial indexes for the landed window's
+    // counts on a busy cache. `runs_failed`: each commit's failed runs,
+    // for `failed_ci` (most runs pass, and the count read every run's
+    // row). `events_landings`: each repo's landing events by branch and
+    // time, for the landing events the sync has not mapped (the count
+    // read every event of the window). SQLite uses a partial index only
+    // when the query's WHERE holds its condition word for word: keep
+    // `failed_ci` and `landed::LANDING_KINDS` in step with these
+    // (`the_window_counts_use_their_partial_indexes`). `IF NOT EXISTS`:
+    // a test that sets `user_version` back runs the step again.
+    r#"
+CREATE INDEX IF NOT EXISTS runs_failed ON workflow_runs (repo_db_id, head_sha)
+  WHERE conclusion IN ('failure', 'timed_out', 'startup_failure');
+CREATE INDEX IF NOT EXISTS events_landings ON events (repo_db_id, git_ref, occurred_at_ms)
+  WHERE kind IN ('push', 'pr_merge', 'merge_queue_merge', 'force_push');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
