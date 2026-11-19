@@ -475,10 +475,15 @@ actionable.
   an app to an old fixture, read it live by check run ID
   (`repos/{o}/{r}/check-runs/{id}`, `.app.id`), and check with GraphQL
   that the app is not private.
-- `scripts/check_graphql_schemas.py` fails on the day a GHES release
-  appears in `enterprise-dates.json` before github/docs has its schema
-  (GHES 3.23, 2026-11-19: 404). Leave that version out by hand to
-  check a PR's documents.
+- A GHES release can appear in `enterprise-dates.json` before
+  github/docs has its schema (GHES 3.23, 2026-11-19: 404).
+  `scripts/check_graphql_schemas.py` then skips that version only if
+  it is the newest one (#630): a `::warning::` names it, and the
+  summary and report say "not checked". The next run after the schema
+  appears checks it; a version range such as `server-from-3_22`
+  includes it with no change. A 404 for any other host or version, or a
+  document that goes only to versions with no schema, still fails.
+  The warning opens no Linear issue: read it in the run's annotations.
 - `timelineItems(itemTypes: [...])` (NEX-384, live 2026-11-14):
   `totalCount` counts the whole timeline (600 on kubernetes#137050 for
   0 asked events); `filteredCount` counts the asked types. Compare the

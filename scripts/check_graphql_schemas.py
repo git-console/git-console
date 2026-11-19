@@ -20,6 +20,14 @@ GHES versions come from the same commit
 (`src/ghes-releases/lib/enterprise-dates.json`): released, and not
 deprecated, today (UTC).
 
+github/docs can list a new GHES release some days before it has its
+schema (GHES 3.23, #630). When the newest supported version has no
+schema file, the script does not check it: it prints a warning that
+names the version, and "not checked" in its summary and report. When
+the schema appears, the next run checks it. A missing schema of any
+other host or version is an error, and so is a document that goes only
+to versions with no schema.
+
 When a document is not valid on a host, the script writes REPORT
 (Markdown) and exits 0. It exits 1 only when it cannot run. Needs
 graphql-core (scripts/requirements-graphql.txt).
@@ -31,6 +39,7 @@ import os
 import pathlib
 import re
 import sys
+import urllib.error
 import urllib.request
 
 from graphql import build_schema, parse, validate
@@ -74,28 +83,39 @@ def supported_ghes(sha, today):
 
 
 def load_schemas(sha, ghes):
+    """The schema of each host, and the GHES hosts with no schema yet."""
     paths = {
         "github.com": "fpt/schema.docs.graphql",
         "GHE.com": "ghec/schema.docs.graphql",
     }
     for v in ghes:
         paths[f"GHES {v}"] = f"ghes-{v}/schema.docs-enterprise.graphql"
-    schemas = {}
+    newest = f"GHES {ghes[-1]}"
+    schemas, missing = {}, []
     for name, path in paths.items():
+        try:
+            text = docs_file(sha, f"src/graphql/data/{path}")
+        except urllib.error.HTTPError as e:
+            # Only a new release can lack its schema. For any other host,
+            # a 404 means that the script reads the wrong place.
+            if e.code != 404 or name != newest:
+                raise
+            missing.append(name)
+            continue
         # The docs schemas break a rule that does not touch queries (a
         # field deprecated on a type but not on its interface). Skip the
         # schema's own checks; queries are still checked in full.
-        schemas[name] = build_schema(docs_file(sha, f"src/graphql/data/{path}"), assume_valid=True, assume_valid_sdl=True)
-    return schemas
+        schemas[name] = build_schema(text, assume_valid=True, assume_valid_sdl=True)
+    return schemas, missing
 
 
 def version(text):
     return tuple(int(p) for p in text.split("."))
 
 
-def hosts_of(code, schemas):
+def hosts_of(code, ghes):
     cloud = ["github.com", "GHE.com"]
-    server = [n for n in schemas if n.startswith("GHES ")]
+    server = [f"GHES {v}" for v in ghes]
     m = re.fullmatch(r"server-from-(\d+)_(\d+)(?:-below-(\d+)_(\d+))?", code)
     if m:
         low = (int(m[1]), int(m[2]))
@@ -119,19 +139,28 @@ def main():
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     sha = docs_commit()
     ghes = supported_ghes(sha, today)
-    schemas = load_schemas(sha, ghes)
+    schemas, missing = load_schemas(sha, ghes)
+    for host in missing:
+        print(
+            f"::warning title=GraphQL schema missing::{host} is released, but github/docs "
+            f"has no GraphQL schema for it yet. The documents were not checked against {host}."
+        )
     failures = []
     for doc in docs:
         code, _, name = doc.stem.partition(".")
-        hosts = hosts_of(code, schemas)
+        hosts = hosts_of(code, ghes)
         if hosts is None or not name:
             raise SystemExit(f"{doc.name}: the name does not start with all., cloud., server. or server-from-")
+        checked = [h for h in hosts if h in schemas]
+        if hosts and not checked:
+            raise SystemExit(f"{doc.name}: goes only to {', '.join(hosts)}, which has no schema yet")
         ast = parse(doc.read_text())
-        for host in hosts:
+        for host in checked:
             for e in validate(schemas[host], ast):
                 line = e.locations[0].line if e.locations else "?"
                 failures.append((doc.stem, host, line, e.message))
-    print(f"github/docs {sha}; GHES {', '.join(ghes)}; {len(docs)} documents; {len(failures)} errors")
+    not_checked = "".join(f"; not checked: {h} (no schema yet)" for h in missing)
+    print(f"github/docs {sha}; GHES {', '.join(ghes)}; {len(docs)} documents; {len(failures)} errors{not_checked}")
     if not failures:
         return
     out = [
@@ -140,6 +169,9 @@ def main():
         "",
         f"Schemas: github/docs `{sha}` (`src/graphql/data`), {today}.",
         f"Supported GHES versions: {', '.join(ghes)}.",
+    ]
+    out += [f"Not checked: {h} (no schema yet)." for h in missing]
+    out += [
         "",
         "| Document | Host | Line | Error |",
         "|---|---|---|---|",
@@ -160,5 +192,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"cannot read github/docs: {e} ({e.url})")
     except OSError as e:
         raise SystemExit(f"cannot read github/docs: {e}")
