@@ -7652,14 +7652,15 @@ mod diffs {
         fresh_clock();
         let (mut run, state, dir) = open_session("diff-ahead-held").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // A fresh stored detail: the open reads none, and only the diff
+        // ahead is due (NEX-371 holds the detail's read too).
+        cache.record_pr_detail(clock(), sized(1)).await.unwrap();
         cache
             .hold_sections(Section::review_queue().key, clock() + 600_000)
             .await
             .unwrap();
-        state.details.lock().unwrap().push_back(Ok(sized(1)));
         state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
         run.send(Command::Open(pr_id(1))).await;
-        detail_calls_reach(&state, 1, MIN).await;
         run.until(|u| matches!(u, Update::Pr(p) if p.summary.details.as_ref().is_some_and(|d| d.size.is_some())))
             .await;
         tokio::time::sleep(10 * SEC).await;
@@ -7693,6 +7694,50 @@ mod diffs {
         state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
         run.send(Command::Open(pr_id(1))).await;
         diff_calls_reach(&state, 1, 5 * SEC).await;
+    }
+
+    /// NEX-371: the other reads a user starts near an open PR wait for a
+    /// stored rate limit too, and say why: the diff and its Viewed marks, a
+    /// PR by number, and the X-ray's commits.
+    #[tokio::test(start_paused = true)]
+    async fn the_users_reads_wait_for_a_rate_limit_another_process_stored() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("user-reads-hold").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        held_elsewhere(&dir, 600_000).await;
+        let asked = state.lanes.lock().unwrap().len();
+
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        assert!(matches!(&u, Update::DiffFailed { message, .. } if says_held(message)));
+
+        // The stored diff is current: only its marks are asked for.
+        cache.record_pr_detail(clock(), sized(1)).await.unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(HEAD))
+            .await
+            .unwrap();
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run
+            .until(|u| matches!(u, Update::ViewedFailed { .. }))
+            .await;
+        assert!(matches!(&u, Update::ViewedFailed { message, .. } if says_held(message)));
+
+        let target = PrTarget::parse("org/app#77").unwrap();
+        run.send(Command::Find(target)).await;
+        let u = run.until(|u| matches!(u, Update::FindFailed { .. })).await;
+        assert!(matches!(&u, Update::FindFailed { message, .. } if says_held(message)));
+
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::XrayFailed { .. })).await;
+        assert!(matches!(&u, Update::XrayFailed { message, .. } if says_held(message)));
+
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
     }
 
     /// NEX-217 review: a PR opened while its stored detail is fresh (the
@@ -20916,9 +20961,12 @@ async fn prefetch_lookup_rechecks_a_competing_preview_read_by_number() {
         .await;
     tokio::time::sleep(PREFETCH_DWELL + Duration::from_millis(100)).await;
     run.send(Command::FetchPreview(numbered(5))).await;
-    by_number_calls_reach(&state, 1, 5 * SEC).await;
+    // The pane's read asks the reader for a stored rate limit first
+    // (NEX-371): it waits behind the plan.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     release.send(()).unwrap();
     reader.await.unwrap().unwrap();
+    by_number_calls_reach(&state, 1, 5 * SEC).await;
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
         state.lanes_of("pr_by_number"),
@@ -23153,4 +23201,101 @@ async fn issue_tabs_sync_while_the_view_shows_them() {
     run.drain();
     assert_eq!(state.issue_queries.lock().unwrap().len(), asked);
     run.quit().await;
+}
+
+/// A rate limit another process stores is in `cache` until `clock() + ms`.
+async fn held_elsewhere(dir: &Dir, ms: i64) {
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    other.hold_events(clock() + ms).await.unwrap();
+}
+
+/// A read failed with the words for a rate limit of about `secs` left.
+fn says_held(message: &str) -> bool {
+    message.starts_with("rate limited by github.com; retry in ")
+}
+
+/// NEX-371: while a rate limit another process stored holds the account,
+/// opening a PR shows it as stored, says why it is not read, and sends
+/// nothing: not its detail, not its file list, not its diff. `r` does the
+/// same. When the limit ends, the detail is read with no key, in the lane
+/// the user's open asked for.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_waits_for_a_rate_limit_another_process_stored() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("open-world-hold").await;
+    // A known head and base: the open wants its file list too.
+    let mut d = detail_of(1, "SUCCESS");
+    d.pr = waiting_pr(1);
+    d.pr.details.as_mut().unwrap().base_ref = Some("main".into());
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache
+        .record_pr_detail(clock() - 60_000, d.clone())
+        .await
+        .unwrap();
+    held_elsewhere(&dir, 60_000).await;
+    let asked = state.lanes.lock().unwrap().len();
+    for command in [Command::Open(pr_id(1)), Command::Refresh] {
+        run.send(command).await;
+        let failed = run
+            .until(|u| matches!(u, Update::DetailFailed { .. }))
+            .await;
+        let Update::DetailFailed { id, code, message } = failed else {
+            unreachable!()
+        };
+        assert_eq!((id, code), (pr_id(1), "rate_limited"));
+        assert!(says_held(&message), "{message}");
+        assert!(
+            run.seen
+                .iter()
+                .any(|u| matches!(u, Update::Pr(p) if p.detail.is_some())),
+            "the stored detail shows"
+        );
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
+    }
+    for _ in 0..4 {
+        state.details.lock().unwrap().push_back(Ok(d.clone()));
+    }
+    // 20 s of the 60 are over: 35 s later the limit holds, 10 s after
+    // that it ended.
+    tokio::time::sleep(35 * SEC).await;
+    assert!(state.lanes_of("pr_detail").is_empty(), "still held");
+    tokio::time::sleep(10 * SEC).await;
+    assert_eq!(
+        state.lanes_of("pr_detail").first(),
+        Some(&crate::provider::Lane::User)
+    );
+}
+
+/// NEX-371: this process met the limit itself (a section sync here). An
+/// open of a PR and `r` say why, too, and send nothing.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_says_the_rate_limit_this_process_met() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("open-own-hold").await;
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    tokio::time::sleep(10 * SEC).await;
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    let asked = state.lanes.lock().unwrap().len();
+    for command in [Command::Open(pr_id(1)), Command::Refresh] {
+        run.send(command).await;
+        let failed = run
+            .until(|u| matches!(u, Update::DetailFailed { .. }))
+            .await;
+        assert!(
+            matches!(&failed, Update::DetailFailed { message, .. } if says_held(message)),
+            "{failed:?}"
+        );
+        tokio::time::sleep(10 * SEC).await;
+    }
+    assert!(state.lanes_of("pr_detail").is_empty());
+    assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
 }

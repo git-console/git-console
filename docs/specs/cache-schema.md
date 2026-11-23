@@ -828,7 +828,11 @@ only when the stored field of its own direction is 0.
     `events`) and a resync store their rate limit there too, and on every
     section row (`hold_events`, NEX-183). They send nothing while that
     wait or a section's rate limit holds: the landed step reads the
-    GraphQL bucket of the section search (`world_hold`). A row holding
+    GraphQL bucket of the section search (`world_hold`). The open PR's
+    reads (its detail, file list, diff, Viewed marks and commits) and a
+    PR read by number send nothing while it holds, too: the stored data
+    stays, and the view says why (NEX-371). The detail read starts when
+    the hold ends. A row holding
     only a claim reads as "never attempted". A schedule that cannot be
     read is not taken as "no claim, no wait": the session logs it and
     tries again after a pause (NEX-107). `lease_owner` and

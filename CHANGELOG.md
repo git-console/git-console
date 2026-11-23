@@ -2156,6 +2156,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Opening a PR no longer asks GitHub while a rate limit that another ngt
+  met still holds (NEX-371). The stored PR shows, the view says `rate
+  limited by github.com; retry in N s`, and ngt reads the PR when the
+  limit ends. The same holds for `r` in the PR view, its diff and Viewed
+  marks, its file list, the commits of `:xray pr`, and a PR you name by
+  number.
 - A fix whose merge was reverted no longer reads as `reverted` when a
   commit after the revert was not read (NEX-422): that commit could
   revert the revert. The issues view and `ngt issue` say "its merge was

@@ -2177,6 +2177,7 @@ async fn fetch_by_number<P: Provider>(
     full_name: &str,
     number: u64,
 ) -> Result<PrId> {
+    crate::events::not_held(cache, clock).await?;
     let started = clock();
     let detail = provider.pr_by_number(full_name, number).await?;
     let id = PrId {
@@ -2249,6 +2250,9 @@ enum Done<P> {
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
+    /// A stored rate limit held the detail read (NEX-371), and the turn a
+    /// read the user asked for keeps.
+    DetailHeld(PrId, std::path::PathBuf, Error, Option<u64>),
     /// A resync (NEX-92): the cache it wrote to, and each repo's outcome
     /// (the error's text when it failed).
     Resynced(
@@ -3300,6 +3304,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.tell_reading(reading).await
                     && self.send(Update::Pr(Box::new(pr))).await
                     && self.send_pr_fixes(&cache, id, links).await
+                    && self.say_detail_held().await
             }
             Ok(None) => self.send(Update::PrMissing(id)).await,
             // Another ngt rebuilt the cache: open it again after the
@@ -4664,6 +4669,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // The user waits for the diff (NEX-154).
         let fetch = Box::pin(crate::provider::as_user_at(self.diff_turn, async move {
             let result = async {
+                crate::events::not_held(&cache, clock).await?;
                 let started = clock();
                 let diff = provider.pr_diff(&full_name, number, started).await?;
                 let fetched = (diff.head_oid.clone(), diff.base_oid.clone());
@@ -5398,9 +5404,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         let provider = self.provider.clone()?;
         let clock = self.clock;
         let read = async move {
-            let result = crate::xray::read_commits(&*provider, &cache, &id, &node_id, clock)
-                .await
-                .map(|_| ());
+            let result = async {
+                crate::events::not_held(&cache, clock).await?;
+                crate::xray::read_commits(&*provider, &cache, &id, &node_id, clock)
+                    .await
+                    .map(|_| ())
+            }
+            .await;
             Done::XrayRead(id, cache.path().to_owned(), result)
         };
         Some(if user {
@@ -6062,6 +6072,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.diff_turn,
             async move {
                 let result = async {
+                    crate::events::not_held(&cache, clock).await?;
                     read_viewed_and_files(&*provider, &cache, &id, clock).await?;
                     cache
                         .get_pr_viewed(id.clone())
@@ -6090,6 +6101,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::warn!("cannot read the open PR's files: {}", e.log_text());
                 return None;
             }
+        }
+        // Not while a rate limit any process stored holds (NEX-371).
+        if let Err(e) = crate::events::not_held(&cache, self.clock).await {
+            tracing::debug!("the open PR's files wait: {}", e.log_text());
+            return None;
         }
         let clock = self.clock;
         Some(Box::pin(async move {
@@ -7081,7 +7097,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (id, node_id) = self.open_pr.clone()?;
         let clock = self.clock;
         self.detail_next_ms = None;
+        let user = self.detail_user.take();
         let fetch = async move {
+            // A rate limit any process stored holds it (NEX-371). Checked
+            // here: the loop never waits for the cache's reader.
+            match crate::events::rate_limit_held(&cache, clock).await {
+                Ok(None) => {}
+                Ok(Some(held)) => {
+                    return Done::DetailHeld(id, cache.path().to_owned(), held, user);
+                }
+                Err(e) => return Done::Detail(id, cache.path().to_owned(), Err(e)),
+            }
             let started = clock();
             let result = match provider.pr_detail(&node_id).await {
                 Ok(detail) => cache.record_pr_detail(started, detail).await,
@@ -7093,7 +7119,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             Done::Detail(id, cache.path().to_owned(), result)
         };
-        if let Some(turn) = self.detail_user.take() {
+        if let Some(turn) = user {
             Some(Box::pin(crate::provider::as_user_at(turn, fetch)))
         } else {
             Some(Box::pin(fetch))
@@ -7199,6 +7225,66 @@ impl<P: Provider + Send + Sync> Session<P> {
             && let Err(e) = cache.release_scope(scope, until).await
         {
             tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
+        }
+    }
+
+    /// A stored rate limit held the detail read (NEX-371): nothing was
+    /// sent. The stored PR stays, the view says why, and the read starts
+    /// when the limit ends, in the lane it was asked in. `held` is not
+    /// stored again: each store would move its end a little.
+    async fn detail_held(
+        &mut self,
+        id: PrId,
+        cache: PathBuf,
+        held: Error,
+        user: Option<u64>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
+        if self.open_pr.as_ref().is_none_or(|(open, _)| *open != id) {
+            return true;
+        }
+        if let Error::RateLimited {
+            retry_after_secs, ..
+        } = &held
+        {
+            let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
+            self.detail_next_ms = Some(until);
+        }
+        self.detail_user = user;
+        self.send(Update::DetailFailed {
+            id,
+            code: held.code().as_str(),
+            message: held.to_string(),
+        })
+        .await
+    }
+
+    /// The user asks for the open PR's detail, and this process's backoff
+    /// holds it: say so when a rate limit is why (NEX-371). A read that
+    /// starts checks the stored limit itself (`start_detail`).
+    async fn say_detail_held(&self) -> bool {
+        let now = (self.clock)();
+        let waits = self.detail_next_ms.is_some_and(|at| at <= now)
+            && self.backoff_until_ms.is_some_and(|until| until > now);
+        let (true, Some((id, _)), Some((cache, _))) = (waits, &self.open_pr, &self.shown) else {
+            return true;
+        };
+        match crate::events::rate_limit_held(cache, self.clock).await {
+            Ok(Some(held)) => {
+                self.send(Update::DetailFailed {
+                    id: id.clone(),
+                    code: held.code().as_str(),
+                    message: held.to_string(),
+                })
+                .await
+            }
+            Ok(None) => true,
+            Err(e) => {
+                tracing::warn!("cannot read the rate-limit wait: {}", e.log_text());
+                true
+            }
         }
     }
 
@@ -7920,7 +8006,7 @@ pub async fn run<P, C, F>(
                         s.detail_next_ms = Some(clock());
                         s.detail_user = Some(crate::provider::next_turn());
                     }
-                    s.activity(None).await
+                    s.say_detail_held().await && s.activity(None).await
                 }
                 // The section on screen as `r` syncs it; the others follow
                 // it, each once, when it is done.
@@ -8617,7 +8703,8 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
-                    Done::Found(..)
+                    Done::DetailHeld(..)
+                    | Done::Found(..)
                     | Done::Prepared(..)
                     | Done::Written(..)
                     | Done::Diffed(..)
@@ -9060,6 +9147,9 @@ pub async fn run<P, C, F>(
                 detail_pending = None;
                 detail_for = None;
                 match done {
+                    Done::DetailHeld(id, cache, held, user) => {
+                        s.detail_held(id, cache, held, user).await
+                    }
                     Done::Detail(id, cache, result) => {
                         let read = result.is_ok();
                         let alive = s.detail_done(id.clone(), cache, result).await;

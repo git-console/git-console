@@ -621,6 +621,18 @@ pub async fn rate_limit_held(
         }))
 }
 
+/// An error while a stored rate limit holds the account: a read the user
+/// asked for then sends nothing and says why (NEX-371).
+pub(crate) async fn not_held(
+    cache: &crate::cache::Cache,
+    clock: crate::session::Clock,
+) -> crate::Result<()> {
+    match rate_limit_held(cache, clock).await? {
+        Some(held) => Err(held),
+        None => Ok(()),
+    }
+}
+
 /// Store a rate limit the world sync or `:next`'s details met, for every
 /// process and every section: it binds the account (NEX-52, NEX-183,
 /// NEX-350).

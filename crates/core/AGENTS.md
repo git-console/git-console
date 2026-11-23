@@ -836,6 +836,12 @@ actionable.
   first and stores a limit it meets with `events::hold_rate_limit`
   (NEX-350). `sync_section` stores a search's limit but checks none:
   the session's schedule and `agent::sync_all_with` check before it.
+  A read the user starts checks `events::not_held` inside its own
+  future, never in the loop (NEX-371). Do not store a limit that such a
+  check found: each store rounds its end up by as much as 1 s. Reads
+  that check nothing yet: the files of one commit, a version compare,
+  `:xray path`, commit and since diffs, context lines, colours, job
+  logs and a run's jobs.
 
 - `xray compare` (NEX-345): `xray::pair` is the one rule that turns
   `vN` or an oid into two heads, older first; the CLI, the MCP tool and
