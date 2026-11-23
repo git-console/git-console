@@ -234,6 +234,12 @@ nearest one.
   and `docs/specs/schema.json`: the binary builds the skill in, and a
   test reads the schema (NEX-204). A new file under `docs/` or a new
   markdown file that a build or test reads goes into its `paths` too.
+- A test that feeds a fixture's fixed times to code that reads the real
+  clock fails one day by itself (3 days, 30 days or 90 days later), and
+  no CI run on an old commit shows it. Move the fixture's times with now
+  (`shift_times` in `crates/ngt/tests/cli.rs`) or pass a fixed now. To
+  find such tests, add 120 days in `ngt_core::time::now_ms`, run the
+  suite, and restore the file from a copy.
 - macOS has no `timeout` command. A hung session test ends through its own
   30 s watchdog.
 - `INSTA_UPDATE=always` can leave `.snap.new` files from an earlier failing

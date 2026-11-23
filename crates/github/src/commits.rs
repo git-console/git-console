@@ -768,7 +768,9 @@ mod tests {
         activity: Option<(&str, i64)>,
     ) -> ngt_core::xray::Versions {
         let (dir, cache, id, repo_db_id) = cache_with(name, detail).await;
-        let now = ngt_core::time::now_ms();
+        // A day after the fixtures were read: the store drops events older
+        // than its window, so the real clock would empty them in time.
+        let now = crate::time::parse_ms("2026-10-22T10:00:00Z").unwrap();
         if let Some((answer, covered_from_ms)) = activity {
             let events = crate::activity::from_answer(answer, repo_db_id).unwrap();
             let run = ngt_core::events::RepoEvents {

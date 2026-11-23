@@ -4864,6 +4864,10 @@ mod mcp {
                 d["node"]["issues"]["pageInfo"] =
                     serde_json::json!({ "hasNextPage": false, "endCursor": null });
                 d["node"]["issues"]["totalCount"] = 4.into();
+                // The queue judges a wait against now, so the fixture's
+                // times keep their age: it was read at this time.
+                let read: jiff::Timestamp = "2026-11-17T14:00:00Z".parse().unwrap();
+                shift_times(&mut d, jiff::Timestamp::now().duration_since(read));
                 d
             }
             _ => {
@@ -4876,6 +4880,22 @@ mod mcp {
             }
         };
         (200, None, serde_json::json!({ "data": data }).to_string())
+    }
+
+    /// Moves every timestamp in a fixture's answer by `by`.
+    fn shift_times(v: &mut serde_json::Value, by: jiff::SignedDuration) {
+        match v {
+            serde_json::Value::Object(m) => m.values_mut().for_each(|x| shift_times(x, by)),
+            serde_json::Value::Array(a) => a.iter_mut().for_each(|x| shift_times(x, by)),
+            serde_json::Value::String(s) => {
+                if let Ok(t) = s.parse::<jiff::Timestamp>() {
+                    // Whole seconds, as GitHub sends them.
+                    let secs = t.as_second() + by.as_secs();
+                    *s = jiff::Timestamp::from_second(secs).unwrap().to_string();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// NEX-425: the kind of an issue request, by its query's own words.
