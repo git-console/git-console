@@ -7,3 +7,6 @@
 
 # Claude Code local state (agent worktrees, settings)
 .claude/
+
+# What insta writes for a failing snapshot; never committed.
+*.snap.new
