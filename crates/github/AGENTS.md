@@ -529,8 +529,8 @@ actionable.
   (cli/cli#14796: 6 min). It is not always the later one: rust-lang/
   rust#166005 and #166011 have it 1 s before `createdAt`, MeshMC#9
   11 min before. A new fixture with threads needs `publishedAt` on
-  each comment (`every_fixture_thread_comment_has_its_start_line_and_
-  sent_time`); for a repo that is gone or private, copy `createdAt`
+  each comment (`every_fixture_thread_comment_has_its_id_start_line_
+  and_sent_time`); for a repo that is gone or private, copy `createdAt`
   and say so in `contract.rs`. To add a field to old fixtures, read it
   by thread ID (`nodes(ids:)`) and insert it after `createdAt` in the
   file's own format.
@@ -620,6 +620,24 @@ actionable.
   declares `$pr: ID, $number: Int, $required: Boolean = …`; the batch
   (`nodes(ids:)`) sets false. A contract replay of a fixture recorded
   without the field passes `"required": false`, or the shapes differ.
+- Deprecated IDs (#666, introspection 2026-11-24): `databaseId` is
+  deprecated ("does not support 64-bit signed integer identifiers …
+  Removal on 2024-07-01 UTC", and it still answers) on
+  `PullRequestReviewComment`, `PullRequestReview` and `PullRequest`.
+  It is not deprecated on `IssueComment`, `Issue`, `Repository`,
+  `CheckRun`, `App`, `User`, `Bot` or `CommitComment`: leave those.
+  ngt asks a review comment's `fullDatabaseId` (`threads.graphql`): a
+  BigInt, which GitHub sends as a string of digits, with the same
+  number (159 comments compared live, all above 2^31; some above 2^32).
+  github.com, GHE.com and GHES 3.19 to 3.23 have it, so one document
+  serves every host. A stored comment keeps its key. A test host or a
+  new fixture gives a thread comment `"fullDatabaseId": "<digits>"`;
+  a conversation comment (`IssueComment`) keeps `"databaseId": <n>`.
+  The weekly schema check finds a field a host lacks, not a deprecated
+  one. To list those, walk each written document with graphql-core
+  (`TypeInfo`, `TypeInfoVisitor`) and read each field's
+  `deprecation_reason`: `main` asked this one field, and after #666 no
+  document of 115 asks any.
 - A mutation of several fields (NEX-297): `Client::mutate_each` gives each
   aliased field its answer or its error (`errors[].path[0]` is the alias;
   a field that failed is `null`, and the others still ran). A field with

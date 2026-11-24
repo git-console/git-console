@@ -118,6 +118,15 @@ const SKIPPED: &[(&str, &str)] = &[
 /// The detail fixtures were recorded before #634 asked `isRequired`:
 /// their replays do not ask it either (`required: false`), so the shapes
 /// compare.
+///
+/// #666: the fixtures with review threads were recorded with each
+/// comment's `databaseId`. On 2026-11-24 GitHub's `fullDatabaseId` of
+/// each comment was read by thread ID (`nodes(ids:)`, 153 comments in 21
+/// fixtures): each was the same number as a string, and it took the
+/// place of `databaseId` in the file. hol-guard is gone: its 6 were set
+/// from `databaseId`, not read live.
+/// `threads_page_cli_14952_full_database_id.json` is a whole answer to
+/// the query as sent since.
 fn by_number(owner: &str, name: &str, number: u64) -> Replay {
     Replay::Graphql(
         crate::detail::BY_NUMBER.into(),
@@ -333,6 +342,7 @@ fn cases() -> Vec<Case> {
         // set from the thread's old `startLine` (one range: 19 to 28;
         // equal to `line` became `null`), not read live. NEX-318: and
         // each comment's `publishedAt` was set to its `createdAt`.
+        // #666: and each comment's `fullDatabaseId` from its `databaseId`.
         Case {
             fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
             replay: by_number("hashgraph-online", "hol-guard", 3537),
@@ -405,6 +415,19 @@ fn cases() -> Vec<Case> {
                 json!({
                     "id": "PR_kwDOAToIks7yyMpU",
                     "after": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wM1QxMzoxMDowM1rOsyKv3Q==",
+                }),
+            ),
+        },
+        // #666: threads 2 to 7 of a merged PR, as GitHub answers the
+        // page with `fullDatabaseId` (read 2026-11-24). The cursor names
+        // the first thread.
+        Case {
+            fixtures: &["threads_page_cli_14952_full_database_id.json"],
+            replay: Replay::Graphql(
+                crate::detail::THREADS_PAGE.into(),
+                json!({
+                    "id": "PR_kwDODKw3uc8AAAABNL0qrw",
+                    "after": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wNVQyMjo0MzowOVrOtE2c9A==",
                 }),
             ),
         },

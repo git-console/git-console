@@ -604,7 +604,8 @@ mod tests {
                     .unwrap()
                     .iter()
                     .map(|c| CommentRecord {
-                        db_id: c["databaseId"].as_u64().unwrap(),
+                        // #666: a BigInt, which GitHub sends as a string.
+                        db_id: c["fullDatabaseId"].as_str().unwrap().parse().unwrap(),
                         created_at_ms: utc_ms(c["createdAt"].as_str().unwrap()),
                         published_at_ms: c["publishedAt"].as_str().map(utc_ms),
                         state: c["state"].as_str().map(Into::into),

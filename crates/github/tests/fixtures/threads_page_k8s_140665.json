@@ -23,7 +23,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4455249867,
+                  "fullDatabaseId": "4455249867",
                   "author": {
                     "login": "stlaz",
                     "__typename": "User"
@@ -58,7 +58,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4455275528,
+                  "fullDatabaseId": "4455275528",
                   "author": {
                     "login": "stlaz",
                     "__typename": "User"
@@ -93,7 +93,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460228249,
+                  "fullDatabaseId": "4460228249",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -128,7 +128,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460374598,
+                  "fullDatabaseId": "4460374598",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -163,7 +163,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460416909,
+                  "fullDatabaseId": "4460416909",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -198,7 +198,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460470417,
+                  "fullDatabaseId": "4460470417",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -233,7 +233,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460522708,
+                  "fullDatabaseId": "4460522708",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -268,7 +268,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4460524738,
+                  "fullDatabaseId": "4460524738",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -303,7 +303,7 @@
               "totalCount": 2,
               "nodes": [
                 {
-                  "databaseId": 4460621869,
+                  "fullDatabaseId": "4460621869",
                   "author": {
                     "login": "enj",
                     "__typename": "User"
@@ -322,7 +322,7 @@
                   "startLine": null
                 },
                 {
-                  "databaseId": 4474094398,
+                  "fullDatabaseId": "4474094398",
                   "author": {
                     "login": "benjaminapetersen",
                     "__typename": "User"
@@ -357,7 +357,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4482968076,
+                  "fullDatabaseId": "4482968076",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"
@@ -392,7 +392,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4482976959,
+                  "fullDatabaseId": "4482976959",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"
@@ -427,7 +427,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4482995838,
+                  "fullDatabaseId": "4482995838",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"
@@ -462,7 +462,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4483001619,
+                  "fullDatabaseId": "4483001619",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"
@@ -497,7 +497,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4483026451,
+                  "fullDatabaseId": "4483026451",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"
@@ -532,7 +532,7 @@
               "totalCount": 1,
               "nodes": [
                 {
-                  "databaseId": 4483037951,
+                  "fullDatabaseId": "4483037951",
                   "author": {
                     "login": "liggitt",
                     "__typename": "User"

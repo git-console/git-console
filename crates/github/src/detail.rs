@@ -778,7 +778,9 @@ struct GqlThread {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GqlComment {
-    database_id: Option<u64>,
+    /// #666: the comment's ID, a BigInt that GitHub sends as a string.
+    /// `databaseId` gave the same number; GitHub deprecated it there.
+    full_database_id: Option<String>,
     author: Option<Author>,
     body: String,
     created_at: String,
@@ -1070,6 +1072,19 @@ async fn more_threads(
     Ok(())
 }
 
+/// A review comment's ID from GitHub's `fullDatabaseId` (#666): whole
+/// digits, above 0. The number is the one the deprecated `databaseId`
+/// gave, so a stored comment keeps its key. Missing, `null` or any other
+/// text is no ID: the read fails, as it does for any comment without one.
+fn review_comment_id(full: Option<&str>) -> Option<u64> {
+    let full = full?;
+    // `u64::from_str` also takes a leading `+`.
+    if !full.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    full.parse().ok().filter(|id| *id > 0)
+}
+
 /// One thread, and the commit its first comment was written on: `None`
 /// when not asked, `Some(None)` when GitHub names none (NEX-33).
 fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String> {
@@ -1101,7 +1116,7 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
         .flatten()
         .map(|c| {
             Ok(CommentRecord {
-                db_id: c.database_id.filter(|v| *v > 0).ok_or("comment ID")?,
+                db_id: review_comment_id(c.full_database_id.as_deref()).ok_or("comment ID")?,
                 author_kind: search::author_kind(c.author.as_ref().map(|a| a.typename.as_str())),
                 author_login: c.author.map(|a| a.login),
                 body: c.body,
@@ -1219,8 +1234,11 @@ mod tests {
     /// without it reads every thread as one line, and no other test notices.
     /// NEX-318: and `publishedAt`: without it a comment reads as sent when
     /// it was drafted.
+    /// #666: and its ID as `fullDatabaseId`, a string. A fixture recorded
+    /// with the deprecated `databaseId` is no answer to the query ngt
+    /// sends, and it cannot be replayed.
     #[test]
-    fn every_fixture_thread_comment_has_its_start_line_and_sent_time() {
+    fn every_fixture_thread_comment_has_its_id_start_line_and_sent_time() {
         fn walk(v: &serde_json::Value, file: &str, missing: &mut Vec<String>) {
             match v {
                 serde_json::Value::Object(o) => {
@@ -1232,6 +1250,9 @@ mod tests {
                                 if c.get(key).is_none() {
                                     missing.push(format!("{file}: {} {key}", o["id"]));
                                 }
+                            }
+                            if !c["fullDatabaseId"].is_string() || c.get("databaseId").is_some() {
+                                missing.push(format!("{file}: {} fullDatabaseId", o["id"]));
                             }
                         }
                     }
@@ -1279,6 +1300,22 @@ mod tests {
             .collect();
         assert!(asked.contains(&"createdAt"), "{asked:?}");
         assert!(asked.contains(&"publishedAt"), "{asked:?}");
+    }
+
+    /// #666: each thread comment asks its ID as `fullDatabaseId`, never
+    /// as `databaseId`, which GitHub deprecated on review comments with a
+    /// removal date of 2024-07-01. A host that drops the field refuses
+    /// the whole query, and with it every PR that has a thread.
+    #[test]
+    fn thread_comments_ask_their_full_id_never_the_deprecated_one() {
+        let page = include_str!("threads.graphql");
+        let asked: Vec<&str> = page
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(str::split_whitespace)
+            .collect();
+        assert!(asked.contains(&"fullDatabaseId"), "{asked:?}");
+        assert!(!asked.contains(&"databaseId"), "{asked:?}");
     }
 
     /// NEX-388: the thread page never asks for the thread's own
@@ -1548,12 +1585,32 @@ mod tests {
         assert_eq!((d.checks.len(), d.checks_total), (0, 0));
     }
 
+    /// #666: the ID is GitHub's `fullDatabaseId`, digits in a string.
+    /// Anything else is no ID, and the deprecated `databaseId` never
+    /// stands in for it: a comment stored under a guessed key could
+    /// replace another comment.
     #[test]
     fn a_comment_without_an_id_fails_the_fetch() {
+        use serde_json::json;
+        let with = |id: serde_json::Value| {
+            let mut data = fixture("cli_13788");
+            let c = &mut data["node"]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0];
+            assert_eq!(c["fullDatabaseId"], "3619422472");
+            c["fullDatabaseId"] = id;
+            c["databaseId"] = 3_619_422_472_u64.into();
+            map(data)
+        };
+        for bad in [json!(null), json!(""), json!("0"), json!("-1"), json!("+7")] {
+            let e = with(bad.clone()).unwrap_err().to_string();
+            assert!(e.contains("comment ID"), "{bad}: {e}");
+        }
         let mut data = fixture("cli_13788");
-        data["node"]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["databaseId"] =
-            serde_json::Value::Null;
+        let c = &mut data["node"]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0];
+        c.as_object_mut().unwrap().remove("fullDatabaseId");
+        c["databaseId"] = 3_619_422_472_u64.into();
         assert!(map(data).unwrap_err().to_string().contains("comment ID"));
+        let d = with(json!("3619422472")).unwrap();
+        assert_eq!(d.threads[0].comments[0].db_id, 3_619_422_472);
     }
 
     #[test]
@@ -2260,7 +2317,7 @@ mod opinion_tests {
         move |pr| {
             let th = &mut pr["reviewThreads"]["nodes"][i]["comments"];
             let mut c = th["nodes"][0].clone();
-            c["databaseId"] = db_id.into();
+            c["fullDatabaseId"] = db_id.to_string().into();
             c["author"] = serde_json::json!({ "login": login, "__typename": "User" });
             c["createdAt"] = "2026-09-24T09:00:00Z".into();
             c["publishedAt"] = "2026-09-24T09:00:00Z".into();
@@ -2638,6 +2695,57 @@ mod conversation_tests {
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
         view
+    }
+
+    /// #666: GitHub's answer to the thread page as ngt asks it now
+    /// (cli/cli#14952, merged; threads 2 to 7 of 7, read 2026-11-24).
+    /// Each comment's `fullDatabaseId` is a string. Its number is the one
+    /// `databaseId` gave for the same comment in the same hour, and in
+    /// the detail recorded on 2026-11-16: stored and read back, each
+    /// comment has the key it had before, and its thread.
+    #[tokio::test]
+    async fn a_stored_review_comment_keeps_the_id_database_id_gave() {
+        let text = include_str!("../tests/fixtures/threads_page_cli_14952_full_database_id.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let threads = &v["data"]["node"]["reviewThreads"];
+        assert!(threads["nodes"][0]["comments"]["nodes"][0]["fullDatabaseId"].is_string());
+        // The first page: the PR's detail with its first thread only.
+        let mut detail: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/pr_detail_cli_14952_moved_threads.json"
+        ))
+        .unwrap();
+        detail["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let mut d = record(&detail.to_string());
+        let page: ThreadPage = serde_json::from_value(threads.clone()).unwrap();
+        assert_eq!(add_threads(&mut d, page), Ok(None));
+        let view = stored("full-database-id", d).await;
+        // The cache reads threads in the view's order: compare by thread.
+        let mut ids: Vec<(String, Vec<u64>)> = view
+            .detail
+            .unwrap()
+            .threads
+            .into_iter()
+            .map(|t| (t.node_id, t.comments.iter().map(|c| c.db_id).collect()))
+            .collect();
+        ids.sort();
+        let want: [(&str, [u64; 2]); 7] = [
+            ("PRRT_kwDODKw3uc60TZz0", [4_486_953_732, 4_488_300_621]),
+            ("PRRT_kwDODKw3uc60TZ0q", [4_486_953_815, 4_488_300_623]),
+            ("PRRT_kwDODKw3uc60TZ1I", [4_486_953_861, 4_488_300_646]),
+            ("PRRT_kwDODKw3uc60TZ1w", [4_486_953_922, 4_488_300_892]),
+            ("PRRT_kwDODKw3uc60TZ2V", [4_486_953_982, 4_488_300_638]),
+            ("PRRT_kwDODKw3uc60TZ23", [4_486_954_036, 4_488_300_819]),
+            ("PRRT_kwDODKw3uc60TZ3X", [4_486_954_091, 4_488_300_828]),
+        ];
+        let mut want: Vec<(String, Vec<u64>)> = want
+            .iter()
+            .map(|(thread, ids)| ((*thread).to_owned(), ids.to_vec()))
+            .collect();
+        want.sort();
+        assert_eq!(ids, want);
     }
 
     /// NEX-192: a real stacked PR (cli/cli#14453, layer 4 of 7) stored and

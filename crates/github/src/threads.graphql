@@ -15,10 +15,15 @@ fragment Threads on PullRequestReviewThreadConnection {
     # on (NEX-33): `:xray pr` puts the thread under it.
     # `createdAt` is when the comment was drafted; `publishedAt` is when
     # GitHub sent it with its review, and others could see it (NEX-318).
+    # `fullDatabaseId` is the comment's ID as a string (a BigInt). Never
+    # `databaseId` (#666): GitHub deprecated it on review comments, with
+    # a removal date of 2024-07-01, and a host without it refuses the
+    # whole query. github.com, GHE.com and GHES 3.19 to 3.23 all have
+    # `fullDatabaseId`.
     comments(first: 50) {
       totalCount
       nodes {
-        databaseId author { login __typename } body createdAt publishedAt diffHunk
+        fullDatabaseId author { login __typename } body createdAt publishedAt diffHunk
         startLine authorAssociation state isMinimized minimizedReason
         originalCommit { oid }
       }

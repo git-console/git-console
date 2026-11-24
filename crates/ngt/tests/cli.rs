@@ -3664,7 +3664,12 @@ mod agent {
             .find(|t| t["isResolved"] == false)
             .unwrap();
         thread["comments"]["nodes"][0]["body"] = "Take:\n\n```suggestion\nok\u{FE01}\u{FE02}\n```\n<details>\n\n```suggestion\nno\u{FE03}\u{FE04}\u{FE05}\n```\n\n</details>".into();
-        let id = thread["comments"]["nodes"][0]["databaseId"].clone();
+        // #666: the answer holds the ID as a string, the record as a number.
+        let id: u64 = thread["comments"]["nodes"][0]["fullDatabaseId"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
         store.store_detail(&answer.to_string());
         let count = |extra: &[&str]| {
             let mut args = vec!["agent-context", "ratatui/ratatui#1997", "--ndjson"];

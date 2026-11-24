@@ -151,7 +151,7 @@ fn detail_answer(n: u64, version: u64) -> Value {
             "originalLine": 10 + t, "startLine": null, "diffSide": "RIGHT",
             "viewerCanResolve": true, "viewerCanUnresolve": false,
             "comments": { "totalCount": 3, "nodes": (0..3).map(|c| json!({
-                "databaseId": n * 10_000 + t * 10 + c + 1,
+                "fullDatabaseId": (n * 10_000 + t * 10 + c + 1).to_string(),
                 "author": { "login": "reviewer", "__typename": "User" },
                 "body": format!("Comment {c} on thread {t}: this needs a lock around the refresh."),
                 "createdAt": "2026-11-01T10:00:00Z", "publishedAt": "2026-11-01T10:00:00Z",

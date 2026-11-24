@@ -2529,7 +2529,7 @@ mod since_you_looked {
     fn drafted_and_sent() -> (i64, i64) {
         let text =
             include_str!("../../github/tests/fixtures/pr_detail_cli_14796_published_later.json");
-        let comment = text.find("\"databaseId\":4358213254").unwrap();
+        let comment = text.find("\"fullDatabaseId\":\"4358213254\"").unwrap();
         let at = |key: &str| {
             let key = format!("\"{key}\":\"");
             let from = comment + text[comment..].find(&key).unwrap() + key.len();

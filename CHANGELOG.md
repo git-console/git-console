@@ -2190,6 +2190,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR with review threads no longer depends on a field GitHub is
+  removing (#666). ngt read each review comment's ID from `databaseId`,
+  which GitHub deprecated there with the removal date 2024-07-01. A host
+  that drops the field refuses the whole query, so every PR with a
+  thread would fail to open. ngt now reads `fullDatabaseId`, which
+  github.com, GHE.com and GitHub Enterprise Server 3.19 to 3.23 have.
+  The IDs are the same numbers: the cache, `pr threads` cursors and the
+  records' `id` do not change.
 - The Triage tab no longer shows a closed issue as open for ever (#645).
   After a read cut at the newest 100 open issues, ngt reads the state of
   the rows it did not return (at most 200 a repo, 1 point per 100). A

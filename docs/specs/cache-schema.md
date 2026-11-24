@@ -858,7 +858,9 @@ only when the stored field of its own direction is 0.
     of an older head, schema step 10),
     `pr_checks` (key `run:<id>` or `status:<node id>`; status and conclusion
     verbatim), `review_threads` (key: node ID) and `review_comments` (key:
-    database ID). One fetch replaces them in one transaction; a fetch that
+    database ID; read from GitHub's `fullDatabaseId` since #666, the same
+    number its deprecated `databaseId` gave, so no stored key changed and
+    there is no schema step). One fetch replaces them in one transaction; a fetch that
     started earlier than the stored one never replaces it. Threads and
     comments are kept by their keys (#418): a row is written only when a
     stored column differs (`THREAD_COLUMNS`, `COMMENT_COLUMNS`, each

@@ -1411,7 +1411,8 @@ mod thread_pages {
     fn thread_of(n: usize, comments: usize) -> Value {
         let comment = |c: usize| {
             json!({
-                "databaseId": 100 * n + c + 1, "author": { "login": "octocat", "__typename": "User" },
+                "fullDatabaseId": (100 * n + c + 1).to_string(),
+                "author": { "login": "octocat", "__typename": "User" },
                 "body": format!("Comment {c} on thread {n}"), "createdAt": "2026-11-01T10:00:00Z",
                 "publishedAt": "2026-11-01T10:00:00Z",
                 "diffHunk": "@@ -1 +1 @@", "authorAssociation": "MEMBER", "state": "SUBMITTED",
