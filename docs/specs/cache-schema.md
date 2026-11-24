@@ -2155,6 +2155,10 @@ only when the stored field of its own direction is 0.
       body is empty (`CHECK (body <> '')`). Not a column at the end of
       the PR row: a later `ADD COLUMN` comes after it again, and an update
       of the PR's facts rewrites the row with its body.
+    - A new title writes the body's search terms again. When the body
+      changes too, its row is deleted before the title changes and
+      inserted after (NEX-309), in the same transaction, so the old terms
+      are not written one more time.
     - A PR write that changes the PR's fields (newer `updatedAt`, or the
       same with a later fetch start) writes its body in the same
       transaction: an upsert that writes only a changed body, or a delete

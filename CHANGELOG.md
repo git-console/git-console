@@ -1434,6 +1434,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A sync that changes both a PR's title and its body writes the search
+  indexes once for the body, not twice (NEX-309): 13% less work per
+  changed PR with 4 KB bodies, 21% with 30 KB bodies. The data does not
+  change.
 - The PR view's thread rows have the `›` cursor in the first column, as
   every list has (NEX-302). Nothing else in the rows moves.
 - Landed reads faster on a busy cache (NEX-378): the window's rows,

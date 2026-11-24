@@ -11669,7 +11669,9 @@ async fn a_body_is_written_only_when_it_changes() {
     assert_eq!(
         kinds,
         [
-            (1, "update".to_owned()),
+            // The newer body came with another title (NEX-309).
+            (1, "delete".to_owned()),
+            (1, "insert".to_owned()),
             (1, "delete".to_owned()),
             (2, "insert".to_owned())
         ]
@@ -11681,6 +11683,94 @@ async fn a_body_is_written_only_when_it_changes() {
         )
         .unwrap();
     }
+}
+
+/// NEX-309: a title and a body that change together write the old body's
+/// search terms once, not twice: the body row goes before the title
+/// changes and comes back after. Every path leaves both indexes equal to
+/// the stored text.
+#[tokio::test]
+async fn a_title_and_body_change_keeps_the_indexes_equal_to_the_text() {
+    let dir = Dir::new("title-and-body");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let store = async |at: i64, title: &str, body: &str| {
+        let mut p = pr(1, 1, title, at);
+        p.body = body.into();
+        cache
+            .record_section_fetch(fetch("s", at, true, vec![p]))
+            .await
+            .unwrap();
+    };
+    store(10, "alpha", "walrus").await;
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE body_writes (kind TEXT);
+         CREATE TRIGGER body_w_i AFTER INSERT ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES ('insert'); END;
+         CREATE TRIGGER body_w_u AFTER UPDATE ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES ('update'); END;
+         CREATE TRIGGER body_w_d AFTER DELETE ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES ('delete'); END;",
+    )
+    .unwrap();
+    let mut old = ("alpha", "walrus");
+    let steps: [(&str, &str, &str, &[&str]); 9] = [
+        ("title only", "bravo", "walrus", &[]),
+        ("body only", "bravo", "otter", &["update"]),
+        ("both", "charlie", "heron", &["delete", "insert"]),
+        ("neither", "charlie", "heron", &[]),
+        ("body removed", "charlie", "", &["delete"]),
+        ("body added", "charlie", "badger", &["insert"]),
+        ("title, body removed", "delta", "", &["delete"]),
+        ("title, no body", "echo", "", &[]),
+        ("title, body added", "foxtrot", "marmot", &["insert"]),
+    ];
+    for (i, (what, title, body, wrote)) in steps.into_iter().enumerate() {
+        store(20 + i as i64, title, body).await;
+        let kinds: Vec<String> = conn
+            .prepare("SELECT kind FROM body_writes ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(kinds, wrote, "{what}");
+        conn.execute("DELETE FROM body_writes", []).unwrap();
+        let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!((view.summary.title.as_str(), &*view.body), (title, body));
+        for index in ["pr_fts", "pr_trigram"] {
+            // `rank = 1` compares the terms with the stored text.
+            conn.execute(
+                &format!("INSERT INTO {index} ({index}, rank) VALUES ('integrity-check', 1)"),
+                [],
+            )
+            .unwrap_or_else(|e| panic!("{what}: {index}: {e}"));
+            let hits = |term: &str| -> i64 {
+                conn.query_row(
+                    &format!("SELECT count(*) FROM {index} WHERE {index} MATCH ?1"),
+                    [term],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            for now in [title, body].into_iter().filter(|t| !t.is_empty()) {
+                assert_eq!(hits(now), 1, "{what}: {index}: {now}");
+            }
+            for (was, now) in [(old.0, title), (old.1, body)] {
+                if !was.is_empty() && was != now {
+                    assert_eq!(hits(was), 0, "{what}: {index}: {was}");
+                }
+            }
+        }
+        old = (title, body);
+    }
+    // An older read changes neither, also with another title and body.
+    store(5, "golf", "lynx").await;
+    let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(
+        (view.summary.title.as_str(), &*view.body),
+        ("foxtrot", "marmot")
+    );
 }
 
 /// NEX-162: richer landed and activity rows, from stored facts only.

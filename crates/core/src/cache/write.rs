@@ -1532,14 +1532,14 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     .map_err(|e| Error::cache(format!("store repo name of {}", what()), e))?;
 
     // The stable key is (repo, number); the node ID is data (NEX-25).
-    let existing: Option<(i64, i64, i64, Option<i64>)> = tx
+    let existing: Option<(i64, i64, i64, Option<i64>, bool)> = tx
         .prepare_cached(
-            "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms
+            "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms, title IS NOT ?3
              FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
         )
         .and_then(|mut s| {
-            s.query_row(params![repo_id, number], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            s.query_row(params![repo_id, number, pr.title], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })
         })
         .optional()
@@ -1549,7 +1549,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let comments = to_i64(pr.comments_count, "comment count")?;
 
     let opinions = opinion_params(pr.details.as_ref())?;
-    let Some((pk, stored_updated, stored_fetched, stored_detail)) = existing else {
+    let Some((pk, stored_updated, stored_fetched, stored_detail, retitled)) = existing else {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
         execute_cached(
@@ -1614,6 +1614,17 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let fields_newer = pr.updated_at_ms > stored_updated
         || (pr.updated_at_ms == stored_updated && started >= stored_fetched);
     if fields_newer {
+        // A new title writes the body's search terms again (`pr_au`). A
+        // body that changes too goes first, so its old terms are not
+        // written one more time (NEX-309).
+        if retitled {
+            execute_cached(
+                tx,
+                "DELETE FROM pr_bodies WHERE pr_pk = ?1 AND body IS NOT ?2",
+                params![pk, pr.body],
+            )
+            .map_err(|e| Error::cache(format!("replace body of {}", what()), e))?;
+        }
         execute_cached(
             tx,
             "UPDATE pull_requests SET
