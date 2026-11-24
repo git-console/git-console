@@ -16488,9 +16488,12 @@ fn the_cursor_sits_on_the_selection() {
 }
 
 /// NEX-288: every list puts its `›` cursor in the first cell of the
-/// chosen row, as the list and landed do.
+/// chosen row, as the list and landed do. NEX-302: the PR view's thread
+/// rows too, an open thread's and a resolved one's (two columns:
+/// `two_columns`). The diff's thread rows do not yet.
 #[test]
 fn the_cursor_glyph_is_in_the_first_cell() {
+    use crossterm::event::KeyModifiers;
     use ngt_core::config::Cursor;
     let views = [
         ("list", Harness::new(IconSet::Unicode).with(normal())),
@@ -16508,6 +16511,19 @@ fn the_cursor_glyph_is_in_the_first_cell() {
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("x-ray", xray_view::unfolded(IconSet::Unicode)),
         ("files pane", diff_view::focused(IconSet::Unicode)),
+        ("pr view, open thread", {
+            let mut h = opened_with(with_detail(MIN));
+            let _ = h.screen(120, 30);
+            h.press(KeyCode::Char('n'));
+            h
+        }),
+        ("pr view, resolved thread", {
+            let mut h = opened_with(with_detail(MIN));
+            let _ = h.screen(120, 30);
+            h.app
+                .handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+            h
+        }),
     ];
     for (name, mut h) in views {
         h.app.set_cursor(Cursor::Selection);
@@ -16516,7 +16532,12 @@ fn the_cursor_glyph_is_in_the_first_cell() {
         let b = terminal.backend();
         let at = b.cursor_position();
         let row: String = (0..120).map(|x| b.buffer()[(x, at.y)].symbol()).collect();
-        assert!(row.starts_with('›'), "{name}: {row:?}");
+        let start = match name {
+            "pr view, open thread" => "›  ◉ src/session.rs:84",
+            "pr view, resolved thread" => "›  ✓ ",
+            _ => "›",
+        };
+        assert!(row.starts_with(start), "{name}: {row:?}");
     }
 }
 
@@ -23511,7 +23532,7 @@ mod readable_pr {
         let screen = h.screen(120, 80);
         screen
             .lines()
-            .find(|l| l.trim_start_matches('"').starts_with(" › "))
+            .find(|l| l.trim_start_matches('"').starts_with("›  "))
             .map(|l| l.trim_end().to_owned())
             .unwrap_or_else(|| panic!("no chosen thread: {screen}"))
     }
@@ -24172,7 +24193,7 @@ mod two_columns {
         assert!(
             split(&screen)
                 .iter()
-                .any(|(_, r)| r.starts_with(" › ◉ src/lock.rs:2")),
+                .any(|(_, r)| r.starts_with("›  ◉ src/lock.rs:2")),
             "{screen}"
         );
         h.app.set_cursor(ngt_core::config::Cursor::Selection);
@@ -24180,8 +24201,8 @@ mod two_columns {
         terminal.draw(|f| h.app.render(f)).unwrap();
         let at = terminal.backend().cursor_position();
         let buf = terminal.backend().buffer();
-        let (x, y) = find(buf, "› ◉ src/lock.rs:2");
-        assert_eq!((at.x, at.y), (x - 1, y), "{screen}");
+        let (x, y) = find(buf, "›  ◉ src/lock.rs:2");
+        assert_eq!((at.x, at.y), (x, y), "{screen}");
         assert_eq!(buf[(at.x - 1, at.y)].symbol(), "│", "{screen}");
         assert!(
             buf[(at.x, at.y)]

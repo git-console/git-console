@@ -42,7 +42,7 @@ ccccc
    ◦ org/platform  requested
 
  THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated
- › ◉ src/session.rs:84
+›  ◉ src/session.rs:84
 ...c
           let token = cache.get();
      +    let _guard = lock.lock();

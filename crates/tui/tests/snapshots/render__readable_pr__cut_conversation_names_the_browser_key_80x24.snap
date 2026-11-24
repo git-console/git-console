@@ -4,7 +4,7 @@ expression: screen
 ---
 " ngt · Needs my review › #4812                                   STALE · 1m ago "
 " THREADS 3 open · 1 waiting on you · 1 resolved · 2 outdated                    "
-" › ◉ src/session.rs:84 · waiting on you                                         "
+"›  ◉ src/session.rs:84 · waiting on you                                         "
 "          let token = cache.get();                                              "
 "     +    let _guard = lock.lock();                                             "
 "     +    if token.expired() {                                                  "

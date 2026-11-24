@@ -1413,6 +1413,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The PR view's thread rows have the `›` cursor in the first column, as
+  every list has (NEX-302). Nothing else in the rows moves.
 - Landed reads faster on a busy cache (NEX-378): the window's rows,
   its branches and its Health read each run of the chain once, and
   each landing in reach once. On a cache with 30 busy repos, a 1-day

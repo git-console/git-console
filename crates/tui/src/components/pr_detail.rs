@@ -2887,7 +2887,7 @@ impl PrDetailView {
         if th.is_resolved {
             let mut spans = vec![Span::styled(
                 format!(
-                    " {mark} {} {}{line}{outdated} resolved{hidden}",
+                    "{mark}  {} {}{line}{outdated} resolved{hidden}",
                     t.icons.ok,
                     clean(&th.path)
                 ),
@@ -2908,7 +2908,7 @@ impl PrDetailView {
             return (out, until);
         }
         let mut spans = vec![
-            Span::raw(format!(" {mark} ")),
+            Span::raw(format!("{mark}  ")),
             Span::styled(t.icons.pending, t.pending),
             Span::raw(format!(" {}{line}{outdated}{hidden}", clean(&th.path))),
         ];

@@ -28,7 +28,7 @@ expression: screen
 "   ◦ org/platform  requested                                                                                            "
 "                                                                                                                        "
 " THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated                                                            "
-" › ◉ src/session.rs:84                                                                                                  "
+"›  ◉ src/session.rs:84                                                                                                  "
 "          let token = cache.get();                                                                                      "
 "     +    let _guard = lock.lock();                                                                                     "
 " j/k scroll · : command · r sync · d diff · A activity · L landed · v approve · c comment · esc back · ? all keys       "

@@ -1139,8 +1139,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (`ci:pass`), which are grammar.
 - Column grids (NEX-288): the CI board, search and the x-ray line up
   their rows as landed does. The `›` cursor is in the first column of
-  every list (`:next`, the checks view and overlap too); a group head
-  starts in column 2. A column is as wide as its widest value, measured
+  every list (`:next`, the checks view and overlap too), and of the PR
+  view's thread rows (NEX-302; with two columns, the first column of
+  theirs); a group head starts in column 2. A column is as wide as its widest value, measured
   when the rows change, never at each frame; an age column is as wide
   as the widest age (`just now`, `11mo ago`). The title takes the rest
   and keeps 16 cells; other columns give way first.
