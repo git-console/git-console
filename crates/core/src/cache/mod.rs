@@ -1010,8 +1010,24 @@ impl Cache {
         world: Vec<u64>,
         limit: usize,
     ) -> Result<crate::events::EventPage> {
-        self.read(move |conn| read::event_page(conn, &filter, since_ms, after, &world, limit))
+        self.event_page_where(filter, since_ms, after, world, limit, None)
             .await
+    }
+
+    /// `event_page` with only the rows that pass `pick` (NEX-414).
+    pub async fn event_page_where(
+        &self,
+        filter: crate::events::Filter,
+        since_ms: Option<i64>,
+        after: Option<i64>,
+        world: Vec<u64>,
+        limit: usize,
+        pick: Option<crate::events::Pick>,
+    ) -> Result<crate::events::EventPage> {
+        self.read(move |conn| {
+            read::event_page(conn, &filter, since_ms, after, &world, limit, pick.as_ref())
+        })
+        .await
     }
 
     /// Where one repo's stored events stand.

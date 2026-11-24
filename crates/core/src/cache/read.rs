@@ -3098,32 +3098,22 @@ const EVENT_PAGE_FILTER: &str = "
      ORDER BY e.seq ASC
      LIMIT ?7 + 1";
 
-/// One page of events for an agent (NEX-62), in insertion order after
-/// `after`: a row stored late still comes after the cursor, and a page
-/// never skips a row. `since_ms` filters by host time, as asked.
-pub(super) fn event_page(
+/// At most `limit` + 1 events of an agent's page, in insertion order
+/// after `after`, with no links. `marks`: each repo's mark, whose later
+/// events are new.
+fn event_page_rows(
     conn: &Connection,
     f: &crate::events::Filter,
     since_ms: Option<i64>,
     after: Option<i64>,
-    world: &[u64],
+    marks: &std::collections::BTreeMap<u64, i64>,
     limit: usize,
-) -> Result<crate::events::EventPage> {
-    use crate::events::{EventPage, EventRecord, FeedRow, HIDDEN_KINDS};
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| Error::cache("begin read", e))?;
+) -> Result<Vec<crate::events::FeedRow>> {
+    use crate::events::{EventRecord, FeedRow, HIDDEN_KINDS};
     let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
-    let world_ids: Vec<i64> = world
-        .iter()
-        .map(|id| to_i64(*id, "repo ID"))
-        .collect::<Result<_>>()?;
-    let world_json = json(&world_ids)?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut stmt = tx
-        .prepare_cached(&event_page_sql(after.is_some()))
-        .map_err(|e| Error::cache("prepare event page", e))?;
-    let mut rows = stmt
+    conn.prepare_cached(&event_page_sql(after.is_some()))
+        .map_err(|e| Error::cache("prepare event page", e))?
         .query_map(
             params![
                 since_ms,
@@ -3170,13 +3160,49 @@ pub(super) fn event_page(
         .into_iter()
         .map(|(mut row, kind)| {
             row.event.actor_kind = stored_kind(kind.as_deref())?;
+            row.new = marks
+                .get(&row.event.repo_db_id)
+                .is_some_and(|m| row.seq > *m);
             Ok(row)
         })
-        .collect::<Result<Vec<_>>>()?;
-    drop(stmt);
-    let more = rows.len() > limit;
-    rows.truncate(limit);
-    link_events(&tx, &mut rows)?;
+        .collect()
+}
+
+/// One page of events for an agent (NEX-62), in insertion order after
+/// `after`: a row stored late still comes after the cursor, and a page
+/// never skips a row. `since_ms` filters by host time, as asked. `pick`
+/// (NEX-414): only the rows that pass it fill the page, so the page reads
+/// on until `limit` rows pass or no event is left, in one transaction.
+pub(super) fn event_page(
+    conn: &Connection,
+    f: &crate::events::Filter,
+    since_ms: Option<i64>,
+    after: Option<i64>,
+    world: &[u64],
+    limit: usize,
+    pick: Option<&crate::events::Pick>,
+) -> Result<crate::events::EventPage> {
+    use crate::events::EventPage;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let world_ids: Vec<i64> = world
+        .iter()
+        .map(|id| to_i64(*id, "repo ID"))
+        .collect::<Result<_>>()?;
+    let world_json =
+        serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
+    let (mut rows, more) = match pick {
+        None => {
+            let none = std::collections::BTreeMap::new();
+            let mut rows = event_page_rows(&tx, f, since_ms, after, &none, limit)?;
+            let more = rows.len() > limit;
+            rows.truncate(limit);
+            link_events(&tx, &mut rows)?;
+            (rows, more)
+        }
+        Some(pick) => picked_events(&tx, f, since_ms, after, limit, pick)?,
+    };
     event_sizes(&tx, &mut rows)?;
     let meta = |key: &str| -> Result<Option<String>> {
         tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
@@ -3210,6 +3236,37 @@ pub(super) fn event_page(
         synced_at_ms: state.synced_at_ms,
         complete_since_ms: state.complete_since_ms,
     })
+}
+
+/// The first `limit` events that pass `pick`, with their links, and
+/// whether another one passes. The rows are tested as Activity's `/`
+/// tests them: with their PR and its title (NEX-339).
+fn picked_events(
+    conn: &Connection,
+    f: &crate::events::Filter,
+    since_ms: Option<i64>,
+    after: Option<i64>,
+    limit: usize,
+    pick: &crate::events::Pick,
+) -> Result<(Vec<crate::events::FeedRow>, bool)> {
+    const STEP: usize = crate::events::FEED_LIMIT;
+    let mut at = after;
+    let mut kept = Vec::new();
+    loop {
+        let mut rows = event_page_rows(conn, f, since_ms, at, &pick.marks, STEP)?;
+        let last_step = rows.len() <= STEP;
+        rows.truncate(STEP);
+        at = rows.last().map(|r| r.seq).or(at);
+        link_events(conn, &mut rows)?;
+        event_titles_and_merges(conn, &mut rows)?;
+        // No time on events: `now` does not change the answer.
+        kept.extend(rows.into_iter().filter(|r| pick.query.matches(r, 0)));
+        let more = kept.len() > limit;
+        if more || last_step {
+            kept.truncate(limit);
+            return Ok((kept, more));
+        }
+    }
 }
 
 /// What each event links to (NEX-162). A landing on a default branch: the

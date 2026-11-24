@@ -38,6 +38,7 @@ expression: v
     "command": "activity",
     "complete_since_ms": "[time]",
     "failing_repos": 0,
+    "filter": null,
     "read_at_ms": "[time]",
     "repo_hint": null,
     "repo_in_world": null,

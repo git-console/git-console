@@ -1091,8 +1091,9 @@ where
             })
         }
         Command::Activity(args) => {
+            let query = feeds::query(args.filter.as_deref())?;
             let src = source(world(cli.feed.sync)).await?;
-            feeds::activity(args, &cli.options(), out, &src)
+            feeds::activity(args, query, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
         }
@@ -1117,8 +1118,9 @@ where
                 .map_err(Error::for_cache_only)
         }
         Command::Landed(args) => {
+            let query = feeds::query(args.filter.as_deref())?;
             let src = source(world(cli.feed.sync)).await?;
-            feeds::landed(args, &cli.options(), out, &src)
+            feeds::landed(args, query, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
         }

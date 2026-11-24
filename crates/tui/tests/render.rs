@@ -5870,6 +5870,23 @@ mod writes {
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
     }
 
+    /// NEX-414: `--filter` is the shell's `/`: the bar says so, offers it
+    /// nowhere and opens no view.
+    #[test]
+    fn the_bar_sends_filter_to_the_shell() {
+        for line in ["landed --filter ci:fail", "activity --filter -kind:push"] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            let _ = commands_of(&mut h);
+            bar(&mut h, line);
+            let screen = h.screen(200, 24);
+            assert!(
+                screen.contains("--filter is for the shell: press / in the view"),
+                "{line}: {screen}"
+            );
+            assert!(commands_of(&mut h).is_empty(), "{line}");
+        }
+    }
+
     /// NEX-45: a write in the `:` bar opens the PR and the same dialog as
     /// its key, with `--body` filled in; only `y` sends it, once. A thread
     /// the PR does not hold, `--confirm` and read-only mode send nothing.

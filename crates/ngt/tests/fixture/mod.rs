@@ -245,11 +245,16 @@ impl Events {
                 occurred_at_ms: now_ms - ago,
             })
             .collect();
+        self.store_events(records, now_ms);
+    }
+
+    /// Store `events` of `org/app`, as one sync at `now_ms` would.
+    pub fn store_events(&self, events: Vec<ngt_core::events::EventRecord>, now_ms: i64) {
         self.rt
             .block_on(self.cache.record_repo_events(
                 ngt_core::events::RepoEvents {
                     repo_db_id: 7,
-                    events: records,
+                    events,
                     etag: None,
                     complete_since_ms: Some(0),
                     not_modified: false,

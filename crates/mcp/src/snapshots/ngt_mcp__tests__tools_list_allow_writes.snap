@@ -1223,6 +1223,10 @@ expression: now
             },
             "type": "array"
           },
+          "filter": {
+            "description": "Only rows that pass this line, as the TUI's `/`: `ci:fail -is:bot`, `kind:push @lena`, words.",
+            "type": "string"
+          },
           "limit": {
             "default": 50,
             "description": "Rows per call.",
@@ -1345,6 +1349,10 @@ expression: now
               "type": "string"
             },
             "type": "array"
+          },
+          "filter": {
+            "description": "Only rows that pass this line, as the TUI's `/`: `ci:fail -is:bot`, `kind:push @lena`, words.",
+            "type": "string"
           },
           "repo": {
             "description": "Only this repo (owner/name).",

@@ -67,3 +67,6 @@ actionable.
   description by 25 bytes (25,480 and 27,631 by the snapshots' compact
   JSON); the title is in `title` and `annotations.title` for every
   tool, so a cut there is one for all tools.
+- `filter` of `activity` and `landed` (NEX-414) took 200 bytes each:
+  25,879 and 28,032 bytes of the 26,624 and 28,672 the caps allow. The
+  next tool or argument needs a measured raise or a cut.

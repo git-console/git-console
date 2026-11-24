@@ -94,6 +94,7 @@ expression: v
     "command": "landed",
     "complete_since_ms": "[time]",
     "failing_repos": 0,
+    "filter": null,
     "landings": 1,
     "landings_failed": 0,
     "landings_gone": 0,

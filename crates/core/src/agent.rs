@@ -262,11 +262,13 @@ fn opt(v: Option<&str>) -> Option<String> {
 }
 
 /// The `meta` record of `activity`. `repo`: with `--repo`, whether that
-/// repo is in my world, and when GitHub did not find it.
+/// repo is in my world, and when GitHub did not find it. `filter`: the
+/// `--filter` line.
 pub fn activity_meta(
     account: &str,
     page: &EventPage,
     repo: RepoScope,
+    filter: Option<&str>,
     now_ms: i64,
     vis: &Visibility,
 ) -> Value {
@@ -289,6 +291,7 @@ pub fn activity_meta(
         repo_not_found_at_ms: repo.not_found_at_ms,
         repo_status: repo.status.map(crate::events::RepoAsked::code),
         repo_hint: repo.hint,
+        filter: filter.map(str::to_owned),
         untrusted_fields: UNTRUSTED_ACTIVITY,
         trust,
     }))
@@ -335,6 +338,7 @@ pub fn landed_meta(
     account: &str,
     feed: &Feed,
     repo: RepoScope,
+    filter: Option<&str>,
     now_ms: i64,
     vis: &Visibility,
 ) -> Value {
@@ -387,6 +391,7 @@ pub fn landed_meta(
         repo_not_found_at_ms: repo.not_found_at_ms,
         repo_status: repo.status.map(crate::events::RepoAsked::code),
         repo_hint: repo.hint,
+        filter: filter.map(str::to_owned),
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
@@ -665,12 +670,14 @@ fn release_head(
     }
 }
 
-/// The `end` record of `landed`: a snapshot has no cursor.
-pub fn landed_end(feed: &Feed) -> Value {
+/// The `end` record of `landed`: a snapshot has no cursor. `read`: the
+/// rows read; with `--filter` (NEX-414) fewer are printed (`count`), and
+/// `more` still says whether the window holds rows that were not read.
+pub fn landed_end(feed: &Feed, read: usize) -> Value {
     value(LandedRecord::End(r::SnapshotEnd {
         count: feed.rows.len(),
         total: feed.total,
-        more: (feed.rows.len() as u64) < feed.total,
+        more: (read as u64) < feed.total,
         next: None,
     }))
 }
@@ -2274,7 +2281,7 @@ mod tests {
             w.releases[0].fixed[1] = fixes(&[("org/secret", 2)], true);
         }
         assert_eq!(releases(&secret, &vis)[0]["trust"], private);
-        let meta = landed_meta("me", &secret, RepoScope::default(), 5, &vis);
+        let meta = landed_meta("me", &secret, RepoScope::default(), None, 5, &vis);
         assert_eq!(meta["trust"], private);
     }
 }
@@ -6478,6 +6485,7 @@ mod golden {
                 status: Some(crate::events::RepoAsked::NotFound),
                 hint: Some("check the name".into()),
             },
+            Some("kind:push -@lena"),
             10,
             &vis,
         ));
@@ -6502,10 +6510,11 @@ mod golden {
             "me@github.com",
             &feed,
             RepoScope::default(),
+            None,
             10,
             &vis,
         ));
-        out.push(landed_end(&feed));
+        out.push(landed_end(&feed, 0));
         use crate::landed::RevertLink;
         for (pr, release, reverts) in [
             (PrLink::None, Release::NotYet, RevertLink::None),

@@ -1811,12 +1811,18 @@ impl App {
                 });
             }
             grammar::Command::Activity(args) => {
+                if args.filter.is_some() {
+                    return Err("--filter is for the shell: press / in the view".into());
+                }
                 let filter = ngt_core::events::Filter::from_args(&args)?;
                 self.bar = None;
                 let action = self.activity_view(filter);
                 self.handle_action(action);
             }
             grammar::Command::Landed(args) => {
+                if args.filter.is_some() {
+                    return Err("--filter is for the shell: press / in the view".into());
+                }
                 let filter = ngt_core::landed::Filter::from_args(&args)?;
                 self.bar = None;
                 let action = self.landed_view(filter);

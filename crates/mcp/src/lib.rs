@@ -194,6 +194,12 @@ const FIELDS: Param = param(
     Place::Flag("--fields"),
     "Only these row fields (see `ngt schema`).",
 );
+const FILTER: Param = param(
+    "filter",
+    Kind::Text,
+    Place::Flag("--filter"),
+    "Only rows that pass this line, as the TUI's `/`: `ci:fail -is:bot`, `kind:push @lena`, words.",
+);
 const REPO: Param = param(
     "repo",
     Kind::Text,
@@ -562,6 +568,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--since"),
                 "How far back: 30m, 12h or 7d. Default: 7d.",
             ),
+            FILTER,
             param(
                 "after",
                 Kind::Text,
@@ -598,6 +605,7 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--since"),
                 "How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped since the user last looked in the TUI). Default: 1d.",
             ),
+            FILTER,
             FIELDS,
             SYNC,
         ],

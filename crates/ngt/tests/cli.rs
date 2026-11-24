@@ -1566,6 +1566,344 @@ mod agent {
         assert_eq!(tags, [&serde_json::json!("v1.0.0")]);
     }
 
+    /// Landings and events of every kind a `/` line can tell apart
+    /// (NEX-414): pushes 1 to 3 landed PRs 1 and 2 and no PR; events 4 to
+    /// 9 have a branch of their own.
+    fn store_filterable(store: &fixture::Events, now: i64) {
+        use ngt_proto::AuthorKind as Kind;
+        store.store_released_with_links(
+            now,
+            [
+                ngt_core::landed::PrLink::Pr(1),
+                ngt_core::landed::PrLink::Pr(2),
+                ngt_core::landed::PrLink::None,
+            ],
+        );
+        // org/app#1 and #2: "Agent change 1" and "Agent change 2".
+        store.store_mine();
+        let event = |id: u64, kind: &str, branch: &str, actor: Option<&str>, actor_kind| {
+            ngt_core::events::EventRecord {
+                key: format!("activity:{id}"),
+                repo_db_id: 7,
+                kind: kind.into(),
+                git_ref: format!("refs/heads/{branch}"),
+                before_oid: Some(format!("{:040x}", id * 2)),
+                after_oid: Some(format!("{:040x}", id * 2 + 1)),
+                actor_login: actor.map(Into::into),
+                actor_db_id: None,
+                actor_kind,
+                occurred_at: format!("host time {id}"),
+                // Not in the order stored: GitHub lists some late.
+                occurred_at_ms: now - ((id * 7) % 11) as i64 * HOUR / 2 - HOUR / 4,
+            }
+        };
+        store.store_events(
+            vec![
+                event(4, "push", "topic-4", Some("lena"), Kind::User),
+                event(5, "force_push", "topic-5", Some("dependabot"), Kind::Bot),
+                event(6, "push", "topic-6", Some("dependabot"), Kind::Bot),
+                event(7, "pr_merge", "topic-7", Some("Max"), Kind::User),
+                event(8, "push", "topic-8", None, Kind::Unknown),
+                event(9, "force_push", "topic-9", Some("Max"), Kind::User),
+            ],
+            now,
+        );
+    }
+
+    const LANDED_LINES: &[&str] = &[
+        "",
+        "is:unreleased",
+        "-is:unreleased",
+        "is:unreleased -pr:1",
+        "change 2",
+        "Change",
+        "agent",
+        "pr:1|2",
+        "is:direct",
+        "-is:direct",
+        "is:new",
+        "-is:new",
+        "ci:unknown",
+        "-ci:fail",
+        "kind:push @lena",
+        "-author-kind:bot",
+        "repo:org/app",
+        "repo:other",
+        "repo:",
+        "\"change 3\"",
+        "nothing-has-this",
+    ];
+    const ACTIVITY_LINES: &[&str] = &[
+        "",
+        "kind:push",
+        "-kind:push",
+        "kind:force-push|merge",
+        "author-kind:bot",
+        "-author-kind:bot",
+        "@lena",
+        "-@lena",
+        "@Max",
+        "@MAX",
+        "ref:topic",
+        "topic-5",
+        "agent",
+        "agent -pr:2",
+        "pr:1",
+        "-pr:1",
+        "is:new",
+        "-is:new",
+        "is:new -author-kind:bot",
+        "repo:org/app org:org",
+        "kind:",
+        "nothing-has-this",
+    ];
+
+    /// The rows of a feed's screen, as `org/app`'s ID of each: an event's
+    /// own branch, or the landing's PR.
+    fn shown(screen: &str) -> Vec<u64> {
+        screen
+            .lines()
+            .skip_while(|l| !l.contains(" TIME   REPO "))
+            .skip(1)
+            .take_while(|l| !l.contains("────────"))
+            .filter(|l| l.contains(" org/app "))
+            .map(|l| {
+                (4..=9)
+                    .find(|n| l.contains(&format!("topic-{n}")))
+                    .or_else(|| (1..=2).find(|n| l.contains(&format!("Agent change {n}"))))
+                    .unwrap_or(3)
+            })
+            .collect()
+    }
+
+    /// The screen of the TUI's view that `key` opens, with `feed` as its
+    /// answer and `line` typed after `/`.
+    fn view_with_filter(key: char, feed: &ngt_core::session::Update, line: &str) -> String {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let mut app = ngt_tui::app::App::new(
+            ngt_tui::theme::Theme::new(ngt_core::config::IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx,
+        );
+        app.set_now(ngt_core::time::now_ms());
+        app.update(&ngt_core::session::Update::Prefs(ngt_core::prefs::Prefs {
+            hide_preview: true,
+            ..Default::default()
+        }));
+        app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+        app.update(feed);
+        if !line.is_empty() {
+            app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+            for c in line.chars() {
+                app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+            }
+            app.handle_key(KeyEvent::from(KeyCode::Enter));
+        }
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 60)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    /// NEX-414, done when: for the same line, `landed --filter` and
+    /// `activity --filter` print the rows that `/` keeps in the TUI's
+    /// views, read from the same cache and the same looks.
+    #[test]
+    fn filter_keeps_the_rows_the_view_keeps() {
+        use ngt_core::events::{self, FeedLooks, looked};
+        use ngt_core::session::Update;
+        let sb = Sandbox::new("agent-filter-view");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store_filterable(&store, now);
+        // The user looked at both views: landings 1 and 2, and events 1
+        // to 5, are not new.
+        let cache_id = store.rt_block(store.cache.cache_id()).unwrap();
+        let account = fixture::owner().account;
+        let state = sb.root.join("state");
+        let activity_file = looked::file(&state, &account);
+        let landed_file = looked::landed_file(&state, &account);
+        looked::save(&activity_file, &cache_id, now - HOUR, &[(7, 5)]).unwrap();
+        looked::save(&landed_file, &cache_id, now - HOUR, &[(7, 2)]).unwrap();
+        let before = std::fs::read(&activity_file).unwrap();
+
+        let window = |file: &Path, since, fallback| {
+            let looks = FeedLooks::of(looked::load(file), &cache_id, &[7]);
+            looks.window(since, fallback, now)
+        };
+        let filter = events::Filter::default();
+        let w = window(&activity_file, filter.since, events::DEFAULT_SINCE);
+        let feed = store
+            .rt_block(store.cache.event_feed(filter, w, vec![7]))
+            .unwrap();
+        let activity = Update::Activity(Box::new(feed));
+        let filter = ngt_core::landed::Filter::default();
+        let w = window(&landed_file, filter.since, ngt_core::landed::DEFAULT_SINCE);
+        let feed = store
+            .rt_block(store.cache.landed_feed_in(filter, w, vec![7], true))
+            .unwrap();
+        let landed = Update::Landed(Box::new(feed));
+
+        let mut some = (0, 0);
+        for line in LANDED_LINES {
+            let out = records(&sb.run(&["landed", "--ndjson", "--filter", line], &[]));
+            let rows: Vec<u64> = out
+                .iter()
+                .filter(|r| r["type"] == "landed")
+                .map(|r| {
+                    let headline = r["headline"].as_str().unwrap();
+                    headline.trim_start_matches("Change ").parse().unwrap()
+                })
+                .collect();
+            let screen = view_with_filter('L', &landed, line);
+            assert_eq!(rows, shown(&screen), "{line}:\n{screen}");
+            assert_eq!(out.last().unwrap()["count"], rows.len(), "{line}");
+            some.0 += usize::from(!rows.is_empty() && rows.len() < 3);
+        }
+        for line in ACTIVITY_LINES {
+            let out = records(&sb.run(&["activity", "--ndjson", "--filter", line], &[]));
+            let rows: Vec<u64> = ids(&out)
+                .iter()
+                .map(|id| id.trim_start_matches("activity:").parse().unwrap())
+                .collect();
+            let screen = view_with_filter('A', &activity, line);
+            // The view is newest first, a page is in the order stored.
+            let mut view = shown(&screen);
+            view.sort_unstable();
+            assert_eq!(rows, view, "{line}:\n{screen}");
+            assert_eq!(out.last().unwrap()["count"], rows.len(), "{line}");
+            some.1 += usize::from(!rows.is_empty() && rows.len() < 9);
+        }
+        assert!(
+            some.0 > 8 && some.1 > 8,
+            "the lines tell rows apart: {some:?}"
+        );
+        assert_eq!(
+            std::fs::read(&activity_file).unwrap(),
+            before,
+            "reads are inert"
+        );
+    }
+
+    /// NEX-414: pages with `--filter` hold `--limit` rows that pass, and
+    /// together every one exactly once: also an event stored between two
+    /// pages, listed late with an old host time.
+    #[test]
+    fn filtered_pages_lose_and_repeat_no_row() {
+        let sb = Sandbox::new("agent-filter-pages");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store_filterable(&store, now);
+        let page = |after: Option<&str>| {
+            let mut args = vec!["activity", "--ndjson", "--limit", "2"];
+            args.extend(["--filter", "kind:push"]);
+            args.extend(after.iter().flat_map(|a| ["--after", *a]));
+            records(&sb.run(&args, &[]))
+        };
+        let more = |p: &[serde_json::Value]| p.last().unwrap()["more"].clone();
+        let first = page(None);
+        assert_eq!(ids(&first), ["activity:1", "activity:2"]);
+        assert_eq!(more(&first), true);
+        let second = page(Some(&next(&first)));
+        assert_eq!(ids(&second), ["activity:3", "activity:4"]);
+        store.store(&[(10, 8 * 24 * HOUR)], now);
+        let third = page(Some(&next(&second)));
+        // Event 5 is a force push, 7 a merge.
+        assert_eq!(ids(&third), ["activity:6", "activity:8"]);
+        assert_eq!(more(&third), true);
+        let fourth = page(Some(&next(&third)));
+        assert_eq!(ids(&fourth), ["activity:10"]);
+        assert_eq!(more(&fourth), false);
+        let end = next(&fourth);
+        assert_eq!(ids(&page(Some(&end))), Vec::<String>::new());
+        store.store(&[(11, HOUR)], now);
+        assert_eq!(ids(&page(Some(&end))), ["activity:11"]);
+
+        // A page that no row fills has no more rows, and goes on after
+        // everything stored: the rows that did not pass are done.
+        let none = records(&sb.run(&["activity", "--ndjson", "--filter", "no-row"], &[]));
+        assert_eq!(more(&none), false);
+        assert_eq!(
+            next(&none),
+            next(&records(&sb.run(&["activity", "--ndjson"], &[])))
+        );
+    }
+
+    /// NEX-414: `meta` (but `filter`) and the `branch` records describe
+    /// the whole window, whatever the filter keeps; `end.count` counts the
+    /// rows printed. Golden, with times masked.
+    #[test]
+    fn landed_filter_is_golden() {
+        let sb = Sandbox::new("agent-filter-landed");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store_released_with_fixes(now);
+        let run = |line: Option<&str>| {
+            let mut args = vec!["landed", "--json"];
+            args.extend(line.iter().flat_map(|l| ["--filter", *l]));
+            let out = sb.run(&args, &[]);
+            assert_eq!(out.status.code(), Some(0));
+            let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            mask_times(&mut v);
+            v["meta"]["since_ms"] = "[time]".into();
+            v["meta"]["complete_since_ms"] = "[time]".into();
+            for item in v["items"].as_array_mut().unwrap() {
+                if item["type"] == "branch" {
+                    item["unreleased"]["oldest_landed_ms"] = "[time]".into();
+                }
+            }
+            v
+        };
+        let filtered = run(Some("-pr:1 is:released"));
+        insta::assert_json_snapshot!(filtered);
+        let mut all = run(None);
+        let branches = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["type"] == "branch")
+                .cloned()
+                .collect()
+        };
+        assert_eq!(branches(&filtered), branches(&all));
+        assert_eq!(all["meta"]["filter"], serde_json::Value::Null);
+        all["meta"]["filter"] = "-pr:1 is:released".into();
+        assert_eq!(filtered["meta"], all["meta"]);
+    }
+
+    /// NEX-414: a line that does not parse is `usage` (2) with the fields
+    /// the view takes, before anything is read: also with no cache, and
+    /// with `--sync` and no token.
+    #[test]
+    fn a_bad_filter_reads_nothing() {
+        let sb = Sandbox::new("agent-filter-bad");
+        for (cmd, line, says) in [
+            ("landed", "nope:x", "unknown filter `nope:`; use author:"),
+            ("landed", "ci:nope", "unknown `ci:nope`; use ci:fail|"),
+            ("activity", "nope:x", "unknown filter `nope:`; use actor:"),
+            ("activity", "-kind:nope", "unknown `kind:nope`; use kind:"),
+            // Landed's field, not Activity's.
+            ("activity", "ci:fail", "unknown filter `ci:`"),
+        ] {
+            for sync in [&[][..], &["--sync"][..]] {
+                let mut args = vec![cmd, "--json", "--filter", line];
+                args.extend(sync);
+                let out = sb.run(&args, &[]);
+                assert_eq!(out.status.code(), Some(2), "{args:?}");
+                let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+                assert_eq!(err["error"]["code"], "usage", "{err}");
+                let message = err["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.starts_with(&format!("--filter: {says}")),
+                    "{message}"
+                );
+            }
+        }
+        assert!(!sb.root.join("cache").exists(), "nothing was read");
+    }
+
     /// NEX-380: `landed` reads the TUI's looks at Landed and never moves
     /// them. A landing ngt mapped after the mark of its repo is `new`;
     /// `--since last` reads the TUI's window, the landings mapped after

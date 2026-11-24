@@ -474,6 +474,10 @@ pub struct LandedArgs {
     /// since I last looked). Default: 1d.
     #[arg(long, value_name = "WHEN")]
     pub since: Option<String>,
+    /// Only the rows that pass this line, as `/` filters the view: words, `repo:`, `@author`, `ci:fail`, `is:unreleased`, `-is:bot` and the view's other fields.
+    // NEX-414: a term can start with `-`.
+    #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+    pub filter: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -491,6 +495,10 @@ pub struct ActivityArgs {
     /// Default: 7d.
     #[arg(long, value_name = "WHEN")]
     pub since: Option<String>,
+    /// Only the rows that pass this line, as `/` filters the view: words, `repo:`, `@actor`, `kind:force-push`, `pr:`, `-author-kind:bot` and the view's other fields.
+    // NEX-414: a term can start with `-`.
+    #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+    pub filter: Option<String>,
 }
 
 /// A kind of event, as the grammar names it.
@@ -630,8 +638,8 @@ const EXAMPLES_ACTIVITY: &str = "Examples:
   # What happened in my repos in the last 12 hours
   ngt activity --since 12h
 
-  # Force pushes to one repo, read from GitHub first
-  ngt activity --repo cli/cli --type force-push --sync
+  # Force pushes no bot made, read from GitHub first; `/` in the TUI
+  ngt activity --filter 'kind:force-push -author-kind:bot' --sync
 
   # The next page: the `next` of the last `end` record
   ngt activity --ndjson --after CURSOR";
@@ -641,7 +649,10 @@ const EXAMPLES_LANDED: &str = "Examples:
   ngt landed --since 7d
 
   # One repo, read from GitHub first
-  ngt landed --repo cli/cli --sync";
+  ngt landed --repo cli/cli --sync
+
+  # Red landings that no bot wrote, filtered as `/` filters the view
+  ngt landed --filter 'ci:fail -is:bot'";
 
 const EXAMPLES_NEXT: &str = "Examples:
   # The PRs that wait on me
@@ -1696,7 +1707,8 @@ pub fn bar_writes(parent: &str, name: &str) -> bool {
 /// `pr list --head-prefix` filters only in a shell (NEX-236); `xray
 /// compare --all` lists folded files only in a shell, the view unfolds
 /// them (NEX-345); `ci --needs-look` cuts records only, the checks view
-/// shows every check (NEX-404).
+/// shows every check (NEX-404); `activity` and `landed --filter` is the
+/// view's own `/` (NEX-414).
 const SHELL_ONLY_FLAGS: &[&str] = &[
     "all",
     "confirm",
@@ -1705,6 +1717,7 @@ const SHELL_ONLY_FLAGS: &[&str] = &[
     "max_bytes",
     "include_hidden",
     "needs_look",
+    "filter",
 ];
 
 /// The parser behind the command bar, for completion and help. Shell-only

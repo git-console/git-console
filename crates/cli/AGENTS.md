@@ -46,6 +46,13 @@ actionable.
   (bare numbers take their repo from `GH_REPO` or the folder, NEX-245),
   and its meta gets `repo_from` (`feeds::note_repo_from`). One that
   names one issue goes into `IssueCommand::issue_arg_mut` (NEX-425).
+- A flag that takes a filter line needs `allow_hyphen_values = true`
+  (NEX-414: `--filter -is:bot`). Parse it in `run`, before `source`, so a
+  bad line is `usage` (2) and reads nothing, also with `--sync`. A feed
+  page with a filter reads on in core, in one transaction
+  (`read::picked_events`): a filter over a page already cut gives empty
+  pages. `cli.rs`'s `filter_keeps_the_rows_the_view_keeps` compares the
+  shell with the TUI's screen: add a new field's line there.
 - A person's stderr may get a `warning:` line before the command runs
   (an unknown config key, NEX-245); an agent's or a pipe's never does:
   agents parse stderr as one JSON error.

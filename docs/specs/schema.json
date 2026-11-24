@@ -47,6 +47,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "filter": {
+              "description": "The `--filter` line: only the events that pass it are printed.\n`null` without it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -131,6 +138,7 @@
             "repo_not_found_at_ms",
             "repo_status",
             "repo_hint",
+            "filter",
             "untrusted_fields",
             "trust"
           ],
@@ -7659,6 +7667,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "filter": {
+              "description": "The `--filter` line: only the landings that pass it are printed;\nthe other `meta` fields and the `branch` records describe the whole\nwindow. `null` without it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "landings": {
               "description": "Landed commits in the window, which can exceed the rows printed\n(NEX-262).",
               "format": "uint64",
@@ -7830,6 +7845,7 @@
             "repo_not_found_at_ms",
             "repo_status",
             "repo_hint",
+            "filter",
             "untrusted_fields",
             "trust"
           ],
@@ -8148,11 +8164,13 @@
           "description": "The end of a snapshot: no cursor.",
           "properties": {
             "count": {
+              "description": "The rows printed.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
             },
             "more": {
+              "description": "The window holds rows that were not read. With `--filter` they\nwere not tested.",
               "type": "boolean"
             },
             "next": {
@@ -8163,7 +8181,7 @@
               ]
             },
             "total": {
-              "description": "Can exceed `count`.",
+              "description": "The rows in the window. Can exceed `count`.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

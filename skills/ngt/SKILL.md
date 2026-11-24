@@ -23,8 +23,8 @@ threads, fix, then wait with `ngt watch pr` in a background monitor.
 ngt agent-context OWNER/NAME#N [--sync] [--format md|json] [--max-bytes N] [--trusted-only] [--include-hidden]
 ngt pr list   --ndjson [--mine | --needs-review | --section TITLE] [--head-prefix P] [--sync] [--limit N] [--fields a,b]
 ngt pr show   OWNER/NAME#N --ndjson [--sync] [--max-bytes N]
-ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
-ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
+ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--filter LINE] [--limit N] [--fields a,b]
+ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--filter LINE] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci        --ndjson [--sync]
 ngt ci        OWNER/NAME#N --ndjson [--sync] [--needs-look]
@@ -118,6 +118,15 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   and keep `end.next`. Next time, pass it with `--after`. Rows come in the
   order ngt stored them, so an event GitHub listed late is not lost. If
   `end.more` is true, call again with the new `end.next`.
+- **Only some rows?** `activity` and `landed` take `--filter` with the
+  line the TUI's `/` takes, and keep the rows it keeps: `ngt landed
+  --ndjson --filter 'ci:fail -is:bot'`, `ngt activity --ndjson --filter
+  'kind:force-push repo:cli/cli'`. Text in no field matches words; `|` is
+  or; `-` excludes. A fact ngt does not know fails a term and its
+  negation. A wrong field or value exits 2 and lists the right ones.
+  `meta` and the `branch` records still describe the whole window;
+  `activity` fills each page with rows that pass: read on while
+  `end.more` is true, with the same line.
 - **What landed?** `ngt landed --ndjson --since 1d`. Each `landed` row has
   its PR (`pr`: a number, `"direct"` or `"unknown"`), its CI (`ci`), and the
   first release that holds it (`release`). `reverts` and `reverted_by` link

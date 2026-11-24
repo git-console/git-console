@@ -2001,13 +2001,24 @@ pub struct Heat {
     pub hours: Vec<Option<u32>>,
 }
 
+/// Which events fill an agent's page (NEX-414): `activity --filter`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pick {
+    /// Activity's `/` line.
+    pub query: crate::filter::Query<FeedRow>,
+    /// Each repo's mark of my last look at Activity (NEX-336), for
+    /// `is:new`: its events stored after it are new.
+    pub marks: std::collections::BTreeMap<u64, i64>,
+}
+
 /// One page of events for an agent (NEX-62), in insertion order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventPage {
     pub rows: Vec<FeedRow>,
     /// More rows match after the last one.
     pub more: bool,
-    /// The sequence the next page starts after.
+    /// The sequence the next page starts after: the last row's, or the
+    /// newest stored one when no more rows match.
     pub next: i64,
     pub cache_id: String,
     /// The highest sequence the retention removed: a cursor below it may

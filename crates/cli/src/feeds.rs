@@ -7,6 +7,7 @@
 use ngt_core::agent::{self, Cursor};
 use ngt_core::cache::Cache;
 use ngt_core::events::{self, Since};
+use ngt_core::filter::{Fields, Query};
 use ngt_core::grammar::{ActivityArgs, LandedArgs};
 use ngt_core::records::Visibility;
 use ngt_core::text::UNKNOWN_AUTHOR;
@@ -79,9 +80,21 @@ fn ms(d: std::time::Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// `--filter` (NEX-414): the view's `/` line, parsed by the view's own
+/// code. A line that does not parse is a usage error.
+pub fn query<R: Fields + ?Sized>(line: Option<&str>) -> Result<Option<Query<R>>> {
+    line.map(|l| {
+        Query::parse(l)
+            .map_err(|e| Error::Usage(format!("--filter: {}", ngt_core::text::clean(&e))))
+    })
+    .transpose()
+}
+
 /// Events stored after a cursor, or in a window, in insertion order.
+/// `query`: `--filter`, parsed.
 pub async fn activity(
     args: &ActivityArgs,
+    query: Option<Query<events::FeedRow>>,
     opts: &Options,
     out: OutputMode,
     src: &Source,
@@ -109,14 +122,26 @@ pub async fn activity(
     if let Some(f) = &opts.fields {
         agent::check_fields("activity", f)?;
     }
+    let pick = match query {
+        None => None,
+        // `is:new` reads the TUI's looks at Activity and never moves them
+        // (NEX-336), as `landed` reads its own.
+        Some(query) => {
+            let file = events::looked::file(&src.state_dir, src.cache.account());
+            let looks = looks(file, args.repo.as_deref(), src).await?;
+            let marks = looks.marks.iter().map(|(id, m)| (*id, m.cursor)).collect();
+            Some(events::Pick { query, marks })
+        }
+    };
     let page = src
         .cache
-        .event_page(
+        .event_page_where(
             filter,
             since_ms,
             after.as_ref().map(|c| c.seq),
             src.world.clone(),
             limit,
+            pick,
         )
         .await?;
     if let Some(c) = &after {
@@ -136,14 +161,35 @@ pub async fn activity(
         &src.config_file,
         src.now_ms,
     );
-    let meta = agent::activity_meta(&src.account, &page, scope, src.now_ms, &vis);
+    let meta = agent::activity_meta(
+        &src.account,
+        &page,
+        scope,
+        args.filter.as_deref(),
+        src.now_ms,
+        &vis,
+    );
     let gaps = note.or_else(|| gaps(&meta, since_ms));
     Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
 
+/// The looks of one feed in `file`, for the repos it covers.
+async fn looks(
+    file: std::path::PathBuf,
+    repo: Option<&str>,
+    src: &Source,
+) -> Result<events::FeedLooks> {
+    let loaded = events::looked::load_async(file).await;
+    let cache_id = src.cache.cache_id().await?;
+    let covered = events::covered(&src.cache, repo, &src.world).await?;
+    Ok(events::FeedLooks::of(loaded, &cache_id, &covered))
+}
+
 /// What landed in the window, as it stands now: a snapshot, no cursor.
+/// `query`: `--filter`, parsed.
 pub async fn landed(
     args: &LandedArgs,
+    query: Option<Query<landed::LandedRow>>,
     opts: &Options,
     out: OutputMode,
     src: &Source,
@@ -161,13 +207,8 @@ pub async fn landed(
     // The TUI's looks at Landed (NEX-380), read and never moved here: the
     // rows say what is new in any window, and `--since last` reads the
     // window the TUI reads.
-    let looks = {
-        let file = events::looked::landed_file(&src.state_dir, src.cache.account());
-        let loaded = events::looked::load_async(file).await;
-        let cache_id = src.cache.cache_id().await?;
-        let covered = events::covered(&src.cache, args.repo.as_deref(), &src.world).await?;
-        events::FeedLooks::of(loaded, &cache_id, &covered)
-    };
+    let file = events::looked::landed_file(&src.state_dir, src.cache.account());
+    let looks = looks(file, args.repo.as_deref(), src).await?;
     let window = looks.window(filter.since, landed::DEFAULT_SINCE, src.now_ms);
     let since = window.since_ms.unwrap_or(src.now_ms - ms(landed::REACH));
     let mut feed = src
@@ -177,13 +218,6 @@ pub async fn landed(
     feed.looked_at_ms = looks.looked_at_ms();
     feed.look_lost = looks.lost;
     let vis = src.cache.visibility().await?;
-    let mut rows: Vec<Value> = feed
-        .rows
-        .iter()
-        .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
-        .collect();
-    rows.extend(agent::branches(&feed, src.now_ms, &vis));
-    rows.extend(agent::releases(&feed, &vis));
     let (scope, note) = repo_scope(
         args.repo.as_deref(),
         feed.repos + feed.unsynced,
@@ -192,9 +226,37 @@ pub async fn landed(
         &src.config_file,
         src.now_ms,
     );
-    let meta = agent::landed_meta(&src.account, &feed, scope, src.now_ms, &vis);
+    // `meta` and the `branch` records describe the whole window, also
+    // with `--filter`; the rows and the release heads above them are those
+    // the view's `/` keeps.
+    let meta = agent::landed_meta(
+        &src.account,
+        &feed,
+        scope,
+        args.filter.as_deref(),
+        src.now_ms,
+        &vis,
+    );
+    let branches = agent::branches(&feed, src.now_ms, &vis);
+    let read = feed.rows.len();
+    if let Some(q) = query {
+        feed.rows.retain(|r| q.matches(r, src.now_ms));
+    }
+    let mut rows: Vec<Value> = feed
+        .rows
+        .iter()
+        .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
+        .collect();
+    rows.extend(branches);
+    rows.extend(agent::releases(&feed, &vis));
     let gaps = note.or_else(|| gaps(&meta, Some(since)));
-    Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
+    Ok(render(
+        out,
+        meta,
+        rows,
+        agent::landed_end(&feed, read),
+        gaps,
+    ))
 }
 
 /// The cached PRs that hold every term (NEX-32), best first. Only the

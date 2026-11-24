@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt activity` and `ngt landed` take `--filter LINE` (NEX-414): the
+  line that `/` takes in the TUI's views, so an agent gets the rows the
+  view keeps (`--filter 'ci:fail -is:bot'`). A line that does not parse
+  exits 2 before anything is read. `meta.filter` holds the line; the
+  rest of `meta` and the `branch` records describe the whole window, and
+  `end.count` counts the rows printed. `activity` fills each page with
+  rows that pass, so paging with one line loses and repeats none. The MCP
+  tools `activity` and `landed` take `filter`.
 - `T` on a row of the PR list and of `:next` opens that PR's x-ray
   (NEX-415), as it does in the PR view. An issue row has none.
 - `:next` returns a PR when someone asks you on it (NEX-372): a

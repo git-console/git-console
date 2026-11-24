@@ -5754,6 +5754,86 @@ mod events {
         }
     }
 
+    /// NEX-414: a page with a filter reads on past a whole step of events
+    /// that do not pass, until `limit` rows pass or no event is left. Its
+    /// pages together hold every row that passes once, with or without a
+    /// window, and the window holds for each step.
+    #[tokio::test]
+    async fn a_filtered_page_reads_on_until_it_is_full() {
+        use crate::events::{FEED_LIMIT, Filter, Pick};
+        let dir = Dir::new("activity-filtered-page");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        // Every 701st event is max's; the odd ones are from before `SINCE`.
+        const SINCE: i64 = NOW - 10_000;
+        let all = 2 * FEED_LIMIT as u64 + 1_000;
+        let events: Vec<EventRecord> = (1..=all)
+            .map(|id| {
+                let mut e = ev(id, if id % 2 == 1 { SINCE - 1 } else { SINCE + 1 });
+                if id % 701 == 0 {
+                    e.actor_login = Some("max".into());
+                }
+                e
+            })
+            .collect();
+        // Stored in order: `seq` follows the list.
+        cache
+            .record_repo_events(run(events, "E", None), NOW, NOW)
+            .await
+            .unwrap();
+        let mut found: Vec<u64> = Vec::new();
+        for since in [None, Some(SINCE)] {
+            // In the order stored, each of max's events once.
+            for (start, limit) in [(None, 2), (None, 100), (Some(0), 2), (Some(0), 1)] {
+                let mut after = start;
+                found.clear();
+                loop {
+                    let pick = Pick {
+                        query: crate::filter::Query::parse("@max").unwrap(),
+                        marks: Default::default(),
+                    };
+                    let page = cache
+                        .event_page_where(
+                            Filter::default(),
+                            since,
+                            after,
+                            vec![1],
+                            limit,
+                            Some(pick),
+                        )
+                        .await
+                        .unwrap();
+                    assert!(page.rows.len() <= limit);
+                    assert_eq!(
+                        page.more,
+                        page.rows.len() == limit && found.len() + limit < want(since).len()
+                    );
+                    found.extend(page.rows.iter().map(|r| id_of(&r.event.key)));
+                    after = Some(page.next);
+                    if !page.more {
+                        assert_eq!(page.next, all as i64, "all is done");
+                        break;
+                    }
+                }
+                let mut ids = found.clone();
+                ids.sort_unstable();
+                assert_eq!(ids, want(since), "{since:?} {start:?} {limit}");
+            }
+        }
+        fn id_of(key: &str) -> u64 {
+            key.trim_start_matches("activity:").parse().unwrap()
+        }
+        fn want(since: Option<i64>) -> Vec<u64> {
+            (1..=7)
+                .map(|n| n * 701)
+                .filter(|id| since.is_none() || id % 2 == 0)
+                .collect()
+        }
+    }
+
     /// NEX-376: the actor's kind round-trips in the feed and the agent's
     /// page: a bot, a person, and not known (a type ngt does not know, or
     /// no actor: a kind with no actor is stored as not known). The schema
