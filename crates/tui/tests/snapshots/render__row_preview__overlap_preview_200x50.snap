@@ -4,8 +4,8 @@ expression: screen
 ---
 " ngt · overlap                                                                                                                                                         ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
-"  account  torben@github.com            j/k   move                      o open in browser               r      sync                     : command       C checks                                        "
+"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
+"  account  torben@github.com            j/k   move                      o open in browser               r      sync                     : command       C checks        T x-ray                         "
 "  overlap  4 of 9 PRs, 2 ?              enter open                                                      /      filter                   A activity      S scope                                         "
 "  groups   2                            J/K   scroll preview                                            p      preview                  L landed        I issues                                        "
 "  files    5 shared                     esc   back                                                      ctrl-e small or large header    d diff          ? all keys                                      "

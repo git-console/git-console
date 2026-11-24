@@ -44,6 +44,7 @@ use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 use crate::theme::Theme;
 
 /// The view's name, as the help and `App::shows_a_pr` know it.
@@ -364,8 +365,6 @@ pub struct IssueView {
     picker: Option<Picker>,
     wait: Wait,
     message: Option<Message>,
-    /// The fix PR asked for: its find's failure is this view's to say.
-    finding: Option<PrTarget>,
     /// The Triage tab's decisions on this issue (NEX-423, NEX-424): made
     /// once the issue's ID is known, fed the queue the session sends.
     triage: Option<super::triage::TriageTab>,
@@ -406,7 +405,6 @@ impl IssueView {
             picker: None,
             wait: Wait::default(),
             message: None,
-            finding: None,
             triage: None,
             triage_queue: None,
             read_only: false,
@@ -516,8 +514,6 @@ impl IssueView {
             full_name: pr.repo.full_name.clone(),
             number: pr.number,
         };
-        self.message = Some(Message::info(super::landed::opening(goal, pr.number)));
-        self.finding = Some(target.clone());
         Action::Find(target, goal)
     }
 
@@ -1829,6 +1825,11 @@ impl Component for IssueView {
         NAME
     }
 
+    fn subject(&self) -> Subject<'_> {
+        self.issue()
+            .map_or_else(Subject::default, Subject::of_issue)
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -2023,15 +2024,6 @@ impl Component for IssueView {
                     self.opened = Some(opened.clone());
                     self.changed();
                 }
-            }
-            Update::FindFailed {
-                target, message, ..
-            } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-                self.message = Some(Message::failure(message.clone()));
-            }
-            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
             }
             Update::TriageQueue(q) => {
                 self.triage_queue = Some(q.clone());

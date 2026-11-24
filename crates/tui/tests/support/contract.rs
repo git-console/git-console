@@ -100,7 +100,7 @@ const VIEWS: &[View] = &[
         opens: Some(nothing),
         names: "1030",
         empty: "No issues in",
-        prs: false,
+        prs: true,
         slash: true,
         tail: false,
         slack: 0,
@@ -119,7 +119,7 @@ const VIEWS: &[View] = &[
         opens: Some(nothing),
         names: "1030",
         empty: "Nothing waits on you.",
-        prs: false,
+        prs: true,
         slash: false,
         tail: false,
         slack: 0,
@@ -407,6 +407,14 @@ fn slash(h: &mut Harness, text: &str, _: &[u64]) {
     type_text(h, text);
 }
 
+/// The number a row asked for.
+fn number_of(target: &ngt_core::grammar::PrTarget) -> u64 {
+    match target {
+        ngt_core::grammar::PrTarget::Ref { number, .. } => *number,
+        other => panic!("not by number: {other:?}"),
+    }
+}
+
 /// The answer to a PR asked for by its number: that PR.
 fn found(h: &mut Harness) {
     let target = commands_of(h)
@@ -416,10 +424,7 @@ fn found(h: &mut Harness) {
             _ => None,
         })
         .expect("Enter finds the PR");
-    let n = match &target {
-        ngt_core::grammar::PrTarget::Ref { number, .. } => *number - 1000,
-        other => panic!("not by number: {other:?}"),
-    };
+    let n = number_of(&target) - 1000;
     h.app.update(&Update::Found {
         target,
         pr: Box::new(summary(n, 0)),
@@ -468,9 +473,7 @@ fn issue_tab_synced(h: &mut Harness, tab: usize, ids: &[u64], sync: SyncStatus) 
     let issues = ids
         .iter()
         .enumerate()
-        .map(|(at, n)| {
-            super::issues_view::issue("app", 1000 + n, &token(*n), (at as i64 + 1) * MIN)
-        })
+        .map(|(at, n)| fixed("app", *n, at))
         .collect();
     h.app.update(&Update::IssueTab {
         key: ngt_core::issues::Tab::defaults()[tab].key.clone(),
@@ -479,6 +482,19 @@ fn issue_tab_synced(h: &mut Harness, tab: usize, ids: &[u64], sync: SyncStatus) 
             issues,
         }),
     });
+}
+
+/// An issue with a closing PR: 2000 past its number.
+fn fixed(repo: &str, n: u64, at: usize) -> ngt_core::cache::StoredIssue {
+    let mut i = super::issues_view::issue(repo, 1000 + n, &token(n), (at as i64 + 1) * MIN);
+    // Two link it; the row shows the open one.
+    let mut closed = super::issues_view::fix(repo, 3000 + n, "lena-s");
+    closed.state = PrState::Closed;
+    i.record.fixes = Some(ngt_core::issues::Fixes {
+        total: 2,
+        prs: vec![closed, super::issues_view::fix(repo, 2000 + n, "lena-s")],
+    });
+    i
 }
 
 fn fill_issues(h: &mut Harness, ids: &[u64]) {
@@ -505,8 +521,7 @@ fn triage_queue(ids: &[u64]) -> ngt_core::triage::Queue {
         .map(|(at, n)| {
             let mut r = row.clone();
             // A repo the queue holds.
-            r.issue =
-                super::issues_view::issue("infra", 1000 + n, &token(*n), (at as i64 + 1) * MIN);
+            r.issue = fixed("infra", *n, at);
             r.similar.clear();
             r.tags.clear();
             r
@@ -1395,12 +1410,53 @@ const CHECKS: &[(&str, Check)] = &[
         if !v.prs {
             return Ok(());
         }
-        let mut h = filled(v, &items());
-        put(&mut h, MIDDLE);
-        let keys = offered(&h);
-        for (letter, label) in [('d', "diff"), ('C', "checks"), ('T', "x-ray")] {
-            if !keys.iter().any(|(c, l)| *c == letter && l.contains(label)) {
+        // An issue row's PR is the fix it shows.
+        let number = if ["issues", "triage"].contains(&v.name) {
+            2000 + MIDDLE
+        } else {
+            1000 + MIDDLE
+        };
+        for (letter, label, view) in [
+            ('d', "diff", ngt_tui::components::diff::NAME),
+            ('C', "checks", ngt_tui::components::ci::NAME),
+            ('T', "x-ray", ngt_tui::components::xray::NAME),
+        ] {
+            let mut h = filled(v, &items());
+            end(&mut h);
+            put(&mut h, MIDDLE);
+            if !offered(&h)
+                .iter()
+                .any(|(c, l)| *c == letter && l.contains(label))
+            {
                 return Err(format!("{letter} is not {label}"));
+            }
+            let before = small(&h);
+            h.press(KeyCode::Char(letter));
+            let sent = commands_of(&mut h);
+            for c in &sent {
+                if let Command::Find(target) = c {
+                    let pr = summary(number_of(target) - 1000, 0);
+                    h.app.update(&Update::Found {
+                        target: target.clone(),
+                        pr: Box::new(pr),
+                    });
+                }
+            }
+            let top = shot(&h, 200, 50).lines[0].clone();
+            if h.app.view_name() != view || !top.contains(&format!("#{number}")) {
+                return Err(format!(
+                    "{letter} opened {:?}, not {view:?} of #{number}\n{top}\n{sent:?}",
+                    h.app.view_name()
+                ));
+            }
+            key(&mut h, KeyCode::Esc);
+            let after = small(&h);
+            if before != after {
+                return Err(format!(
+                    "{letter}, then Esc:\n{}\n{}",
+                    before.text(),
+                    after.text()
+                ));
             }
         }
         Ok(())
@@ -1768,10 +1824,6 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("issues", "9 slash", "doc 73, slice 6"),
     ("triage", "4 back", "doc 73, section 6: the issue view"),
     ("triage", "6 enter", "doc 73, section 6: the issue view"),
-    ("landed", "8 d C T", "doc 73, slice 5"),
-    ("activity", "8 d C T", "doc 73, slice 5"),
-    ("by PR", "8 d C T", "doc 73, slice 5"),
-    ("search", "8 d C T", "doc 73, slice 5"),
     (
         "triage",
         "10 failed",
@@ -1780,10 +1832,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("search", "10 empty", "doc 73, slice 6"),
     ("search", "10 failed", "doc 73, slice 6"),
     ("search", "10 stale", "doc 73, slice 6"),
-    ("ci board", "8 d C T", "doc 73, slice 5"),
     ("ci board", "10 held", "doc 73, slice 6"),
-    ("overlap", "8 d C T", "doc 73, slice 5"),
-    ("path", "8 d C T", "doc 73, slice 5"),
 ];
 
 /// Every check, over every view; each break must be in `KNOWN`, and each
@@ -1923,6 +1972,250 @@ fn a_read_on_health_keeps_the_hidden_landings_mark() {
         "{row:?}\n{}",
         s.text()
     );
+}
+
+/// Rule 8: a landed commit among the hits names its PR.
+#[test]
+fn a_commit_hits_verbs_act_on_the_pr_it_names() {
+    let mut h = search();
+    let mut f = super::search_view::found();
+    f.hits.clear();
+    super::search_view::answered(&mut h, 1, f);
+    h.press(KeyCode::Esc);
+    small(&h);
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char('C'));
+    let sent = commands_of(&mut h);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, Command::Find(t) if number_of(t) == 4790)),
+        "{sent:?}"
+    );
+}
+
+/// Rule 8: a row with no known PR offers none of `d`, `C`, `T` (landed's
+/// `C` is its runs there), and pressing them opens no view of a PR.
+#[test]
+fn row_verbs_are_offered_only_with_a_pr() {
+    type Case = (&'static str, fn() -> Harness, fn(&mut Harness));
+    let cases: &[Case] = &[
+        ("landed", landed, |h| fill_no_pr(h, &items())),
+        ("activity", activity, |h| {
+            let mut f = activity_feed(&items());
+            for r in &mut f.rows {
+                r.pr = None;
+            }
+            h.app.update(&Update::Activity(Box::new(f)));
+        }),
+        ("search, a commit", search, |h| {
+            let mut f = super::search_view::found();
+            f.hits.clear();
+            f.commits[0].pr = ngt_core::landed::PrLink::None;
+            super::search_view::answered(h, 1, f);
+            h.press(KeyCode::Esc);
+        }),
+        ("ci board, a branch", ci_board, |h| {
+            let mut b = super::ci_board::board();
+            b.mine.clear();
+            b.queue.clear();
+            h.app.update(&Update::CiBoard(Arc::new(b)));
+        }),
+        ("issues, no fix", issues, |h| {
+            let mut i = fixed("app", 1, 0);
+            i.record.fixes = Some(ngt_core::issues::Fixes {
+                total: 0,
+                prs: Vec::new(),
+            });
+            let mut unread = fixed("app", 2, 1);
+            unread.record.fixes = None;
+            h.app.update(&Update::IssueTab {
+                key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+                view: Arc::new(ngt_core::cache::IssueTabView {
+                    sync: Some(synced(MIN, None)),
+                    issues: vec![i, unread],
+                }),
+            });
+        }),
+        ("triage, no fix", triage, |h| {
+            let mut q = triage_queue(&items());
+            for (_, rows) in &mut q.lanes {
+                for r in rows {
+                    r.issue.record.fixes = None;
+                }
+            }
+            h.app.update(&Update::TriageQueue(Arc::new(q)));
+        }),
+        ("path, a heading", path, |h| fill_path(h, &items())),
+        ("path, a file that changes with it", path, |h| {
+            use super::xray_path_view::{ask, stored};
+            h.app.update(&Update::XrayPath {
+                view: Arc::new(ngt_core::xray::path::build(&ask(), &stored(), NOW)),
+                reading: false,
+            });
+            key(h, KeyCode::Char('G'));
+        }),
+    ];
+    for (name, open, fill) in cases {
+        let mut h = open();
+        fill(&mut h);
+        small(&h);
+        let _ = commands_of(&mut h);
+        assert!(small(&h).chosen, "{name}: {}", small(&h).text());
+        for (letter, label) in offered(&h) {
+            let verb = [("diff", 'd'), ("checks", 'C'), ("x-ray", 'T')]
+                .iter()
+                .any(|(l, c)| *c == letter && label.starts_with(l));
+            // The board's `C` also opens a branch's commit.
+            assert!(!verb || label.contains("landed"), "{name} offers {letter}");
+        }
+        let depth = h.app.depth();
+        for letter in ['d', 'C', 'T'] {
+            // Landed's `C` is its runs there, and a red branch's `C` its
+            // commit in landed.
+            if letter == 'C' && ["landed", "ci board, a branch"].contains(name) {
+                continue;
+            }
+            h.press(KeyCode::Char(letter));
+            assert_eq!(h.app.depth(), depth, "{name}: {letter}");
+            let sent = commands_of(&mut h);
+            assert!(
+                !sent.iter().any(|c| matches!(c, Command::Find(_))),
+                "{name}: {letter}: {sent:?}"
+            );
+        }
+    }
+}
+
+/// Review of #703: a PR found late never opens over a dialog or an input:
+/// the user's keys would go to it. The header says so.
+#[test]
+fn a_late_find_takes_no_keys() {
+    let late = |mut h: Harness, text: &str, name: &str| {
+        put(&mut h, MIDDLE);
+        h.press(KeyCode::Char('d'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name}: no find"));
+        type_text(&mut h, text);
+        let (depth, view) = (h.app.depth(), h.app.view_name());
+        let n = number_of(&target) - 1000;
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(summary(n, 0)),
+        });
+        assert_eq!((h.app.depth(), h.app.view_name()), (depth, view), "{name}");
+        let screen = small(&h).text();
+        assert!(
+            screen.contains("not opened while you type"),
+            "{name}: {screen}"
+        );
+        // Once it is closed, the same key opens it.
+        h.press(KeyCode::Esc);
+        h
+    };
+    let of = |name: &str| VIEWS.iter().find(|v| v.name == name).expect("a view");
+    for (name, text) in [
+        ("triage", "l"),
+        ("issues", "/item0"),
+        ("landed", "/item0"),
+        ("activity", "/item0"),
+        ("path", "/item0"),
+        ("landed", "?"),
+    ] {
+        let mut h = late(filled(of(name), &items()), text, name);
+        put(&mut h, MIDDLE);
+        h.press(KeyCode::Char('d'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Find(_))),
+            "{name}"
+        );
+    }
+}
+
+/// Review of #703: `d`, `C` and `T` on an issue with no fix say why, as
+/// landed's rows do.
+#[test]
+fn an_issue_with_no_fix_says_why() {
+    let of = |name: &str| VIEWS.iter().find(|v| v.name == name).expect("a view");
+    let fixes = |read: bool| {
+        read.then(|| ngt_core::issues::Fixes {
+            total: 0,
+            prs: Vec::new(),
+        })
+    };
+    for (read, why) in [
+        (true, "no PR that GitHub links as closing it was read"),
+        (false, "its closing PRs were not read"),
+    ] {
+        let mut h = filled(of("issues"), &items());
+        let mut i = fixed("app", 1, 0);
+        i.record.fixes = fixes(read);
+        h.app.update(&Update::IssueTab {
+            key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+            view: Arc::new(ngt_core::cache::IssueTabView {
+                sync: Some(synced(MIN, None)),
+                issues: vec![i],
+            }),
+        });
+        let mut t = filled(of("triage"), &items());
+        let mut q = triage_queue(&items());
+        for (_, rows) in &mut q.lanes {
+            for r in rows {
+                r.issue.record.fixes = fixes(read);
+            }
+        }
+        t.app.update(&Update::TriageQueue(Arc::new(q)));
+        for h in [&mut h, &mut t] {
+            for letter in ['d', 'C', 'T'] {
+                h.press(KeyCode::Char(letter));
+                let screen = shot(h, 200, 34).text();
+                assert!(screen.contains(why), "{letter}: {screen}");
+            }
+        }
+    }
+}
+
+/// Review of #703: the verbs of an issue row take no place of a key its
+/// footer showed.
+#[test]
+fn an_issue_rows_verbs_push_no_key_out_of_the_footer() {
+    let of = |name: &str| VIEWS.iter().find(|v| v.name == name).expect("a view");
+    let footer = |fix: bool, w: u16| {
+        let mut h = filled(of("issues"), &items());
+        if !fix {
+            let mut i = fixed("app", 0, 0);
+            i.record.fixes = None;
+            h.app.update(&Update::IssueTab {
+                key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+                view: Arc::new(ngt_core::cache::IssueTabView {
+                    sync: Some(synced(MIN, None)),
+                    issues: vec![i],
+                }),
+            });
+        }
+        shot(&h, w, 30).lines[29].trim().to_owned()
+    };
+    for w in (80..=200).step_by(5) {
+        let (with, without) = (footer(true, w), footer(false, w));
+        // By its keys: a full line takes the short labels.
+        let keys = |line: &str| -> Vec<String> {
+            line.split(" · ")
+                .map(|h| h.split(' ').next().unwrap_or_default().to_owned())
+                .collect()
+        };
+        for key in keys(&without) {
+            assert!(
+                keys(&with).contains(&key),
+                "{w}: {key:?}\n{with}\n{without}"
+            );
+        }
+    }
 }
 
 /// Rule 7: what a letter means in every view with rows, by its labels.

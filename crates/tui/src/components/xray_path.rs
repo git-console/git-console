@@ -30,6 +30,7 @@ use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::{PrAt, Subject};
 
 pub const NAME: &str = "path";
 
@@ -136,6 +137,7 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "clear filter",
     },
+    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -150,6 +152,14 @@ const CHECKS: usize = 9;
 const OLDER: usize = 10;
 const FILTER: usize = 11;
 const CLEAR: usize = 12;
+const XRAY: usize = 13;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// The author's cells in a PR row at most.
 const AUTHOR_CELLS: usize = 18;
@@ -270,9 +280,6 @@ pub struct PathView {
     rows: Vec<Row>,
     /// The chosen row and the scroll (NEX-441).
     list: Rows<Pick>,
-    /// The merged PR Enter, `d` or `C` asked for, until it is found or
-    /// fails: a failure says why (NEX-289).
-    finding: Option<PrTarget>,
     note: Option<Message>,
     widest: Widest,
     /// The `/` filter (NEX-389), and the rows that pass it of all.
@@ -293,7 +300,6 @@ impl PathView {
             folded: [false; 5],
             rows: Vec::new(),
             list: Rows::default(),
-            finding: None,
             note: None,
             widest: Widest::default(),
             query: None,
@@ -427,8 +433,6 @@ impl PathView {
             full_name: self.ask.repo.clone(),
             number,
         };
-        self.finding = Some(target.clone());
-        self.note = Some(Message::info(super::landed::opening(goal, number)));
         Action::Find(target, goal)
     }
 
@@ -1160,6 +1164,21 @@ impl Component for PathView {
         Some(self.read(false))
     }
 
+    fn subject(&self) -> Subject<'_> {
+        let repo = self.ask.repo.as_str();
+        match (self.chosen_row(), &self.view) {
+            (Some(Row::Merged(i)), Some(v)) => Subject {
+                pr: (v.merged.rows.get(i)).map(|r| PrAt::Number(repo, r.pr.number)),
+                ..Subject::default()
+            },
+            _ => self.chosen().map_or_else(Subject::default, Subject::of_pr),
+        }
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -1167,7 +1186,7 @@ impl Component for PathView {
     fn available(&self, index: usize) -> bool {
         match index {
             READ => true,
-            BROWSE | DIFF | CHECKS => self.chosen_row().is_some_and(Row::pr),
+            BROWSE => self.chosen_row().is_some_and(Row::pr),
             OLDER => self.ask.since_ms < ngt_core::xray::path::MAX_SINCE_MS,
             FILTER => self.view.is_some(),
             CLEAR => self.query.is_some(),
@@ -1186,7 +1205,7 @@ impl Component for PathView {
     /// PR's row is shown (NEX-289): else the keys after `o` move.
     fn reserved(&self, index: usize) -> bool {
         match index {
-            BROWSE | DIFF | CHECKS => self.rows.iter().any(|r| r.pr()),
+            BROWSE | DIFF | CHECKS | XRAY => self.rows.iter().any(|r| r.pr()),
             OPEN => {
                 self.filtering()
                     && self
@@ -1287,8 +1306,6 @@ impl Component for PathView {
                 Some(Row::Co(i)) => return self.co_view(i).unwrap_or(Action::Consumed),
                 _ => {}
             },
-            (DIFF, _) => return self.open_pr(Goal::Diff),
-            (CHECKS, _) => return self.open_pr(Goal::Checks),
             (READ, _) => return Action::Send(self.read(true)),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => self.clear(),
@@ -1345,15 +1362,6 @@ impl Component for PathView {
             Update::XrayPathFailed { ask, message } if *ask == self.ask => {
                 self.error = Some(message.clone());
                 self.reading = false;
-            }
-            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-            }
-            Update::FindFailed {
-                target, message, ..
-            } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-                self.note = Some(Message::failure(message.clone()));
             }
             _ => {}
         }

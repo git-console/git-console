@@ -52,6 +52,7 @@ use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "x-ray";
 
@@ -2431,6 +2432,10 @@ impl Component for XrayView {
     fn came_back(&mut self) {
         self.comparing = None;
         self.then = None;
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        Subject::of_pr(&self.pr)
     }
 
     fn keymap(&self) -> &'static [Entry] {

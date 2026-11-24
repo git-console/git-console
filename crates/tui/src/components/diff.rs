@@ -91,6 +91,7 @@ use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -6857,6 +6858,10 @@ impl Component for DiffView {
     /// reach it while hidden.
     fn on_back(&self) -> Option<Command> {
         None
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        Subject::of_pr(&self.pr)
     }
 
     fn keymap(&self) -> &'static [Entry] {

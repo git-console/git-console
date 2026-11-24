@@ -33,7 +33,7 @@ use super::popup::{Choice, centred};
 use super::preview::{padded, section_head};
 use super::status::{Message, count};
 use super::text::{clean, fit, right, width};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::format::{age, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
@@ -221,6 +221,10 @@ pub const KEYS: &[Entry] = &[
     crate::keys::COPY,
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-441: the PR that closes the issue, when ngt read one.
+    crate::keys::ROW_DIFF,
+    crate::keys::ROW_CHECKS,
+    crate::keys::ROW_XRAY,
 ];
 
 pub const ACCEPT: usize = 0;
@@ -244,6 +248,16 @@ pub const TABS: usize = 17;
 pub const BROWSE: usize = 18;
 pub const PREVIEW: usize = 20;
 pub const SCROLL_PREVIEW: usize = 21;
+pub const DIFF: usize = 22;
+pub const CHECKS: usize = 23;
+pub const XRAY: usize = 24;
+
+/// `d`, `C` and `T` on a row with a fix (`Component::row_verbs`).
+pub const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -523,6 +537,7 @@ pub struct TriageTab {
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     widest: Widest,
+    any_fix: bool,
     marks: HashSet<IssueId>,
     /// Decisions staged here, last on top: each issue and the decision
     /// it replaced. A decision on marked rows is one step.
@@ -570,6 +585,7 @@ impl TriageTab {
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             widest: Widest::default(),
+            any_fix: false,
             marks: HashSet::new(),
             undo: Vec::new(),
             follow: None,
@@ -667,6 +683,11 @@ impl TriageTab {
         self.cursor.selected().and_then(|p| self.row(p))
     }
 
+    /// A row has a closing PR.
+    pub fn any_fix(&self) -> bool {
+        self.any_fix
+    }
+
     fn repo_of(&self, row: &Row) -> Option<&RepoState> {
         self.queue
             .as_ref()?
@@ -736,6 +757,7 @@ impl TriageTab {
             }
         }
         self.widest = w;
+        self.any_fix = (q.rows()).any(|r| crate::subject::Subject::of_issue(&r.issue).pr.is_some());
         let listed: HashSet<&IssueId> = q.rows().map(|r| &r.issue.id).collect();
         self.marks.retain(|id| listed.contains(id));
         self.queue = Some(q);

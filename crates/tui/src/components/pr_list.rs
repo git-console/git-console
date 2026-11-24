@@ -36,6 +36,7 @@ use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{age, ago};
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 /// Data older than two missed polls is marked stale (founder, 2026-09-24).
 pub const STALE_AFTER_MS: i64 = 2 * schedule::FOCUSED.as_millis() as i64;
@@ -215,6 +216,9 @@ const MERGE: usize = 16;
 const PREVIEW: usize = 17;
 const SCROLL_PREVIEW: usize = 18;
 const XRAY: usize = 19;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[(DIFF, Goal::Diff), (CI, Goal::Checks), (XRAY, Goal::Xray)];
 
 /// A popup over the list (NEX-159).
 enum Popup {
@@ -1653,6 +1657,15 @@ impl Component for PrListView {
         self.selected()
     }
 
+    fn subject(&self) -> Subject<'_> {
+        self.selected()
+            .map_or_else(Subject::default, Subject::of_pr)
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -1667,9 +1680,7 @@ impl Component for PrListView {
             FACETS => !self.shown.is_empty(),
             // No row (first run, empty, or filtered out): nothing to open
             // or move to (NEX-280).
-            OPEN | MOVE | ENDS | PAGE | BROWSE | CI | DIFF | MERGE | XRAY => {
-                self.selected().is_some()
-            }
+            OPEN | MOVE | ENDS | PAGE | BROWSE | MERGE => self.selected().is_some(),
             // Only where the preview fits: a key works where it is
             // offered (NEX-44).
             PREVIEW => self.preview_room(),

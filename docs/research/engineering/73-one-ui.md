@@ -30,7 +30,7 @@ tests never start in them.
 | 5 | Tab away and back is exact | all five tabbed views |
 | 6 | Enter opens the main thing, in ngt | CI board (decided), triage |
 | 7 | A letter means one thing in row views; a write letter is never a toggle | `W`, `i`, `x`, `m`, `s` |
-| 8 | `d` `C` `T` on every row with a PR | `T` in five views; all on issue rows |
+| 8 | `d` `C` `T` on every row with a PR | – (slice 5) |
 | 9 | `/` is at the bottom | list, issues, x-ray |
 | 10 | One form each for loading, stale, held, failed, empty, no match | five empty writers |
 | 11 | Every view has an age | search |

@@ -28,6 +28,7 @@ use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "CI";
 
@@ -812,6 +813,10 @@ impl Component for CiView {
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
         Some(&self.pr)
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        Subject::of_pr(&self.pr)
     }
 
     fn keymap(&self) -> &'static [Entry] {

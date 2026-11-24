@@ -1,0 +1,92 @@
+//! What the cursor is on (NEX-441, doc 73): one answer per view, from what
+//! the view holds. `d`, `C` and `T` act on its PR (`keys::dispatch`), so
+//! a view with rows gives its subject and takes them as they are.
+//!
+//! A subject borrows from the view and is asked for in each frame: it
+//! never reads, searches or allocates.
+
+use ngt_core::cache::{PrSummary, StoredIssue};
+use ngt_core::grammar::PrTarget;
+use ngt_core::issues::{Fix, fix_of};
+
+use crate::action::{Action, Goal};
+
+/// A PR as a row names it.
+#[derive(Debug, Clone, Copy)]
+pub enum PrAt<'a> {
+    /// The row holds it.
+    Row(&'a PrSummary),
+    /// Its repo (`owner/name`) and number only.
+    Number(&'a str, u64),
+}
+
+impl PrAt<'_> {
+    pub fn repo(&self) -> &str {
+        match self {
+            Self::Row(pr) => &pr.pr_ref.full_name,
+            Self::Number(repo, _) => repo,
+        }
+    }
+
+    pub fn number(&self) -> u64 {
+        match self {
+            Self::Row(pr) => pr.pr_ref.number,
+            Self::Number(_, number) => *number,
+        }
+    }
+
+    /// What opens `goal` of it: at once from a row, else once it is found.
+    pub fn open(&self, goal: Goal) -> Action {
+        match *self {
+            Self::Row(pr) => goal.open(Box::new(pr.clone())),
+            Self::Number(repo, number) => Action::Find(
+                PrTarget::Ref {
+                    host: None,
+                    full_name: repo.to_owned(),
+                    number,
+                },
+                goal,
+            ),
+        }
+    }
+}
+
+/// The thing under the cursor, by every name the view knows for it. An
+/// empty field is not known, or not there.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Subject<'a> {
+    pub pr: Option<PrAt<'a>>,
+    pub issue: Option<&'a StoredIssue>,
+}
+
+/// Why an issue row opens no PR, for `d`, `C` and `T` (as landed's rows).
+pub fn no_fix(issue: &StoredIssue) -> &'static str {
+    match fix_of(issue.record.fixes.as_ref()) {
+        Fix::NotRead => "its closing PRs were not read",
+        Fix::Unread { .. } => "the PRs that close it were not read",
+        Fix::None | Fix::Pr { .. } => "no PR that GitHub links as closing it was read",
+    }
+}
+
+impl<'a> Subject<'a> {
+    /// A row's PR.
+    pub fn of_pr(pr: &'a PrSummary) -> Self {
+        Self {
+            pr: Some(PrAt::Row(pr)),
+            ..Self::default()
+        }
+    }
+
+    /// An issue, with the closing PR its row shows (`fix_of`).
+    pub fn of_issue(issue: &'a StoredIssue) -> Self {
+        let fixes = issue.record.fixes.as_ref();
+        let fix = match fix_of(fixes) {
+            Fix::Pr { at, .. } => fixes.and_then(|f| f.prs.get(at)),
+            _ => None,
+        };
+        Self {
+            pr: fix.map(|p| PrAt::Number(&p.repo.full_name, p.number)),
+            issue: Some(issue),
+        }
+    }
+}

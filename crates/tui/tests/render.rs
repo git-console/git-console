@@ -22048,6 +22048,51 @@ mod next_view {
         insta::assert_snapshot!(h.screen(200, 50));
     }
 
+    /// NEX-441: `d`, `C` and `T` on an issue row act on the fix it shows;
+    /// on one with no fix read they are not offered.
+    #[test]
+    fn an_issue_rows_verbs_act_on_its_fix() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let mut s = issues_shown();
+        let number = 77;
+        for (i, row) in s.queue.issues.iter_mut().enumerate() {
+            row.issue.record.fixes = (i == 0).then(|| ngt_core::issues::Fixes {
+                total: 1,
+                prs: vec![super::issues_view::fix("web-app", number, "lena-s")],
+            });
+        }
+        answered(&mut h, s, false, None);
+        h.screen(120, 30);
+        for _ in 0..20 {
+            if reversed_row(&h, 120, 30).is_some_and(|l| l.contains("ochre")) {
+                break;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        for (letter, label) in [
+            ('d', "diff"),
+            ('C', "checks"),
+            ('T', "x-ray: commits, files, threads"),
+        ] {
+            assert!(offers(&mut h, &letter.to_string(), label));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char(letter));
+            let asked = commands_of(&mut h);
+            assert!(
+                asked.iter().any(|c| matches!(c, Command::Find(
+                    ngt_core::grammar::PrTarget::Ref { number: n, .. }) if *n == number)),
+                "{letter}: {asked:?}\n{}",
+                h.screen(120, 30)
+            );
+        }
+        h.press(KeyCode::Char('j'));
+        assert!(!offers(&mut h, "d", "diff"), "{}", h.screen(120, 30));
+        h.press(KeyCode::Char('C'));
+        let screen = h.screen(160, 30);
+        assert!(screen.contains("its closing PRs were not read"), "{screen}");
+    }
+
     /// The lane in colour: a failing fix in the alert tone.
     #[test]
     fn next_issues_painted() {
@@ -32617,7 +32662,8 @@ fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
         let mut h = search_view::shown(IconSet::Unicode);
         h.press(KeyCode::Esc);
         let with = keys(&h, w, rows);
-        for _ in 0..4 {
+        // The landed commit with no PR.
+        for _ in 0..5 {
             h.press(KeyCode::Char('j'));
         }
         blanked(&with, &keys(&h, w, rows), large(&["d diff", "C checks"]));
@@ -36251,14 +36297,16 @@ mod row_preview {
                 }
                 _ => unreachable!(),
             }
-            assert!(
-                !h.app
-                    .hints()
-                    .iter()
-                    .any(|(e, hint)| e.hint == "C" && *hint != ngt_tui::keys::Hint::Blank)
-            );
+            // `C` acts on the PR the row names (NEX-441), while the pane
+            // promises nothing: Enter opens the commit.
             h.press(KeyCode::Char('C'));
-            assert!(commands_of(&mut h).is_empty());
+            assert!(matches!(
+                commands_of(&mut h).as_slice(),
+                [Command::Find(ngt_core::grammar::PrTarget::Ref {
+                    number: 4790,
+                    ..
+                })]
+            ));
             h.press(KeyCode::Enter);
             assert!(
                 commands_of(&mut h)
@@ -39161,10 +39209,14 @@ mod go_to_keys {
         h.press(KeyCode::Char('j'));
         assert!(offers(&mut h, "d", "diff"));
         opens_the_rows_pr(&mut h, Via::Row);
-        // Past the PR hits, to the first landed commit.
+        // Past the PR hits: the first landed commit names its PR
+        // (NEX-441), the second has none.
         for _ in 0..3 {
             h.press(KeyCode::Char('j'));
         }
+        assert!(offers(&mut h, "d", "diff"));
+        opens_the_rows_pr(&mut h, Via::Find(target("org/api-gateway", 4790)));
+        h.press(KeyCode::Char('j'));
         assert!(!offers(&mut h, "d", "diff"));
         assert!(!offers(&mut h, "C", "checks"));
     }

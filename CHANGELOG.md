@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `d`, `C` and `T` work on every row that names a PR (NEX-441): `T`
+  (x-ray) also in landed, activity, search, overlap, the CI board and
+  the path view; all three on an issue row of the issues view, Triage
+  and `:next`, for the closing PR its row shows, and on a landed commit
+  among search's hits, for the PR it names. A row with no known PR
+  offers none of them.
 - ngt is licensed under MIT OR Apache-2.0 (NEX-8, ADR 0035). Release
   archives carry both texts.
 - `V` in the diff marks the file on top Viewed on GitHub and goes to the
@@ -2190,6 +2196,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR that is found late no longer opens over a dialog, a popup or an
+  input: your keys went to it (NEX-441). The header says so; press the
+  key again.
 - A PR that merged or closed after it left your lists no longer says
   "open" in search, the preview, `pr status` and x-ray (#661). ngt reads
   the state of such PRs after a sync: one request (1 point) for up to 100

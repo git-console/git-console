@@ -33,6 +33,7 @@ use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::{PrAt, Subject};
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -165,6 +166,7 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "tabs",
     },
+    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -183,6 +185,14 @@ const CHECKS: usize = 13;
 const PREVIEW: usize = 14;
 const SCROLL_PREVIEW: usize = 15;
 const TAB: usize = 16;
+const XRAY: usize = 17;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// The tabs (NEX-314): every event, or one line per PR.
 const TABS: [&str; 2] = ["Events", "By PR"];
@@ -223,8 +233,6 @@ pub struct ActivityView {
     places: Places<usize, Keep>,
     /// What the last key did, for the header (NEX-157).
     note: Option<Message>,
-    /// The PR that Enter asked for, until it opens or fails (NEX-231).
-    finding: Option<PrTarget>,
     /// The push `i` compares, while its PR is found (NEX-314), and the
     /// compare to open when it is.
     comparing: Option<(PrTarget, Push)>,
@@ -474,7 +482,6 @@ impl ActivityView {
             list: Rows::default(),
             places: Places::default(),
             note: None,
-            finding: None,
             comparing: None,
             then: None,
             reading: false,
@@ -1921,8 +1928,6 @@ impl ActivityView {
             full_name: row.repo.clone(),
             number,
         };
-        self.finding = Some(target.clone());
-        self.note = Some(Message::info(super::landed::opening(goal, number)));
         Action::Find(target, goal)
     }
 
@@ -2054,7 +2059,7 @@ impl Component for ActivityView {
             // the header must not offer "open PR" (NEX-231).
             // Nor on an event whose PR is not known (NEX-280); nor `d`
             // and `C` (NEX-289).
-            OPEN | DIFF | CHECKS => self.chosen().is_some_and(|r| r.pr.is_some()) && !self.typing(),
+            OPEN => self.chosen().is_some_and(|r| r.pr.is_some()) && !self.typing(),
             // No row: nothing to move to (NEX-280).
             MOVE | PAGE | ENDS => self.chosen().is_some(),
             // An event with nothing to open on GitHub (NEX-280).
@@ -2083,7 +2088,7 @@ impl Component for ActivityView {
     /// with nothing to open, and `i` on one that is no push to a known
     /// PR, say why.
     fn answers(&self, index: usize) -> bool {
-        matches!(index, OPEN | DIFF | CHECKS | BROWSE | COMPARE)
+        matches!(index, OPEN | DIFF | CHECKS | XRAY | BROWSE | COMPARE)
             && !self.typing()
             && self.chosen().is_some()
     }
@@ -2093,7 +2098,7 @@ impl Component for ActivityView {
     fn reserved(&self, index: usize) -> bool {
         self.answers(index)
             && match index {
-                OPEN | DIFF | CHECKS => self.any_pr,
+                OPEN | DIFF | CHECKS | XRAY => self.any_pr,
                 COMPARE => self.any_push,
                 _ => self.any_page,
             }
@@ -2299,6 +2304,21 @@ impl Component for ActivityView {
         self.facets.share(memory);
     }
 
+    fn subject(&self) -> Subject<'_> {
+        let Some(row) = self.chosen() else {
+            return Subject::default();
+        };
+        let repo = row.repo.as_str();
+        Subject {
+            pr: row.pr.map(|number| PrAt::Number(repo, number)),
+            ..Subject::default()
+        }
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -2309,6 +2329,7 @@ impl Component for ActivityView {
             (OPEN, _) => return self.find(Goal::Pr),
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
+            (XRAY, _) => return self.find(Goal::Xray),
             // New events come back through `on_events_changed`.
             (SYNC, _) => {
                 self.preview.retry();
@@ -2409,15 +2430,6 @@ impl Component for ActivityView {
             }
             Update::Reading(r) => self.reading = r.feeds,
             Update::Scope(scope) => self.scope = scope.clone(),
-            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-            }
-            Update::FindFailed {
-                target, message, ..
-            } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-                self.note = Some(Message::failure(message.clone()));
-            }
             Update::Found { target, pr }
                 if self.comparing.as_ref().is_some_and(|(t, _)| t == target) =>
             {

@@ -25,10 +25,11 @@ use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "overlap";
 
@@ -122,6 +123,7 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "clear filter",
     },
+    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -130,12 +132,20 @@ const ENDS: usize = 2;
 const PAGE: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
-const DIFF: usize = 7;
-const CHECKS: usize = 8;
 const PREVIEW: usize = 9;
 const SCROLL_PREVIEW: usize = 10;
 const FILTER: usize = 11;
 const CLEAR: usize = 12;
+const DIFF: usize = 7;
+const CHECKS: usize = 8;
+const XRAY: usize = 13;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
@@ -843,6 +853,14 @@ impl Component for OverlapView {
         self.repo.as_deref().is_some_and(|r| !scope.holds(r))
     }
 
+    fn subject(&self) -> Subject<'_> {
+        self.chosen().map_or_else(Subject::default, Subject::of_pr)
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -930,16 +948,6 @@ impl Component for OverlapView {
                 return self
                     .chosen()
                     .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
-            }
-            (DIFF, _) => {
-                return self
-                    .chosen()
-                    .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
-            }
-            (CHECKS, _) => {
-                return self
-                    .chosen()
-                    .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
             }
             (SYNC, _) => return Action::Send(Command::SyncSections),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),

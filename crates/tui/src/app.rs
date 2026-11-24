@@ -3142,6 +3142,23 @@ impl App {
         self.handle_action(action);
     }
 
+    /// What a read that came now opens. Never over a dialog, a popup or an
+    /// input: the keys the user types would go to the new view. It is
+    /// dropped then, and the header says so.
+    fn open_late(&mut self, action: Action) {
+        let opens = matches!(
+            action,
+            Action::Open(_) | Action::Diff(_) | Action::Ci(_) | Action::Push(_)
+        );
+        if opens && (self.typing() || self.help.is_some()) {
+            self.say(Message::info(
+                "not opened while you type: press its key again",
+            ));
+            return;
+        }
+        self.handle_action(action);
+    }
+
     pub fn handle_action(&mut self, action: Action) {
         // A view opened since a view asked for a PR: the answer must not
         // open over it (NEX-289). `Update::Found` takes `finding` before
@@ -3317,6 +3334,11 @@ impl App {
                 self.send_write(cmd);
             }
             Action::Find(target, goal) => {
+                // Every row that names its PR by number (NEX-289): what
+                // opens, and below why it did not.
+                if let PrTarget::Ref { number, .. } = &target {
+                    self.say(Message::info(goal.opening(*number)));
+                }
                 self.finding = Some((target.clone(), goal));
                 self.send(Command::Find(target));
             }
@@ -3912,7 +3934,7 @@ impl App {
                 } else if let Some((_, goal)) = self.finding.take_if(|(t, _)| t == target) {
                     // A view asked (Enter or `d` in `:landed`): open it
                     // on top, so Esc goes back there.
-                    self.handle_action(goal.open(pr.clone()));
+                    self.open_late(goal.open(pr.clone()));
                 }
             }
             Update::FindFailed {
@@ -3931,8 +3953,9 @@ impl App {
                 if self.bar_write.as_ref().is_some_and(|w| w.target == *target) {
                     self.bar_write = None;
                 }
-                // The view that asked shows the message.
-                self.finding.take_if(|(t, _)| t == target);
+                if self.finding.take_if(|(t, _)| t == target).is_some() {
+                    self.say(Message::failure(message.clone()));
+                }
             }
             _ => {}
         }
@@ -3948,7 +3971,7 @@ impl App {
             self.message.take_if(|(m, _, _)| m.tone == Tone::Info);
         }
         if let Some(action) = action {
-            self.handle_action(action);
+            self.open_late(action);
         }
         self.take_view_messages();
         self.ask_colour();

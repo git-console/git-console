@@ -34,6 +34,7 @@ use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "Next";
 
@@ -203,6 +204,13 @@ const PREVIEW: usize = 16;
 const SCROLL_PREVIEW: usize = 17;
 const FOLD: usize = 18;
 const XRAY: usize = 19;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -657,6 +665,8 @@ pub struct NextView {
     scope: ngt_core::scope::Active,
     outside: usize,
     held: (usize, usize),
+    /// An issue row shown has a closing PR. Set where the rows are built.
+    any_fix: bool,
     /// The widest reasons of the rows that pass (`why_width`), measured
     /// when they change, not at each frame: 6,000 rows took 6 ms.
     why_widest: usize,
@@ -679,6 +689,8 @@ pub struct NextView {
     /// have a known time, and when the oldest known one was asked
     /// (NEX-291): measured when a queue comes, not at each frame.
     asks: (usize, usize, Option<i64>),
+    /// Why the last key did nothing, for the header.
+    note: Option<super::status::Message>,
     /// The chosen row's preview beside the rows, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
@@ -981,6 +993,7 @@ impl NextView {
             scope: ngt_core::scope::Active::Off,
             outside: 0,
             held: (0, 0),
+            any_fix: false,
             why_widest: 0,
             who_widest: 0,
             now_ms: Cell::new(0),
@@ -990,6 +1003,7 @@ impl NextView {
             burst: false,
             wait: super::status::Wait::default(),
             asks: (0, 0, None),
+            note: None,
             pane: super::preview::Pane::default(),
             prefetch: Default::default(),
         }
@@ -1144,6 +1158,9 @@ impl NextView {
             issue_widest(&issue_why_width),
             issue_widest(&|r| width(&issue_who(r))),
         );
+        let fix = |r: &IssueRow| crate::subject::Subject::of_issue(&r.issue).pr.is_some();
+        let any_fix = self.issue_passing.iter().any(|&i| fix(&issues[i]));
+        self.any_fix = any_fix;
         self.why_widest = why.max(issue_why);
         self.who_widest = who.max(issue_who_w);
         self.passing = passing;
@@ -2149,7 +2166,12 @@ impl Component for NextView {
     }
 
     fn take_message(&mut self) -> Option<super::status::Message> {
-        self.pane.take_note()
+        self.note.take().or_else(|| self.pane.take_note())
+    }
+
+    /// `d`, `C` and `T` on an issue row with no fix read say why.
+    fn answers(&self, index: usize) -> bool {
+        matches!(index, DIFF | CHECKS | XRAY) && !self.typing() && self.chosen_issue().is_some()
     }
 
     /// The chosen row and the rows ahead of it (NEX-94, #460): `:next`
@@ -2264,6 +2286,27 @@ impl Component for NextView {
 
     fn share_facet_memory(&mut self, memory: &super::facets::Shared) {
         self.facets.share(memory);
+    }
+
+    /// `d`, `C` and `T` keep their cells on an issue row with no fix
+    /// (NEX-441), while a PR row or one with a fix is shown.
+    fn reserved(&self, index: usize) -> bool {
+        matches!(index, DIFF | CHECKS | XRAY)
+            && self.here().is_some()
+            && (!self.passing.is_empty() || self.any_fix)
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        match self.chosen_issue() {
+            Some(row) => Subject::of_issue(&row.issue),
+            None => self
+                .chosen()
+                .map_or_else(Subject::default, |r| Subject::of_pr(&r.pr)),
+        }
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
     }
 
     fn keymap(&self) -> &'static [Entry] {
@@ -2400,6 +2443,12 @@ impl Component for NextView {
                     }),
                 };
             }
+            (DIFF | CHECKS | XRAY, _) => {
+                let why = self
+                    .chosen_issue()
+                    .map(|r| crate::subject::no_fix(&r.issue));
+                self.note = why.map(super::status::Message::info);
+            }
             (OPEN, _) if self.group().is_some() => {
                 return self.open_group(self.group().unwrap_or(0));
             }
@@ -2407,21 +2456,6 @@ impl Component for NextView {
                 return self
                     .chosen()
                     .map_or(Action::Consumed, |r| Action::Open(Box::new(r.pr.clone())));
-            }
-            (DIFF, _) => {
-                return self
-                    .chosen()
-                    .map_or(Action::Consumed, |r| Action::Diff(Box::new(r.pr.clone())));
-            }
-            (CHECKS, _) => {
-                return self
-                    .chosen()
-                    .map_or(Action::Consumed, |r| Action::Ci(Box::new(r.pr.clone())));
-            }
-            (XRAY, _) => {
-                return self.chosen().map_or(Action::Consumed, |r| {
-                    Goal::Xray.open(Box::new(r.pr.clone()))
-                });
             }
             (SNOOZE, _) => {
                 return self.chosen().map_or(Action::Consumed, |r| {

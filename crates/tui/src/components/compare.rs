@@ -43,6 +43,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "Versions compared";
 
@@ -943,6 +944,10 @@ impl Component for CompareView {
 
     fn came_back(&mut self) {
         self.back_at();
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        Subject::of_pr(&self.pr)
     }
 
     fn keymap(&self) -> &'static [Entry] {

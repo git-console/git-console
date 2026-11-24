@@ -34,11 +34,12 @@ use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::{PrAt, Subject};
 use crate::theme::Theme;
 
 mod health;
 
-const ENTRIES: [Entry; 18] = [
+const ENTRIES: [Entry; 19] = [
     Entry {
         keys: &[
             Key::char('j'),
@@ -180,6 +181,7 @@ const ENTRIES: [Entry; 18] = [
         group: Group::GoTo,
         short: "issue",
     },
+    crate::keys::ROW_XRAY,
 ];
 
 const KEYS: &[Entry] = &ENTRIES;
@@ -373,6 +375,14 @@ const CHECKS: usize = 14;
 const PREVIEW: usize = 15;
 const SCROLL_PREVIEW: usize = 16;
 const ISSUE: usize = 17;
+const XRAY: usize = 18;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// From this width on, rows show the commit's short ID (NEX-262).
 const OID_FROM: usize = 160;
@@ -437,8 +447,6 @@ pub struct LandedView {
     /// The landing the user last moved to: a tab's first visit looks for
     /// it, also after a tab that did not list it.
     moved_to: Option<(String, String)>,
-    /// The PR that Enter asked for, until it opens or fails (NEX-51).
-    finding: Option<PrTarget>,
     /// What Enter did, for the header (NEX-157).
     note: Option<Message>,
     /// My world's sync runs now (NEX-157).
@@ -668,7 +676,6 @@ impl LandedView {
             list: Rows::default(),
             places: Places::default(),
             moved_to: None,
-            finding: None,
             note: None,
             reading: false,
             focus: None,
@@ -2550,8 +2557,6 @@ impl LandedView {
                     full_name: row.repo.clone(),
                     number,
                 };
-                self.finding = Some(target.clone());
-                self.note = Some(Message::info(opening(goal, number)));
                 return Action::Find(target, goal);
             }
             PrLink::None => {
@@ -2564,16 +2569,6 @@ impl LandedView {
             }
         }
         Action::Consumed
-    }
-}
-
-/// What a row says while the PR `goal` opens is found (NEX-289).
-pub(super) fn opening(goal: Goal, number: u64) -> String {
-    match goal {
-        Goal::Pr => format!("opening #{number}"),
-        Goal::Diff => format!("opening the diff of #{number}"),
-        Goal::Checks => format!("opening the checks of #{number}"),
-        Goal::Xray => format!("opening the x-ray of #{number}"),
     }
 }
 
@@ -2647,7 +2642,6 @@ impl Component for LandedView {
             // (NEX-231): the header must not offer "open PR". On a commit
             // with no PR number both open its runs (NEX-290).
             OPEN | CHECKS => !self.typing() && self.chosen().is_some_and(opens),
-            DIFF => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
             ISSUE => !self.typing() && self.chosen().is_some_and(|r| !r.closes.is_empty()),
             CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
@@ -2664,10 +2658,10 @@ impl Component for LandedView {
         }
     }
 
-    /// Enter, `d` and `C` on a commit without a known PR say why they
-    /// open nothing.
+    /// Enter, `d`, `C` and `T` on a commit without a known PR say why
+    /// they open nothing.
     fn answers(&self, index: usize) -> bool {
-        matches!(index, OPEN | DIFF | CHECKS) && !self.typing() && self.chosen().is_some()
+        matches!(index, OPEN | DIFF | CHECKS | XRAY) && !self.typing() && self.chosen().is_some()
     }
 
     /// They keep their cells on such a commit while another row shown
@@ -2677,7 +2671,7 @@ impl Component for LandedView {
             return !self.typing() && self.chosen().is_some() && self.any_closes;
         }
         self.answers(index)
-            && if index == DIFF {
+            && if matches!(index, DIFF | XRAY) {
                 self.any_pr
             } else {
                 self.any_open
@@ -2916,6 +2910,29 @@ impl Component for LandedView {
         self.facets.share(memory);
     }
 
+    fn subject(&self) -> Subject<'_> {
+        let Some(row) = self.chosen() else {
+            return Subject::default();
+        };
+        Subject {
+            pr: match row.pr {
+                PrLink::Pr(number) => Some(PrAt::Number(&row.repo, number)),
+                PrLink::None | PrLink::Unknown => None,
+            },
+            ..Subject::default()
+        }
+    }
+
+    /// `C` is the landing's runs on a red one or one with no PR: the
+    /// view's own.
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        let now = self.now_ms.get();
+        match self.chosen() {
+            Some(r) if c_opens_runs(r, now) => &[(DIFF, Goal::Diff), (XRAY, Goal::Xray)],
+            _ => VERBS,
+        }
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         if self.on_health() {
             return HEALTH_KEYS;
@@ -2945,6 +2962,7 @@ impl Component for LandedView {
             (OPEN, _) => return self.find(Goal::Pr),
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
+            (XRAY, _) => return self.find(Goal::Xray),
             (ISSUE, _) => {
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;
@@ -3078,15 +3096,6 @@ impl Component for LandedView {
             }
             Update::Reading(r) => self.reading = r.feeds,
             Update::Scope(scope) => self.scope = scope.clone(),
-            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-            }
-            Update::FindFailed {
-                target, message, ..
-            } if self.finding.as_ref() == Some(target) => {
-                self.finding = None;
-                self.note = Some(Message::failure(message.clone()));
-            }
             Update::PreviewRefresh { .. }
             | Update::PreviewNumber { .. }
             | Update::PreviewNumberFailed { .. }

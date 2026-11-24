@@ -35,6 +35,7 @@ use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::{PrAt, Subject};
 
 pub const NAME: &str = "Log";
 
@@ -621,6 +622,16 @@ impl Component for LogView {
     /// `reopen` fetches the log from the host: Back reads nothing.
     fn on_back(&self) -> Option<Command> {
         None
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        match &self.source {
+            Source::Pr(number) => Subject {
+                pr: Some(PrAt::Number(&self.repo, *number)),
+                ..Subject::default()
+            },
+            Source::Landing { .. } => Subject::default(),
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

@@ -35,10 +35,11 @@ use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{cell, clean, wrap_indented};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 pub const NAME: &str = "CI board";
 
@@ -157,6 +158,7 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "preview",
     },
+    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -172,6 +174,7 @@ const PR: usize = 10;
 const DIFF: usize = 11;
 const SCROLL_PREVIEW: usize = 12;
 const PREVIEW: usize = 13;
+const XRAY: usize = 14;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -1491,6 +1494,18 @@ impl Component for CiBoardView {
         self.facets.share(memory);
     }
 
+    fn subject(&self) -> Subject<'_> {
+        let Some(row) = self.chosen() else {
+            return Subject::default();
+        };
+        self.pr_of(row)
+            .map_or_else(Subject::default, Subject::of_pr)
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        &[(DIFF, Goal::Diff), (XRAY, Goal::Xray)]
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -1536,15 +1551,15 @@ impl Component for CiBoardView {
             CLEAR => self.query.is_some(),
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
-            PR | DIFF => self.chosen_pr().is_some(),
+            PR => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
     }
 
-    /// `p` and `d` keep their cells on a branch's row while a PR's row
+    /// `p`, `d` and `T` keep their cells on a branch's row while a PR's row
     /// is on the board (NEX-289): else `d` moved to `p`'s cell.
     fn reserved(&self, index: usize) -> bool {
-        matches!(index, PR | DIFF) && self.rows.iter().any(|r| self.pr_of(*r).is_some())
+        matches!(index, PR | DIFF | XRAY) && self.rows.iter().any(|r| self.pr_of(*r).is_some())
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
@@ -1636,11 +1651,6 @@ impl Component for CiBoardView {
                 return self
                     .chosen_pr()
                     .map_or(Action::Consumed, |pr| Action::Open(Box::new(pr.clone())));
-            }
-            (DIFF, _) => {
-                return self
-                    .chosen_pr()
-                    .map_or(Action::Consumed, |pr| Action::Diff(Box::new(pr.clone())));
             }
             (OPEN, _) => {
                 let Some(row) = self.chosen() else {

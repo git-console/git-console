@@ -98,6 +98,16 @@ pub enum Goal {
 }
 
 impl Goal {
+    /// What the header says while PR `number` is found.
+    pub fn opening(self, number: u64) -> String {
+        match self {
+            Self::Pr => format!("opening #{number}"),
+            Self::Diff => format!("opening the diff of #{number}"),
+            Self::Checks => format!("opening the checks of #{number}"),
+            Self::Xray => format!("opening the x-ray of #{number}"),
+        }
+    }
+
     /// The action that opens this view of `pr`.
     pub fn open(self, pr: Box<PrSummary>) -> Action {
         match self {

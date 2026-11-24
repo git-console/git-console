@@ -30,6 +30,7 @@ use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 
 /// The view's name; the app closes a PR's refresh when it leaves one.
 pub const NAME: &str = "Pull request";
@@ -3609,6 +3610,10 @@ impl Component for PrDetailView {
     /// again when a view of another PR left (`App::came_back_to`).
     fn on_back(&self) -> Option<Command> {
         None
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        Subject::of_pr(&self.pr)
     }
 
     fn keymap(&self) -> &'static [Entry] {

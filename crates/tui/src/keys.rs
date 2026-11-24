@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::session::{Command, CopyWhat};
 use ngt_core::web::Page;
 
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::components::Component;
 
 /// One key. Shift is ignored when matching: `G` arrives as Shift+G.
@@ -202,7 +202,7 @@ pub const CHECKS: Entry = Entry {
 };
 
 /// `T`: the x-ray of the chosen PR: the PR view's (NEX-33) and a row's
-/// in the list and `:next` (NEX-415), through `Goal::Xray`. Shift and a
+/// on every row that names a PR (NEX-415, NEX-441), through `Goal::Xray`. Shift and a
 /// letter opens a view (NEX-158).
 pub const XRAY: Entry = Entry {
     keys: &[Key::char('T')],
@@ -211,6 +211,22 @@ pub const XRAY: Entry = Entry {
     priority: 7,
     group: Group::GoTo,
     short: "x-ray",
+};
+
+/// The three on the rows of the views that had none before (NEX-441):
+/// last, as `S` and `I`, so they take only cells the other keys leave
+/// free, and no header or footer loses a key it showed.
+pub const ROW_DIFF: Entry = Entry {
+    priority: 10,
+    ..DIFF
+};
+pub const ROW_CHECKS: Entry = Entry {
+    priority: 10,
+    ..CHECKS
+};
+pub const ROW_XRAY: Entry = Entry {
+    priority: 10,
+    ..XRAY
 };
 
 /// `p`: the preview pane beside the list on wide terminals (NEX-254).
@@ -353,8 +369,18 @@ pub fn rank(label: &str, query: &str) -> Option<u8> {
     query.chars().all(|q| rest.any(|c| c == q)).then_some(3)
 }
 
+/// What entry `i` opens of the subject's PR (NEX-441): `d`, `C` and `T`
+/// of a view whose rows name PRs.
+fn verb<C: Component + ?Sized>(view: &C, i: usize) -> Option<Goal> {
+    let verbs = view.row_verbs().iter();
+    verbs.copied().find(|(at, _)| *at == i).map(|(_, g)| g)
+}
+
 /// Whether entry `i` does something now. `COPY` follows the view's `o`.
 pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
+    if verb(view, i).is_some() {
+        return !view.typing() && view.subject().pr.is_some();
+    }
     match copies(view.keymap(), i) {
         Some(open) => open.is_some_and(|o| view.available(o)),
         None => view.available(i),
@@ -365,6 +391,9 @@ pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
 /// cannot (NEX-280). Only `available` entries are offered. `COPY`
 /// follows the view's `o`.
 pub fn runs<C: Component + ?Sized>(view: &C, i: usize) -> bool {
+    if verb(view, i).is_some() {
+        return available(view, i) || view.answers(i);
+    }
     let runs = |i: usize| view.available(i) || view.answers(i);
     match copies(view.keymap(), i) {
         Some(open) => open.is_some_and(runs),
@@ -394,6 +423,12 @@ pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
     let Some(i) = find(entries, &key).filter(|i| runs(view, *i)) else {
         return Action::None;
     };
+    // A row with no known PR says why (`answers`), through the view.
+    if let Some(goal) = verb(view, i)
+        && let Some(pr) = view.subject().pr
+    {
+        return pr.open(goal);
+    }
     let Some(Some(o)) = copies(entries, i) else {
         return view.run(i, key);
     };

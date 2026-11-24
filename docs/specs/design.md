@@ -1386,7 +1386,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `fix-changes`, `fix-review` and `asked`; a term an issue has no
   answer for fails. The preview shows the row's Lane and Why and the
   issue's Fix and Ship from the row; Enter opens the issue view. `z`
-  snoozes an issue as a PR, `d`, `C` and `i` are for PRs only. The
+  snoozes an issue as a PR, `d`, `C` and `T` act on the closing PR the row
+  shows (NEX-441), and `i` is for PRs only. The
   issue rules, the snooze and what is not known are in
   `docs/specs/issues.md`.
   A row that waits on my review says its gates in place of "review

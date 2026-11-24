@@ -505,13 +505,13 @@ actionable.
   too (NEX-349). A view's own keys that the footer must show take
   priority 2 or less: `A` and `L` are 2, and a view key of the same
   priority comes first (the sort is stable; view keys go in first).
-- `d` and `C` on a row with a PR are `keys::DIFF` and `keys::CHECKS`
-  (NEX-289). They return `Action::Diff` or `Action::Ci`; a row that
-  knows its PR only by number returns `Action::Find(target, Goal)`, and
-  the app opens that view when the PR is found. `T` on a row is
-  `keys::XRAY` through `Goal::Xray.open` (NEX-415). Never a second way to
-  open a diff, checks or an x-ray. A view where `d` or `C` means something else
-  (the diff's commit steps, `:ci`'s `C`) keeps its own meaning.
+- `d`, `C` and `T` on a row with a PR are `keys::DIFF`, `CHECKS` and
+  `XRAY`, run once in `keys::dispatch` on the subject's PR (NEX-289,
+  NEX-415, NEX-441). A row that knows its PR only by number returns
+  `Action::Find(target, Goal)`, and the app opens that view when the PR
+  is found. Never a second way to open a diff, checks or an x-ray. A view
+  where a letter means something else (the diff's commit steps, `:ci`'s
+  `C`) keeps its own entry.
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",
   not "back", while a feed has a filter (NEX-159).
@@ -902,3 +902,12 @@ actionable.
   `placed` finds the item in the rows of now. The list and the issues
   keep `ListCursor` and `Viewport` and fill a `Place` from them; their
   rows come later, so they put it back when the rows come.
+- `Component::subject` (NEX-441, `subject.rs`) says what the cursor is
+  on, from what the view holds; it is asked for in each frame, so it
+  allocates nothing. A view whose rows name PRs lists its entries in
+  `row_verbs` by index (`keys::DIFF`, `CHECKS` and `XRAY`, or the `ROW_`
+  ones, which take only free cells): `keys::dispatch` opens them, and the
+  view's `run` gets them only to say why it cannot (`answers`).
+  `Action::Find` says "opening #n" and why it failed in the app: a view
+  keeps no `finding` of its own. What opens late goes through
+  `App::open_late`, which never opens over an input, a popup or a dialog.

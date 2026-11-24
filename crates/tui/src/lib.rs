@@ -12,6 +12,7 @@ pub mod event;
 pub mod format;
 pub mod fx;
 pub mod keys;
+pub mod subject;
 pub mod terminal;
 pub mod theme;
 pub mod themes;

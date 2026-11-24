@@ -559,6 +559,18 @@ pub trait Component {
         None
     }
 
+    /// What the cursor is on (NEX-441), from what the view holds. Asked
+    /// for in each frame: it allocates nothing.
+    fn subject(&self) -> crate::subject::Subject<'_> {
+        crate::subject::Subject::default()
+    }
+
+    /// The entries of the key table that open the subject's PR (its diff,
+    /// its checks, its x-ray), by index: `keys::dispatch` runs them.
+    fn row_verbs(&self) -> &'static [(usize, crate::action::Goal)] {
+        &[]
+    }
+
     /// The list's section holds PR `id`: the breadcrumb starts with the
     /// section only for its own PRs (NEX-349).
     fn lists_pr(&self, _id: &ngt_proto::PrId) -> bool {

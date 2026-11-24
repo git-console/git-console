@@ -4,7 +4,7 @@ expression: "filtered(IconSet::Unicode).screen(200, 50)"
 ---
 " ngt · path src/session/refresh.rs                                                                                                                                                       synced 20m ago "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
+"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            esc   clear filter                                              r      sync                     : command                                                       "
 "  path     file                         j/k   move                                                      /      filter                   A activity      S scope                                         "
 "  open     2 PRs, 1 ?                                                                                   m      older                    L landed        I issues                                        "

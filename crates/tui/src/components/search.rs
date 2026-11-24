@@ -25,10 +25,11 @@ use super::rows::{Gone, Kind, Rows};
 use super::status::{NOT_KNOWN, filter_fact};
 use super::text::{cell, clean, width};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
+use crate::subject::{PrAt, Subject};
 
 pub const NAME: &str = "Search";
 
@@ -112,6 +113,7 @@ const KEYS: &[Entry] = &[
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -125,6 +127,14 @@ const DIFF: usize = 8;
 const CHECKS: usize = 9;
 const PREVIEW: usize = 10;
 const SCROLL_PREVIEW: usize = 11;
+const XRAY: usize = 12;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// Lines each hit takes: the PR, then where the terms show.
 const HIT_LINES: usize = 2;
@@ -873,6 +883,25 @@ impl Component for SearchView {
         scope.asks_outside(self.asked.iter().map(String::as_str))
     }
 
+    fn subject(&self) -> Subject<'_> {
+        match self.chosen() {
+            Some(Item::Pr(h)) => Subject::of_pr(&h.pr),
+            Some(Item::Commit(c)) => Subject {
+                // The PR its row names.
+                pr: match c.pr {
+                    ngt_core::landed::PrLink::Pr(n) => Some(PrAt::Number(&c.repo, n)),
+                    _ => None,
+                },
+                ..Subject::default()
+            },
+            None => Subject::default(),
+        }
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        VERBS
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -881,7 +910,6 @@ impl Component for SearchView {
         match index {
             EDIT => true,
             LEAVE => self.editing,
-            DIFF | CHECKS => self.chosen_pr().is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
@@ -889,10 +917,11 @@ impl Component for SearchView {
         }
     }
 
-    /// `d` and `C` keep their cells on a landed commit while a PR is
-    /// among the hits (NEX-289).
+    /// `d`, `C` and `T` keep their cells on a landed commit with no known
+    /// PR while a PR is among the hits (NEX-289).
     fn reserved(&self, index: usize) -> bool {
-        matches!(index, DIFF | CHECKS) && self.found.as_ref().is_some_and(|f| !f.hits.is_empty())
+        matches!(index, DIFF | CHECKS | XRAY)
+            && self.found.as_ref().is_some_and(|f| !f.hits.is_empty())
     }
 
     fn typing(&self) -> bool {
@@ -921,16 +950,6 @@ impl Component for SearchView {
             (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (LEAVE, _) => self.editing = false,
             (OPEN, _) => return self.open(),
-            (DIFF, _) => {
-                return self
-                    .chosen_pr()
-                    .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
-            }
-            (CHECKS, _) => {
-                return self
-                    .chosen_pr()
-                    .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
-            }
             (EDIT, _) => self.editing = true,
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),

@@ -35,10 +35,11 @@ use super::status::{Fresh, Message, count};
 use super::tabs::Fit;
 use super::text::{clean, fit, right, width};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{age, ago};
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
+use crate::subject::Subject;
 use crate::theme::Theme;
 
 /// The view's name, and its key among top-level views.
@@ -169,6 +170,10 @@ const KEYS: &[Entry] = &[
     },
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-441: the PR the FIX column shows.
+    crate::keys::ROW_DIFF,
+    crate::keys::ROW_CHECKS,
+    crate::keys::ROW_XRAY,
 ];
 
 const OPEN: usize = 0;
@@ -183,6 +188,16 @@ const BROWSE: usize = 8;
 const FACETS: usize = 10;
 const PREVIEW: usize = 11;
 const SCROLL_PREVIEW: usize = 12;
+const DIFF: usize = 13;
+const CHECKS: usize = 14;
+const XRAY: usize = 15;
+
+/// `d`, `C` and `T` on a row with a PR (`Component::row_verbs`).
+const VERBS: &[(usize, Goal)] = &[
+    (DIFF, Goal::Diff),
+    (CHECKS, Goal::Checks),
+    (XRAY, Goal::Xray),
+];
 
 /// What a tab says of its size (NEX-405 rules, as the PR list's).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,6 +374,8 @@ pub struct IssuesView {
     sizes: Vec<IssueTabSize>,
     counts: Vec<Size>,
     widest: Widest,
+    /// A row shown has a closing PR. Set where the rows are built.
+    any_fix: bool,
     now_ms: Cell<i64>,
     /// The key of the tab a sync reads now.
     syncing: Option<String>,
@@ -423,6 +440,7 @@ impl IssuesView {
             sizes: Vec::new(),
             counts: Vec::new(),
             widest: Widest::default(),
+            any_fix: false,
             now_ms: Cell::new(0),
             syncing: None,
             connecting: false,
@@ -598,6 +616,8 @@ impl IssuesView {
                 .sort_by_key(|&i| place.get(&issues[i].id).map_or((0, 0), |p| (1, *p)));
         }
         self.widest = widest(self.shown.iter().filter_map(|&i| issues.get(i)));
+        self.any_fix = (self.shown.iter().filter_map(|&i| issues.get(i)))
+            .any(|i| Subject::of_issue(i).pr.is_some());
         self.cursor.set_total(self.shown.len());
         let found = keep.and_then(|id| {
             (0..self.shown.len()).find(|&pos| self.shown_issue(pos).is_some_and(|i| i.id == id))
@@ -1870,6 +1890,40 @@ impl Component for IssuesView {
         "issues"
     }
 
+    /// `d`, `C` and `T` keep their cells on an issue with no fix read
+    /// (NEX-441), while another row shown has one.
+    fn reserved(&self, index: usize) -> bool {
+        self.answers(index)
+            && if self.on_triage() {
+                self.triage.any_fix()
+            } else {
+                self.any_fix
+            }
+    }
+
+    fn subject(&self) -> Subject<'_> {
+        let row = if self.on_triage() {
+            self.triage.selected().map(|r| &r.issue)
+        } else {
+            self.selected()
+        };
+        row.map_or_else(Subject::default, Subject::of_issue)
+    }
+
+    fn row_verbs(&self) -> &'static [(usize, Goal)] {
+        if self.on_triage() {
+            super::triage::VERBS
+        } else {
+            VERBS
+        }
+    }
+
+    /// `d`, `C` and `T` on an issue with no fix read say why.
+    fn answers(&self, index: usize) -> bool {
+        let verb = self.row_verbs().iter().any(|(i, _)| *i == index);
+        verb && !self.typing() && self.subject().issue.is_some()
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         if self.on_triage() {
             super::triage::KEYS
@@ -2122,6 +2176,12 @@ impl Component for IssuesView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        // With no fix: the app opens the others (`row_verbs`).
+        if self.answers(index) {
+            let why = self.subject().issue.map(crate::subject::no_fix);
+            self.note = why.map(Message::info);
+            return Action::Consumed;
+        }
         if self.on_triage() {
             use super::triage as tr;
             return match index {

@@ -35,7 +35,7 @@ same change as a key.
   key moves as the cursor moves: Enter on an event whose PR is not
   known, `o` on a deleted branch, `enter log` on a check with no
   log, `enter log` on a run that passed, `R` on a job whose workflow
-  passed, `d` and `C` on a row with no known PR, `p` on a branch in
+  passed, `d`, `C` and `T` on a row with no known PR, `p` on a branch in
   `:ci`, `o` on a heading or a file in the path view, `c` on a row of
   the x-ray that is not a version, `T` on a row of the x-ray with no
   file, Enter on a base change in the x-ray (NEX-401) and on its line of
@@ -177,11 +177,11 @@ each one.
 | `i` | PR, landed | the issue the PR closes (the Fixes line, the `closes` tag); a picker with several (NEX-423) |
 | `i` | Triage tab, issue | needs info |
 | `C` | list, PR | checks |
-| `C` | `:next`, landed, activity, search, overlap, path | the checks of the PR on the row (NEX-289) |
+| `C` | `:next`, landed, activity, search, overlap, path, issues, Triage | the checks of the PR on the row (NEX-289); on an issue row the closing PR it shows (NEX-441) |
 | `C` | landed, on a landing that did not pass or a commit with no PR number | its workflow runs (NEX-290, NEX-335): `C runs`; the push tip's runs for a commit inside a push |
 | `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
 | `d` | list, PR | diff |
-| `d` | `:next`, landed, activity, `:ci`, search, overlap, path | the diff of the PR on the row (NEX-289) |
+| `d` | `:next`, landed, activity, `:ci`, search, overlap, path, issues, Triage | the diff of the PR on the row (NEX-289); on an issue row the closing PR it shows (NEX-441) |
 | Ctrl-D | list | hide or show drafts |
 | Ctrl-D Ctrl-U | PR | page down, up |
 | Ctrl-D Ctrl-U | diff | half page down, up |
@@ -229,7 +229,7 @@ each one.
 | `t` | PR | thread outline |
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); from 100 columns `t` opens it beside the diff; below 100 columns `t` shows the tree in place of the diff, with the keys (NEX-258, NEX-298) |
 | `t` | log | times |
-| `T` | list, `:next`, PR | x-ray of the PR: commits, files, threads. In the list and `:next` the PR on the row (NEX-415); an issue row of YOUR ISSUES has none |
+| `T` | PR, and every view whose rows name PRs (list, `:next`, landed, activity, `:ci`, search, overlap, path, issues, Triage) | x-ray of the PR: commits, files, threads. On a row the PR it names (NEX-415, NEX-441); on an issue row the closing PR it shows. A row with no known PR offers none |
 | `T` | diff, x-ray, versions compared | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray, versions compared; NEX-349): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
@@ -265,7 +265,7 @@ each one.
 | Enter | landed, on a commit with no PR number | its workflow runs: no PR, or a PR that is not known (NEX-290). The hint says `enter CI runs` |
 | Enter | landed's Health tab | the check's landings: the All tab with `/repo:R check:NAME` (NEX-316). The hint says `enter its landings`; `o`, `d`, `C`, `/`, `f` and `n`/`N` are not offered on a check |
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
-| Enter `o` `y` | `:next`, on an issue row of YOUR ISSUES | open the issue view, the issue on GitHub, copy its ref (NEX-426). `d`, `C`, `i` act on PR rows only |
+| Enter `o` `y` | `:next`, on an issue row of YOUR ISSUES | open the issue view, the issue on GitHub, copy its ref (NEX-426). `d`, `C` and `T` act on the closing PR the row shows (NEX-441); `i` acts on PR rows only |
 
 The x-ray's `c` picker takes the popup keys to move, Enter to compare
 and `esc` or `q` to close (NEX-233). `:xray compare <PR> v2 v3` (or two
@@ -320,16 +320,18 @@ In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 the popup keys to move, Enter to choose and `esc` or `q` to close. It offers
 resolve or unresolve only when GitHub lets you (NEX-231).
 
-`d` and `C` act on the PR of the chosen row (NEX-289). They open the
-same diff and checks as in the list, on top of the view; Esc comes back
-to the same row. Landed, activity and the path view's merged PRs know
+`d`, `C` and `T` act on the PR of the chosen row (NEX-289, NEX-441). They
+open the same diff, checks and x-ray as in the list, on top of the view;
+Esc comes back to the same row. On an issue row they act on the closing
+PR it shows; with none they say why. Landed, activity and the path view's merged PRs know
 the PR by its number: ngt finds it first, as Enter does. A row with no
 known PR (a direct push, an event whose PR is not known, a red branch,
-a landed commit in search, a heading) does not offer them, except `C`
-on a landing, which opens its runs. A landed commit in search opens
-`:landed` with Enter, and `d` and `C` work there.
-In `:next`, on a `≃` line under a row, `d` and `C` act on the row's own
-PR, as `z` and `o` do.
+a landed commit in search with no PR, an issue with no fix read, a
+heading) does not offer them, except `C` on a landing, which opens its
+runs. A landed commit in search opens `:landed` with Enter. While you
+type or a dialog is open, a PR found late does not open: the header says
+so.
+In `:next`, on a `≃` line under a row, they act on the row's own PR, as `z` and `o` do.
 `:ci` keeps its own `C` (as Enter: a PR's checks, or a branch's red
 commit in landed).
 
