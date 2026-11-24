@@ -7717,6 +7717,38 @@ mod waiting {
         due.into_iter().map(|(node, _)| node).collect()
     }
 
+    /// NEX-310: the heads whose shown CI the read can change come first:
+    /// passing, or no checks. A failing or pending rollup shows as it is,
+    /// and an unknown one stays unknown.
+    #[tokio::test]
+    async fn the_heads_whose_ci_can_change_are_due_first() {
+        let dir = Dir::new("waiting-order");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let states = [
+            Some(CiState::Failure),
+            Some(CiState::Success),
+            Some(CiState::Pending),
+            None,
+            Some(CiState::Success),
+        ];
+        let mut prs: Vec<PrRecord> = states
+            .into_iter()
+            .enumerate()
+            .map(|(i, ci)| with_ci(pr(1, 1 + i as u64, "a", 50 - i as i64), ci, None))
+            .collect();
+        let mut unknown = with_ci(pr(1, 6, "a", 60), None, None);
+        unknown.details.as_mut().unwrap().ci_known = false;
+        prs.push(unknown);
+        cache
+            .record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+        assert_eq!(
+            due(&cache).await,
+            ["PR_1_2", "PR_1_4", "PR_1_5", "PR_1_6", "PR_1_1", "PR_1_3"]
+        );
+    }
+
     #[tokio::test]
     async fn waiting_workflows_make_passing_expected_for_their_head_only() {
         let dir = Dir::new("waiting-head");

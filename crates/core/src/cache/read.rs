@@ -3918,7 +3918,8 @@ pub(super) fn waiting_due(
            AND (p.waiting_head IS NOT p.head_sha OR p.waiting_count > 0
                 OR p.waiting_rollup IS NOT CASE WHEN p.ci_known = 0 THEN 'unknown'
                                                 ELSE coalesce(p.ci_state, 'none') END)
-         ORDER BY p.updated_at_ms DESC, p.pk
+         ORDER BY p.ci_known = 1 AND coalesce(p.ci_state, 'success') = 'success' DESC,
+                  p.updated_at_ms DESC, p.pk
          LIMIT ?2",
     )
     .and_then(|mut s| {

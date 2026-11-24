@@ -347,6 +347,14 @@ actionable.
   never by its place: a resolve moves it down the order. Only a choice
   the user made follows its thread (and scrolls); the default choice
   keeps its place, or each 60 s refresh could scroll the view.
+- The approval check of a sync (NEX-310) is `Approvals` (what it asked,
+  no head twice) and `Checking` (the heads with no answer yet). Every
+  send of a section marks its rows through `Checking::mark`: a step that
+  sends `Update::Section` without it shows heads as passing before their
+  check. `Walk::default()` does not go first; use `Walk::new()`.
+  Measured on cli/cli, 59 PRs: the six queries cost 1 point and 1 to 2 s
+  each; other background requests between them took the rest of the
+  30 s. Priority for all six queries was no faster than for three.
 - Agent records are types in `crates/core/src/records.rs` (NEX-82, ADR
   0025); `agent.rs` fills them. A new field is a struct field, then
   `UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records` records it in

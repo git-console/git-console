@@ -228,6 +228,11 @@ struct State {
     /// for; with none queued, the host returns no PR.
     waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
     waiting_calls: Mutex<Vec<Vec<String>>>,
+    /// With none queued and this set: each head asked is answered, with
+    /// this many workflows that wait, or none (NEX-310).
+    waiting_of: Mutex<Option<std::collections::HashMap<String, u64>>>,
+    /// Whether each `waiting_workflows` call went before other requests.
+    waiting_walks: Mutex<Vec<bool>>,
     /// Answers for `review_asks` (NEX-261), and the PRs each asked for;
     /// with none queued, the host returns no PR.
     asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
@@ -1000,6 +1005,11 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::provider::Waiting>> {
         self.0.request("waiting_workflows").await;
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
+        self.0
+            .waiting_walks
+            .lock()
+            .unwrap()
+            .push(crate::provider::walking());
         if let Some(started) = self.0.waiting_started.lock().unwrap().take() {
             let _ = started.send(());
         }
@@ -1008,7 +1018,19 @@ impl Provider for Fake {
             let _ = gate.await;
         }
         let next = self.0.waiting.lock().unwrap().pop_front();
-        next.unwrap_or(Ok(Vec::new()))
+        let answers = self.0.waiting_of.lock().unwrap();
+        next.unwrap_or_else(|| {
+            Ok(answers.as_ref().map_or_else(Vec::new, |of| {
+                let answer = |n: &String| crate::provider::Waiting {
+                    node_id: n.clone(),
+                    head_sha: "a".repeat(40),
+                    ci_state: Some(CiState::Success),
+                    ci_known: true,
+                    waiting: Some(of.get(n).copied().unwrap_or(0)),
+                };
+                node_ids.iter().map(answer).collect()
+            }))
+        })
     }
 
     async fn review_asks(&self, node_ids: &[String]) -> Result<Vec<crate::provider::ReviewAsks>> {
@@ -3303,6 +3325,147 @@ async fn a_first_sync_shows_each_page_as_it_comes() {
     run.send(Command::Refresh).await;
     run.sync_done().await;
     assert_eq!(*state.first_pages.lock().unwrap(), [Some(10), Some(10)]);
+}
+
+/// The rows of a section whose CI is not known now, and those it shows
+/// as passing.
+fn unknown_and_passing(v: &SectionView) -> (usize, usize) {
+    let ci = |p: &PrSummary| p.details.as_ref().unwrap().ci(clock());
+    let count = |want: fn(&crate::ci::CiNow) -> bool| v.prs.iter().filter(|p| want(&ci(p))).count();
+    (
+        count(|c| matches!(c, crate::ci::CiNow::Unknown(_))),
+        count(|c| *c == crate::ci::CiNow::Known(Some(CiState::Success))),
+    )
+}
+
+/// NEX-310: the heads of a walk's pages are read while the walk runs, a
+/// whole query at a time, and each answer shows at once: the rows do not
+/// wait for the last page or for the reads after it. No head is asked
+/// twice in a sync, also one that still waits, so it sends no query more
+/// than heads need; the first queries go before other requests.
+#[tokio::test(start_paused = true)]
+async fn a_walk_reads_the_approval_checks_of_its_pages_as_they_come() {
+    fresh_clock();
+    let dir = Dir::new("walk-approvals");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=40).map(waiting_pr).collect());
+    *state.page_gap.lock().unwrap() = Duration::from_secs(10);
+    *state.waiting_of.lock().unwrap() = Some([("PR_3".to_owned(), 1)].into());
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    let shows = |rows: usize, unknown: usize| {
+        move |u: &Update| {
+            matches!(u, Update::Section(v) if v.prs.len() == rows
+                && unknown_and_passing(v).0 == unknown)
+        }
+    };
+    run.until(shows(10, 10)).await;
+    let Update::Section(first) = run.until(shows(10, 0)).await else {
+        unreachable!()
+    };
+    // PR 3 waits for an approval: it reads "expected", never passing.
+    assert_eq!(unknown_and_passing(&first), (0, 9));
+    assert!(
+        first.sync.is_none_or(|s| s.last_synced_at_ms.is_none()),
+        "the walk still runs"
+    );
+    run.until(shows(35, 25)).await;
+    run.until(shows(35, 15)).await;
+    run.until(shows(35, 5)).await;
+    run.sync_done().await;
+    let calls = state.waiting_calls.lock().unwrap().clone();
+    let sizes: Vec<usize> = calls.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [10, 10, 10, 10]);
+    let mut asked: Vec<String> = calls.concat();
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 40, "no head is asked twice");
+    assert_eq!(
+        *state.waiting_walks.lock().unwrap(),
+        [true, true, true, false]
+    );
+}
+
+/// NEX-310: while an approval check is not answered, its head says
+/// "checking" whatever sends the section, also after the search is
+/// stored: here the open PR's detail read ends. Before, such an update
+/// showed every head as passing until the check ended. `:next` says the
+/// same.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_approval_check_says_checking_in_every_update() {
+    fresh_clock();
+    let dir = Dir::new("checking-everywhere");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=3).map(waiting_pr).collect());
+    *state.waiting_of.lock().unwrap() = Some(std::collections::HashMap::new());
+    let (release, held) = oneshot::channel();
+    *state.waiting_gate.lock().unwrap() = Some(held);
+    let (started, at_waiting) = oneshot::channel();
+    *state.waiting_started.lock().unwrap() = Some(started);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    at_waiting.await.unwrap();
+    // The detail read ends and sends the list again.
+    let mut d = detail_of(3, "SUCCESS");
+    d.pr = waiting_pr(3);
+    state.details.lock().unwrap().push_back(Ok(d));
+    run.drain();
+    let from = run.seen.len();
+    run.send(Command::Open(pr_id(3))).await;
+    run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
+        .await;
+    run.until(|u| matches!(u, Update::Section(_))).await;
+    let Update::Section(v) = run.seen.last().unwrap().clone() else {
+        unreachable!()
+    };
+    assert!(run.seen.len() > from);
+    let synced = v.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+    assert!(synced.is_some(), "the search is stored");
+    assert_eq!(unknown_and_passing(&v), (3, 0));
+    run.send(Command::Next { sync: false }).await;
+    let Update::Next { shown, .. } = run.until(|u| matches!(u, Update::Next { .. })).await else {
+        unreachable!()
+    };
+    let rows = &shown.queue.rows;
+    assert!(
+        rows.len() == 3
+            && rows
+                .iter()
+                .all(|r| r.pr.details.as_ref().unwrap().checking_waiting),
+        "{rows:#?}"
+    );
+    release.send(()).unwrap();
+    run.sync_done().await;
+    assert_eq!(unknown_and_passing(last_section(&run.seen)), (0, 3));
+}
+
+/// NEX-310: a check that fails while the walk runs stops the checks of
+/// this sync, as one after it does: the list is stored, and the section
+/// says why its rows may be wrong.
+#[tokio::test(start_paused = true)]
+async fn a_failed_approval_check_of_a_walk_stops_the_rest_and_says_why() {
+    fresh_clock();
+    let dir = Dir::new("walk-approval-fails");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=40).map(waiting_pr).collect());
+    *state.page_gap.lock().unwrap() = Duration::from_secs(10);
+    state
+        .waiting
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("the read failed".into())));
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
+    let last = last_section(&run.seen);
+    assert_eq!(last.prs.len(), 40);
+    let sync = last.sync.as_ref().unwrap();
+    assert!(sync.last_synced_at_ms.is_some() && sync.last_error.is_none());
+    assert!(sync.waiting_error.is_some());
 }
 
 /// A connected session whose section holds PRs 1 to 3 from a complete

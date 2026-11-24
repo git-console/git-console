@@ -2168,6 +2168,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- CI of list rows is known sooner on a first sync (NEX-310). ngt reads
+  the workflows that wait for approval while the search still runs, and
+  each answer shows at once. On cli/cli (59 PRs) the first rows settle
+  after about 5 s and the last after about 17 s, both about 32 s before.
+  It sends no query more.
+- While a sync still checks for workflows that wait for approval, a row
+  says `?` in every update (NEX-310). Before, a read that ended meanwhile
+  (a preview, an open PR) showed rows as passing before their check
+  answered.
 - Unsent triage decisions, issue snoozes and the mark of a send that may
   have gone out stay when ngt builds the cache again for new token scopes
   or another version (#645). Before, they were deleted, and a decision

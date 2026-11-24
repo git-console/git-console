@@ -780,8 +780,12 @@ only when the stored field of its own direction is 0.
    walk may stop (a failure, a quit) before they are read. A walk that
    fails keeps the pages it stored, prunes nothing and leaves the sync
    facts as they were (time, completeness, total); only the error is
-   stored, as for any failure. After the sync, the usual rule holds: up to
-   60 due heads per sync are read (NEX-89). The first page holds 10 PRs,
+   stored, as for any failure. While the walk runs, the due heads of its
+   pages are read, 10 per query and only whole queries, so a sync sends
+   no query more (NEX-310). The rest are read after the sync is stored.
+   Up to 60 due heads per sync are read (NEX-89), no head twice. Each
+   answer shows at once. Until its answer, a head of the running sync
+   says "checking" in every update of its section and in `:next`. The first page holds 10 PRs,
    so the first rows come after about 2 s, not after the whole walk (58
    PRs on cli/cli, after `r`: median 2.2 s against 9.0 s, 5 runs each),
    and a sync can take one page (1 point) more.
@@ -1143,8 +1147,10 @@ only when the stored field of its own direction is 0.
       apply only while the row's head is `waiting_head`. With some
       waiting, "passing" and "no checks" read "expected"
       (`PrDetailsView::ci`); failing and pending stay.
-    - After each section sync, the open rows that are due are read, most
-      recently updated first, 10 per query, at most 60: a new head, a
+    - With each section sync (rule 6), the open rows that are due are
+      read: first those that show "passing" or "no checks", which the
+      read can change, then most recently updated first (NEX-310); 10 per
+      query, at most 60: a new head, a
       rollup that changed since the read (a read right after a push can
       come before GitHub made the suites), or workflows still waiting.
       The PR detail reads them too. A read never replaces a newer one. A
