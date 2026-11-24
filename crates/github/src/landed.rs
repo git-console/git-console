@@ -1798,7 +1798,7 @@ struct Sha {
 /// The merge base of `tip` and `other`, from page 2 of their compare:
 /// GitHub lists the changed files on page 1 only (founder report
 /// 2026-11-06). Page 1 of a release against a chain commit on
-/// awlab-io/app took up to 1 MB; page 2 took 11 to 14 KB, with the same
+/// a private repo took up to 1 MB; page 2 took 11 to 14 KB, with the same
 /// merge base.
 pub async fn merge_base(
     client: &Client,

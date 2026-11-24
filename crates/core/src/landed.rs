@@ -3098,7 +3098,7 @@ pub(crate) struct Chain<'a> {
 ///
 /// Its merge base with the tip is on the chain when the release was cut
 /// from the branch. A release cut on its own line and merged back has its
-/// merge base off the chain: on awlab-io/app every release is a merge of
+/// merge base off the chain: in one private repo every release is a merge of
 /// the last release and a commit of the branch (founder report
 /// 2026-11-06). Then the release's own history is read newest first, and
 /// the newest chain commit in it is the one it holds. The chain is a

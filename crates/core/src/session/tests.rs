@@ -13911,7 +13911,7 @@ mod landed {
         );
     }
 
-    /// Founder report 2026-11-06 (awlab-io/app): each release is a merge
+    /// Founder report 2026-11-06 (a private repo): each release is a merge
     /// of the last release and a commit of the branch, and the release
     /// line is merged back. Its merge base with the tip is the release
     /// itself, off the first-parent chain. Its history places it: the

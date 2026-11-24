@@ -1027,7 +1027,7 @@ only when the stored field of its own direction is 0.
     holds: its own commit's when that is on the chain, else its merge base
     with the branch (a REST compare `tip...tag`, read from page 2, which
     lists no files) when that is on the chain. A merge base off the chain
-    (a release cut on its own line and merged back, as on awlab-io/app;
+    (a release cut on its own line and merged back, as in one private repo;
     founder report 2026-11-06) is placed from the tag's own newest 100
     ancestors: the newest chain commit among them, kept only when a
     compare shows the tag does not hold the next chain commit up (the

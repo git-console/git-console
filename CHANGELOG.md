@@ -2781,7 +2781,7 @@ tool copies the matching section into the GitHub release notes.
   error. A short part of a small log is read again, and an empty log
   (416, `bytes */0`) reads as empty.
 - Landed names the right release on a repo that cuts each release on
-  its own line and merges it back, as awlab-io/app does (founder report
+  its own line and merges it back, as one private repo does (founder report
   2026-11-06). Such a release is its own merge base with the branch, off
   the first-parent chain, and ngt stored it as holding no commit: rows
   showed "unreleased", and from the moment one release was placed on

@@ -109,7 +109,7 @@ actionable.
 - Releases (NEX-65): the activity feed has no tag events; poll the list.
   Read a merge base from page 2 of the compare (`per_page=1&page=2`):
   page 1 lists the changed files, and either order can be large (up to
-  1 MB on awlab-io/app, 835 KB for `tag...tip` on cli/cli); page 2 holds
+  1 MB on a private repo, 835 KB for `tag...tip` on cli/cli); page 2 holds
   the same merge base in 11 to 14 KB. A release cut on its own line and
   merged back is its own merge base, off the first-parent chain: it is
   placed from its newest ancestors (`ancestors`, IDs only) and one
