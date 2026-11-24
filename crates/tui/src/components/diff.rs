@@ -63,6 +63,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::diff::find::{self, Found, Mark};
+use ngt_core::diff::moves::Checked;
 use ngt_core::diff::order::Order;
 use ngt_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
 use ngt_core::diff::{
@@ -585,6 +586,9 @@ enum Item {
     Thread(usize),
     /// Line `k` of an unfolded thread's text.
     Text(usize, usize),
+    /// Before the first line of a block that moved (NEX-300), by that
+    /// line's row: where it came from, or where it went.
+    Moved(usize),
     /// Piece `k` (1, 2, …) of a wrapped line, by its row (NEX-177).
     Wrap(usize, usize),
     /// A row of the split view (NEX-177): the old side's row and the new
@@ -651,6 +655,8 @@ struct Drawn<'a> {
     /// Its change only touches whitespace and `W` hides such changes
     /// (NEX-258): drawn faint, not as a change.
     space: bool,
+    /// Its block moved (NEX-300).
+    moved: bool,
     /// The `/` filter's matches in its text (NEX-296), by start.
     found: &'a [Mark],
 }
@@ -1733,7 +1739,7 @@ impl DiffView {
             let place = |a: Item| {
                 place_of(&built.items, a).or_else(|| {
                     let r = match a {
-                        Item::Row(r) | Item::Wrap(r, _) => r,
+                        Item::Row(r) | Item::Wrap(r, _) | Item::Moved(r) => r,
                         Item::Pair(l, r, _) => l.or(r)?,
                         Item::NoMatch(..) => return built.items.len().checked_sub(1),
                         _ => return None,
@@ -1849,6 +1855,15 @@ impl DiffView {
                 }
             }
         };
+        // A move's head is before its first line, on each side.
+        let moved_head = |s: &mut Shown, r: usize| {
+            if line(r).is_some_and(|l| {
+                let m = l.moved.and_then(|k| d.moves.list.get(k));
+                m.is_some_and(|m| r == m.old.row || r == m.new.row)
+            }) {
+                s.items.push(Item::Moved(r));
+            }
+        };
         let count = |r: Option<usize>, width: usize| match r.and_then(|r| line(r).map(|l| (r, l))) {
             Some((r, l)) => measure(At::Row(r), &l.text, width),
             None => 1,
@@ -1912,6 +1927,9 @@ impl DiffView {
             for k in 0..minus.len().max(plus.len()) {
                 let (l, r) = (minus.get(k).copied(), plus.get(k).copied());
                 let n = count(l, left_room).max(count(r, right_room));
+                for side in [l, r].into_iter().flatten() {
+                    moved_head(s, side);
+                }
                 s.items.extend((0..n).map(|p| Item::Pair(l, r, p)));
                 for side in [l, r].into_iter().flatten() {
                     threads(s, after(side));
@@ -2030,6 +2048,7 @@ impl DiffView {
                 gap_lines(&mut s, g);
             }
             if !open || folding {
+                moved_head(&mut s, r);
                 s.items.push(Item::Row(r));
             }
             if line(r).is_some() {
@@ -2164,7 +2183,7 @@ impl DiffView {
     fn row(&self, at: usize) -> Option<&Row> {
         let d = self.diff.as_ref()?;
         match self.shown().items.get(at).copied() {
-            Some(Item::Row(r) | Item::Wrap(r, _)) => d.rows.get(r),
+            Some(Item::Row(r) | Item::Wrap(r, _) | Item::Moved(r)) => d.rows.get(r),
             Some(Item::Pair(l, r, _)) => l.or(r).and_then(|r| d.rows.get(r)),
             _ => None,
         }
@@ -2568,10 +2587,13 @@ impl DiffView {
     /// at the end; its first line shows on the third line, as `]` puts a
     /// hunk's head on the second.
     fn next_unseen(&mut self) {
-        let here = self.top.get() + 2;
         // One walk over the rows on screen from here, round at the end.
         let target = {
             let shown = self.shown();
+            let mut here = self.top.get() + 2;
+            if matches!(shown.items.get(here), Some(Item::Moved(..))) {
+                here += 1;
+            }
             let seen = self.seen.borrow();
             let n = shown.items.len();
             (1..=n).map(|d| (here + d) % n.max(1)).find(|&p| {
@@ -2592,7 +2614,14 @@ impl DiffView {
         };
         let folded_unseen = self.hide_space && unseen();
         match target {
-            Some(p) => self.top.set(p.saturating_sub(2).min(self.max_top())),
+            Some(p) => {
+                // The head of a move over the first line stays in sight.
+                let head = p.checked_sub(1).and_then(|b| {
+                    matches!(self.shown().items.get(b), Some(Item::Moved(..))).then_some(3)
+                });
+                let top = p.saturating_sub(head.unwrap_or(2));
+                self.top.set(top.min(self.max_top()));
+            }
             None if self.hunk_ids.is_empty() => self.note("no hunk to see"),
             None if self.found().is_some() && unseen() => {
                 self.note("every hunk shown is seen · esc shows the others")
@@ -3316,7 +3345,7 @@ impl DiffView {
     /// on top stays, or its file's header when it folds away.
     fn toggle_generated(&mut self) {
         let row = match self.shown().items.get(self.top.get()).copied() {
-            Some(Item::Row(r) | Item::Wrap(r, _)) => Some(r),
+            Some(Item::Row(r) | Item::Wrap(r, _) | Item::Moved(r)) => Some(r),
             Some(Item::Pair(l, r, _)) => l.or(r),
             _ => None,
         };
@@ -3705,6 +3734,7 @@ impl DiffView {
                 Span::styled(format!("reading{} · ", t.icons.ellipsis), t.muted),
             );
         }
+        spans.extend(self.moves_note(t));
         Some(Line::from(spans))
     }
 
@@ -3800,6 +3830,7 @@ impl DiffView {
         {
             spans.push(Span::styled(" · the PR has moved", t.warn));
         }
+        spans.extend(self.moves_note(t));
         Some(Line::from(spans))
     }
 
@@ -3910,6 +3941,16 @@ impl DiffView {
                 t.warn,
             ));
         }
+        // NEX-300: nothing was checked. A partial check is said last,
+        // where it fits: each file it left out says it too.
+        let moves = self.moves_note(t);
+        let partial = self
+            .diff
+            .as_ref()
+            .is_some_and(|d| d.moves.checked == Checked::Partial);
+        if !partial {
+            spans.extend(moves.clone());
+        }
         // The header says it failed; here is why. A moved PR: the diff on
         // screen is of an older head, so it may be untrue.
         if let Some(e) = &self.error {
@@ -3959,8 +4000,14 @@ impl DiffView {
         if let Some((seen, short)) = self.seen_summary() {
             let used = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
             let right = format!("{seen} ");
+            let note = moves.filter(|_| partial);
+            let note_w = note.as_ref().map_or(0, |n| width(&n.content));
             match cols.checked_sub(used(&spans) + width(&right)) {
-                Some(gap) if gap >= 2 => {
+                Some(mut gap) if gap >= 2 => {
+                    if gap >= note_w + 2 {
+                        spans.extend(note);
+                        gap -= note_w;
+                    }
                     spans.push(Span::raw(" ".repeat(gap)));
                     spans.push(Span::styled(right, t.muted));
                 }
@@ -3969,11 +4016,17 @@ impl DiffView {
                 // cut word or a bare ` · ` at the edge.
                 _ => {
                     spans.insert(layout_at, Span::styled(format!(" · {short}"), t.muted));
+                    let whole = spans.len();
                     while spans.len() > layout_at && used(&spans) > cols {
                         spans.pop();
                     }
+                    if spans.len() == whole && used(&spans) + note_w <= cols {
+                        spans.extend(note);
+                    }
                 }
             }
+        } else if partial {
+            spans.extend(moves);
         }
         Line::from(spans)
     }
@@ -4096,6 +4149,7 @@ impl DiffView {
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
         spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
+        spans.extend(self.moves_note(t));
         Line::from(spans)
     }
 
@@ -4140,7 +4194,22 @@ impl DiffView {
                 ),
                 t.muted,
             ),
-            Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.muted),
+            Row::Note(text) => {
+                let mut spans = vec![Span::styled(format!("   {}", clean(text)), t.muted)];
+                // NEX-300: lines GitHub counts and ngt does not have.
+                let counted = self.file_of_row(at).is_some_and(|i| {
+                    self.versions.is_none()
+                        && self
+                            .files()
+                            .get(i)
+                            .is_some_and(|f| f.patch.is_none() && f.additions + f.deletions > 0)
+                        && self.diff.as_ref().is_some_and(|d| !d.generated[i])
+                });
+                if counted && !self.narrowed() {
+                    spans.push(Span::styled(" · not checked for moves", t.muted));
+                }
+                Line::from(spans)
+            }
             // A head `/` folds (NEX-296) does not say what is hidden
             // around it: its match does.
             Row::Hunk(h) => match self.hunk_gap.get(&at) {
@@ -4264,6 +4333,78 @@ impl DiffView {
         Line::from(spans)
     }
 
+    /// The head of a block that moved (NEX-300, founder 2026-11-03: D7),
+    /// before its first line: its lines, then where it came from (its new
+    /// place) or went (its old one), how much its indent grew and how many
+    /// lines changed in it.
+    fn moved_line(&self, r: usize, ctx: &Ctx<'_>, num_w: usize, cols: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let Some((d, Row::Line(l))) = self.diff.as_ref().zip(self.row_at(r)) else {
+            return Line::default();
+        };
+        let Some(m) = l.moved.and_then(|k| d.moves.list.get(k)) else {
+            return Line::default();
+        };
+        let (here, there, way) = if l.kind == LineKind::Added {
+            (m.new, m.old, "from")
+        } else {
+            (m.old, m.new, "to")
+        };
+        let range = |s: ngt_core::diff::moves::Side| match s.last {
+            last if last == s.first => s.first.to_string(),
+            last => format!("{}-{last}", s.first),
+        };
+        let lines = |s: ngt_core::diff::moves::Side| {
+            let what = if s.last == s.first { "line" } else { "lines" };
+            format!("{what} {}", range(s))
+        };
+        let lead = format!(
+            "{}{} · ",
+            " ".repeat(text_indent(num_w).saturating_sub(2 + HUNK_RAIL)),
+            lines(here)
+        );
+        let mut tail = String::new();
+        if m.indent != 0 {
+            let sign = if m.indent > 0 { "+" } else { t.icons.minus };
+            tail.push_str(&format!(" · indent {sign}{}", m.indent.abs()));
+        }
+        if m.changed > 0 {
+            let lines = super::status::count(m.changed as u64, "line", "lines");
+            tail.push_str(&format!(" · {lines} changed in it"));
+        }
+        let words = if here.file == there.file {
+            format!("{} moved {way} {}", t.icons.moved, lines(there))
+        } else {
+            // A removed line's file had its old name. The path is host
+            // text: `fit_middle` cleans it.
+            let path = d.files().get(there.file).map_or("", |f| match way {
+                "from" => f.previous_path.as_deref().unwrap_or(&f.path),
+                _ => &f.path,
+            });
+            let words = format!("{} moved {way} ", t.icons.moved);
+            let place = format!(" {}", range(there));
+            let used = width(&lead) + width(&words) + width(&place) + width(&tail);
+            let path = fit_middle(path, cols.saturating_sub(used).max(8), t.icons.ellipsis);
+            format!("{words}{path}{place}")
+        };
+        Line::from(vec![
+            Span::styled(lead, t.faint),
+            Span::styled(words, t.new),
+            Span::styled(tail, t.muted),
+        ])
+    }
+
+    /// What was not checked for moves (NEX-300), for the header: never
+    /// that nothing moved.
+    fn moves_note(&self, t: &crate::theme::Theme) -> Option<Span<'static>> {
+        let words = match self.diff.as_ref()?.moves.checked {
+            Checked::All | Checked::No => return None,
+            Checked::Partial => " · moves partial",
+            Checked::TooLarge => " · moves not checked (too large)",
+        };
+        Some(Span::styled(words, t.warn))
+    }
+
     /// The last row while `/` filters (NEX-296): how many files have no
     /// match, and apart how many have no lines to search, as a file
     /// header's rule.
@@ -4322,6 +4463,7 @@ impl DiffView {
         match self.diff.as_ref().map(|d| &d.rows[at]) {
             Some(Row::Line(l)) => {
                 let space = self.hide_space && l.space_only;
+                let moved = l.moved.is_some();
                 Drawn {
                     at: At::Row(at),
                     text: &l.text,
@@ -4334,6 +4476,7 @@ impl DiffView {
                     hidden_chars: l.hidden_chars > 0,
                     inner: l.inner,
                     space,
+                    moved,
                     found: self.found().map_or(&[], |f| f.marks_of(at)),
                 }
             }
@@ -4349,6 +4492,7 @@ impl DiffView {
                 hidden_chars: false,
                 inner: None,
                 space: false,
+                moved: false,
                 found: &[],
             },
         }
@@ -4377,6 +4521,7 @@ impl DiffView {
             hidden_chars: text.hidden_chars.get(at).is_some_and(|n| *n > 0),
             inner: None,
             space: false,
+            moved: false,
             found: &[],
         })
     }
@@ -4405,7 +4550,7 @@ impl DiffView {
                     numbers,
                 ),
             ];
-            lead.extend(sign(l, mark, style));
+            lead.extend(sign(l, mark, style, t));
             lead
         } else {
             vec![
@@ -4496,7 +4641,7 @@ impl DiffView {
                 format!("{:>num_w$} ", n.map_or(String::new(), |n| n.to_string())),
                 numbers,
             )];
-            lead.extend(sign(l, mark, style));
+            lead.extend(sign(l, mark, style, t));
             lead
         } else {
             vec![
@@ -4581,6 +4726,7 @@ impl DiffView {
         // syntax colour. The sign and the numbers still say it without
         // colour.
         let tint = t.tints().filter(|_| !l.space).and_then(|k| match l.kind {
+            _ if l.moved => Some((k.moved, k.moved)),
             LineKind::Added => Some((k.added, k.added_word)),
             LineKind::Removed => Some((k.removed, k.removed_word)),
             LineKind::Context | LineKind::NoNewline => None,
@@ -5013,7 +5159,18 @@ impl DiffView {
             Some(_) => Span::styled(t.icons.hunk_track, t.faint),
             None => Span::raw(" "),
         };
-        let tone = |r: Option<usize>| r.map_or(t.muted, |r| drawn_style(&self.drawn(r), t).2);
+        // A moved line's numbers are faint: its rail takes its sign's tone
+        // (NEX-300).
+        let tone = |r: Option<usize>| {
+            r.map_or(t.muted, |r| {
+                let l = self.drawn(r);
+                if l.moved && !l.space {
+                    t.new
+                } else {
+                    drawn_style(&l, t).2
+                }
+            })
+        };
         let railed = |q: usize, tone: Style, mut line: Line<'static>| {
             line.spans.insert(0, rail_cell(q, tone));
             line
@@ -5047,6 +5204,7 @@ impl DiffView {
                         self.thread_row(k, open, chosen, ctx, num_w, cols),
                     )
                 }
+                Item::Moved(r) => railed(q, t.new, self.moved_line(r, ctx, num_w, cols)),
                 Item::Text(k, j) => railed(
                     q,
                     t.muted,
@@ -5713,7 +5871,8 @@ fn marks(items: &[Item], d: &DiffRows, counted: bool) -> Vec<[u32; 4]> {
                 }
             }
             Item::Thread(_) => acc[2] += 1,
-            Item::Text(..) | Item::Ctx(..) | Item::Tail(_) | Item::NoMatch(..) => {}
+            Item::Text(..) | Item::Moved(_) | Item::Ctx(..) | Item::Tail(_) | Item::NoMatch(..) => {
+            }
         }
         out.push(acc);
     }
@@ -5790,10 +5949,14 @@ fn gutter(l: Option<&Drawn<'_>>, t: &crate::theme::Theme) -> Span<'static> {
 /// patch of patches' line (NEX-247) a changed sign is in reverse video, so
 /// it never reads as the patch's own `+` or `-` that starts the text (as
 /// `git range-diff`'s dual colour).
-fn sign(l: &Drawn<'_>, mark: &str, style: Style) -> Vec<Span<'static>> {
+fn sign(l: &Drawn<'_>, mark: &str, style: Style, t: &crate::theme::Theme) -> Vec<Span<'static>> {
     match (l.inner, l.kind) {
         (Some(_), LineKind::Added | LineKind::Removed) => vec![
             Span::styled(mark.to_owned(), style.add_modifier(Modifier::REVERSED)),
+            Span::styled(" ", style),
+        ],
+        _ if l.moved && !l.space => vec![
+            Span::styled(mark.to_owned(), t.new),
             Span::styled(" ", style),
         ],
         _ => vec![Span::styled(format!("{mark} "), style)],
@@ -5819,6 +5982,8 @@ fn drawn_style(l: &Drawn<'_>, t: &crate::theme::Theme) -> (&'static str, Style, 
     let (mark, style, numbers) = line_style(l.kind, t);
     if l.space {
         (mark, t.faint, t.faint)
+    } else if l.moved {
+        (t.icons.moved, style, t.faint)
     } else {
         (mark, style, numbers)
     }
@@ -5852,6 +6017,12 @@ fn place_of(items: &[Item], a: Item) -> Option<usize> {
         Item::Tail(g) => return items.iter().position(|it| *it == Item::Tail(g)),
         Item::NoMatch(..) => {
             return items.iter().position(|it| matches!(it, Item::NoMatch(..)));
+        }
+        Item::Moved(r) => {
+            if let Some(p) = items.iter().position(|it| *it == a) {
+                return Some(p);
+            }
+            r
         }
         Item::Row(r) | Item::Wrap(r, _) => r,
         Item::Pair(l, r, _) => l.or(r)?,
@@ -7107,6 +7278,46 @@ mod tests {
         assert!(matches!(d.rows.last(), Some(Row::Note(_))), "{:?}", d.rows);
         assert_eq!(marks(&items, &d, true).last(), Some(&[1, 0, 0, 0]));
         assert_eq!(marks(&items, &d, false).last(), Some(&[0, 0, 0, 0]));
+    }
+
+    /// NEX-300: the path in a move's head is host text, so it is
+    /// cleaned. A renamed file's removed lines had its old name.
+    #[test]
+    fn a_moves_head_cleans_its_path() {
+        let line = "let total = compute_the_total();";
+        let mut old = file("new\u{202e}.rs", &format!("@@ -1,2 +1 @@\n x\n-{line}"));
+        old.previous_path = Some("old\u{202e}\u{1b}[31m.rs".into());
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![old, file("b.rs", &format!("@@ -1 +1,2 @@\n x\n+{line}"))],
+                files_total: 2,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        let theme = crate::theme::Theme::new(IconSet::Unicode, false);
+        let links = crate::components::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        let m = v.diff.as_ref().unwrap().moves.list[0];
+        let words = |row| v.moved_line(row, &ctx, 1, 120).to_string();
+        let head = words(m.new.row);
+        assert!(head.contains("⇄ moved from old"), "{head:?}");
+        assert!(head.ends_with(" 2"), "{head:?}");
+        assert!(!head.contains(['\u{202e}', '\u{1b}']), "{head:?}");
+        assert!(words(m.old.row).ends_with("⇄ moved to b.rs 2"));
     }
 
     /// NEX-257 audit: the same diff again (a fresh fetch after the stored

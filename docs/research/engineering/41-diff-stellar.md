@@ -170,7 +170,9 @@ Recommend (a).
  org/api-gateway#4812 · since your review (a1b2c3d..3f7d57f, 2 pushes) · 3 files · +9 −4 · i whole PR
 ```
 
-**P2.3 Moved code (L, medium risk: accuracy). D7.**
+**P2.3 Moved code (L, medium risk: accuracy). D7.** Built in NEX-300 with
+the spike's anchor rule, not the rule below: 21% of its marks were false.
+`docs/specs/design.md` holds what shipped.
 In core, when the rows are built: use git's `--color-moved=blocks` rule.
 A block of removed lines and a block of added lines that hold the same
 text (at least 20 alphanumeric characters), in any file, are a move.

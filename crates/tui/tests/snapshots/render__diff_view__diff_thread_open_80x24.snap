@@ -21,7 +21,7 @@ expression: screen
 "╎  2  2   One per account.                                                     ┃"
 "╎     3 + Locks are held briefly.                                              ┃"
 "─ M fixtures/big.json  +40000 −40000 · file 3/5 ───────────────────────────────┃"
-"   too large to show here (80000 changed lines)                                ┃"
+"   too large to show here (80000 changed lines) · not checked for moves        ┃"
 "─ D assets/logo.png  +0 −0 · file 4/5 ─────────────────────────────────────────⋅"
 "   binary file                                                                 +"
 "─ A src/lock.rs  +3 −0 · not seen · file 5/5 ──────────────────────────────────+"

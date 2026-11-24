@@ -859,3 +859,7 @@ actionable.
   `None` there, so every PR key stays off an issue row. `available`
   lists the keys an issue row takes; `y` works through `o`'s
   `Page::Issue`. The issue preview is `Below::Key(None)`: no read.
+- A move's head in the diff (NEX-300) is `Item::Moved(row)`, not a row
+  of the diff: seen marks, searches and line counts do not see it. A
+  code that matches on `Item` for the row on top takes its row too, or
+  the place is lost when the layout changes.

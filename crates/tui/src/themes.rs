@@ -94,6 +94,10 @@ pub struct Scheme {
     pub added_word: [u8; 3],
     pub removed: [u8; 3],
     pub removed_word: [u8; 3],
+    /// Behind moved code (NEX-300), and with the colour-blind palette:
+    /// its blue is the added lines'.
+    pub moved: [u8; 3],
+    pub blind_moved: [u8; 3],
     pub blind: [u8; 3],
     pub blind_added: [u8; 3],
     pub blind_added_word: [u8; 3],
@@ -532,6 +536,19 @@ fn build(t: &Table, kind: Background) -> Scheme {
     let state = |v: u32, tint: [u8; 3]| reach(rgb(v), ink, &[bg, surface, selection, tint], TEXT);
     // Code sits on the background and on the line tints.
     let code = |v: u32| reach(rgb(v), ink, &[bg, added, removed], TEXT);
+    let codes = [t.keyword, t.function, t.types, t.literal, t.field].map(code);
+    let pending = state(t.pending, bg);
+    let (good, alert) = (state(t.good, added), state(t.alert, removed));
+    let blind = state(t.blind, blind_added);
+    // Moved code is every colour of code on a faint tint, or its line's
+    // colour: the tint gives way until each of them reads.
+    let on_moved = [codes.as_slice(), &[fg, good, alert, blind]].concat();
+    let under_moved = |hue: [u8; 3], alpha: f64| {
+        (0..=20)
+            .map(|i| blend(hue, bg, alpha * (1.0 - f64::from(i) / 20.0)))
+            .find(|x| on_moved.iter().all(|c| contrast(*c, *x) >= TEXT))
+            .unwrap_or(bg)
+    };
     let muted = tone(t.muted, TEXT);
     let faint = tone(t.faint, FAINT);
     let selected_muted = if contrast(muted, selection) >= TEXT - 0.1 {
@@ -553,23 +570,25 @@ fn build(t: &Table, kind: Background) -> Scheme {
         surface,
         selection,
         accent: state(t.accent, bg),
-        good: state(t.good, added),
-        alert: state(t.alert, removed),
+        good,
+        alert,
         warn: state(t.warn, bg),
-        pending: state(t.pending, bg),
+        pending,
         notable: state(t.notable, bg),
         added,
         added_word,
         removed,
         removed_word,
-        blind: state(t.blind, blind_added),
+        moved: under_moved(pending, 0.13),
+        blind_moved: under_moved(fg, 0.1),
+        blind,
         blind_added,
         blind_added_word,
-        keyword: code(t.keyword),
-        function: code(t.function),
-        types: code(t.types),
-        literal: code(t.literal),
-        field: code(t.field),
+        keyword: codes[0],
+        function: codes[1],
+        types: codes[2],
+        literal: codes[3],
+        field: codes[4],
         blind_code: [t.keyword, t.function, t.types, t.literal, t.field].map(|c| c == t.blind),
         selected_muted,
         selected_faint,
@@ -617,6 +636,18 @@ mod tests {
                 for tint in [s.added, s.added_word, s.removed, s.removed_word] {
                     let ratio = contrast(s.fg, tint);
                     assert!(ratio >= 4.5, "{name:?} {kind:?} tint: {ratio:.2}");
+                }
+                // Every colour of code reads on moved code's tint, which
+                // can be told from the background (NEX-300).
+                for tint in [s.moved, s.blind_moved] {
+                    for c in [
+                        s.fg, s.good, s.alert, s.blind, s.keyword, s.function, s.types, s.literal,
+                        s.field,
+                    ] {
+                        let ratio = contrast(c, tint);
+                        assert!(ratio >= 4.4, "{name:?} {kind:?} moved: {ratio:.2}");
+                    }
+                    assert_ne!(tint, s.bg, "{name:?} {kind:?}");
                 }
             }
         }

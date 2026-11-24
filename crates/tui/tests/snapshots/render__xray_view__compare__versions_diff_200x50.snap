@@ -10,7 +10,7 @@ expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 
 "                                        }/{ next/previous file                                          t   files pane  E whole file    L landed                                                        "
 "                                        esc back                                                        r   sync        W whitespace    T path          ? all keys                                      "
 "                                                                                                                                                                                                        "
-" org/api-gateway#4812 · v2..after v2 · 1 of 4 files read⋯ · +3 −2 · aaaaaaa..ccccccc · same base · unified (auto)                                                                                       "
+" org/api-gateway#4812 · v2..after v2 · 1 of 4 files read⋯ · +3 −2 · aaaaaaa..ccccccc · same base · unified (auto) · moves partial                                                                       "
 " FILES 4                             order path │─ M src/session.rs  +3 −2 · file 4/4 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " assets/                                        │       lines 1-17                                                                                                                                      "
 "   M   logo.png                               ⋯ │▌  1  1   use std::time::Duration;                                                                                                                     "

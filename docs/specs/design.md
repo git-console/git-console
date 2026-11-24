@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
 | `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) and commit steps (`C`, `(` `)`) built |
-| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back` |
+| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back`; moved code (D7) built, with the rule of the spike, not git's |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -172,7 +172,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   its target on the selected row, and pass and fail on their own diff
   tint. Code meets it on the background and on both line tints. A diff
   tint gives way toward the background until code on it reads at
-  4.5:1. On the selected row, a muted or faint tone that misses its
+  4.5:1; the tint of moved code until every colour of code does
+  (NEX-300). On the selected row, a muted or faint tone that misses its
   target there draws in the next stronger one (text, or muted).
 - Roles: the accent is the theme's UI colour (blue in most; Cendre's
   ember); pending, new and hunk share one colour (new and pending share
@@ -1966,6 +1967,42 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (ascii `#`, `*`, `+`, `-`, `~`, `.`). A file that shows no lines
   (folded, too large) marks what GitHub counts for it. Its column does
   not switch the split view: the width for that counts it.
+- Moved code in the diff (NEX-300, founder 2026-11-03: D7, diff v3
+  mockup; `diff::moves` in core). The rule is the spike's anchor rule,
+  not git's `--color-moved` (21% of its marks were false, against 8%).
+  An anchor is an added line with letters or digits whose trimmed text
+  occurs once among all removed lines and once among all added lines.
+  The block grows up and down from it while both sides hold the same
+  text, each side inside its own run of lines; a line is in one block at
+  most. Its space at a line's end counts as text. A block stays when it
+  has 20 letters and digits or more, one indent change in the same
+  characters, is not next to its own removal (a change in place), comes
+  from another hunk when its indent changed, and is not only imports.
+  Blocks of the same two runs, in order and with the same indent, are
+  one move when at most as many lines changed between them as the
+  smaller block holds. Generated files take no part. The rows are built
+  off the UI loop; the cost is linear.
+  A moved line has `⇄` (ascii `>`) in the `new` tone in place of its
+  sign, faint numbers, its rail in the `new` tone, and no word marks;
+  with 24-bit colour and a known background its code is on a faint tint
+  (13% of `new`, 8% on light; a neutral one with the colour-blind palette, whose blue
+  is the added lines'), and without one it keeps its line's colour. A
+  changed line is never in a block: it stays `+` or `-` with its word
+  marks. Before a block's first line, on both sides, a head: `lines 6-11
+  · ⇄ moved from src/session.rs 135-139 · indent +4 · 1 line changed in
+  it`, and at the old place `lines 135-139 · ⇄ moved to src/lock.rs
+  6-11`; in the same file `moved from lines 140-141`. The path is
+  cleaned, and cut in its middle first. The head counts no line and
+  marks no hunk.
+  Above 20,000 changed lines nothing is checked and the header says
+  `moves not checked (too large)`. When a file's lines are not here or
+  GitHub cut the file list, the header says `moves partial`, last and
+  only where it fits whole; each file GitHub counts and sends no lines
+  for says `not checked for moves`. ngt never says that nothing moved. A
+  patch of patches has no moves. The mockup counted the line that closes
+  the block (`}`) as moved and said `added` for the edit; the rule marks
+  it only next to a line that is not repeated, and the edit is
+  `changed`, as the issue says.
 - The issues view (NEX-422, `docs/specs/issues.md`, mockup
   `67-mockups/issues.html`): the Flow row is ` S FIX REPO # TITLE UPD`.
   S in its tone: open `◦` body, done `✓` good, not planned `-` and

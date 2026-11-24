@@ -1127,3 +1127,11 @@ actionable.
   repos. An issue's own repo takes `record.repo.is_private`; leave it
   out of the names, or a test `Visibility` without it makes it
   `unknown`.
+- Moved code (NEX-300, `diff::moves`): the anchor rule, never git's
+  `--color-moved` (the spike on the issue: 21% false). `DiffRows::with_rows`
+  marks the rows; a diff built from another diff's rows
+  (`compare_diff`) gets its own marks, and the old ones go. Compare raw
+  text: shown text hides tabs and hidden characters, and a move must
+  never hide an edit. A test patch needs true `@@` lengths: a wrong one
+  gives a `Row::Note`, and a test of "no move" then proves nothing
+  (`counted` in its tests).

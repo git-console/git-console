@@ -1,0 +1,75 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&moved_in(t), 100, 36)"
+---
+ ngt · #4812 › diff                                                                   synced 2m ago
+ccccc
+ org/api-gateway#4812 · 2 files · +16 −8 · on 3f7d57f · 0/2 seen · unified (auto)
+..................................bbb.rr
+─ A src/lock.rs  +13 −0 · not seen · file 1/2 ─────────────────────────────────────────────────────┃
+..b............bbbbbrrr............................................................................c
+         new file · 13 lines · ◦ not seen                                                          ┃
+............................ccccccccccccc..........................................................c
+▌       1 + impl Lock {                                                                            ┃
+b.bbbbbbbbbbbbbbbbbbbbb............................................................................c
+▌       2 +     pub fn new() -> Self {                                                             ┃
+b.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.............................................................c
+▌       3 +         Self::default()                                                                ┃
+b.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb................................................................c
+▌       4 +     }                                                                                  ┃
+b.bbbbbbbbbbbbbbb..................................................................................c
+▌       5 +                                                                                        ┃
+b.bbbbbbbbbb.......................................................................................c
+▌        lines 6-11 · ⇄ moved from src/session.rs 135-139 · 1 line changed in it                   ┃
+c.....................ccccccccccccccccccccccccccccccccccc..........................................c
+▌       6 ⇄     fn release(&mut self) {                                                            ┃
+c.........cbbbbbbbbbbbbbbbbbbbbbbbbbbbb............................................................c
+▌       7 ⇄         self.held = false;                                                             ┃
+c.........cbbbbbbbbbbbbbbbbbbbbbbbbbbb.............................................................c
+▌       8 +         log::trace!("released");                                                       ┃
+b.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......................................................c
+▌       9 ⇄         self.waiters.notify_all();                                                     ┃
+c.........cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....................................................c
+▌      10 ⇄         self.released_at = Instant::now();                                             ┃
+c.........cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.............................................c
+▌      11 ⇄     }                                                                                  ┃
+c.........cbbbbbb..................................................................................c
+▌      12 + }                                                                                      ┃
+b.bbbbbbbbbbb......................................................................................c
+▌      13 +                                                                                        ┃
+b.bbbbbbbbbb.......................................................................................c
+─ M src/session.rs  +3 −8 · 1 thread · not seen · file 2/2 ────────────────────────────────────────┃
+..y...............bbbbrrr..........................................................................c
+         ⋯ 81 unchanged lines · lines 82-85 · hunk 1/3 · impl Session { · ◦ not seen               ┃
+.......................................................................ccccccccccccc...............c
+╎  82  82       fn refresh(&mut self) {                                                            ┃
+...................................................................................................c
+╎  83  83           let token = cache.get();                                                       ┃
+...................................................................................................c
+╎  84     -         let _guard = lock.lock();                                                      ┃
+..rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr......................................................c
+╎◉     84 +         let guard = lock.lock();                                                       ┃
+.cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......................................................c
+╎          ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply                      ┃
+.............cc....................................................................................c
+╎  85  85           if token.expired() {                                                           ┃
+...................................................................................................c
+         ⋯ 48 unchanged lines · lines 134-135 · hunk 2/3 · impl Session { · ◦ not seen             ┃
+.........................................................................ccccccccccccc.............c
+╎ 134 134                                                                                          ┃
+...................................................................................................c
+╎        lines 135-139 · ⇄ moved to src/lock.rs 6-11 · 1 line changed in it                        −
+.........................ccccccccccccccccccccccccccc...............................................r
+╎ 135     ⇄     fn release(&mut self) {                                                            −
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrrr............................................................r
+╎ 136     ⇄         self.held = false;                                                             ⋅
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrr
+╎ 137     ⇄         self.waiters.notify_all();                                                     ⋅
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+╎ 138     ⇄         self.released_at = Instant::now();                                             ⋅
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+╎ 139     ⇄     }                                                                                  +
+..........crrrrrr..................................................................................b
+╎        lines 140-141 · ⇄ moved to lines 154-155 · indent +4                                      +
+.........................cccccccccccccccccccccccc..................................................b
+ j/k scroll · : command · ]/[ hunks · }/{ files · n/N threads · / filter · esc back · ? all keys

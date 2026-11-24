@@ -310,6 +310,7 @@ pub fn rows_of(d: &Interdiff) -> Vec<Row> {
                 raw,
                 inner: Some(l.line.inner),
                 space_only: false,
+                moved: None,
             }));
         }
     }

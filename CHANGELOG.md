@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff marks code that moved (NEX-300): the sign of its lines is
+  `⇄` (ascii `>`), and a head says where it came from or went, also in
+  another file: `⇄ moved from src/session.rs 135-139 · indent +4 · 1
+  line changed in it`. A line that changed keeps `+` or `-`, also one
+  edited in place whose new text was removed elsewhere. Above
+  20,000 changed lines the header says `moves not checked (too large)`.
 - `ngt activity` and `ngt landed` take `--filter LINE` (NEX-414): the
   line that `/` takes in the TUI's views, so an agent gets the rows the
   view keeps (`--filter 'ci:fail -is:bot'`). A line that does not parse

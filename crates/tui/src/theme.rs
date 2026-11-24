@@ -108,6 +108,9 @@ pub struct Icons {
     /// Asian Ambiguous, as `bars`: the founder chose it; ascii `|` `:`.
     pub hunk_here: &'static str,
     pub hunk_track: &'static str,
+    /// A line of code that moved, in place of its sign (NEX-300, founder
+    /// 2026-11-03: D7 a); ascii `>`.
+    pub moved: &'static str,
     /// Around the chosen one of a row of choices (the `:theme` picker's
     /// depths and modes, founder 2026-11-05): `‹hard›`.
     pub chosen: [&'static str; 2],
@@ -157,6 +160,7 @@ impl Icons {
             rail_both: "~",
             hunk_here: "▌",
             hunk_track: "╎",
+            moved: "⇄",
             chosen: ["‹", "›"],
             ascii: false,
         };
@@ -206,6 +210,7 @@ impl Icons {
                 rail_both: "~",
                 hunk_here: "|",
                 hunk_track: ":",
+                moved: ">",
                 chosen: ["<", ">"],
                 ascii: true,
             },
@@ -239,6 +244,10 @@ pub struct Tints {
     pub added_word: Color,
     pub removed: Color,
     pub removed_word: Color,
+    /// Behind code that moved (NEX-300, founder 2026-11-03: D7): faint,
+    /// 13% of the `new` tone, 8% on light. The colour-blind palette, whose blue is
+    /// the added lines', takes a neutral one.
+    pub moved: Color,
 }
 
 /// `0xRRGGBB` as a 24-bit colour.
@@ -870,22 +879,29 @@ impl Theme {
                 added_word: c(added_word),
                 removed: c(s.removed),
                 removed_word: c(s.removed_word),
+                moved: c(if self.colorblind {
+                    s.blind_moved
+                } else {
+                    s.moved
+                }),
             });
         }
         if !self.truecolor {
             return None;
         }
-        let (added, added_word, removed, removed_word) = match (self.background?, self.colorblind) {
-            (Background::Dark, false) => (0x12261e, 0x1a4a29, 0x25181c, 0x6b2b2b),
-            (Background::Dark, true) => (0x132339, 0x1e4273, 0x25181c, 0x6b2b2b),
-            (Background::Light, false) => (0xdafbe1, 0xaceebb, 0xffebe9, 0xffcecb),
-            (Background::Light, true) => (0xddf4ff, 0xb6e3ff, 0xffebe9, 0xffcecb),
-        };
+        let (added, added_word, removed, removed_word, moved) =
+            match (self.background?, self.colorblind) {
+                (Background::Dark, false) => (0x12261e, 0x1a4a29, 0x25181c, 0x6b2b2b, 0x0b292f),
+                (Background::Dark, true) => (0x132339, 0x1e4273, 0x25181c, 0x6b2b2b, 0x21262d),
+                (Background::Light, false) => (0xdafbe1, 0xaceebb, 0xffebe9, 0xffcecb, 0xeaf4f6),
+                (Background::Light, true) => (0xddf4ff, 0xb6e3ff, 0xffebe9, 0xffcecb, 0xeff2f5),
+            };
         Some(Tints {
             added: rgb(added),
             added_word: rgb(added_word),
             removed: rgb(removed),
             removed_word: rgb(removed_word),
+            moved: rgb(moved),
         })
     }
 
@@ -1118,6 +1134,32 @@ mod tests {
             // An alert differs from plain text: the header reads a failed
             // sync by its style (`App::render_header`).
             assert_ne!(t.alert, Style::new());
+        }
+    }
+
+    /// NEX-300: on the tint of moved code the terminal's text and the
+    /// fixed colours of added code read, and the tint is not the added
+    /// or removed lines'.
+    #[test]
+    fn code_reads_on_the_tint_of_moves() {
+        for (kind, fg) in [
+            (Background::Dark, [0xcc; 3]),
+            (Background::Light, [0x3b; 3]),
+        ] {
+            for palette in [Palette::Default, Palette::Colorblind] {
+                let t = Theme::new(IconSet::Unicode, true)
+                    .truecolor(true)
+                    .palette(palette)
+                    .with_background(Some(kind), None);
+                let k = t.tints().unwrap();
+                let moved = rgb_of(Style::new().bg(k.moved), true);
+                assert!(contrast(fg, moved) >= 7.0, "{kind:?} {palette:?}");
+                if kind == Background::Light {
+                    let added = rgb_of(t.added, false);
+                    assert!(contrast(added, moved) >= 4.5, "{palette:?}");
+                }
+                assert!(![k.added, k.added_word, k.removed].contains(&k.moved));
+            }
         }
     }
 
@@ -1542,6 +1584,7 @@ mod tests {
                 i.partly,
                 i.same_issue,
                 i.hunk_track,
+                i.moved,
                 i.chosen[0],
                 i.chosen[1],
             ] {

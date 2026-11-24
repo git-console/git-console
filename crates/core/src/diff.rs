@@ -63,6 +63,7 @@ impl FileStatus {
 
 pub mod find;
 pub mod generated;
+pub mod moves;
 pub mod order;
 pub mod rows;
 

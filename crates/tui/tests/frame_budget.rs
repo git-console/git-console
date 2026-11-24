@@ -1422,6 +1422,81 @@ fn diff_budget(
     check.backend().to_string()
 }
 
+/// NEX-300: a diff at the cap of moves, 10,000 lines moved in blocks of
+/// 10 with an edit after each, so every block has a head. The rows with
+/// their moves are built off the UI loop; also when every line is the
+/// same, which no anchor matches.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_diff_of_moved_code_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff, moves};
+    let n = moves::MAX_CHANGED / 2;
+    let files = |same: bool| -> Vec<FileDiff> {
+        [('-', "src/old.rs"), ('+', "src/new.rs")]
+            .into_iter()
+            .map(|(sign, path)| {
+                let lines: Vec<String> = (0..n)
+                    // The old file holds the blocks the other way round:
+                    // else they are one move.
+                    .map(|i| match sign {
+                        '-' => (n - 1 - i) / 11 * 11 + i % 11,
+                        _ => i,
+                    })
+                    .map(|i| match (same, i % 11) {
+                        (true, _) => format!("{sign}}}"),
+                        // The edit: not the same text on the two sides.
+                        (_, 10) => format!("{sign}    edited_{i} ({sign});"),
+                        _ => format!("{sign}    let value_{i} = compute(first, second, {i});"),
+                    })
+                    .collect();
+                let (head, adds) = if sign == '+' {
+                    (format!("@@ -0,0 +1,{n} @@"), n as u64)
+                } else {
+                    (format!("@@ -1,{n} +0,0 @@"), 0)
+                };
+                FileDiff {
+                    path: path.into(),
+                    previous_path: None,
+                    status: FileStatus::Modified,
+                    additions: adds,
+                    deletions: n as u64 - adds,
+                    patch: Some(format!("{head}\n{}", lines.join("\n"))),
+                    blob_oid: None,
+                }
+            })
+            .collect()
+    };
+    for same in [false, true] {
+        let start = Instant::now();
+        let rows = DiffRows::new(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: files(same),
+            files_total: 2,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        });
+        let built = start.elapsed();
+        let found = rows.moves.list.len();
+        eprintln!("moves: {} changed lines in {built:?}, {found} moves", 2 * n);
+        assert_eq!(rows.moves.checked, moves::Checked::All);
+        assert_eq!(found > 900, !same);
+        // Coarse: the worker's build, on a machine that does other work.
+        assert!(built.as_millis() < 1000, "{built:?}");
+    }
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let screen = diff_budget(
+        "diff of moved code",
+        files(false),
+        &[],
+        &[key('j'), key(' '), key('}'), key('{'), key('G'), key('g')],
+    );
+    assert!(screen.contains("moved to src/new.rs"), "{screen}");
+}
+
 /// NEX-146: minified code in a diff, a 4 MiB line changed, with a
 /// non-ASCII char at its start, next to one hunk of 20,000 lines. Each
 /// key, scrolling right too, measures only what the screen shows.

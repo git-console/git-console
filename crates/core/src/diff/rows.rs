@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::generated::generated;
+use super::moves::{self, Moves};
 use super::order::{Order, arrange, arrange_by};
 use super::{Changed, DiffLine, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::{hidden_chars, shown_code};
@@ -58,6 +59,9 @@ pub struct LineRow {
     /// whitespace (NEX-258, git's `-w` rule): the k-th removed line of a
     /// run against the k-th added line after it.
     pub space_only: bool,
+    /// The move its block is in (NEX-300), by index into `Moves::list`:
+    /// the same text, removed in one place and added in another.
+    pub moved: Option<usize>,
 }
 
 /// What a line of a patch of patches is inside its patch (NEX-247), as
@@ -148,6 +152,8 @@ pub struct DiffRows {
     /// The rows of the hunk heads whose every change only touches
     /// whitespace (NEX-258), in row order: `W` folds them.
     pub space_hunks: Vec<usize>,
+    /// The code that moved (NEX-300).
+    pub moves: Moves,
 }
 
 /// Which layouts show a row.
@@ -282,6 +288,7 @@ impl DiffRows {
         let folded = layout(In::Open);
         let tree = tree(&diff.files, &generated);
         let space_hunks = space_hunks(&rows);
+        let moves = moves::mark(&mut rows, &diff.files, &generated, diff.complete());
         Self {
             diff,
             rows,
@@ -295,6 +302,7 @@ impl DiffRows {
             order: Order::Path,
             hunk_hashes: Vec::new(),
             space_hunks,
+            moves,
         }
     }
 
@@ -380,6 +388,7 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                         raw: l.text,
                         inner: None,
                         space_only,
+                        moved: None,
                     }));
                 }
             }

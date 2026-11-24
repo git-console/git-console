@@ -8079,7 +8079,7 @@ mod diff_view {
                     "{w}: {text}"
                 );
                 assert!(
-                    ["lines", "seen", "(auto)", "lines cut"]
+                    ["lines", "seen", "(auto)", "lines cut", "moves partial"]
                         .iter()
                         .any(|end| text.ends_with(end)),
                     "{w}: {text}"
@@ -9705,6 +9705,257 @@ mod diff_view {
             "every file shows\n{after}"
         );
         assert_eq!(top(&h), before, "{after}");
+    }
+
+    /// NEX-300: `release` moves from one file to another with a line
+    /// added in it, and two lines move in their file with a new indent.
+    fn moved_sample() -> PrDiff {
+        PrDiff {
+            files: vec![
+                file(
+                    "src/lock.rs",
+                    "added",
+                    13,
+                    0,
+                    Some(
+                        "@@ -0,0 +1,13 @@\n+impl Lock {\n+    pub fn new() -> Self {\n+        Self::default()\n+    }\n+\n+    fn release(&mut self) {\n+        self.held = false;\n+        log::trace!(\"released\");\n+        self.waiters.notify_all();\n+        self.released_at = Instant::now();\n+    }\n+}\n+",
+                    ),
+                ),
+                file(
+                    "src/session.rs",
+                    "modified",
+                    3,
+                    8,
+                    Some(
+                        "@@ -82,4 +82,4 @@ impl Session {\n     fn refresh(&mut self) {\n         let token = cache.get();\n-        let _guard = lock.lock();\n+        let guard = lock.lock();\n         if token.expired() {\n@@ -134,9 +134,2 @@ impl Session {\n \n-    fn release(&mut self) {\n-        self.held = false;\n-        self.waiters.notify_all();\n-        self.released_at = Instant::now();\n-    }\n-    let retries = self.config.retries();\n-    let timeout = self.config.timeout();\n     pub fn age(&self) -> Duration {\n@@ -160,2 +153,4 @@ impl Session {\n     if retry {\n+        let retries = self.config.retries();\n+        let timeout = self.config.timeout();\n     }",
+                    ),
+                ),
+            ],
+            files_total: 2,
+            ..sample()
+        }
+    }
+
+    pub(super) fn moved_in(theme: Theme) -> Harness {
+        open_themed(theme, moved_sample())
+    }
+
+    /// NEX-300 (founder 2026-11-03: D7): the sign of a moved line, and a
+    /// head on both sides; the line added in the block stays `+`.
+    #[test]
+    fn moved_code_says_where_it_came_from_and_went() {
+        for (icons, sign) in [(IconSet::Unicode, "⇄"), (IconSet::Ascii, ">")] {
+            let screen = moved_in(Theme::new(icons, false)).screen(120, 60);
+            for head in [
+                format!(
+                    "lines 6-11 · {sign} moved from src/session.rs 135-139 · 1 line changed in it"
+                ),
+                format!("lines 135-139 · {sign} moved to src/lock.rs 6-11 · 1 line changed in it"),
+                format!("lines 140-141 · {sign} moved to lines 154-155 · indent +4"),
+                format!("lines 154-155 · {sign} moved from lines 140-141 · indent +4"),
+            ] {
+                assert!(screen.contains(&head), "{head}\n{screen}");
+            }
+            let line = |text: &str| {
+                let found: Vec<&str> = screen.lines().filter(|l| l.contains(text)).collect();
+                assert!(!found.is_empty(), "{text}\n{screen}");
+                found
+            };
+            for text in ["fn release", "self.held", "notify_all", "let retries"] {
+                for l in line(text) {
+                    assert!(l.contains(&format!("{sign} ")), "{l}");
+                }
+            }
+            assert!(line("log::trace")[0].contains("8 + "), "{screen}");
+            assert!(line("let _guard")[0].contains(" - "), "{screen}");
+            assert!(!screen.contains("moves partial"), "{screen}");
+        }
+    }
+
+    /// Review of #648: `U` to a hunk that starts with moved lines shows
+    /// where they went; the sticky lines do not cover that head. `U` again
+    /// goes on.
+    #[test]
+    fn the_next_unseen_hunk_shows_its_moves_head() {
+        let filler: String = (0..40).map(|n| format!("\n+filler line {n}")).collect();
+        let tail: String = (0..40).map(|n| format!("\n tail {n}")).collect();
+        let diff = PrDiff {
+            files: vec![
+                file(
+                    "a.rs",
+                    "added",
+                    40,
+                    0,
+                    Some(&format!("@@ -0,0 +1,40 @@{filler}")),
+                ),
+                file(
+                    "b.rs",
+                    "modified",
+                    0,
+                    2,
+                    Some(&format!(
+                        "@@ -1,42 +1,40 @@\n-let retries = self.config.retries();\n-let timeout = self.config.timeout();{tail}"
+                    )),
+                ),
+                file(
+                    "c.rs",
+                    "modified",
+                    2,
+                    0,
+                    Some(&format!(
+                        "@@ -1,40 +1,42 @@\n+let retries = self.config.retries();\n+let timeout = self.config.timeout();{tail}"
+                    )),
+                ),
+            ],
+            files_total: 3,
+            ..sample()
+        };
+        let mut h = open_themed(Theme::new(IconSet::Unicode, false), diff);
+        let _ = h.screen(100, 24);
+        for head in ["⇄ moved to c.rs 1-2", "⇄ moved from b.rs 1-2"] {
+            h.press(KeyCode::Char('U'));
+            let screen = h.screen(100, 24);
+            assert!(screen.contains(head), "{head}\n{screen}");
+        }
+    }
+
+    #[test]
+    fn diff_moved_80x24() {
+        insta::assert_snapshot!(moved_in(Theme::new(IconSet::Unicode, false)).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_moved_200x50() {
+        insta::assert_snapshot!(moved_in(Theme::new(IconSet::Unicode, false)).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_moved_ascii_80x24() {
+        insta::assert_snapshot!(moved_in(Theme::new(IconSet::Ascii, false)).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_moved_painted() {
+        insta::assert_snapshot!(painted(
+            &moved_in(Theme::new(IconSet::Unicode, true)),
+            100,
+            36
+        ));
+    }
+
+    #[test]
+    fn diff_moved_painted_colorblind() {
+        let t = Theme::new(IconSet::Unicode, true).palette(Palette::Colorblind);
+        insta::assert_snapshot!(painted(&moved_in(t), 100, 36));
+    }
+
+    /// With 24-bit colour a moved line's code is on the faint tint of
+    /// moves, to the end of the row, and not on the added lines'; without
+    /// it there is none. With the colour-blind palette the tint is not
+    /// the added lines' blue.
+    #[test]
+    fn moved_code_has_its_own_tint() {
+        use ngt_tui::theme::Background;
+        use ratatui::style::Color;
+        let cell = |h: &Harness, text: &str, x: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 50)).unwrap();
+            terminal.draw(|f| h.app.render(f)).unwrap();
+            let screen = terminal.backend().to_string();
+            let y = screen.lines().position(|l| l.contains(text)).unwrap();
+            terminal.backend().buffer()[(x, u16::try_from(y).unwrap())].bg
+        };
+        for kind in [Background::Dark, Background::Light] {
+            let mut tints = Vec::new();
+            for palette in [Palette::Default, Palette::Colorblind] {
+                let t = Theme::new(IconSet::Unicode, true)
+                    .truecolor(true)
+                    .palette(palette)
+                    .with_background(Some(kind), None);
+                let tint = t.tints().unwrap();
+                let h = moved_in(t);
+                for x in [20, 90] {
+                    assert_eq!(
+                        cell(&h, "notify_all", x),
+                        tint.moved,
+                        "{kind:?} {palette:?}"
+                    );
+                    assert_eq!(cell(&h, "log::trace", x), tint.added);
+                }
+                assert!(![tint.added, tint.removed].contains(&tint.moved));
+                tints.push(tint.moved);
+            }
+            assert_ne!(tints[0], tints[1], "{kind:?}");
+        }
+        let h = moved_in(Theme::new(IconSet::Unicode, true));
+        assert_eq!(cell(&h, "notify_all", 20), Color::Reset);
+    }
+
+    /// The path in a move's head is host text: cleaned, and cut in its
+    /// middle before the lines and the edits in it.
+    #[test]
+    fn a_moves_path_is_cleaned_and_cut() {
+        let mut d = moved_sample();
+        d.files[1].path = format!("src/\u{202e}{}/session.rs", "deep".repeat(40));
+        let h = open_themed(Theme::new(IconSet::Unicode, false), d);
+        let screen = h.screen(80, 24);
+        let head = screen
+            .lines()
+            .find(|l| l.contains("moved from"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(head.contains("src/ d⋯"), "{head}");
+        assert!(head.contains("135-139 · 1 line changed in it"), "{head}");
+    }
+
+    /// What was not checked is said, in colour as what may be missing.
+    #[test]
+    fn the_diff_says_what_it_did_not_check_for_moves() {
+        let screen = open_with(IconSet::Unicode, false, sample()).screen(140, 34);
+        assert!(screen.contains(" · moves partial"), "{screen}");
+        assert!(
+            screen.contains("too large to show here (80000 changed lines) · not checked for moves"),
+            "{screen}"
+        );
+        assert!(!screen.contains("binary file · not"), "{screen}");
+        let n = ngt_core::diff::moves::MAX_CHANGED + 1;
+        let lines: String = (0..n).map(|i| format!("\n+line {i}")).collect();
+        let patch = format!("@@ -0,0 +1,{n} @@{lines}");
+        let d = PrDiff {
+            files: vec![file("src/a.rs", "added", n as u64, 0, Some(&patch))],
+            files_total: 1,
+            ..sample()
+        };
+        let screen = open_with(IconSet::Unicode, false, d).screen(120, 24);
+        assert!(
+            screen.contains(" · moves not checked (too large)"),
+            "{screen}"
+        );
+    }
+
+    /// The line on top stays when a move's head is on top and the layout
+    /// changes; split shows the heads too.
+    #[test]
+    fn a_moves_head_on_top_keeps_its_place() {
+        let mut h = moved_in(Theme::new(IconSet::Unicode, false));
+        h.screen(120, 12);
+        let third = |s: &str| s.lines().nth(4).unwrap_or_default().to_owned();
+        let mut presses = 0;
+        while !third(&h.screen(120, 12)).contains("moved to src/lock.rs") {
+            h.press(KeyCode::Char('j'));
+            presses += 1;
+            assert!(presses < 60);
+        }
+        // The head is the row on top now, under the sticky file header.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let before = h.screen(120, 12);
+        h.press(KeyCode::Char('s'));
+        h.press(KeyCode::Char('s'));
+        let split = h.screen(120, 12);
+        assert!(split.contains(" split "), "{split}");
+        assert!(split.contains("moved to lines 154-155"), "{split}");
+        h.press(KeyCode::Char('s'));
+        let body = |s: &str| s.lines().skip(1).collect::<Vec<_>>().join("\n");
+        assert_eq!(body(&h.screen(120, 12)), body(&before));
     }
 
     fn space_hidden(icons: IconSet) -> Harness {
@@ -32357,6 +32608,8 @@ mod shots {
             }),
             // NEX-306: code in the theme's own syntax colours.
             ("diff code", diff_view::code_coloured(t), 100, 24),
+            // NEX-300: moved code, in two files.
+            ("diff moved", diff_view::moved_in(t), 120, 35),
             // NEX-296: `/` in the diff, filtered to the hunk with a match.
             view("diff search", &|| diff_view::searched(IconSet::Unicode)),
             popup("theme picker", &|| {
