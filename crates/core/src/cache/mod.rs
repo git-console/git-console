@@ -1901,7 +1901,9 @@ fn open_file(
         tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
         // The owner goes in with the new tables: another process must
         // never see a rebuilt cache without one (NEX-125).
-        schema::rebuild(&mut conn, |tx| write_owner(tx, owner))?;
+        // The viewer's own decisions stay: no sync brings them back (#645).
+        let keep = same_user(&conn, owner)?;
+        schema::rebuild(&mut conn, keep, |tx| write_owner(tx, owner))?;
         rebuilt = Some(if owned {
             Rebuilt::Version
         } else {
@@ -2232,14 +2234,22 @@ fn owner_matches(conn: &Connection, owner: &Owner) -> Result<bool> {
     if !has_meta(conn)? {
         return Ok(true); // a new, empty file
     }
-    let get = |key: &str| -> Result<Option<String>> {
-        conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
-            .or_else(schema::none_if_missing)
-            .map_err(|e| Error::cache("read owner", e))
-    };
-    Ok(get("host")?.as_deref() == Some(owner.account.host.domain())
-        && get("user_db_id")?.as_deref() == Some(owner.account.user_db_id.to_string().as_str())
-        && get("scopes")?.as_deref() == Some(owner.scopes.as_str()))
+    Ok(same_user(conn, owner)?
+        && meta_value(conn, "scopes")?.as_deref() == Some(owner.scopes.as_str()))
+}
+
+/// Whether the cache holds rows of this host and user, with any scopes.
+fn same_user(conn: &Connection, owner: &Owner) -> Result<bool> {
+    Ok(has_meta(conn)?
+        && meta_value(conn, "host")?.as_deref() == Some(owner.account.host.domain())
+        && meta_value(conn, "user_db_id")?.as_deref()
+            == Some(owner.account.user_db_id.to_string().as_str()))
+}
+
+fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .or_else(schema::none_if_missing)
+        .map_err(|e| Error::cache("read owner", e))
 }
 
 fn has_meta(conn: &Connection) -> Result<bool> {

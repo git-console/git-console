@@ -2156,6 +2156,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Unsent triage decisions, issue snoozes and the mark of a send that may
+  have gone out stay when ngt builds the cache again for new token scopes
+  or another version (#645). Before, they were deleted, and a decision
+  could be sent a second time.
 - Opening a PR no longer asks GitHub while a rate limit that another ngt
   met still holds (NEX-371). The stored PR shows, the view says `rate
   limited by github.com; retry in N s`, and ngt reads the PR when the

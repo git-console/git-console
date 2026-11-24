@@ -202,6 +202,11 @@ Design rules that keep the later step open:
   carries why; an upgrade or a usual open says nothing. The owner keys
   are written in the rebuild's transaction, so no process sees a rebuilt
   cache without an owner.
+  A rebuild for the same host and user keeps `issue_triage` and
+  `issue_triage_asked` in the same transaction (#645): the viewer's own
+  decisions, which no sync can read again. A row this build cannot read
+  (a newer ngt's kind of write) is left out, and the log says so. An ngt
+  from before #645 drops both tables when it rebuilds a newer cache.
 - A handle belongs to what it opened the cache for: host, user, token
   scopes, `cache_version` and `user_version` (NEX-125). Before each job
   each cache thread reads these again (one short read). When another

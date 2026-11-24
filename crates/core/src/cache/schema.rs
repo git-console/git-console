@@ -2571,24 +2571,110 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
 /// it open and would keep reading and writing the unlinked old one. Other
 /// connections see the old cache or the new, empty one, never a gap.
 /// `secure_delete` (set on every connection) zeroes the freed pages.
-/// `seal` writes into the same transaction (the owner).
-pub fn rebuild(conn: &mut Connection, seal: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+/// `seal` writes into the same transaction (the owner). `keep` keeps the
+/// viewer's own triage decisions, which no sync can read again (#645): only
+/// for the same host and user.
+pub fn rebuild(
+    conn: &mut Connection,
+    keep: bool,
+    seal: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
     // Tables go in any order, with no cascade: references are off for this
     // connection (they cannot change inside a transaction) and checked
     // after the commit, when every table is new and empty.
     conn.pragma_update(None, "foreign_keys", false)
         .map_err(|e| Error::cache("pause foreign keys", e))?;
-    let result = rebuild_in(conn, seal);
+    let result = rebuild_in(conn, keep, seal);
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(|e| Error::cache("resume foreign keys", e))?;
     result?;
     check_foreign_keys(conn)
 }
 
-fn rebuild_in(conn: &mut Connection, seal: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+/// The viewer's own decisions (#645): the tables that a rebuild keeps, with
+/// their columns. They name issues by their stable ID, never by a `pk`.
+const KEPT: [(&str, &str); 2] = [
+    (
+        "issue_triage",
+        "issue_id, kind, seq, decided_at_ms, until_ms, fingerprint, writes_json",
+    ),
+    ("issue_triage_asked", "issue_id, asked_at_ms"),
+];
+
+/// The rows of the tables in `KEPT`. A table that the old schema lacks has
+/// none. Rows this build cannot read stay behind, and the log says so: they
+/// must not stop ngt from starting.
+fn kept_rows(conn: &Connection) -> Vec<(usize, Vec<rusqlite::types::Value>)> {
+    let mut out = Vec::new();
+    for (table, (name, columns)) in KEPT.iter().enumerate() {
+        let rows = (|| {
+            let there: bool = conn.query_row(
+                "SELECT count(*) > 0 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                [name],
+                |r| r.get(0),
+            )?;
+            if !there {
+                return Ok(Vec::new());
+            }
+            let mut stmt = conn.prepare(&format!("SELECT {columns} FROM {name}"))?;
+            let n = stmt.column_count();
+            stmt.query_map([], |r| {
+                (0..n)
+                    .map(|i| r.get(i))
+                    .collect::<rusqlite::Result<Vec<rusqlite::types::Value>>>()
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })();
+        match rows {
+            Ok(rows) => out.extend(rows.into_iter().map(|r| (table, r))),
+            Err(e) => tracing::warn!("the rebuild cannot keep {name}: {e}"),
+        }
+    }
+    out
+}
+
+/// Put the kept rows into the new tables. A row that does not fit this
+/// build (a newer ngt's kind of decision) is left out, and the log says so.
+fn put_back(conn: &Connection, rows: Vec<(usize, Vec<rusqlite::types::Value>)>) -> Result<()> {
+    for (table, row) in rows {
+        let (name, columns) = KEPT[table];
+        let marks = vec!["?"; row.len()].join(", ");
+        let readable = name != "issue_triage"
+            || match row.last() {
+                Some(rusqlite::types::Value::Text(writes)) => {
+                    serde_json::from_str::<Vec<crate::triage::Write>>(writes).is_ok()
+                }
+                _ => true,
+            };
+        let put = readable
+            && match conn.execute(
+                &format!("INSERT INTO {name} ({columns}) VALUES ({marks})"),
+                rusqlite::params_from_iter(row),
+            ) {
+                Ok(_) => true,
+                Err(e)
+                    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) =>
+                {
+                    false
+                }
+                Err(e) => return Err(Error::cache(format!("keep {name}"), e)),
+            };
+        if !put {
+            tracing::warn!("the rebuild left out a row of {name} that this ngt cannot read");
+        }
+    }
+    Ok(())
+}
+
+fn rebuild_in(
+    conn: &mut Connection,
+    keep: bool,
+    seal: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin rebuild", e))?;
+    let kept = if keep { kept_rows(&tx) } else { Vec::new() };
     // Triggers (one must not fire on a dropped table), views, virtual
     // tables (their own tables go with them), then the rest. Tables of a
     // newer ngt go too.
@@ -2614,6 +2700,7 @@ fn rebuild_in(conn: &mut Connection, seal: impl FnOnce(&Connection) -> Result<()
             .map_err(|e| Error::cache(format!("drop {name}"), e))?;
     }
     apply(&tx, 0)?;
+    put_back(&tx, kept)?;
     seal(&tx)?;
     tx.commit().map_err(|e| Error::cache("commit rebuild", e))
 }

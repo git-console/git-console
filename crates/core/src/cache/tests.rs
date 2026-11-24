@@ -1557,6 +1557,90 @@ async fn an_open_says_when_it_rebuilt_the_cache() {
     assert_eq!(c.rebuilt(), Some(Rebuilt::Owner), "new token scopes");
 }
 
+/// #645: a rebuild for other token scopes or after a downgrade keeps the
+/// viewer's own triage decisions, which no sync can read again: staged
+/// ones, the one a send claimed, snoozes and asks, as they were. It keeps
+/// none that this build cannot read, and none of another user.
+#[tokio::test]
+async fn a_rebuild_keeps_the_viewers_triage_decisions() {
+    use crate::triage::Write;
+    let dir = Dir::new("rebuild-keeps-triage");
+    let issue = |n: u64| -> ngt_proto::IssueId { format!("issue:gh:5:{n}").parse().unwrap() };
+    let rows = |path: &Path| -> Vec<String> {
+        let conn = Connection::open(path).unwrap();
+        let mut out = Vec::new();
+        for sql in [
+            "SELECT issue_id || ' ' || kind || ' ' || seq || ' ' || decided_at_ms || ' '
+                    || coalesce(until_ms, '-') || ' ' || coalesce(fingerprint, '-') || ' '
+                    || coalesce(writes_json, '-') FROM issue_triage ORDER BY seq",
+            "SELECT issue_id || ' asked ' || asked_at_ms FROM issue_triage_asked",
+        ] {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let read = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            out.extend(read.map(|r| r.unwrap()));
+        }
+        out
+    };
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let path = c.path().to_owned();
+    let write = || {
+        vec![Write::Comment {
+            body: "my words".into(),
+            asks_info: false,
+        }]
+    };
+    c.stage_triage(issue(1), "seen".into(), write(), 10)
+        .await
+        .unwrap();
+    c.stage_triage(issue(2), "seen".into(), write(), 20)
+        .await
+        .unwrap();
+    assert!(c.claim_triage(issue(2), 2, 20).await.unwrap(), "a send");
+    c.snooze_triage(issue(3), Some((900, "f".into())), 30)
+        .await
+        .unwrap();
+    c.record_triage_ask(issue(4), 40).await.unwrap();
+    drop(c);
+    wait_until_closed(&path);
+    let before = rows(&path);
+    assert_eq!(before.len(), 4, "{before:?}");
+
+    let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Owner));
+    assert_eq!(c.triage_staged().await.unwrap().len(), 1);
+    drop(c);
+    wait_until_closed(&path);
+    assert_eq!(rows(&path), before, "other scopes");
+
+    // A newer ngt's cache, with a kind of write this build does not know.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, fingerprint, writes_json)
+         VALUES ('issue:gh:5:9', 'staged', 99, 50, 'seen', '[{\"later\":1}]')",
+        [],
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", 999).unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Version));
+    assert_eq!(c.triage_staged().await.unwrap().len(), 1, "it reads");
+    drop(c);
+    wait_until_closed(&path);
+    assert_eq!(rows(&path), before, "a downgrade");
+
+    // The file of another user: nothing of theirs stays.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute("UPDATE meta SET value = '2' WHERE key = 'user_db_id'", [])
+        .unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Owner));
+    drop(c);
+    wait_until_closed(&path);
+    assert!(rows(&path).is_empty(), "another user's rows");
+}
+
 /// NEX-108: a rebuild empties the file in place; it never deletes a file
 /// another process has open. NEX-125: a handle opened before the rebuild
 /// (another process, or the TUI's preload before it connects) then refuses
