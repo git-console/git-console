@@ -27,6 +27,7 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::share_title;
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx, Fact};
@@ -292,6 +293,32 @@ enum Place {
     Stale(usize, bool),
     /// Row `k` of YOUR ISSUES shown (NEX-426).
     Issue(usize),
+}
+
+impl Place {
+    fn kind(self) -> Kind {
+        match self {
+            Self::Row(_) | Self::Group(..) | Self::Issue(_) => Kind::Item,
+            Self::Lane(..) | Self::Stale(_, false) => Kind::Head,
+            Self::Stale(_, true) => Kind::Text,
+        }
+    }
+
+    /// As `kind`, with a row's group lines as text: the ends, the pages
+    /// and the filter's arrows go by rows.
+    fn row_kind(self) -> Kind {
+        match self {
+            Self::Group(..) => Kind::Text,
+            p => p.kind(),
+        }
+    }
+}
+
+/// What the cursor is on: a PR, or one of its group lines, or an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pick {
+    Pr(ngt_proto::PrId, Option<usize>),
+    Issue(ngt_proto::IssueId),
 }
 
 /// The issues the row's PR closes that other open PRs close too
@@ -599,18 +626,16 @@ pub struct NextView {
     problem: Option<String>,
     /// The snoozed tab is on screen, not the queue.
     snoozed: bool,
-    /// The PR last chosen in the other tab: Tab back comes back to it
+    /// The row last chosen in the other tab: Tab back comes back to it
     /// (NEX-257).
-    other_pick: Option<ngt_proto::PrId>,
-    sel: usize,
-    /// The chosen row's group line the cursor is on; `None`: the row.
-    group: Option<usize>,
+    other_pick: Option<Pick>,
+    /// The lines under the column heads, built with the rows.
+    layout: Vec<Place>,
+    /// The chosen line and the scroll (NEX-441).
+    list: Rows<Pick>,
     /// A group's PRs (NEX-261), and where each group's popup was last.
     popup: Option<GroupPopup>,
     popup_memory: super::popup::Memories<IssueKey, PrKey>,
-    top: Cell<usize>,
-    /// Rows on screen less one, from the last draw: a page (NEX-231).
-    page: Cell<usize>,
     /// The `/` filter (NEX-159), and the positions in the tab's rows
     /// that pass it and show.
     query: Option<FilterLine<NextRow>>,
@@ -619,9 +644,8 @@ pub struct NextView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
     /// YOUR ISSUES' rows of the tab that pass the filter and the scope
-    /// (NEX-426), and the issue the cursor is on: `None`, a PR row.
+    /// (NEX-426).
     issue_passing: Vec<usize>,
-    on_issue: Option<ngt_proto::IssueId>,
     /// The stale requests that pass the filter and the scope, folded
     /// into one line (NEX-341); how many there are, folded or not, in
     /// the queue's tab; whether `l` unfolded them.
@@ -808,66 +832,81 @@ impl NextView {
         Action::Consumed
     }
 
-    /// The cursor's places in the order they show: each row, then its
-    /// groups; YOUR ISSUES' rows after WAITING ON ME (NEX-426).
-    /// `rows_only`: no group lines.
-    fn stops(&self, rows_only: bool) -> Vec<Place> {
-        places(&self.rows(), 0, self.issue_passing.len())
-            .into_iter()
-            .filter(|p| match p {
-                Place::Row(_) | Place::Issue(_) => true,
-                Place::Group(..) => !rows_only,
-                Place::Lane(..) | Place::Stale(..) => false,
-            })
-            .collect()
+    /// The line the cursor is on.
+    fn here(&self) -> Option<Place> {
+        let p = self.layout.get(self.list.at()).copied();
+        p.filter(|p| p.kind() == Kind::Item)
     }
 
-    /// Where the cursor is.
-    fn here(&self) -> Place {
-        if let Some(k) = self
-            .on_issue
-            .as_ref()
-            .and_then(|id| self.issues().iter().position(|r| r.issue.id == *id))
-        {
-            return Place::Issue(k);
-        }
-        match self.group {
-            Some(g) => Place::Group(self.sel, g),
-            None => Place::Row(self.sel),
+    /// The PR row the cursor is on, or on a group line of.
+    fn here_row(&self) -> Option<usize> {
+        match self.here()? {
+            Place::Row(k) | Place::Group(k, _) => Some(k),
+            _ => None,
         }
     }
 
-    /// Put the cursor on `p`.
-    fn go(&mut self, p: Place) {
-        match p {
-            Place::Row(k) => (self.sel, self.group, self.on_issue) = (k, None, None),
-            Place::Group(k, g) => (self.sel, self.group, self.on_issue) = (k, Some(g), None),
-            Place::Issue(k) => {
-                self.group = None;
-                self.on_issue = self.issues().get(k).map(|r| r.issue.id.clone());
+    /// The group line the cursor is on.
+    fn group(&self) -> Option<usize> {
+        match self.here()? {
+            Place::Group(_, g) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// The PR of row `k` of the rows shown.
+    fn row(&self, k: usize) -> Option<&NextRow> {
+        self.tab_rows().get(*self.passing.get(k)?)
+    }
+
+    /// The issue of row `k` of YOUR ISSUES shown.
+    fn issue(&self, k: usize) -> Option<&IssueRow> {
+        self.tab_issues().get(*self.issue_passing.get(k)?)
+    }
+
+    /// What line `at` shows.
+    fn pick_at(&self, at: usize) -> Option<Pick> {
+        match *self.layout.get(at)? {
+            Place::Row(k) => Some(Pick::Pr(self.row(k)?.pr.id.clone(), None)),
+            Place::Group(k, g) => Some(Pick::Pr(self.row(k)?.pr.id.clone(), Some(g))),
+            Place::Issue(k) => Some(Pick::Issue(self.issue(k)?.issue.id.clone())),
+            Place::Lane(..) | Place::Stale(..) => None,
+        }
+    }
+
+    /// The line that shows `pick`; a PR whose group line is gone gives its
+    /// row.
+    fn find(&self, pick: &Pick) -> Option<usize> {
+        let line = |p: Place| self.layout.iter().position(|x| *x == p);
+        match pick {
+            Pick::Pr(id, g) => {
+                let rows = self.tab_rows();
+                let k = self.passing.iter().position(|&i| rows[i].pr.id == *id)?;
+                g.and_then(|g| line(Place::Group(k, g)))
+                    .or_else(|| line(Place::Row(k)))
             }
-            Place::Lane(..) | Place::Stale(..) => {}
+            Pick::Issue(id) => {
+                let all = self.tab_issues();
+                let k = (self.issue_passing.iter()).position(|&i| all[i].issue.id == *id)?;
+                line(Place::Issue(k))
+            }
         }
     }
 
-    /// Move the cursor `by` places, rows, groups and issues alike;
-    /// `rows_only` skips the group lines.
-    fn step_by(&mut self, by: isize, rows_only: bool) {
-        let stops = self.stops(rows_only);
-        let here = self.here();
-        let Some(at) = stops.iter().position(|s| *s == here) else {
-            self.group = None;
-            return;
-        };
-        let to = at
-            .saturating_add_signed(by)
-            .min(stops.len().saturating_sub(1));
-        self.go(stops[to]);
+    /// The cursor on line `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let pick = at.and_then(|i| self.pick_at(i));
+        self.list.put(at, pick);
     }
 
-    /// Move the cursor `by` places.
-    fn step(&mut self, by: isize) {
-        self.step_by(by, false);
+    /// `j` and `k` by lines, group lines too; the ends and the pages, and
+    /// the filter's arrows, by rows.
+    fn move_by(&mut self, code: KeyCode, rows_only: bool) {
+        let at = self.list.moved(code, self.layout.len(), |i| {
+            let p = self.layout[i];
+            if rows_only { p.row_kind() } else { p.kind() }
+        });
+        self.go(at);
     }
 
     /// The tab's rows of YOUR ISSUES, before the filter (NEX-426).
@@ -890,8 +929,10 @@ impl NextView {
 
     /// The issue row the cursor is on (NEX-426).
     fn chosen_issue(&self) -> Option<&IssueRow> {
-        let id = self.on_issue.as_ref()?;
-        self.issues().into_iter().find(|r| r.issue.id == *id)
+        match self.here()? {
+            Place::Issue(k) => self.issue(k),
+            _ => None,
+        }
     }
 
     /// The chosen row is seen: its mark goes (NEX-255).
@@ -926,18 +967,15 @@ impl NextView {
             problem: None,
             snoozed: false,
             other_pick: None,
-            sel: 0,
-            group: None,
+            layout: Vec::new(),
+            list: Rows::default(),
             popup: None,
             popup_memory: super::popup::Memories::new(super::popup::PRS_KEPT),
-            top: Cell::new(0),
-            page: Cell::new(20),
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
             issue_passing: Vec::new(),
-            on_issue: None,
             folded: Vec::new(),
             stale: 0,
             unfolded: false,
@@ -1019,17 +1057,12 @@ impl NextView {
 
     /// The PR row the cursor is on; `None` on an issue row.
     fn chosen(&self) -> Option<&NextRow> {
-        if self.chosen_issue().is_some() {
-            return None;
-        }
-        self.passing
-            .get(self.sel)
-            .and_then(|&i| self.tab_rows().get(i))
+        self.row(self.here_row()?)
     }
 
-    /// Apply the `/` filter to the tab's rows (NEX-159); the cursor stays
-    /// on `keep` when it passes.
-    fn refilter(&mut self, keep: Option<ngt_proto::PrId>) {
+    /// Apply the `/` filter to the tab's rows (NEX-159); the cursor keeps
+    /// its row when it passes, else `gone` says.
+    fn refilter(&mut self, gone: Gone) {
         let filter = self.query.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
         // The scope under the `/` filter (NEX-321).
@@ -1117,36 +1150,48 @@ impl NextView {
         self.passing = passing;
         self.folded = folded;
         self.stale = stale;
-        self.keep(keep);
-        // The issue the cursor is on stays while it passes; with no PR
-        // row, the cursor starts on the first issue.
-        if let Some(id) = &self.on_issue
-            && !self.issues().iter().any(|r| r.issue.id == *id)
+        // A PR that leaves takes its group lines with it: from one of them,
+        // the place is its row's (review of #701).
+        let row = match self.here() {
+            Some(Place::Group(_, g)) => self.list.at().saturating_sub(g + 1),
+            _ => self.list.at(),
+        };
+        self.layout = places(&self.rows(), self.folded.len(), self.issue_passing.len());
+        if self
+            .list
+            .key()
+            .is_some_and(|pick| self.find(pick).is_none())
         {
-            self.on_issue = None;
+            self.list.put(Some(row), None);
         }
-        if self.on_issue.is_none() && self.passing.is_empty() {
-            self.on_issue = self.issues().first().map(|r| r.issue.id.clone());
-        }
+        let kind = |i: usize| self.layout[i].row_kind();
+        let at = self
+            .list
+            .placed(gone, self.layout.len(), kind, |pick| self.find(pick));
+        // The cursor starts on the first PR row, YOUR ISSUES or not.
+        let first = self.layout.iter().position(|p| *p == Place::Row(0));
+        let at = match (self.list.key(), gone) {
+            (None, Gone::Place) if row == 0 => first.or(at),
+            _ => at,
+        };
+        self.go(at);
     }
 
     /// A step of the `/` filter (NEX-159).
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
-        let before = self.chosen().map(|r| r.pr.id.clone());
         match step {
-            filter_line::Step::Changed => self.refilter(before),
+            filter_line::Step::Changed => self.refilter(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.refilter(before);
+                self.refilter(Gone::Place);
             }
             // The arrows in the filter move by rows: off a group's line.
-            filter_line::Step::Move(KeyCode::Up) => {
-                self.group = None;
-                self.step_by(-1, true);
-            }
-            filter_line::Step::Move(_) => {
-                self.group = None;
-                self.step_by(1, true);
+            filter_line::Step::Move(code) => {
+                if let Some(Place::Group(k, _)) = self.here() {
+                    let line = self.layout.iter().position(|p| *p == Place::Row(k));
+                    self.go(line);
+                }
+                self.move_by(code, true);
             }
             filter_line::Step::Kept => {}
         }
@@ -1856,31 +1901,20 @@ impl NextView {
             return;
         }
         let rows = self.rows();
-        let keep = match rows.get(self.sel) {
-            Some(r) if !unfold && r.stale => rows[..self.sel]
-                .iter()
-                .rev()
-                .find(|r| !r.stale)
-                .map(|r| r.pr.id.clone()),
-            r => r.map(|r| r.pr.id.clone()),
-        };
-        let moves = rows
-            .get(self.sel)
-            .is_some_and(|r| keep.as_ref() != Some(&r.pr.id));
-        let first_stale = rows.iter().position(|r| r.stale);
+        let here = self.here_row();
+        let chosen = here.and_then(|k| rows.get(k));
+        // On a stale row that folds.
+        if let (Some(k), true) = (here, chosen.is_some_and(|r| !unfold && r.stale)) {
+            let before = (0..k).rev().find(|k| !rows[*k].stale);
+            // No row before them: the row after them, in their place.
+            let line = match before {
+                Some(k) => self.layout.iter().position(|p| *p == Place::Row(k)),
+                None => (self.layout.iter()).position(|p| matches!(p, Place::Stale(..))),
+            };
+            self.go(line);
+        }
         self.unfolded = unfold;
-        // Off a group line of a row that folds.
-        if moves {
-            self.group = None;
-        }
-        self.refilter(keep.clone());
-        // No row before them: the row after them, in their place.
-        if keep.is_none()
-            && let Some(at) = first_stale
-        {
-            self.sel = at.min(self.passing.len().saturating_sub(1));
-            self.group = None;
-        }
+        self.refilter(Gone::Place);
     }
 
     fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
@@ -2047,22 +2081,6 @@ impl NextView {
             .count();
         (unread, syncs.len())
     }
-
-    /// Keep the cursor on the same PR when the rows change; when it is
-    /// gone (snoozed, or a sync removed it), on the row in its place.
-    fn keep(&mut self, before: Option<ngt_proto::PrId>) {
-        let rows = self.rows();
-        let found = before
-            .as_ref()
-            .and_then(|id| rows.iter().position(|r| r.pr.id == *id));
-        let sel = found.unwrap_or(self.sel).min(rows.len().saturating_sub(1));
-        // On a group line: it stays when its row does and still has it.
-        let group = self
-            .group
-            .filter(|g| found.is_some() && *g < rows.get(sel).map_or(0, |r| groups(r).count()));
-        self.sel = sel;
-        self.group = group;
-    }
 }
 
 /// The header's parts in rows of `cols` cells: a narrow screen breaks
@@ -2139,7 +2157,7 @@ impl Component for NextView {
     /// is where the user picks the PR they open next.
     fn wants_prefetch(&mut self) -> Option<Command> {
         use ngt_core::cache::PrefetchWant;
-        let ahead = self.prefetch.rows(Some(self.sel), self.passing.len());
+        let ahead = self.prefetch.rows(self.here_row(), self.passing.len());
         let rows = self.tab_rows();
         let want: Vec<PrefetchWant> = ahead
             .into_iter()
@@ -2360,39 +2378,9 @@ impl Component for NextView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
-        let len = self.passing.len();
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.step(-1),
-            (MOVE, _) => self.step(1),
-            (ENDS | PAGE, _) if !self.issue_passing.is_empty() => {
-                // With YOUR ISSUES among the rows (NEX-426), by the rows'
-                // order on screen.
-                let stops = self.stops(true);
-                let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
-                match (index, key.code) {
-                    (ENDS, KeyCode::Char('g') | KeyCode::Home) => {
-                        if let Some(p) = stops.first() {
-                            self.go(*p);
-                        }
-                    }
-                    (ENDS, _) => {
-                        if let Some(p) = stops.last() {
-                            self.go(*p);
-                        }
-                    }
-                    (_, KeyCode::PageUp) => self.step_by(-page, true),
-                    _ => self.step_by(page, true),
-                }
-            }
-            (ENDS | PAGE, _) => {
-                self.group = None;
-                match (index, key.code) {
-                    (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-                    (ENDS, _) => self.sel = len.saturating_sub(1),
-                    (_, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-                    _ => self.sel = (self.sel + self.page.get()).min(len.saturating_sub(1)),
-                }
-            }
+            (MOVE, code) => self.move_by(code, false),
+            (ENDS | PAGE, code) => self.move_by(code, true),
             (OPEN | BROWSE | SNOOZE, _) if self.chosen_issue().is_some() => {
                 let Some(r) = self.chosen_issue() else {
                     return Action::Consumed;
@@ -2413,8 +2401,8 @@ impl Component for NextView {
                     }),
                 };
             }
-            (OPEN, _) if self.group.is_some() => {
-                return self.open_group(self.group.unwrap_or(0));
+            (OPEN, _) if self.group().is_some() => {
+                return self.open_group(self.group().unwrap_or(0));
             }
             (OPEN, _) => {
                 return self
@@ -2451,14 +2439,12 @@ impl Component for NextView {
                     _ => !self.snoozed,
                 };
                 if snoozed != self.snoozed {
-                    let here = self.chosen().map(|r| r.pr.id.clone());
+                    let here = self.list.key().cloned();
                     let back = std::mem::replace(&mut self.other_pick, here);
                     self.snoozed = snoozed;
-                    self.sel = 0;
-                    self.group = None;
-                    self.on_issue = None;
-                    self.top.set(0);
-                    self.refilter(back);
+                    self.list = Rows::default();
+                    self.list.put(None, back);
+                    self.refilter(Gone::Place);
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
@@ -2471,9 +2457,8 @@ impl Component for NextView {
             ),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
-                let before = self.chosen().map(|r| r.pr.id.clone());
                 self.query = None;
-                self.refilter(before);
+                self.refilter(Gone::Place);
             }
             (LOOKED, _) => {
                 let Some(row) = self
@@ -2520,7 +2505,6 @@ impl Component for NextView {
             problem,
         } = event
         {
-            let before = self.chosen().map(|r| r.pr.id.clone());
             self.note_changes(shown);
             let asks = shown
                 .queue
@@ -2532,12 +2516,11 @@ impl Component for NextView {
             self.shown = Some(Arc::clone(shown));
             self.syncing = *syncing;
             self.problem = problem.clone();
-            self.refilter(before);
+            self.refilter(Gone::Place);
         }
         if let Update::Scope(scope) = event {
-            let before = self.chosen().map(|r| r.pr.id.clone());
             self.scope = scope.clone();
-            self.refilter(before);
+            self.refilter(Gone::Place);
         }
         if let Update::NextFailed { problem } = event {
             self.syncing = false;
@@ -2702,28 +2685,12 @@ impl Component for NextView {
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
-        let places = places(&rows, self.folded.len(), issues.len());
         let height = usize::from(body.height).max(1);
-        self.page.set(height.saturating_sub(1).max(1));
+        let window = self
+            .list
+            .window(height, self.layout.len(), |i| self.layout[i].kind(), |_| 1);
         let here = self.here();
-        let at = places.iter().position(|p| *p == here).unwrap_or(0);
-        let mut top = self.top.get().min(places.len().saturating_sub(1));
-        // The chosen row's lane head shows when the row is the lane's
-        // first, and the stale line when it is their first.
-        let first =
-            if at > 0 && height > 1 && matches!(places[at - 1], Place::Lane(..) | Place::Stale(..))
-            {
-                at - 1
-            } else {
-                at
-            };
-        if first < top {
-            top = first;
-        } else if at >= top + height {
-            top = at + 1 - height;
-        }
-        self.top.set(top);
-        let shown = places.iter().skip(top).take(height);
+        let shown = self.layout[window].iter();
         let issues_failed = self.shown.as_ref().is_some_and(|s| {
             s.queue
                 .issue_sources
@@ -2752,7 +2719,7 @@ impl Component for NextView {
                 }
                 Place::Stale(n, folded) => Self::stale_line(n, folded, cols, t),
                 Place::Issue(k) => {
-                    let chosen = here == Place::Issue(k);
+                    let chosen = here == Some(Place::Issue(k));
                     if chosen {
                         ctx.select_row(body, y);
                     }
@@ -2760,7 +2727,7 @@ impl Component for NextView {
                     if chosen { line.style(t.selected) } else { line }
                 }
                 Place::Group(k, g) => {
-                    let chosen = here == Place::Group(k, g);
+                    let chosen = here == Some(Place::Group(k, g));
                     if chosen {
                         ctx.select_row(body, y);
                     }
@@ -2769,7 +2736,7 @@ impl Component for NextView {
                     if chosen { line.style(t.selected) } else { line }
                 }
                 Place::Row(k) => {
-                    let chosen = here == Place::Row(k);
+                    let chosen = here == Some(Place::Row(k));
                     if chosen {
                         ctx.select_row(body, y);
                     }

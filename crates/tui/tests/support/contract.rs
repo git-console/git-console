@@ -1696,22 +1696,13 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("issues", "5 tabs", "doc 73, slice 4"),
     ("triage", "4 back", "doc 73, section 6: the issue view"),
     ("triage", "6 enter", "doc 73, section 6: the issue view"),
-    ("next", "2 last gone", "doc 73, slice 3"),
-    ("next", "2 typing", "doc 73, slice 3"),
-    ("next", "3 filter", "doc 73, slice 3"),
-    ("next", "3 shrinks", "doc 73, slice 3"),
     ("next", "5 tabs", "doc 73, slice 4"),
-    ("next", "14 resize", "doc 73, slice 3"),
     ("landed", "5 tabs", "doc 73, slice 4"),
     ("landed", "8 d C T", "doc 73, slice 5"),
     ("activity", "5 tabs", "doc 73, slice 4"),
     ("activity", "8 d C T", "doc 73, slice 5"),
     ("by PR", "5 tabs", "doc 73, slice 4"),
     ("by PR", "8 d C T", "doc 73, slice 5"),
-    ("search", "2 gone", "doc 73, slice 3"),
-    ("search", "2 last gone", "doc 73, slice 3"),
-    ("search", "3 filter", "doc 73, slice 3"),
-    ("search", "3 shrinks", "doc 73, slice 3"),
     ("search", "8 d C T", "doc 73, slice 5"),
     (
         "triage",
@@ -1721,15 +1712,8 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("search", "10 empty", "doc 73, slice 6"),
     ("search", "10 failed", "doc 73, slice 6"),
     ("search", "10 stale", "doc 73, slice 6"),
-    ("search", "14 resize", "doc 73, slice 3"),
-    ("ci board", "2 last gone", "doc 73, slice 3"),
-    ("ci board", "2 typing", "doc 73, slice 3"),
-    ("ci board", "3 top", "doc 73, slice 3"),
-    ("ci board", "3 filter", "doc 73, slice 3"),
-    ("ci board", "3 shrinks", "doc 73, slice 3"),
     ("ci board", "8 d C T", "doc 73, slice 5"),
     ("ci board", "10 held", "doc 73, slice 6"),
-    ("ci board", "14 resize", "doc 73, slice 3"),
     ("overlap", "8 d C T", "doc 73, slice 5"),
     ("path", "8 d C T", "doc 73, slice 5"),
 ];
@@ -1781,15 +1765,44 @@ fn every_view_with_rows_keeps_the_contract() {
 #[test]
 fn g_shows_the_first_line() {
     type Case = (&'static str, fn() -> Harness, fn(&mut Harness));
-    let cases: &[Case] = &[("overlap, no group", overlap, |h| {
-        let mut m = overlap_map(&[]);
-        let why = super::change_areas::map().not_known[1].clone();
-        m.not_known = summaries(&items())
-            .into_iter()
-            .map(|pr| ngt_core::overlap::NotKnown { pr, ..why.clone() })
-            .collect();
-        h.app.update(&Update::Overlap(Arc::new(m)));
-    })];
+    let cases: &[Case] = &[
+        ("next, folded", next, |h| {
+            // Only stale requests wait on me: the lane, its folded line, and
+            // the next lane.
+            let mut s = next_shown(&items()[20..]);
+            let mut row = s.queue.rows[0].clone();
+            row.stale = true;
+            row.reasons = vec![ngt_core::next::Reason::ReviewRequested];
+            row.pr = summary(800, 0);
+            s.queue.rows.insert(0, row);
+            super::next_view::answered(h, s, false, None);
+        }),
+        ("ci board, no PR of mine", ci_board, |h| {
+            let mut b = board(&[]);
+            b.queue = summaries(&items())
+                .into_iter()
+                .map(|pr| ngt_core::ci::QueueRow {
+                    pr,
+                    entry: ngt_core::merge::QueueEntry {
+                        position: 1,
+                        state: "QUEUED".into(),
+                        eta_secs: None,
+                    },
+                    read_at_ms: NOW - MIN,
+                })
+                .collect();
+            h.app.update(&Update::CiBoard(Arc::new(b)));
+        }),
+        ("overlap, no group", overlap, |h| {
+            let mut m = overlap_map(&[]);
+            let why = super::change_areas::map().not_known[1].clone();
+            m.not_known = summaries(&items())
+                .into_iter()
+                .map(|pr| ngt_core::overlap::NotKnown { pr, ..why.clone() })
+                .collect();
+            h.app.update(&Update::Overlap(Arc::new(m)));
+        }),
+    ];
     for (name, open, fill) in cases {
         let mut h = open();
         fill(&mut h);

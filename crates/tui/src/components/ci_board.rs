@@ -31,6 +31,7 @@ use super::checks;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::{REPO_W, TITLE_MIN, WIDE, share_title};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{cell, clean, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -337,7 +338,15 @@ enum Part {
 
 impl Row {
     fn item(self) -> bool {
-        !matches!(self, Row::Heading(_) | Row::Empty(_) | Row::Hidden(..))
+        self.kind() == Kind::Item
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Row::Heading(_) => Kind::Head,
+            Row::Empty(_) | Row::Hidden(..) => Kind::Text,
+            Row::Mine(_) | Row::Red(_) | Row::Retried(_) | Row::Queue(_) => Kind::Item,
+        }
     }
 }
 
@@ -355,14 +364,11 @@ pub struct CiBoardView {
     /// `:next`'s searches or my world's sync run now (NEX-157).
     next_syncing: bool,
     feeds_reading: bool,
-    /// The first row drawn, and the chosen row (indices into `rows`).
-    top: Cell<usize>,
-    /// Lines on screen less one, from the last draw: a page (NEX-231).
-    page: Cell<usize>,
+    /// The chosen item and the scroll (NEX-441).
+    list: Rows<Kept>,
     /// The last draw's theme, time, width and header form: a page key
     /// counts the lines of the rows it skips as that draw did.
     drawn: Cell<Option<(crate::theme::Theme, i64, usize, bool)>>,
-    sel: usize,
     /// The time of the last frame, for the landed view Enter opens and
     /// for `ci:` on a queued PR.
     now_ms: Cell<i64>,
@@ -491,8 +497,8 @@ impl CiBoardView {
 
     /// The chosen item is seen: its mark goes (NEX-255).
     fn chosen_is_seen(&mut self) {
-        if let Some(key) = self.rows.get(self.sel).and_then(|r| self.key_of(*r)) {
-            self.marks.remove(&key);
+        if let Some(key) = self.list.key() {
+            self.marks.remove(key);
             if self.marks.is_empty() {
                 self.burst = false;
             }
@@ -521,10 +527,8 @@ impl CiBoardView {
             error: None,
             next_syncing: false,
             feeds_reading: false,
-            top: Cell::new(0),
-            page: Cell::new(20),
+            list: Rows::default(),
             drawn: Cell::new(None),
-            sel: 0,
             now_ms: Cell::new(0),
             tz,
             query: None,
@@ -776,24 +780,20 @@ impl CiBoardView {
 
     /// A step of the `/` filter (NEX-159).
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
-        let before = self.chosen().and_then(|r| self.key_of(r));
         match step {
-            filter_line::Step::Changed => self.build(before),
+            filter_line::Step::Changed => self.build(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.build(before);
+                self.build(Gone::Place);
             }
-            filter_line::Step::Move(KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
     }
 
     fn chosen(&self) -> Option<Row> {
-        self.rows.get(self.sel).copied().filter(|r| r.item())
+        self.rows.get(self.list.at()).copied().filter(|r| r.item())
     }
 
     fn pr_of(&self, row: Row) -> Option<&ngt_core::cache::PrSummary> {
@@ -827,8 +827,8 @@ impl CiBoardView {
     }
 
     /// The parts, each with a heading; a part with nothing says so. The
-    /// cursor stays on the item it was on (`before`), wherever it moved.
-    fn build(&mut self, before: Option<Kept>) {
+    /// cursor stays on its item, wherever it moved, else `gone` says.
+    fn build(&mut self, gone: Gone) {
         let Some(b) = &self.board else {
             return;
         };
@@ -887,14 +887,44 @@ impl CiBoardView {
         }
         rows.extend(queue);
         self.rows = rows;
-        let at = before.and_then(|k| {
-            (0..self.rows.len()).find(|i| self.key_of(self.rows[*i]).as_ref() == Some(&k))
-        });
-        // A row that is gone leaves the cursor in its place (NEX-257).
-        self.sel = at
-            .unwrap_or(self.sel)
-            .min(self.rows.len().saturating_sub(1));
-        self.select(self.sel, true);
+        let at = self.list.placed(
+            gone,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |k| self.rows.iter().position(|r| self.is(*r, k)),
+        );
+        self.go(at);
+    }
+
+    /// The row is item `k`.
+    fn is(&self, row: Row, k: &Kept) -> bool {
+        match k {
+            Kept::Pr(id, queued) => {
+                matches!(row, Row::Queue(_)) == *queued
+                    && self.pr_of(row).is_some_and(|p| p.id == *id)
+            }
+            Kept::Branch(repo) => self.branch_of(row).is_some_and(|b| b.tip.repo == *repo),
+        }
+    }
+
+    /// The cursor on row `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.and_then(|i| self.key_of(self.rows[i]));
+        self.list.put(at, key);
+    }
+
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let len = self.rows.len();
+        let kind = |i: usize| self.rows[i].kind();
+        let at = match code {
+            KeyCode::PageUp | KeyCode::PageDown | KeyCode::Char(' ') => {
+                let down = code != KeyCode::PageUp;
+                Rows::<Kept>::near(self.page_from(down), down, len, kind)
+            }
+            _ => self.list.moved(code, len, kind),
+        };
+        self.go(at);
     }
 
     /// The item a page from the cursor, down or up (NEX-231): the rows
@@ -904,12 +934,13 @@ impl CiBoardView {
     /// counts the heading's lines that PgDn skipped, and stops short
     /// (NEX-264).
     fn page_from(&self, down: bool) -> usize {
-        let room = self.page.get();
+        let here = self.list.at();
+        let room = self.list.page();
         let Some((theme, now_ms, cols, narrow)) = self.drawn.get() else {
             return if down {
-                self.sel + room
+                here + room
             } else {
-                self.sel.saturating_sub(room)
+                here.saturating_sub(room)
             };
         };
         let links = super::Links::default();
@@ -923,7 +954,7 @@ impl CiBoardView {
             selection: &selection,
         };
         let lines = |i: usize| self.lines(self.rows[i], cols, &ctx).len().max(1);
-        let (mut at, mut used, mut to) = (self.sel, 0, None);
+        let (mut at, mut used, mut to) = (here, 0, None);
         if down {
             while at + 1 < self.rows.len() && used + lines(at) <= room {
                 used += lines(at);
@@ -944,24 +975,10 @@ impl CiBoardView {
         // No item within a page (a row taller than the screen): the page
         // still moves to the next item.
         to.unwrap_or(if down {
-            self.sel + 1
+            here + 1
         } else {
-            self.sel.saturating_sub(1)
+            here.saturating_sub(1)
         })
-    }
-
-    /// Move the cursor to the item nearest `to`, looking in the direction
-    /// of `down` first.
-    fn select(&mut self, to: usize, down: bool) {
-        let last = self.rows.len().saturating_sub(1);
-        let to = to.min(last);
-        let item = |i: &usize| self.rows.get(*i).is_some_and(|r| r.item());
-        let near = if down {
-            (to..=last).find(item).or_else(|| (0..to).rev().find(item))
-        } else {
-            (0..=to).rev().find(item).or_else(|| (to..=last).find(item))
-        };
-        self.sel = near.unwrap_or(0);
     }
 
     /// The widest value of each column over every item of `b`, the
@@ -1486,7 +1503,7 @@ impl Component for CiBoardView {
     /// a branch row has no PR to read.
     fn wants_prefetch(&mut self) -> Option<Command> {
         use ngt_core::cache::PrefetchWant;
-        let ahead = self.prefetch.rows(Some(self.sel), self.rows.len());
+        let ahead = self.prefetch.rows(Some(self.list.at()), self.rows.len());
         let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .filter_map(|k| self.rows.get(k).and_then(|&r| self.pr_of(r)))
@@ -1614,14 +1631,7 @@ impl Component for CiBoardView {
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            (MOVE, _) => self.select(self.sel + 1, true),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
-            (ENDS, _) => self.select(usize::MAX, false),
-            (PAGE, KeyCode::PageUp) => self.select(self.page_from(false), false),
-            (PAGE, _) => self.select(self.page_from(true), true),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (PR, _) => {
                 return self
                     .chosen_pr()
@@ -1663,9 +1673,8 @@ impl Component for CiBoardView {
             ),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
-                let before = self.chosen().and_then(|r| self.key_of(r));
                 self.query = None;
-                self.build(before);
+                self.build(Gone::Place);
             }
             (BROWSE, _) => {
                 let Some(row) = self.chosen() else {
@@ -1697,12 +1706,11 @@ impl Component for CiBoardView {
         match event {
             Update::CiBoard(board) => {
                 self.pane.refresh();
-                let before = self.chosen().and_then(|r| self.key_of(r));
                 self.note_changes(board);
                 self.widths = Self::measure(board);
                 self.board = Some(Arc::clone(board));
                 self.error = None;
-                self.build(before);
+                self.build(Gone::Place);
             }
             Update::CiBoardFailed(e) => self.error = Some(e.clone()),
             Update::Next { syncing, .. } => self.next_syncing = *syncing,
@@ -1781,98 +1789,59 @@ impl Component for CiBoardView {
             body
         };
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
         self.drawn
             .set(Some((*ctx.theme, ctx.now_ms, cols, ctx.narrow)));
         if self.board.is_none() || height == 0 {
             return;
         }
         let t = ctx.theme;
-        // Each row with its lines, from the first row drawn; the chosen
-        // item and its lines stay on screen. Only rows on screen are
-        // built. The lines, whether the chosen item fits, and its line
-        // (NEX-85).
-        let lines_from = |top: usize| -> (Vec<Line<'static>>, bool, Option<usize>) {
-            let mut lines: Vec<Line<'static>> = Vec::new();
-            let mut shown = false;
-            let mut chosen = None;
-            for (i, r) in self.rows.iter().enumerate().skip(top) {
-                if lines.len() >= height {
-                    break;
+        // Each row with its lines: only rows on screen are built. The
+        // chosen item and its lines stay on screen, and its line is kept
+        // for the cursor (NEX-85).
+        let window = self.list.window(
+            height,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |i| self.lines(self.rows[i], cols, ctx).len(),
+        );
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut chosen = None;
+        for i in window {
+            let r = &self.rows[i];
+            let mut own = self.lines(*r, cols, ctx).into_iter();
+            let key = self.key_of(*r);
+            let picked = i == self.list.at() && r.item();
+            if picked {
+                chosen = Some(lines.len());
+            }
+            if let Some(mut first) = own.next() {
+                let lead = first.spans.first_mut().filter(|s| s.content == " ");
+                let mark = key.as_ref().is_some_and(|k| self.marks.contains(k));
+                // The cursor in the first cell, as in the list; else
+                // the mark of a change not seen yet (NEX-255).
+                match lead {
+                    Some(lead) if picked => *lead = Span::styled(t.icons.cursor, t.accent),
+                    Some(lead) if mark => *lead = Span::styled(t.icons.mark, t.new),
+                    _ => {}
                 }
-                let mut own = self.lines(*r, cols, ctx).into_iter();
-                let key = self.key_of(*r);
-                let picked = i == self.sel && r.item();
-                if picked {
-                    chosen = Some(lines.len());
-                }
-                if let Some(mut first) = own.next() {
-                    let lead = first.spans.first_mut().filter(|s| s.content == " ");
-                    let mark = key.as_ref().is_some_and(|k| self.marks.contains(k));
-                    // The cursor in the first cell, as in the list; else
-                    // the mark of a change not seen yet (NEX-255).
-                    match lead {
-                        Some(lead) if picked => *lead = Span::styled(t.icons.cursor, t.accent),
-                        Some(lead) if mark => *lead = Span::styled(t.icons.mark, t.new),
-                        _ => {}
+                let first = if picked {
+                    first.style(t.selected)
+                } else {
+                    first
+                };
+                let under = if picked { t.selected.bg } else { None };
+                let tint = key.as_ref().and_then(|k| self.tint_now(k, under, ctx));
+                lines.push(match tint {
+                    Some(colour) => {
+                        let style = first.style.bg(colour);
+                        first.style(style)
                     }
-                    let first = if picked {
-                        first.style(t.selected)
-                    } else {
-                        first
-                    };
-                    let under = if picked { t.selected.bg } else { None };
-                    let tint = key.as_ref().and_then(|k| self.tint_now(k, under, ctx));
-                    lines.push(match tint {
-                        Some(colour) => {
-                            let style = first.style.bg(colour);
-                            first.style(style)
-                        }
-                        None => first,
-                    });
-                }
-                lines.extend(own);
-                shown |= i == self.sel && lines.len() <= height;
+                    None => first,
+                });
             }
-            lines.truncate(height);
-            (lines, shown, chosen)
-        };
-        let mut top = self.top.get().min(self.sel);
-        // On the last item, the parts after it (their headings and "none"
-        // lines) come into view too, when they fit with it.
-        if !self.rows.iter().skip(self.sel + 1).any(|r| r.item()) {
-            let mut used = 0;
-            let mut from = self.rows.len();
-            while from > 0 {
-                let need = self.lines(self.rows[from - 1], cols, ctx).len();
-                if used + need > height {
-                    break;
-                }
-                used += need;
-                from -= 1;
-            }
-            if from <= self.sel {
-                top = top.max(from);
-            }
+            lines.extend(own);
         }
-        let (mut lines, shown, mut chosen) = lines_from(top);
-        if !shown && self.sel < self.rows.len() {
-            // Scroll by as little as it takes: the chosen item and its
-            // lines end at the bottom, or start at the top if they do not
-            // fit.
-            top = self.sel;
-            let mut used = self.lines(self.rows[top], cols, ctx).len();
-            while top > 0 {
-                let above = self.lines(self.rows[top - 1], cols, ctx).len();
-                if used + above > height {
-                    break;
-                }
-                used += above;
-                top -= 1;
-            }
-            (lines, _, chosen) = lines_from(top);
-        }
-        self.top.set(top);
+        lines.truncate(height);
         frame.render_widget(Paragraph::new(lines), body);
         if let Some(at) = chosen {
             ctx.select_row(body, at);

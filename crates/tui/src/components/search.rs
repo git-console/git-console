@@ -21,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::input::{LineInput, Outcome};
 use super::landed::{TITLE_MIN, share_title};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{NOT_KNOWN, filter_fact};
 use super::text::{cell, clean, width};
 use super::{Component, Ctx, Fact};
@@ -244,10 +245,8 @@ pub struct SearchView {
     shown: String,
     found: Option<Arc<Found>>,
     error: Option<String>,
-    sel: usize,
-    top: Cell<usize>,
-    /// Hits on screen less one, from the last draw: a page (NEX-231).
-    page: Cell<usize>,
+    /// The chosen hit and the scroll (NEX-441).
+    list: Rows<Chosen>,
     /// The time of the last frame: a landed view opens far enough back.
     now_ms: Cell<i64>,
     tz: TimeZone,
@@ -273,10 +272,14 @@ enum Item<'a> {
 }
 
 /// What the cursor is on, kept across a new answer.
-#[derive(PartialEq)]
 enum Chosen {
     Pr(ngt_proto::PrId),
     Commit(String, String),
+}
+
+/// Every hit is an item.
+fn hit(_: usize) -> Kind {
+    Kind::Item
 }
 
 impl SearchView {
@@ -292,9 +295,7 @@ impl SearchView {
             shown: String::new(),
             found: None,
             error: None,
-            sel: 0,
-            top: Cell::new(0),
-            page: Cell::new(10),
+            list: Rows::default(),
             now_ms: Cell::new(0),
             tz,
             widths: Widths::default(),
@@ -447,7 +448,7 @@ impl SearchView {
     }
 
     fn chosen(&self) -> Option<Item<'_>> {
-        self.item(self.sel)
+        self.item(self.list.at())
     }
 
     fn key_of(item: &Item<'_>) -> Chosen {
@@ -455,6 +456,27 @@ impl SearchView {
             Item::Pr(h) => Chosen::Pr(h.pr.id.clone()),
             Item::Commit(c) => Chosen::Commit(c.repo.clone(), c.oid.clone()),
         }
+    }
+
+    /// The item is `key`.
+    fn is(item: &Item<'_>, key: &Chosen) -> bool {
+        match (item, key) {
+            (Item::Pr(h), Chosen::Pr(id)) => h.pr.id == *id,
+            (Item::Commit(c), Chosen::Commit(repo, oid)) => c.oid == *oid && c.repo == *repo,
+            _ => false,
+        }
+    }
+
+    /// The cursor on hit `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.and_then(|i| self.item(i)).map(|i| Self::key_of(&i));
+        self.list.put(at, key);
+    }
+
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self.list.moved(code, self.len(), hit);
+        self.go(at);
     }
 
     /// A PR opens; a landed commit opens the landed view at it, where
@@ -481,7 +503,7 @@ impl SearchView {
                 self.found = None;
                 self.shown.clear();
                 self.error = None;
-                self.sel = 0;
+                self.go(None);
                 Action::Consumed
             }
         }
@@ -501,8 +523,7 @@ impl SearchView {
             }
             Outcome::Cancel => self.editing = false,
             Outcome::Other => match key.code {
-                KeyCode::Down => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
-                KeyCode::Up => self.sel = self.sel.saturating_sub(1),
+                KeyCode::Down | KeyCode::Up => self.move_by(key.code),
                 _ => {}
             },
             Outcome::Moved => {}
@@ -760,7 +781,7 @@ impl Component for SearchView {
             .found
             .as_deref()
             .map_or(0, |f| f.hits.len() + f.commits.len());
-        let ahead = self.prefetch.rows(Some(self.sel), len);
+        let ahead = self.prefetch.rows(Some(self.list.at()), len);
         let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .filter_map(|i| match self.item(i) {
@@ -897,12 +918,7 @@ impl Component for SearchView {
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = self.len().saturating_sub(1),
-            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(self.len().saturating_sub(1)),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (LEAVE, _) => self.editing = false,
             (OPEN, _) => return self.open(),
             (DIFF, _) => {
@@ -942,10 +958,17 @@ impl Component for SearchView {
             // Only the newest query's answer shows; an older one is late.
             Update::Searched { seq, found } if *seq == self.sent.get() => {
                 self.pane.refresh();
-                let before = self.chosen().map(|i| Self::key_of(&i));
                 self.widths = Widths::of(found);
                 self.found = Some(Arc::clone(found));
-                self.shown = self.input.value().trim().to_owned();
+                // Another query is the user's: the first hit. The same one
+                // again is a read: the same place.
+                let query = self.input.value().trim();
+                let gone = if self.shown == query {
+                    Gone::Place
+                } else {
+                    Gone::First
+                };
+                self.shown = query.to_owned();
                 // Core's grammar names the repos asked for; the time
                 // does not change them. A query that does not parse has
                 // no answer, only an error.
@@ -953,12 +976,10 @@ impl Component for SearchView {
                     .map(|q| q.full_repos().map(str::to_owned).collect())
                     .unwrap_or_default();
                 self.error = None;
-                self.sel = before
-                    .and_then(|key| {
-                        (0..self.len())
-                            .find(|&i| self.item(i).is_some_and(|item| Self::key_of(&item) == key))
-                    })
-                    .unwrap_or(0);
+                let at = self.list.placed(gone, self.len(), hit, |key| {
+                    (0..self.len()).find(|&i| self.item(i).is_some_and(|i| Self::is(&i, key)))
+                });
+                self.go(at);
             }
             Update::SearchFailed { seq, message } if *seq == self.sent.get() => {
                 self.error = Some(message.clone());
@@ -1023,22 +1044,15 @@ impl Component for SearchView {
         };
         let height = usize::from(body.height);
         let fits = (height / HIT_LINES).max(1);
-        self.page.set(fits.saturating_sub(1).max(1));
-        // The chosen hit stays on screen; the list moves by as little as
-        // it takes.
-        let mut top = self.top.get();
-        if self.sel < top {
-            top = self.sel;
-        } else if self.sel >= top + fits {
-            top = self.sel + 1 - fits;
-        }
-        top = top.min(len.saturating_sub(1));
-        self.top.set(top);
-        let lines: Vec<Line> = (top..len.min(top + fits))
+        // By hits of `HIT_LINES` lines: a page is whole hits.
+        let window = self.list.window(fits, len, hit, |_| 1);
+        let top = window.start;
+        let lines: Vec<Line> = window
+            .clone()
             .filter_map(|i| self.item(i).map(|item| (i, item)))
             .flat_map(|(i, item)| {
                 let [mut line, snippet] = Self::lines(&item, &c, cols, ctx);
-                let line = if i == self.sel {
+                let line = if i == self.list.at() {
                     ctx.select_row(body, (i - top) * HIT_LINES);
                     // The cursor in the first cell, as in the list (NEX-259).
                     if let Some(lead) = line.spans.first_mut() {
@@ -1054,7 +1068,7 @@ impl Component for SearchView {
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
         // Each hit's ref links to its page (NEX-136).
-        let rows = (top..len.min(top + fits)).filter_map(|i| self.item(i));
+        let rows = window.filter_map(|i| self.item(i));
         for (item, y) in rows.zip((body.y..body.bottom()).step_by(HIT_LINES)) {
             let (label, page) = match item {
                 Item::Pr(h) => (

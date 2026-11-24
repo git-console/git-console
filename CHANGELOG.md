@@ -2190,6 +2190,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next`, search and the CI board never leave blank lines below while
+  rows are hidden above (#664, NEX-441), and `g` on the CI board shows
+  the part's heading. Search keeps its place when the same query is
+  read again. While you type `/`, the first match is chosen when the
+  old row does not pass. PgDn in `:next` moves by lines, as in the
+  other lists.
 - Landed, its Health tab and activity never leave blank lines below
   while rows are hidden above (#664, NEX-441): after `2 Red` or another
   tab, a filter, a sync or a larger window the rows above show, and `G`

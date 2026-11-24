@@ -62,6 +62,11 @@ impl<K> Rows<K> {
         self.at
     }
 
+    /// The chosen item.
+    pub fn key(&self) -> Option<&K> {
+        self.key.as_ref()
+    }
+
     /// Lines on screen less one, from the last frame.
     pub fn page(&self) -> usize {
         self.page.get()

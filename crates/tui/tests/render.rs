@@ -21817,6 +21817,68 @@ mod next_view {
         assert!(chosen.contains("#1204"), "{screen}");
     }
 
+    /// Review of #701: in `/`, Up from a group's line goes to the row
+    /// before its own, as before; and the PR of that line leaves: the next
+    /// row is chosen, none is skipped.
+    #[test]
+    fn a_group_line_goes_up_and_away_by_rows() {
+        let chosen = |h: &Harness| reversed_row(h, 120, 24).unwrap_or_default();
+        // The second row has the group's line.
+        let second = || {
+            let mut s = with_group();
+            let mut first = s.queue.rows[0].clone();
+            first.pr = pr("org/api-gateway", 4900, "New", None, MIN, None);
+            s.queue.rows.insert(0, first);
+            s
+        };
+        let on_line = || {
+            let mut h = opened(IconSet::Unicode).no_preview();
+            answered(&mut h, second(), false, None);
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            assert!(chosen(&h).contains("#4402"), "{}", h.screen(120, 24));
+            h
+        };
+        let mut h = on_line();
+        h.press(KeyCode::Char('/'));
+        h.press(KeyCode::Up);
+        assert!(chosen(&h).contains("#4900"), "{}", h.screen(120, 24));
+        let mut h = on_line();
+        let mut less = second();
+        less.queue.rows.remove(1);
+        answered(&mut h, less, false, None);
+        assert!(chosen(&h).contains("#1204"), "{}", h.screen(120, 24));
+    }
+
+    /// NEX-441: a read keeps the cursor on the group's line it was on,
+    /// and `G` and PgDn go by rows, never to a group's line.
+    #[test]
+    fn a_read_keeps_the_group_line_and_the_ends_go_by_rows() {
+        let chosen = |h: &Harness| reversed_row(h, 80, 24).unwrap_or_default();
+        let mut h = with_group_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let line = chosen(&h);
+        assert!(!line.contains("#4812"), "on the group's line: {line}");
+        let mut more = with_group();
+        let mut first = more.queue.rows[0].clone();
+        first.pr = pr("org/api-gateway", 4900, "New", None, MIN, None);
+        more.queue.rows.insert(0, first);
+        answered(&mut h, more, false, None);
+        assert!(chosen(&h).contains("#4402"), "{}", h.screen(80, 24));
+        // The last row has a group's line under it.
+        let mut s = with_group();
+        let links = s.queue.rows[0].pr.details.as_ref().unwrap().links.clone();
+        let last = s.queue.rows.last_mut().unwrap();
+        last.pr.details.as_mut().unwrap().links = links;
+        let number = format!("#{}", last.pr.pr_ref.number);
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        for key in [KeyCode::Char('G'), KeyCode::PageDown] {
+            h.press(key);
+            assert!(chosen(&h).contains(&number), "{}", h.screen(80, 24));
+        }
+    }
+
     /// NEX-261: the group's line and its list in colour: the glyph in the
     /// accent, the CI and review glyphs as in the list.
     #[test]
@@ -22423,6 +22485,19 @@ mod next_view {
         h.press(KeyCode::Char('h'));
         assert!(chosen(&h).contains("#1204"), "{}", chosen(&h));
         assert!(!h.screen(80, 24).contains("#77"));
+
+        // Only stale requests wait on me: the row after them, in their
+        // place.
+        let mut s = shown();
+        s.queue.rows[0].stale = true;
+        s.queue.rows[1].stale = true;
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        h.press(KeyCode::Char('l'));
+        h.press(KeyCode::Char('g'));
+        assert!(chosen(&h).contains("#4812"), "{}", chosen(&h));
+        h.press(KeyCode::Char('h'));
+        assert!(chosen(&h).contains("#9921"), "{}", h.screen(80, 24));
     }
 
     /// NEX-126 (founder, 2026-10-01): a merge reason on facts older than
