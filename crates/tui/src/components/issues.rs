@@ -30,6 +30,7 @@ use super::filter_line::{self, FilterLine};
 use super::landed::title_before_note;
 use super::list_view::{ListCursor, Viewport};
 use super::preview::{fact, padded};
+use super::rows::{Gone, Place, Places};
 use super::status::{Fresh, Message, count};
 use super::tabs::Fit;
 use super::text::{clean, fit, right, width};
@@ -339,7 +340,7 @@ pub struct IssuesView {
     tabs: Vec<Tab>,
     active: usize,
     /// The issue last chosen in each tab, by its key (NEX-257).
-    picks: HashMap<String, IssueId>,
+    picks: Places<String, IssueId>,
     account: Option<String>,
     host: String,
     /// The tab on screen as the session last sent it.
@@ -407,7 +408,7 @@ impl IssuesView {
         Self {
             tabs,
             active: 0,
-            picks: HashMap::new(),
+            picks: Places::default(),
             account: None,
             host: "github.com".into(),
             view: None,
@@ -482,6 +483,12 @@ impl IssuesView {
         self
     }
 
+    /// What narrows the rows: a tab's place holds under it.
+    fn under(&self) -> String {
+        let filter = self.filter.as_ref().map(FilterLine::text);
+        super::rows::under(filter, &self.scope)
+    }
+
     fn tab(&self) -> &Tab {
         &self.tabs[self.active]
     }
@@ -526,7 +533,13 @@ impl IssuesView {
             return Action::None;
         }
         if let Some(i) = self.selected() {
-            self.picks.insert(self.tab().key.clone(), i.id.clone());
+            let place = Place {
+                at: self.cursor.selected().unwrap_or(0),
+                key: Some(i.id.clone()),
+                offset: self.viewport.get().offset,
+            };
+            self.picks
+                .leave(self.tab().key.clone(), place, self.under());
         }
         self.active = index;
         self.view = None;
@@ -670,7 +683,7 @@ impl IssuesView {
         let keep = self.selected().map(|i| i.id.clone());
         let picked = match &self.view {
             Some(_) => None,
-            None => self.picks.get(&self.tab().key).cloned(),
+            None => self.picks.back(&self.tab().key, &self.under()),
         };
         let changed = match &self.view {
             Some(old)
@@ -727,7 +740,18 @@ impl IssuesView {
         self.failed = None;
         // A new read of the tab: the pane reads its row again.
         self.refresh = true;
-        self.refilter(keep.or(picked), true);
+        let first = picked.as_ref().is_some_and(|(_, g)| *g == Gone::First);
+        if let Some((place, _)) = &picked {
+            // Its row and the rows around it, as the user left them.
+            self.cursor.set_total(self.issues().len());
+            self.cursor.select(place.at);
+            self.viewport.set(Viewport {
+                offset: place.offset,
+                ..self.viewport.get()
+            });
+        }
+        // A sync keeps the place, never goes to the top (NEX-441).
+        self.refilter(keep.or(picked.and_then(|(p, _)| p.key)), first);
         self.seen();
     }
 

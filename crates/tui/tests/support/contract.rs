@@ -586,6 +586,11 @@ fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
             r.kind = "pr_merge".into();
             r.pr = PrLink::Pr(1000 + n);
             r.ci = if n % 6 == 5 { Ci::Fail } else { Ci::Pass };
+            r.release = if n % 10 == 0 {
+                ngt_core::landed::Release::NotYet
+            } else {
+                ngt_core::landed::Release::NoReleases
+            };
             r.landed_at_ms = NOW - (at as i64 + 1) * MIN;
             r
         })
@@ -1258,10 +1263,26 @@ const CHECKS: &[(&str, Check)] = &[
             .then_some(())
             .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
     }),
-    // Rule 5: tab away and back is exact.
+    // Rule 5: tab away and back is exact, in both tabs.
     ("5 tabs", |v| {
         let Some(tabs) = &v.tabs else {
             return Ok(());
+        };
+        let same = |before: &Shot, after: &Shot| {
+            (before.rows() == after.rows())
+                .then_some(())
+                .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
+        };
+        let away = |h: &mut Harness| {
+            key(h, tabs.away);
+            (tabs.there)(h);
+        };
+        let back = |h: &mut Harness| {
+            key(h, tabs.back);
+            // A feed and a queue keep their rows; the others read again.
+            if !["next", "landed", "health"].contains(&v.name) {
+                (v.fill)(h, &items());
+            }
         };
         let mut h = filled(v, &items());
         end(&mut h);
@@ -1269,21 +1290,76 @@ const CHECKS: &[(&str, Check)] = &[
         for _ in 0..5 {
             key(&mut h, KeyCode::Char('k'));
         }
-        let before = small(&h);
+        let here = small(&h);
+        away(&mut h);
+        for _ in 0..2 {
+            key(&mut h, KeyCode::Char('j'));
+        }
+        let there = small(&h);
+        back(&mut h);
+        same(&here, &small(&h))?;
+        away(&mut h);
+        same(&there, &small(&h))?;
+        back(&mut h);
+        same(&here, &small(&h))
+    }),
+    // A filter typed in another tab since: the first match, not a place
+    // among the rows of before (review of #702).
+    ("5 filter since", |v| {
+        let (Some(tabs), Some(_)) = (&v.tabs, v.narrow) else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        end(&mut h);
         key(&mut h, tabs.away);
         (tabs.there)(&mut h);
-        key(&mut h, KeyCode::Char('j'));
-        key(&mut h, KeyCode::Char('j'));
+        slash(&mut h, "item01", &items());
+        key(&mut h, KeyCode::Enter);
         key(&mut h, tabs.back);
-        if v.name != "next" && v.name != "landed" && v.name != "health" {
+        if v.name != "next" && v.name != "landed" {
             (v.fill)(&mut h, &items());
         }
-        let after = small(&h);
-        (before.rows() == after.rows())
-            .then_some(())
-            .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
+        small(&h).cursor_on(10)
     }),
-    // A tab keeps the same item, else the first one it lists.
+    // A sync took the row while another tab was on screen: its place.
+    ("5 gone since", |v| {
+        let Some(tabs) = &v.tabs else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        key(&mut h, tabs.away);
+        (tabs.there)(&mut h);
+        let mut less = items();
+        less.retain(|n| *n != MIDDLE);
+        (v.fill)(&mut h, &less);
+        key(&mut h, tabs.back);
+        (v.fill)(&mut h, &less);
+        small(&h).cursor_on(MIDDLE + 1)
+    }),
+    // Landed: the landing the user moved to, across a tab that lists none
+    // and one that lists others.
+    ("5 moved to", |v| {
+        if v.name != "landed" {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        for (tab, on) in [
+            ('3', None),
+            ('2', Some(5)),
+            ('6', Some(MIDDLE)),
+            ('1', Some(MIDDLE)),
+        ] {
+            key(&mut h, KeyCode::Char(tab));
+            let s = small(&h);
+            if s.cursor != on {
+                return Err(format!("{tab}: {:?}, not {on:?}\n{}", s.cursor, s.text()));
+            }
+        }
+        Ok(())
+    }),
+    // On a tab's first visit: the same item, else the first one it lists.
     ("5 first visit", |v| {
         let Some(tab) = v.sixth else {
             return Ok(());
@@ -1689,19 +1765,11 @@ fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
 /// that passes must leave this list.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("list", "9 slash", "doc 73, slice 6"),
-    ("list", "5 tabs", "doc 73, slice 4"),
-    ("issues", "2 gone", "doc 73, slice 4"),
-    ("issues", "2 last gone", "doc 73, slice 4"),
     ("issues", "9 slash", "doc 73, slice 6"),
-    ("issues", "5 tabs", "doc 73, slice 4"),
     ("triage", "4 back", "doc 73, section 6: the issue view"),
     ("triage", "6 enter", "doc 73, section 6: the issue view"),
-    ("next", "5 tabs", "doc 73, slice 4"),
-    ("landed", "5 tabs", "doc 73, slice 4"),
     ("landed", "8 d C T", "doc 73, slice 5"),
-    ("activity", "5 tabs", "doc 73, slice 4"),
     ("activity", "8 d C T", "doc 73, slice 5"),
-    ("by PR", "5 tabs", "doc 73, slice 4"),
     ("by PR", "8 d C T", "doc 73, slice 5"),
     ("search", "8 d C T", "doc 73, slice 5"),
     (
@@ -1824,6 +1892,37 @@ fn g_shows_the_first_line() {
             again.text()
         );
     }
+}
+
+/// Review of #702: a read while Health is on screen keeps the change mark
+/// of the landing under the hidden cursor: the user has not seen it.
+#[test]
+fn a_read_on_health_keeps_the_hidden_landings_mark() {
+    use ngt_core::landed::Ci;
+    let read = |h: &mut Harness, ci: Ci| {
+        let mut f = landed_feed(&items());
+        f.rows[35].ci = ci;
+        h.app.update(&Update::Landed(Box::new(f)));
+    };
+    let mut h = landed();
+    read(&mut h, Ci::Pass);
+    small(&h);
+    // Red is left on another landing, All on the one that changes.
+    key(&mut h, KeyCode::Char('2'));
+    key(&mut h, KeyCode::Char('G'));
+    key(&mut h, KeyCode::Char('1'));
+    put(&mut h, 35);
+    key(&mut h, KeyCode::Char('7'));
+    read(&mut h, Ci::Fail);
+    key(&mut h, KeyCode::Char('2'));
+    let s = small(&h);
+    let row = s.lines.iter().find(|l| item_in(l) == Some(35));
+    let mark = ngt_tui::theme::Icons::for_set(IconSet::Unicode).mark;
+    assert!(
+        row.is_some_and(|l| l.starts_with(mark)),
+        "{row:?}\n{}",
+        s.text()
+    );
 }
 
 /// Rule 7: what a letter means in every view with rows, by its labels.

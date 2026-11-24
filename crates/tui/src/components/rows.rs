@@ -8,6 +8,8 @@
 //! key to the view's own finder), and only the chosen row's key is kept.
 
 use std::cell::Cell;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::Range;
 
 use crossterm::event::KeyCode;
@@ -45,6 +47,59 @@ pub struct Rows<K> {
     page: Cell<usize>,
 }
 
+/// Where the user was in a tab.
+#[derive(Debug, Clone)]
+pub struct Place<K> {
+    pub at: usize,
+    pub key: Option<K>,
+    pub offset: usize,
+}
+
+/// Each tab's place, kept while another tab is on screen: Tab away and
+/// back is exact. `under` is what narrows the rows (the `/` filter, the
+/// scope): a place among other rows is no place in these.
+#[derive(Debug, Clone)]
+pub struct Places<T, K>(HashMap<T, (Place<K>, String)>);
+
+impl<T, K> Default for Places<T, K> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<T: Eq + Hash, K: Clone> Places<T, K> {
+    /// The user leaves `tab` at `place`, with its rows under `under`.
+    pub fn leave(&mut self, tab: T, place: Place<K>, under: String) {
+        self.0.insert(tab, (place, under));
+    }
+
+    /// Where the user left `tab`, and where the cursor goes when its item
+    /// is gone: its place while the rows are still under `under`, else the
+    /// first row. `None`: not on it yet.
+    pub fn back<Q: Eq + Hash + ?Sized>(&self, tab: &Q, under: &str) -> Option<(Place<K>, Gone)>
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        let (place, left) = self.0.get(tab)?;
+        let gone = if left == under {
+            Gone::Place
+        } else {
+            Gone::First
+        };
+        Some((place.clone(), gone))
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// What narrows a view's rows, as `Places` compares it.
+pub fn under(filter: Option<&str>, scope: &ngt_core::scope::Active) -> String {
+    let scope = scope.scope().map_or("", |s| s.label());
+    format!("{}\n{scope}", filter.unwrap_or("").trim())
+}
+
 impl<K> Default for Rows<K> {
     fn default() -> Self {
         Self {
@@ -77,6 +132,25 @@ impl<K> Rows<K> {
     pub fn put(&mut self, at: Option<usize>, key: Option<K>) {
         self.at = at.unwrap_or(0);
         self.key = key;
+    }
+
+    /// The place to come back to.
+    pub fn park(&self) -> Place<K>
+    where
+        K: Clone,
+    {
+        Place {
+            at: self.at,
+            key: self.key.clone(),
+            offset: self.offset.get(),
+        }
+    }
+
+    /// Back to `place`: `placed` then finds its item in the rows of now.
+    pub fn restore(&mut self, place: Place<K>) {
+        self.at = place.at;
+        self.key = place.key;
+        self.offset.set(place.offset);
     }
 
     /// The item nearest to row `to`, below it first when `down`.
@@ -260,6 +334,25 @@ mod tests {
         // The last item went: the one that is last now.
         assert_eq!(on(9, 0).placed(Gone::Place, 4, &k, |_| None), Some(3));
         assert_eq!(on(2, 0).placed(Gone::Place, 0, &k, |_| None), None);
+    }
+
+    #[test]
+    fn a_tab_comes_back_to_its_item_and_scroll() {
+        let mut places: Places<&str, usize> = Places::default();
+        assert!(places.back("a", "").is_none());
+        let mut rows = on(7, 5);
+        places.leave("a", rows.park(), "".into());
+        rows.put(Some(0), Some(0));
+        let (place, gone) = places.back("a", "").expect("the place");
+        assert_eq!(gone, Gone::Place);
+        // Another filter or scope since: its place is among other rows.
+        let (_, gone) = places.back("a", "fix").expect("the place");
+        assert_eq!(gone, Gone::First);
+        rows.restore(place);
+        assert_eq!((rows.at(), rows.key()), (7, Some(&7)));
+        assert_eq!(rows.window(4, 10, kinds("iiiiiiiiii"), one), 5..9);
+        places.clear();
+        assert!(places.back("a", "").is_none());
     }
 
     #[test]

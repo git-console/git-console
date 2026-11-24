@@ -2190,6 +2190,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A tab keeps its place (NEX-441): Tab away and back shows the same
+  rows with the cursor on the same one, in the PR list, issues, `:next`,
+  landed and activity. After a filter or a scope change in another tab,
+  a row that is gone gives the first one. On a tab's first visit landed
+  looks for the landing you last moved to, and activity for the chosen
+  event or its group, else the first row.
+- A sync that takes the chosen issue keeps the place in the issues view,
+  not the top (NEX-441).
 - `:next`, search and the CI board never leave blank lines below while
   rows are hidden above (#664, NEX-441), and `g` on the CI board shows
   the part's heading. Search keeps its place when the same query is

@@ -205,7 +205,7 @@ each one.
 | `n` `N` | log | next, previous error; while `/` filters, among the lines it shows (NEX-413) |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
 | Tab, `1`-`7` | landed | quick filter: All, Red, Reverts, Direct, Bots, Unreleased (`6`, NEX-313) (with the `/` filter on top); Health (`7`, NEX-316): one row per check of the window, `/` does not apply |
-| Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). The chosen event stays chosen, or its group |
+| Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). Each tab keeps its place: back from By PR, the event you left is chosen (NEX-441). On a tab's first visit the chosen event stays chosen, or its group |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
 | `p` | list, landed, activity, `:next`, search, overlap | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview, the CI board too; in search's input, a letter of the query |

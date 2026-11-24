@@ -896,3 +896,9 @@ actionable.
   with `Kind`; it never keeps its own offset or page. A filter key uses
   `Gone::First`, everything else `Gone::Place`. Do not store a row's
   index across a read; a key moves, an index does not.
+- A view with tabs keeps each tab's place in `rows::Places` (NEX-441):
+  `leave` with `Rows::park` and what narrows the rows (`rows::under`)
+  before the tab changes, `back` and `restore` after, then
+  `placed` finds the item in the rows of now. The list and the issues
+  keep `ListCursor` and `Viewport` and fill a `Place` from them; their
+  rows come later, so they put it back when the rows come.

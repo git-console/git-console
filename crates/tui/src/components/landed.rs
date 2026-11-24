@@ -24,7 +24,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::rows::{Gone, Kind, Rows};
+use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, mains, partial_empty,
 };
@@ -432,6 +432,11 @@ pub struct LandedView {
     rows: Vec<Row>,
     /// The chosen landing, by repo and commit, and the scroll (NEX-441).
     list: Rows<(String, String)>,
+    /// Where the user was in each tab but Health, which has its own.
+    places: Places<usize, (String, String)>,
+    /// The landing the user last moved to: a tab's first visit looks for
+    /// it, also after a tab that did not list it.
+    moved_to: Option<(String, String)>,
     /// The PR that Enter asked for, until it opens or fails (NEX-51).
     finding: Option<PrTarget>,
     /// What Enter did, for the header (NEX-157).
@@ -661,6 +666,8 @@ impl LandedView {
             wait: super::status::Wait::default(),
             rows: Vec::new(),
             list: Rows::default(),
+            places: Places::default(),
+            moved_to: None,
             finding: None,
             note: None,
             reading: false,
@@ -839,7 +846,10 @@ impl LandedView {
             (self.list.at() + 1..self.rows.len()).find(red)
         };
         match found {
-            Some(at) => self.go(Some(at)),
+            Some(at) => {
+                self.go(Some(at));
+                self.moved_to = self.list.key().cloned();
+            }
             None => {
                 self.note = Some(Message::info(if back {
                     "no failed CI above"
@@ -943,21 +953,54 @@ impl LandedView {
         }
     }
 
+    /// Another tab: where the user left it. On its first visit the landing
+    /// the user last moved to, else the first one it lists.
+    fn switch(&mut self, tab: usize) {
+        if tab == self.tab {
+            return;
+        }
+        let under = self.under();
+        if !self.on_health() {
+            self.places.leave(self.tab, self.list.park(), under.clone());
+        }
+        self.tab = tab;
+        let gone = match self.places.back(&tab, &under) {
+            Some((place, gone)) => {
+                self.list.restore(place);
+                gone
+            }
+            None => {
+                if let Some(key) = self.moved_to.clone() {
+                    self.list.put(Some(self.list.at()), Some(key));
+                }
+                Gone::First
+            }
+        };
+        self.build(gone);
+    }
+
+    /// What narrows the rows of every tab: a tab's place holds under it.
+    fn under(&self) -> String {
+        let filter = self.query.as_ref().map(FilterLine::text);
+        super::rows::under(filter, &self.scope)
+    }
+
     /// `j`, `k`, the ends and the pages.
     fn move_by(&mut self, code: KeyCode) {
         let at = self
             .list
             .moved(code, self.rows.len(), |i| self.rows[i].kind());
         self.go(at);
+        self.moved_to = self.list.key().cloned();
     }
 
     /// The cursor on row `at`. The chosen landing is seen (NEX-255): its
-    /// mark goes.
+    /// mark goes, unless Health hides it.
     fn go(&mut self, at: Option<usize>) {
         let key = at
             .and_then(|i| self.landing_at(i))
             .map(|r| (r.repo.clone(), r.oid.clone()));
-        if let Some(key) = &key {
+        if let Some(key) = key.as_ref().filter(|_| !self.on_health()) {
             self.marks.remove(key);
             if self.marks.is_empty() {
                 self.burst = false;
@@ -2965,15 +3008,13 @@ impl Component for LandedView {
             (SCROLL_PREVIEW, code) => self.preview.scroll(code == KeyCode::Char('J')),
             (TAB, code) => {
                 let n = TABS.len();
-                self.tab = match code {
+                let tab = match code {
                     KeyCode::Tab => (self.tab + 1) % n,
                     KeyCode::BackTab => (self.tab + n - 1) % n,
                     KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1').min(n - 1),
                     _ => self.tab,
                 };
-                // A tab narrows the rows, as `/` does: the same landing,
-                // else the first one.
-                self.build(Gone::First);
+                self.switch(tab);
             }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {

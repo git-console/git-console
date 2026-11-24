@@ -22,7 +22,7 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::{REPO_W, TITLE_CAP, TITLE_MIN, share_over};
-use super::rows::{Gone, Kind, Rows};
+use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
     partial_empty,
@@ -219,6 +219,8 @@ pub struct ActivityView {
     /// The chosen event (NEX-70: `o` opens it) or group, and the scroll
     /// (NEX-441).
     list: Rows<Keep>,
+    /// Where the user was in each tab.
+    places: Places<usize, Keep>,
     /// What the last key did, for the header (NEX-157).
     note: Option<Message>,
     /// The PR that Enter asked for, until it opens or fails (NEX-231).
@@ -470,6 +472,7 @@ impl ActivityView {
             wait: super::status::Wait::default(),
             rows: Vec::new(),
             list: Rows::default(),
+            places: Places::default(),
             note: None,
             finding: None,
             comparing: None,
@@ -2364,9 +2367,18 @@ impl Component for ActivityView {
                     _ => self.tab,
                 };
                 if tab != self.tab {
-                    // The chosen event stays chosen, or its group.
+                    let under =
+                        super::rows::under(self.query.as_ref().map(FilterLine::text), &self.scope);
+                    self.places.leave(self.tab, self.list.park(), under.clone());
                     self.tab = tab;
-                    self.build(Gone::Place);
+                    // Where the user left the tab. On its first visit the
+                    // chosen event, or its group.
+                    let mut gone = Gone::First;
+                    if let Some((place, g)) = self.places.back(&tab, &under) {
+                        self.list.restore(place);
+                        gone = g;
+                    }
+                    self.build(gone);
                 }
             }
             _ => return Action::None,

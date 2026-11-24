@@ -27,6 +27,7 @@ use super::filter_line::{self, FilterLine};
 use super::landed::{ROOMY, share_title};
 use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
+use super::rows::{Gone, Place, Places};
 use super::status::{Fresh, Message};
 use super::tabs::Fit;
 use super::text::{clean, fit, fit_middle, right, width};
@@ -247,7 +248,7 @@ pub struct PrListView {
     active: usize,
     /// The PR last chosen in each section, by its key: Tab and back
     /// comes back to it (NEX-257).
-    picks: std::collections::HashMap<String, PrId>,
+    picks: Places<String, PrId>,
     /// `login@host` of the data on screen.
     account: Option<String>,
     host: String,
@@ -349,7 +350,7 @@ impl PrListView {
             prefs: Prefs::default(),
             popup: None,
             facets: facets::Picker::default(),
-            picks: std::collections::HashMap::new(),
+            picks: Places::default(),
             drafts_hidden: 0,
             scope: ngt_core::scope::Active::Off,
             outside: 0,
@@ -398,7 +399,12 @@ impl PrListView {
             return Action::None;
         }
         if let (Some(pr), Some(view)) = (self.selected(), &self.view) {
-            self.picks.insert(view.key.clone(), pr.id.clone());
+            let place = Place {
+                at: self.cursor.selected().unwrap_or(0),
+                key: Some(pr.id.clone()),
+                offset: self.viewport.get().offset,
+            };
+            self.picks.leave(view.key.clone(), place, self.under());
         }
         self.active = index;
         self.order = self.prefs.sort(&self.sections[index].key);
@@ -410,6 +416,13 @@ impl PrListView {
         self.cursor = ListCursor::new(0);
         self.viewport.set(Viewport::default());
         Action::Send(Command::Show(index))
+    }
+
+    /// What narrows the rows: a section's place holds under it.
+    fn under(&self) -> String {
+        let filter = self.filter.as_ref().map(FilterLine::text);
+        let drafts = if self.hide_drafts { "no drafts" } else { "" };
+        format!("{}\n{drafts}", super::rows::under(filter, &self.scope))
     }
 
     fn prs(&self) -> &[PrSummary] {
@@ -744,7 +757,7 @@ impl PrListView {
         // still listed; no note when it is gone.
         let picked = match &self.view {
             Some(old) if old.key == view.key => None,
-            _ => self.picks.get(&view.key).cloned(),
+            _ => self.picks.back(&view.key, &self.under()),
         };
         // What changed since the last read of this section (NEX-255):
         // nothing on a first load or another section. The pages of a
@@ -789,7 +802,18 @@ impl PrListView {
             self.hold = Some(shown);
         }
         self.view = Some(view);
-        self.refilter(keep.as_ref().map(|(id, _)| id.clone()).or(picked), false);
+        let first = picked.as_ref().is_some_and(|(_, g)| *g == Gone::First);
+        if let Some((place, _)) = &picked {
+            // Its row and the rows around it, as the user left them.
+            self.cursor.set_total(self.prs().len());
+            self.cursor.select(place.at);
+            self.viewport.set(Viewport {
+                offset: place.offset,
+                ..self.viewport.get()
+            });
+        }
+        let picked = picked.and_then(|(p, _)| p.key);
+        self.refilter(keep.as_ref().map(|(id, _)| id.clone()).or(picked), first);
         // A PR back in the list before the message was shown: it is no
         // longer true.
         if self

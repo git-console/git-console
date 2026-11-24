@@ -27,7 +27,7 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::share_title;
-use super::rows::{Gone, Kind, Rows};
+use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx, Fact};
@@ -626,9 +626,8 @@ pub struct NextView {
     problem: Option<String>,
     /// The snoozed tab is on screen, not the queue.
     snoozed: bool,
-    /// The row last chosen in the other tab: Tab back comes back to it
-    /// (NEX-257).
-    other_pick: Option<Pick>,
+    /// Where the user was in each tab, snoozed or not (NEX-257).
+    places: Places<bool, Pick>,
     /// The lines under the column heads, built with the rows.
     layout: Vec<Place>,
     /// The chosen line and the scroll (NEX-441).
@@ -966,7 +965,7 @@ impl NextView {
             syncing: false,
             problem: None,
             snoozed: false,
-            other_pick: None,
+            places: Places::default(),
             layout: Vec::new(),
             list: Rows::default(),
             popup: None,
@@ -2439,12 +2438,18 @@ impl Component for NextView {
                     _ => !self.snoozed,
                 };
                 if snoozed != self.snoozed {
-                    let here = self.list.key().cloned();
-                    let back = std::mem::replace(&mut self.other_pick, here);
+                    let under =
+                        super::rows::under(self.query.as_ref().map(FilterLine::text), &self.scope);
+                    self.places
+                        .leave(self.snoozed, self.list.park(), under.clone());
                     self.snoozed = snoozed;
                     self.list = Rows::default();
-                    self.list.put(None, back);
-                    self.refilter(Gone::Place);
+                    let mut gone = Gone::Place;
+                    if let Some((place, g)) = self.places.back(&snoozed, &under) {
+                        self.list.restore(place);
+                        gone = g;
+                    }
+                    self.refilter(gone);
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
