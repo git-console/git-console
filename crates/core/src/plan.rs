@@ -5,11 +5,20 @@
 //! what the dry run showed (the user, or a harness rule, read it).
 //!
 //! The ID is `p1.<head>.<hash>`: the first 12 characters of the PR's head
-//! and a hash of everything the write sends, so a mismatch can say
+//! and a hash of the account and everything the write sends, so a mismatch can say
 //! whether the head moved or the write changed. It is no secret and no
 //! signature: anyone can run the dry run again.
 
+use ngt_proto::AccountId;
+
 use crate::{Error, Result};
+
+/// The account a plan is of, as a part of its hash (#645): the host and
+/// the user's database ID, which a renamed login keeps. A dry run as one
+/// account never confirms a write as another.
+pub(crate) fn account(id: &AccountId) -> String {
+    format!("as {} {}", id.host, id.user_db_id)
+}
 
 /// FNV-1a over the parts, each ended by a NUL: stable across builds and
 /// platforms (unlike `DefaultHasher`).
@@ -49,7 +58,9 @@ pub fn check(given: &str, now: &str) -> Result<()> {
         (Some(a), Some(b)) if a != b => {
             format!("the PR's head moved since the dry run ({a}..{b})")
         }
-        _ => "what the write would send changed since the dry run".into(),
+        _ => "what the write would send changed since the dry run, or the dry run was as \
+              another account"
+            .into(),
     };
     Err(Error::PlanStale(format!("{why}; nothing was sent")))
 }

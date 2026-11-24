@@ -4,7 +4,7 @@
 //! host will do, and the request is sent once. After it, the run is read
 //! again: its attempt tells whether the re-run started.
 
-use ngt_proto::{PrId, PrRef};
+use ngt_proto::{AccountId, PrId, PrRef};
 
 use crate::provider::Provider;
 
@@ -84,10 +84,10 @@ pub struct RerunPlan {
     pub pr_head: Option<String>,
 }
 
-/// The plan ID of re-running these runs of a PR's head (NEX-45): each
-/// run, its attempt and its failed jobs, so a new attempt, another failed
+/// The plan ID of re-running these runs of a PR's head as `account`
+/// (NEX-45): each run, its attempt and its failed jobs, so a new attempt, another failed
 /// run or another set of failed jobs is another plan (NEX-127).
-pub fn plan_id(pr: &PrId, head: &str, plans: &[RerunPlan]) -> String {
+pub fn plan_id(account: &AccountId, pr: &PrId, head: &str, plans: &[RerunPlan]) -> String {
     let mut runs: Vec<String> = plans
         .iter()
         .map(|p| {
@@ -98,7 +98,8 @@ pub fn plan_id(pr: &PrId, head: &str, plans: &[RerunPlan]) -> String {
         .collect();
     runs.sort();
     let pr = pr.to_string();
-    let mut parts = vec!["ci rerun", pr.as_str(), head];
+    let account = crate::plan::account(account);
+    let mut parts = vec![account.as_str(), "ci rerun", pr.as_str(), head];
     parts.extend(runs.iter().map(String::as_str));
     crate::plan::id(head, &parts)
 }
@@ -403,6 +404,10 @@ mod tests {
     #[test]
     fn the_plan_id_names_the_head_and_each_run_attempt() {
         let head = "a".repeat(40);
+        let me = AccountId {
+            host: ngt_proto::Host::github_com(),
+            user_db_id: 7,
+        };
         let one = plan("completed", &["a"], &head);
         let two = RerunPlan {
             run: RunInfo {
@@ -411,14 +416,14 @@ mod tests {
             },
             ..one.clone()
         };
-        let id = |plans: &[RerunPlan]| plan_id(&one.pr, &head, plans);
+        let id = |plans: &[RerunPlan]| plan_id(&me, &one.pr, &head, plans);
         let both = id(&[one.clone(), two.clone()]);
         assert!(both.starts_with("p1.aaaaaaaaaaaa."), "{both}");
         assert_eq!(both, id(&[two.clone(), one.clone()]));
         assert_ne!(both, id(std::slice::from_ref(&one)));
         assert_ne!(
             both,
-            plan_id(&one.pr, &"b".repeat(40), &[one.clone(), two.clone()])
+            plan_id(&me, &one.pr, &"b".repeat(40), &[one.clone(), two.clone()])
         );
         let again = RerunPlan {
             run: RunInfo {
@@ -432,7 +437,21 @@ mod tests {
             number: 8,
             ..one.pr.clone()
         };
-        assert_ne!(both, plan_id(&other_pr, &head, &[one.clone(), two.clone()]));
+        assert_ne!(
+            both,
+            plan_id(&me, &other_pr, &head, &[one.clone(), two.clone()])
+        );
+        // #645: another user, and another host.
+        for (host, user_db_id) in [("github.com", 8), ("ghe.corp", 7)] {
+            let other = AccountId {
+                host: ngt_proto::Host::parse(host).unwrap(),
+                user_db_id,
+            };
+            assert_ne!(
+                both,
+                plan_id(&other, &one.pr, &head, &[one.clone(), two.clone()])
+            );
+        }
         // NEX-127: another set of failed jobs at the same attempt is
         // another plan; their order is not.
         let more = RerunPlan {

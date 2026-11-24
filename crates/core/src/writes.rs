@@ -8,7 +8,7 @@ use crate::grammar::PrTarget;
 use crate::provider::Provider;
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, Result};
-use ngt_proto::PrRef;
+use ngt_proto::{AccountId, PrRef};
 
 /// What the command asks for, before the host is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,11 +119,12 @@ pub fn command(kind: WriteKind) -> &'static str {
     }
 }
 
-/// The plan ID of a write: the PR, its head, and everything the write
-/// sends. A pending review is part of it: approving submits that review.
+/// The plan ID of a write: the account, the PR, its head, and everything
+/// the write sends. A pending review is part of it: approving submits
+/// that review.
 /// A merge also names how it goes (NEX-167): the queue, auto-merge or a
 /// merge now, and the method; the head is its `expectedHeadOid`.
-pub fn plan_id(w: &Write) -> String {
+pub fn plan_id(account: &AccountId, w: &Write) -> String {
     let pr = w.target.pr.to_string();
     let pending = w
         .context
@@ -137,6 +138,7 @@ pub fn plan_id(w: &Write) -> String {
         None => format!("no {label}"),
     };
     let parts = [
+        crate::plan::account(account),
         command(w.kind).to_owned(),
         pr,
         w.context.head_oid.clone(),
@@ -278,7 +280,7 @@ pub async fn run<P: Provider>(
         req,
         context,
     )?;
-    let plan_id = plan_id(&write);
+    let plan_id = plan_id(cache.account(), &write);
     let outcome = match confirm {
         None => None,
         Some(given) => {
@@ -366,6 +368,31 @@ mod tests {
         }
     }
 
+    fn account(host: &str, user_db_id: u64) -> AccountId {
+        AccountId {
+            host: ngt_proto::Host::parse(host).unwrap(),
+            user_db_id,
+        }
+    }
+
+    fn plan_of(w: &Write) -> String {
+        plan_id(&account("github.com", 7), w)
+    }
+
+    /// #645: a dry run as one account is no plan of another: another user
+    /// on the host, or the same ID on another host.
+    #[test]
+    fn the_plan_id_names_the_account() {
+        let w = build(target(None), &req(WriteKind::Approve, None), context()).unwrap();
+        let mine = plan_of(&w);
+        for other in [account("github.com", 8), account("ghe.corp", 7)] {
+            let theirs = plan_id(&other, &w);
+            let err = crate::plan::check(&mine, &theirs).unwrap_err();
+            assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+            assert!(err.to_string().contains("another account"), "{err}");
+        }
+    }
+
     fn req(kind: WriteKind, body: Option<&str>) -> Request {
         Request {
             kind,
@@ -380,7 +407,7 @@ mod tests {
     #[test]
     fn the_plan_id_changes_with_what_the_write_sends() {
         let approve = |body: Option<&str>, ctx: WriteContext| {
-            plan_id(&build(target(None), &req(WriteKind::Approve, body), ctx).unwrap())
+            plan_of(&build(target(None), &req(WriteKind::Approve, body), ctx).unwrap())
         };
         let base = approve(None, context());
         assert!(base.starts_with("p1.aaaaaaaaaaaa."), "{base}");
@@ -400,7 +427,7 @@ mod tests {
             ..context()
         };
         assert_ne!(base, approve(None, pending));
-        let comment = plan_id(
+        let comment = plan_of(
             &build(
                 target(None),
                 &req(WriteKind::Comment, Some("LGTM")),
@@ -410,7 +437,7 @@ mod tests {
         );
         assert_ne!(approve(Some("LGTM"), context()), comment);
         let resolve = |thread| {
-            plan_id(
+            plan_of(
                 &build(
                     target(Some(thread)),
                     &req(WriteKind::Resolve, None),
@@ -450,7 +477,7 @@ mod tests {
             context(),
         )
         .unwrap();
-        assert_eq!(plan_id(&w), plan_id(&plain));
+        assert_eq!(plan_of(&w), plan_of(&plain));
         assert_eq!(plain.spaces_replaced, 0);
         assert!(
             !review::describe(&plain)

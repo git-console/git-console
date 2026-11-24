@@ -43,8 +43,9 @@ as unknown, never retried.
 - One write at a time. A second key press while one runs sends nothing.
 - The CLI and `:` bar commands for writes (`--confirm`, dry-run) come with
   the CLI work; they reuse these three steps. NEX-45: the dry run prints a
-  `plan_id` (the PR's head and what the write sends); `--confirm` takes
-  it, and a changed plan sends nothing (exit 11, `plan_stale`). The
+  `plan_id` (the account since #645, the PR's head and what the write
+  sends); `--confirm` takes it, and a changed plan sends nothing (exit
+  11, `plan_stale`). The
   commands (`ngt pr approve` … `pr request-review`) and their `:` bar
   forms, which open this dialog, shipped with NEX-45.
 

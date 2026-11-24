@@ -3351,6 +3351,9 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A plan ID now names the account: the host and the user (#645). A dry
+  run as one account never confirms a write as another. Plan IDs from
+  an earlier version no longer match: run the dry run again.
 - rmcp, the MCP library, is now 3.9.0 for RUSTSEC-2026-0462 (NEX-323).
   The advisory is about rmcp's HTTP client transports, which ngt does
   not build. ngt builds only its server and stdio parts.

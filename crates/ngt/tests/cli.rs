@@ -3818,6 +3818,42 @@ mod agent {
     }
 }
 
+/// #645, NEX-267: every CI job has a time limit: a stalled step bills
+/// until GitHub stops it after 6 h. `release.yml` is dist's own output.
+#[test]
+fn every_ci_job_has_a_time_limit() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut jobs = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        if path.file_name().unwrap() == "release.yml" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (_, body) = text.split_once("\njobs:").unwrap();
+        // A job is a key at two spaces; its own keys are at four.
+        let mut job = None;
+        let mut limited = true;
+        for line in body.lines().chain(["  end:"]) {
+            let key = line.strip_prefix("  ").filter(|l| {
+                l.starts_with(|c: char| c.is_ascii_alphabetic()) && l.trim_end().ends_with(':')
+            });
+            if let Some(key) = key {
+                assert!(
+                    limited,
+                    "{}: {job:?} has no timeout-minutes",
+                    path.display()
+                );
+                job = Some(key.to_owned());
+                limited = false;
+                jobs += 1;
+            }
+            limited |= line.starts_with("    timeout-minutes: ");
+        }
+    }
+    assert!(jobs > 8, "only {jobs} jobs found");
+}
+
 /// NEX-31: `ci rerun` is a write. A bad PR is a usage error before
 /// anything else; without a token it stops at auth, never sending; `ci
 /// <PR>` reads the cache (NEX-403), and there is none.

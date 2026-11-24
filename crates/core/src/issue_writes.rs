@@ -8,7 +8,7 @@
 //! update time, state, labels and assignees. When the issue changed since
 //! (a comment, a label, a close), the plan is stale and nothing is sent.
 
-use ngt_proto::{IssueId, IssueState};
+use ngt_proto::{AccountId, IssueId, IssueState};
 
 use crate::cache::Cache;
 use crate::grammar::IssueTarget;
@@ -893,8 +893,9 @@ fn dedup(list: &[String]) -> Vec<String> {
 
 /// The plan ID: `i1.<issue>.<write>`, two hashes. The first is of the
 /// issue as read (its update time, state, labels and assignees), the
-/// second of what the write sends. A mismatch says which part moved.
-pub fn plan_id(ctx: &Context, planned: &Planned) -> String {
+/// second of the account and what the write sends. A mismatch says which
+/// part moved.
+pub fn plan_id(account: &AccountId, ctx: &Context, planned: &Planned) -> String {
     let sorted = |list: &[Named]| {
         let mut ids: Vec<&str> = list.iter().map(|n| n.id.as_str()).collect();
         ids.sort_unstable();
@@ -910,7 +911,11 @@ pub fn plan_id(ctx: &Context, planned: &Planned) -> String {
         sorted(&ctx.issue.assignees),
         ctx.issue.assignees_total.to_string(),
     ];
-    let mut write = vec![planned.kind.command().to_owned(), ctx.issue.node_id.clone()];
+    let mut write = vec![
+        crate::plan::account(account),
+        planned.kind.command().to_owned(),
+        ctx.issue.node_id.clone(),
+    ];
     write.extend(planned.steps.iter().map(Step::parts));
     fn refs(v: &[String]) -> Vec<&str> {
         v.iter().map(String::as_str).collect()
@@ -942,7 +947,9 @@ pub fn check(given: &str, now: &str) -> Result<()> {
                                          comment, a label, an assignee or its state): read it \
                                          again and plan again"
             .into(),
-        _ => "what the write would send changed since the dry run".into(),
+        _ => "what the write would send changed since the dry run, or the dry run was as \
+              another account"
+            .into(),
     };
     Err(Error::PlanStale(format!("{why}; nothing was sent")))
 }
@@ -1005,7 +1012,7 @@ pub async fn run<P: Provider>(
         )));
     }
     let planned = build(req, &ctx)?;
-    let plan_id = plan_id(&ctx, &planned);
+    let plan_id = plan_id(cache.account(), &ctx, &planned);
     let issue_id = IssueId {
         host: cache.account().host.clone(),
         repo_db_id: ctx.repo.db_id,
@@ -1257,6 +1264,36 @@ mod tests {
         }
     }
 
+    fn account(host: &str, user_db_id: u64) -> AccountId {
+        AccountId {
+            host: ngt_proto::Host::parse(host).unwrap(),
+            user_db_id,
+        }
+    }
+
+    fn plan_of(ctx: &Context, planned: &Planned) -> String {
+        plan_id(&account("github.com", 7), ctx, planned)
+    }
+
+    /// #645: a dry run as one account is no plan of another, and the
+    /// error does not say that the issue changed.
+    #[test]
+    fn the_plan_id_names_the_account() {
+        let c = ctx();
+        let r = Request {
+            add: vec!["docs".into()],
+            ..req(Kind::Label)
+        };
+        let planned = build(&r, &c).unwrap();
+        let mine = plan_of(&c, &planned);
+        for other in [account("github.com", 8), account("ghe.corp", 7)] {
+            let err = check(&mine, &plan_id(&other, &c, &planned)).unwrap_err();
+            assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+            assert!(err.to_string().contains("another account"), "{err}");
+            assert!(!err.to_string().contains("issue changed"), "{err}");
+        }
+    }
+
     /// The plan ID names the issue as read and what the write sends: a
     /// new comment on the issue (its update time) makes the plan stale,
     /// and the error says the issue changed.
@@ -1267,12 +1304,12 @@ mod tests {
             ..req(Kind::Label)
         };
         let c = ctx();
-        let id = plan_id(&c, &build(&r, &c).unwrap());
+        let id = plan_of(&c, &build(&r, &c).unwrap());
         assert!(id.starts_with("i1."), "{id}");
-        assert_eq!(id, plan_id(&c, &build(&r, &c).unwrap()), "stable");
+        assert_eq!(id, plan_of(&c, &build(&r, &c).unwrap()), "stable");
         let mut later = ctx();
         later.issue.updated_at = "2026-11-16T10:05:00Z".into();
-        let now = plan_id(&later, &build(&r, &later).unwrap());
+        let now = plan_of(&later, &build(&r, &later).unwrap());
         let err = check(&id, &now).unwrap_err();
         assert_eq!(err.code(), crate::ErrorCode::PlanStale);
         assert!(err.to_string().contains("issue changed"), "{err}");
@@ -1281,7 +1318,7 @@ mod tests {
             remove: vec!["bug".into()],
             ..req(Kind::Label)
         };
-        let err = check(&id, &plan_id(&c, &build(&other, &c).unwrap())).unwrap_err();
+        let err = check(&id, &plan_of(&c, &build(&other, &c).unwrap())).unwrap_err();
         assert!(err.to_string().contains("would send changed"), "{err}");
         let err = check("p1.abc.0123", &id).unwrap_err();
         assert!(err.to_string().contains("not a plan ID"), "{err}");

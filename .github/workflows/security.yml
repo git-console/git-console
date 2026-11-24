@@ -20,6 +20,7 @@ jobs:
     name: CodeQL (Rust)
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
@@ -38,6 +39,7 @@ jobs:
     name: OpenSSF Scorecard
     if: ${{ !github.event.repository.private && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read

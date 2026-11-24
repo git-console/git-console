@@ -583,7 +583,7 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
     let plans = ngt_core::rerun::plans(provider, &pr.summary.id, &pr.summary.pr_ref, &head).await?;
     // Only the plan the dry run showed is sent (NEX-45): nothing goes out
     // when the head or the runs changed since.
-    let plan_id = ngt_core::rerun::plan_id(&pr.summary.id, &head, &plans);
+    let plan_id = ngt_core::rerun::plan_id(cache.account(), &pr.summary.id, &head, &plans);
     if let Some(given) = confirm {
         ngt_core::plan::check(given, &plan_id)?;
     }

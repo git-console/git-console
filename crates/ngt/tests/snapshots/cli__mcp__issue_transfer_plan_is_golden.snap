@@ -48,7 +48,7 @@ expression: masked_times(&out)
     "confirm": false,
     "issue": "astral-sh/uv#22579",
     "issue_id": "issue:gh:699532645:22579",
-    "plan_id": "i1.1a482fb5100e1c45.346665a54308534d",
+    "plan_id": "i1.1a482fb5100e1c45.76d440364dae5edf",
     "read_at_ms": "[time]",
     "schema": 1,
     "state": "open",

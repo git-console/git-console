@@ -572,8 +572,10 @@ Controls:
 - CLI: without `--confirm`, a dry run (exit 6). With `--confirm
   <plan_id>`, ngt reads the PR, plans again, and sends nothing when the
   plan differs (exit 11; `crates/core/src/writes.rs:122`, `:290`;
-  `crates/core/src/plan.rs`). The ID hashes kind, PR, head, thread,
-  reviewer, pending review, body and merge way.
+  `crates/core/src/plan.rs`). The ID hashes the account (host and user
+  ID, #645), kind, PR, head, thread, reviewer, pending review, body and
+  merge way. Tests `the_plan_id_names_the_account` (`writes.rs`,
+  `issue_writes.rs`) and `the_plan_id_names_the_head_and_each_run_attempt`.
 - Merge only when core says "ready", with `expectedHeadOid`. Close on a
   closed PR, reopen on an open one, and reviewers outside
   `assignableUsers` are refused before the question
@@ -588,8 +590,9 @@ Controls:
 - Issue writes (NEX-425: `issue comment`, `label`, `assign`, `close`,
   `reopen`, `transfer`; `crates/core/src/issue_writes.rs`) take the same
   three steps. The plan ID is `i1.<issue>.<write>`: a hash of the issue
-  as read (its `updatedAt`, state, labels and assignees) and one of what
-  the write sends (node IDs, never names). `--confirm` reads the issue
+  as read (its `updatedAt`, state, labels and assignees) and one of the
+  account (host and user ID, #645) and what the write sends (node IDs,
+  never names). `--confirm` reads the issue
   again and sends nothing when either hash differs (exit 11): a comment,
   a label or a close by someone else since the dry run holds the write
   back. A write of two steps (add and remove) sends one at a time, each

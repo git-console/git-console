@@ -21,6 +21,7 @@ jobs:
   audit:
     name: gitleaks, workflow audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # about 1 minute; a stalled step bills until 6 h
     permissions:
       contents: read
       pull-requests: read # gitleaks lists the PR's commits
