@@ -21,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::filter_line::{self, FilterLine};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -150,6 +151,15 @@ enum Row {
     Check(usize),
 }
 
+impl Row {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Group(_) => Kind::Head,
+            Self::Check(_) => Kind::Item,
+        }
+    }
+}
+
 pub struct CiView {
     pr: PrSummary,
     detail: Option<Detail>,
@@ -162,10 +172,8 @@ pub struct CiView {
     scale: i64,
     replaced: usize,
     rows: Vec<Row>,
-    /// The first row on screen, and the chosen check's row.
-    top: usize,
-    sel: usize,
-    page: Cell<usize>,
+    /// The chosen check and the scroll (NEX-441).
+    list: Rows<CheckId>,
     error: Option<String>,
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
@@ -264,9 +272,7 @@ impl CiView {
             scale: 0,
             replaced: 0,
             rows: Vec::new(),
-            top: 0,
-            sel: 0,
-            page: Cell::new(20),
+            list: Rows::default(),
             error: None,
             wait: super::status::Wait::default(),
             missing: false,
@@ -337,7 +343,6 @@ impl CiView {
     /// comes first. Keeps the cursor on the same check if it is still
     /// there.
     fn build(&mut self) {
-        let keep = self.chosen().map(ngt_core::changes::check_id);
         let Some(d) = &self.detail else {
             return;
         };
@@ -398,14 +403,14 @@ impl CiView {
             .flatten()
             .max()
             .unwrap_or(0);
-        self.refilter(keep);
+        self.refilter(Gone::Place);
     }
 
     /// The rows: each group's title, then its checks that pass the `/`
     /// filter; a group with none goes. The filter hides rows only: the
-    /// counts and facts stay on every check. The cursor stays on check
-    /// `keep` while it shows.
-    fn refilter(&mut self, keep: Option<CheckId>) {
+    /// counts and facts stay on every check. The cursor keeps its check
+    /// while it shows, else `gone` says.
+    fn refilter(&mut self, gone: Gone) {
         let q = filter_line::literal(self.query.as_ref());
         self.rows.clear();
         let mut shown = 0;
@@ -423,31 +428,50 @@ impl CiView {
             shown += 1;
         }
         self.passing = (shown, self.checks.len());
-        let at = keep
-            .and_then(|k| {
+        let at = self.list.placed(
+            gone,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |k| {
                 // By what makes it the same check: a re-run's key differs.
-                let find = |k: &CheckId| {
-                    let k = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref(), k.4);
-                    self.rows.iter().position(|r| {
-                        matches!(r, Row::Check(i) if ngt_core::checks::same(&self.checks[*i].1) == k)
-                    })
+                let same = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref(), k.4);
+                let holds = |passes: &dyn Fn(&CheckRecord) -> bool| {
+                    self.rows
+                        .iter()
+                        .position(|r| matches!(r, Row::Check(i) if passes(&self.checks[*i].1)))
                 };
-                // A check chosen before ngt read apps has none (NEX-396).
-                find(&k).or_else(|| {
-                    let mut found = None;
-                    if k.4.is_none() {
-                        found = self.rows.iter().position(|r| {
-                            matches!(r, Row::Check(i)
-                                if ngt_core::changes::without_app(
-                                    &ngt_core::changes::check_id(&self.checks[*i].1),
-                                ) == k)
-                        });
-                    }
-                    found
+                holds(&|c| ngt_core::checks::same(c) == same).or_else(|| {
+                    // A check chosen before ngt read apps has none
+                    // (NEX-396).
+                    k.4.is_none()
+                        .then(|| {
+                            holds(&|c| {
+                                ngt_core::changes::without_app(&ngt_core::changes::check_id(c))
+                                    == *k
+                            })
+                        })
+                        .flatten()
                 })
-            })
-            .unwrap_or(0);
-        self.select(at, true);
+            },
+        );
+        self.go(at);
+    }
+
+    /// The cursor on row `at`: its check is seen.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at
+            .and_then(|i| self.check_at(i))
+            .map(ngt_core::changes::check_id);
+        self.list.put(at, key);
+        self.chosen_is_seen();
+    }
+
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self
+            .list
+            .moved(code, self.rows.len(), |i| self.rows[i].kind());
+        self.go(at);
     }
 
     /// A job of `c`'s workflow did not pass, as stored: one may be there
@@ -465,17 +489,12 @@ impl CiView {
     /// while it shows.
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
         match step {
-            filter_line::Step::Changed => {
-                self.refilter(self.chosen().map(ngt_core::changes::check_id))
-            }
+            filter_line::Step::Changed => self.refilter(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.refilter(self.chosen().map(ngt_core::changes::check_id));
+                self.refilter(Gone::Place);
             }
-            filter_line::Step::Move(KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
@@ -483,36 +502,13 @@ impl CiView {
 
     /// The check the cursor is on.
     fn chosen(&self) -> Option<&CheckRecord> {
-        match self.rows.get(self.sel)? {
-            Row::Check(i) => self.checks.get(*i).map(|(_, c)| c),
-            Row::Group(_) => None,
-        }
+        self.check_at(self.list.at())
     }
 
-    /// Move the cursor to the check row nearest `to`, looking in the
-    /// direction of `down` first, and keep it on screen.
-    fn select(&mut self, to: usize, down: bool) {
-        let last = self.rows.len().saturating_sub(1);
-        let to = to.min(last);
-        let check = |i: &usize| matches!(self.rows.get(*i), Some(Row::Check(_)));
-        let near = if down {
-            (to..=last)
-                .find(check)
-                .or_else(|| (0..to).rev().find(check))
-        } else {
-            (0..=to)
-                .rev()
-                .find(check)
-                .or_else(|| (to..=last).find(check))
-        };
-        self.sel = near.unwrap_or(0);
-        self.chosen_is_seen();
-        let page = self.page.get().max(1);
-        if self.sel < self.top {
-            // Show the group's title with its first check.
-            self.top = self.sel.saturating_sub(1);
-        } else if self.sel >= self.top + page {
-            self.top = self.sel + 1 - page;
+    fn check_at(&self, row: usize) -> Option<&CheckRecord> {
+        match self.rows.get(row)? {
+            Row::Check(i) => self.checks.get(*i).map(|(_, c)| c),
+            Row::Group(_) => None,
         }
     }
 
@@ -854,22 +850,14 @@ impl Component for CiView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let page = self.page.get().max(1);
         match (index, key.code) {
             (PR, _) => return Action::Open(Box::new(self.pr.clone())),
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            (MOVE, _) => self.select(self.sel + 1, true),
-            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
-            (PAGE, _) => self.select(self.sel + page, true),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
-            (ENDS, _) => self.select(usize::MAX, false),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (SYNC, _) => return Action::Send(Command::Refresh),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.refilter(self.chosen().map(ngt_core::changes::check_id));
+                self.refilter(Gone::Place);
             }
             // The run the chosen job belongs to; the app asks before sending.
             (RERUN, _) => {
@@ -948,8 +936,6 @@ impl Component for CiView {
         let [top, body] =
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
-        let height = usize::from(body.height);
-        self.page.set(height.max(1));
         if self.detail.is_none() {
             return;
         }
@@ -988,26 +974,19 @@ impl Component for CiView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
         let height = usize::from(body.height);
-        self.page.set(height.max(1));
-        // The chosen row stays in view even if the body shrank.
-        let top_row = if self.sel >= self.top + height {
-            self.sel + 1 - height.max(1)
-        } else {
-            self.top
-        };
-        let lines: Vec<Line> = self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(top_row)
-            .take(height)
+        let window = self
+            .list
+            .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
+        let top_row = window.start;
+        let lines: Vec<Line> = window
+            .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
                 // Over the glyphs, as landed's day heads (NEX-288).
                 Row::Group(name) => Line::styled(format!("  {name}"), t.faint),
                 Row::Check(i) => {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
-                    let chosen = at == self.sel;
+                    let chosen = at == self.list.at();
                     // A row's check by what makes it the same check,
                     // only while a change is marked or tinted.
                     let changed = !self.marks.is_empty() || !self.tints.is_empty();

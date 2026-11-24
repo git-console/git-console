@@ -31,6 +31,7 @@ pub mod pr_detail;
 pub mod pr_list;
 pub(crate) mod prefetch;
 pub(crate) mod preview;
+mod rows;
 pub mod runs;
 pub mod scope_picker;
 pub mod search;

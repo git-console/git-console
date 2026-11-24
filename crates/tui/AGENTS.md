@@ -889,3 +889,10 @@ actionable.
 - A view that keeps its cursor by key reads the chosen key before it
   takes new data: the rows still index the old data (overlap read them
   over the new map and panicked).
+- `components/rows.rs` (NEX-441) is the cursor and the scroll of a view
+  with rows: after each layout `placed` then `put`, on a move key `moved`
+  then `put`, in `render` `window`. The view's `go` does both and its own
+  work on the chosen row (a change mark goes). A view says what a row is
+  with `Kind`; it never keeps its own offset or page. A filter key uses
+  `Gone::First`, everything else `Gone::Place`. Do not store a row's
+  index across a read; a key moves, an index does not.

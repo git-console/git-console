@@ -2190,6 +2190,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Overlap, the path view, the compare, the checks and the runs never
+  leave blank lines below while rows are hidden above (#664, NEX-441):
+  after a filter, a sync or a larger window the rows above show. The
+  compare keeps its file when a read brings others. A sync that takes
+  the chosen check or run leaves the cursor in its place, not at the
+  top. While you type `/`, the first match is chosen when the old row
+  does not pass. The last row's own lines show at the end (overlap's
+  shared files), and on the first row the lines before it. A new
+  overlap map keeps the cursor in its group when a PR is in two.
 - The overlap map no longer ends ngt when a sync brings fewer groups,
   and the cursor stays on its PR when groups come or go (NEX-441).
 - With `[ui] cursor = "selection"`, the cursor sits on the chosen row in

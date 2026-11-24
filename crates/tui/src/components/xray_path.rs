@@ -5,7 +5,6 @@
 //! Enter opens a PR, folds a heading, or opens the path view of a file
 //! that changes with it.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
@@ -23,6 +22,7 @@ use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_MIN, share_title};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
@@ -243,11 +243,14 @@ enum Row {
 }
 
 impl Row {
-    fn chosen(self) -> bool {
-        matches!(
-            self,
-            Self::Head(_) | Self::Open(_) | Self::NotKnown(_) | Self::Merged(_) | Self::Co(_)
-        )
+    /// The cursor stops on a section's heading too: Enter folds it.
+    fn kind(self) -> Kind {
+        match self {
+            Self::Head(_) | Self::Open(_) | Self::NotKnown(_) | Self::Merged(_) | Self::Co(_) => {
+                Kind::Item
+            }
+            _ => Kind::Text,
+        }
     }
 
     /// The row is a PR: open, or merged on the path.
@@ -265,11 +268,8 @@ pub struct PathView {
     reading: bool,
     folded: [bool; 5],
     rows: Vec<Row>,
-    /// The rows the cursor stops on.
-    items: Vec<usize>,
-    sel: usize,
-    top: Cell<usize>,
-    page: Cell<usize>,
+    /// The chosen row and the scroll (NEX-441).
+    list: Rows<Pick>,
     /// The merged PR Enter, `d` or `C` asked for, until it is found or
     /// fails: a failure says why (NEX-289).
     finding: Option<PrTarget>,
@@ -292,10 +292,7 @@ impl PathView {
             reading: false,
             folded: [false; 5],
             rows: Vec::new(),
-            items: Vec::new(),
-            sel: 0,
-            top: Cell::new(0),
-            page: Cell::new(20),
+            list: Rows::default(),
             finding: None,
             note: None,
             widest: Widest::default(),
@@ -343,12 +340,10 @@ impl PathView {
     /// A step of the `/` filter (NEX-389): the cursor stays on its row
     /// while it shows.
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
-        let last = self.items.len().saturating_sub(1);
         match step {
-            filter_line::Step::Changed => self.build(self.chosen_pick()),
+            filter_line::Step::Changed => self.build(Gone::First),
             filter_line::Step::Cleared => self.clear(),
-            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            filter_line::Step::Move(_) => self.sel = (self.sel + 1).min(last),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
@@ -357,7 +352,6 @@ impl PathView {
     /// No filter: the folds apply again, except the one that would hide
     /// the chosen row, so the cursor stays on it.
     fn clear(&mut self) {
-        let before = self.chosen_pick();
         let sec = match self.chosen_row() {
             Some(Row::Open(_) | Row::NotKnown(_)) => Some(Sec::Open),
             Some(Row::Merged(_)) => Some(Sec::Merged),
@@ -368,7 +362,21 @@ impl PathView {
             self.folded[Self::sec_index(sec)] = false;
         }
         self.query = None;
-        self.build(before);
+        self.build(Gone::Place);
+    }
+
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self
+            .list
+            .moved(code, self.rows.len(), |i| self.rows[i].kind());
+        self.go(at);
+    }
+
+    /// The cursor on row `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.and_then(|i| self.pick_of(self.rows[i]));
+        self.list.put(at, key);
     }
 
     fn read(&self, refresh: bool) -> Command {
@@ -383,7 +391,8 @@ impl PathView {
     }
 
     fn chosen_row(&self) -> Option<Row> {
-        self.items.get(self.sel).map(|i| self.rows[*i])
+        let row = self.rows.get(self.list.at()).copied();
+        row.filter(|r| r.kind() == Kind::Item)
     }
 
     fn chosen(&self) -> Option<&PrSummary> {
@@ -438,8 +447,19 @@ impl PathView {
         })
     }
 
-    fn chosen_pick(&self) -> Option<Pick> {
-        self.chosen_row().and_then(|r| self.pick_of(r))
+    /// The row shows `pick`.
+    fn is(&self, row: Row, pick: &Pick) -> bool {
+        let Some(v) = self.view.as_ref() else {
+            return false;
+        };
+        match (row, pick) {
+            (Row::Head(sec), Pick::Head(p)) => sec == *p,
+            (Row::Open(i), Pick::Pr(id)) => v.open.prs[i].pr.id == *id,
+            (Row::NotKnown(i), Pick::Pr(id)) => v.open.not_known[i].pr.id == *id,
+            (Row::Merged(i), Pick::Merged(n)) => v.merged.rows[i].pr.number == *n,
+            (Row::Co(i), Pick::Co(path)) => v.co_change.rows[i].path == *path,
+            _ => false,
+        }
     }
 
     /// What a new view gives every layout: each section's rows with the
@@ -470,10 +490,10 @@ impl PathView {
         self.widest = Self::widest(&v);
     }
 
-    /// Lay out the rows; keep the cursor on `before` when it still shows.
-    fn build(&mut self, before: Option<Pick>) {
+    /// Lay out the rows; the cursor keeps its row while it shows, else
+    /// `gone` says: the first match is a row, never a section's heading.
+    fn build(&mut self, gone: Gone) {
         self.rows.clear();
-        self.items.clear();
         let Some(v) = self.view.clone() else {
             return;
         };
@@ -510,19 +530,14 @@ impl PathView {
             }
         }
         self.passing = (shown, all);
-        for (i, r) in self.rows.iter().enumerate() {
-            if r.chosen() {
-                self.items.push(i);
-            }
-        }
-        self.sel = before
-            .and_then(|b| {
-                self.items
-                    .iter()
-                    .position(|i| self.pick_of(self.rows[*i]).as_ref() == Some(&b))
-            })
-            .unwrap_or(self.sel)
-            .min(self.items.len().saturating_sub(1));
+        let matched = |i: usize| match self.rows[i] {
+            Row::Head(_) if gone == Gone::First && shown > 0 => Kind::Head,
+            r => r.kind(),
+        };
+        let at = self.list.placed(gone, self.rows.len(), matched, |pick| {
+            self.rows.iter().position(|r| self.is(*r, pick))
+        });
+        self.go(at);
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
@@ -1158,7 +1173,7 @@ impl Component for PathView {
             CLEAR => self.query.is_some(),
             // While `/` filters, the folds wait (NEX-389).
             OPEN if self.filtering() => !matches!(self.chosen_row(), None | Some(Row::Head(_))),
-            _ => !self.items.is_empty(),
+            _ => self.chosen_row().is_some(),
         }
     }
 
@@ -1171,13 +1186,13 @@ impl Component for PathView {
     /// PR's row is shown (NEX-289): else the keys after `o` move.
     fn reserved(&self, index: usize) -> bool {
         match index {
-            BROWSE | DIFF | CHECKS => self.items.iter().any(|i| self.rows[*i].pr()),
+            BROWSE | DIFF | CHECKS => self.rows.iter().any(|r| r.pr()),
             OPEN => {
                 self.filtering()
                     && self
-                        .items
+                        .rows
                         .iter()
-                        .any(|i| !matches!(self.rows[*i], Row::Head(_)))
+                        .any(|r| r.kind() == Kind::Item && !matches!(r, Row::Head(_)))
             }
             _ => false,
         }
@@ -1243,38 +1258,25 @@ impl Component for PathView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let last = self.items.len().saturating_sub(1);
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(last),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = last,
-            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (SECTION, code) => {
-                let heads: Vec<usize> = (0..self.items.len())
-                    .filter(|i| matches!(self.rows[self.items[*i]], Row::Head(_)))
-                    .collect();
-                self.sel = if code == KeyCode::Char('{') {
-                    heads
-                        .iter()
-                        .rev()
-                        .find(|h| **h < self.sel)
-                        .copied()
-                        .unwrap_or(0)
+                let head = |i: &usize| matches!(self.rows[*i], Row::Head(_));
+                let here = self.list.at();
+                let to = if code == KeyCode::Char('{') {
+                    Some((0..here).rev().find(head).unwrap_or(0))
                 } else {
-                    heads
-                        .iter()
-                        .find(|h| **h > self.sel)
-                        .copied()
-                        .unwrap_or(self.sel)
+                    (here + 1..self.rows.len()).find(head)
                 };
+                if let Some(to) = to {
+                    self.go(Some(to));
+                }
             }
             (OPEN, _) => match self.chosen_row() {
                 Some(Row::Head(sec)) => {
                     let i = Self::sec_index(sec);
                     self.folded[i] = !self.folded[i];
-                    self.build(Some(Pick::Head(sec)));
+                    self.build(Gone::Place);
                 }
                 Some(Row::Open(_) | Row::NotKnown(_)) => {
                     return self
@@ -1332,14 +1334,13 @@ impl Component for PathView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::XrayPath { view, reading } if view.ask == self.ask => {
-                let before = self.chosen_pick();
                 self.view = Some(Arc::clone(view));
                 self.prepare();
                 self.reading = *reading;
                 if !*reading {
                     self.error = None;
                 }
-                self.build(before);
+                self.build(Gone::Place);
             }
             Update::XrayPathFailed { ask, message } if *ask == self.ask => {
                 self.error = Some(message.clone());
@@ -1382,22 +1383,12 @@ impl Component for PathView {
             _ => body,
         };
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
-        if height == 0 || self.rows.is_empty() {
-            return;
-        }
-        let chosen = self.items.get(self.sel).copied();
-        let mut top_row = self.top.get().min(self.rows.len() - 1);
-        if let Some(c) = chosen {
-            if c < top_row {
-                top_row = c;
-            } else if c >= top_row + height {
-                top_row = c + 1 - height;
-            }
-        }
-        self.top.set(top_row);
-        let end = (top_row + height).min(self.rows.len());
-        let lines: Vec<Line<'static>> = (top_row..end)
+        let window = self
+            .list
+            .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
+        let top_row = window.start;
+        let chosen = self.chosen_row().map(|_| self.list.at());
+        let lines: Vec<Line<'static>> = window
             .map(|i| {
                 let line = self.line(self.rows[i], cols, ctx);
                 if Some(i) == chosen {

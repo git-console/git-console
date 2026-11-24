@@ -52,7 +52,7 @@ struct View {
     /// there when the last item is gone.
     tail: bool,
     /// Blank lines below that hide no row: a row taller than the rest
-    /// of the screen, or a group's own last line.
+    /// of the screen, or the blank line between two sections.
     slack: usize,
 }
 
@@ -290,7 +290,7 @@ const VIEWS: &[View] = &[
         prs: true,
         slash: true,
         tail: true,
-        slack: 0,
+        slack: 1,
     },
     View {
         name: "compare",
@@ -779,6 +779,9 @@ fn fill_path(h: &mut Harness, ids: &[u64]) {
     s.open.clear();
     s.landed.clear();
     s.merged_cut.clear();
+    if let Some(w) = s.window.as_mut() {
+        w.to_ms = NOW;
+    }
     s.merged = ids
         .iter()
         .enumerate()
@@ -1134,6 +1137,29 @@ const CHECKS: &[(&str, Check)] = &[
                 again.text()
             )
         })
+    }),
+    // A page leaves no item out.
+    ("3 pages", |v| {
+        let mut h = filled(v, &items());
+        key(&mut h, KeyCode::Char('g'));
+        let mut seen: std::collections::BTreeSet<u64> = small(&h).items.into_iter().collect();
+        for _ in 0..20 {
+            key(&mut h, KeyCode::PageDown);
+            seen.extend(small(&h).items);
+        }
+        let down = small(&h);
+        for _ in 0..20 {
+            key(&mut h, KeyCode::PageUp);
+        }
+        let up = small(&h);
+        let left: Vec<u64> = ITEMS.filter(|n| !seen.contains(n)).collect();
+        if !left.is_empty() {
+            return Err(format!("PgDn passed {left:?}"));
+        }
+        if !down.items.contains(&59) || !up.items.contains(&0) {
+            return Err(format!("not at the ends:\n{}\n{}", down.text(), up.text()));
+        }
+        Ok(())
     }),
     ("3 filter", |v| {
         let Some(narrow) = v.narrow else {
@@ -1714,30 +1740,8 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("ci board", "8 d C T", "doc 73, slice 5"),
     ("ci board", "10 held", "doc 73, slice 6"),
     ("ci board", "14 resize", "doc 73, slice 3"),
-    ("overlap", "2 typing", "doc 73, slice 1"),
-    ("overlap", "3 filter", "doc 73, slice 1"),
-    ("overlap", "3 shrinks", "doc 73, slice 1"),
     ("overlap", "8 d C T", "doc 73, slice 5"),
-    ("overlap", "14 resize", "doc 73, slice 1"),
-    ("path", "2 typing", "doc 73, slice 1"),
-    ("path", "3 filter", "doc 73, slice 1"),
-    ("path", "3 shrinks", "doc 73, slice 1"),
     ("path", "8 d C T", "doc 73, slice 5"),
-    ("path", "14 resize", "doc 73, slice 1"),
-    ("compare", "1 grows", "doc 73, slice 1"),
-    ("compare", "1 shrinks", "doc 73, slice 1"),
-    ("compare", "2 last gone", "doc 73, slice 1"),
-    ("compare", "3 shrinks", "doc 73, slice 1"),
-    ("compare", "14 resize", "doc 73, slice 1"),
-    ("checks", "2 gone", "doc 73, slice 1"),
-    ("checks", "2 last gone", "doc 73, slice 1"),
-    ("checks", "3 filter", "doc 73, slice 1"),
-    ("checks", "3 shrinks", "doc 73, slice 1"),
-    ("checks", "14 resize", "doc 73, slice 1"),
-    ("runs", "2 gone", "doc 73, slice 1"),
-    ("runs", "2 last gone", "doc 73, slice 1"),
-    ("runs", "3 shrinks", "doc 73, slice 1"),
-    ("runs", "14 resize", "doc 73, slice 1"),
 ];
 
 /// Every check, over every view; each break must be in `KNOWN`, and each
@@ -1779,6 +1783,44 @@ fn every_view_with_rows_keeps_the_contract() {
             .map(|(v, id, _)| format!("=== {v}, {id}: passes now; take it out of KNOWN")),
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Rows before the first item that are not its heading (a part with
+/// nothing, a folded lane): `g` shows the first line again, as the view
+/// opened (review of #699).
+#[test]
+fn g_shows_the_first_line() {
+    type Case = (&'static str, fn() -> Harness, fn(&mut Harness));
+    let cases: &[Case] = &[("overlap, no group", overlap, |h| {
+        let mut m = overlap_map(&[]);
+        let why = super::change_areas::map().not_known[1].clone();
+        m.not_known = summaries(&items())
+            .into_iter()
+            .map(|pr| ngt_core::overlap::NotKnown { pr, ..why.clone() })
+            .collect();
+        h.app.update(&Update::Overlap(Arc::new(m)));
+    })];
+    for (name, open, fill) in cases {
+        let mut h = open();
+        fill(&mut h);
+        let first = small(&h);
+        key(&mut h, KeyCode::Char('G'));
+        let last = small(&h);
+        assert!(
+            !last.items.contains(&0),
+            "{name}: no scroll\n{}",
+            last.text()
+        );
+        key(&mut h, KeyCode::Char('g'));
+        let again = small(&h);
+        assert_eq!(
+            first.lines,
+            again.lines,
+            "{name}:\n{}\n{}",
+            first.text(),
+            again.text()
+        );
+    }
 }
 
 /// Rule 7: what a letter means in every view with rows, by its labels.

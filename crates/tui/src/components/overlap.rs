@@ -21,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_CAP, row_cells, title_before_note};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -167,6 +168,44 @@ enum Row {
     NotKnown(usize),
 }
 
+impl Row {
+    fn kind(self) -> Kind {
+        match self {
+            Self::Member(..) | Self::NotKnown(_) => Kind::Item,
+            Self::Group(_) | Self::NotKnownHead => Kind::Head,
+            Self::Paths(_) | Self::Blank | Self::NoGroup | Self::NoMatch => Kind::Text,
+        }
+    }
+}
+
+/// The chosen PR, and the group it was chosen in: a PR can be in two
+/// (review of #557), and a new map can list them in another order.
+struct Pick {
+    id: ngt_proto::PrId,
+    group: Option<(Arc<Map>, usize)>,
+}
+
+impl Pick {
+    /// How much group `g` of `map` is the one it was chosen in: the files
+    /// they share. A file is in one group of its repo and base.
+    fn shares(&self, map: &Arc<Map>, g: usize) -> usize {
+        let Some((old, o)) = &self.group else {
+            return 0;
+        };
+        if Arc::ptr_eq(old, map) {
+            return usize::from(*o == g);
+        }
+        let (old, new) = (&old.groups[*o], &map.groups[g]);
+        if (&old.repo, &old.base) != (&new.repo, &new.base) {
+            return 0;
+        }
+        // Both are sorted.
+        (new.paths.iter())
+            .filter(|p| old.paths.binary_search(p).is_ok())
+            .count()
+    }
+}
+
 pub struct OverlapView {
     /// `--repo`: only this repo.
     repo: Option<String>,
@@ -178,13 +217,8 @@ pub struct OverlapView {
     scope: ngt_core::scope::Active,
     /// Every row, built once per map; only the rows on screen are drawn.
     rows: Vec<Row>,
-    /// The rows that hold a PR, in order: the cursor moves over these.
-    items: Vec<usize>,
-    /// The chosen item, and the first row drawn.
-    sel: usize,
-    top: Cell<usize>,
-    /// Rows on screen less one, from the last draw: a page (NEX-231).
-    page: Cell<usize>,
+    /// The chosen PR and its group, and the scroll (NEX-441).
+    list: Rows<Pick>,
     /// The time of the last frame: `ci:` and `review:` read the state
     /// as of it (NEX-75).
     now_ms: Cell<i64>,
@@ -215,10 +249,7 @@ impl OverlapView {
             syncing: false,
             scope: ngt_core::scope::Active::Off,
             rows: Vec::new(),
-            items: Vec::new(),
-            sel: 0,
-            top: Cell::new(0),
-            page: Cell::new(20),
+            list: Rows::default(),
             now_ms: Cell::new(0),
             wait: super::status::Wait::default(),
             counts: (0, 0),
@@ -232,10 +263,8 @@ impl OverlapView {
 
     /// The chosen item's row: a group's PR, or one not known.
     fn chosen_row(&self) -> Option<Row> {
-        self.items
-            .get(self.sel)
-            .and_then(|r| self.rows.get(*r))
-            .copied()
+        let row = self.rows.get(self.list.at()).copied();
+        row.filter(|r| r.kind() == Kind::Item)
     }
 
     /// The preview's top block (founder, 2026-11-05): the overlap facts
@@ -380,15 +409,13 @@ impl OverlapView {
     /// A step of the `/` filter (NEX-389): the cursor stays on its PR
     /// while it shows.
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
-        let last = self.items.len().saturating_sub(1);
         match step {
-            filter_line::Step::Changed => self.rebuild(),
+            filter_line::Step::Changed => self.build(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.rebuild();
+                self.build(Gone::Place);
             }
-            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            filter_line::Step::Move(_) => self.sel = (self.sel + 1).min(last),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
@@ -404,25 +431,41 @@ impl OverlapView {
     }
 
     fn chosen(&self) -> Option<&PrSummary> {
-        self.items.get(self.sel).and_then(|r| self.pr_at(*r))
+        self.pr_at(self.list.at())
     }
 
-    /// Lay out the same map's rows again: the cursor also keeps its
-    /// group, as a PR can be in two (review of #557).
-    fn rebuild(&mut self) {
-        let before = self.chosen().map(|p| p.id.clone());
-        let group = match self.chosen_row() {
-            Some(Row::Member(g, _)) => Some(g),
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self
+            .list
+            .moved(code, self.rows.len(), |i| self.rows[i].kind());
+        self.go(at);
+    }
+
+    /// The cursor on row `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.and_then(|i| {
+            Some(Pick {
+                id: self.pr_at(i)?.id.clone(),
+                group: self.group_at(i).zip(self.map.clone()).map(|(g, m)| (m, g)),
+            })
+        });
+        self.list.put(at, key);
+    }
+
+    /// The group of the PR at `row`.
+    fn group_at(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row)? {
+            Row::Member(g, _) => Some(*g),
             _ => None,
-        };
-        self.build(before, group);
+        }
     }
 
-    /// Lay out the rows; keep the cursor on the PR `before`, in `group`
-    /// when it is there.
-    fn build(&mut self, before: Option<ngt_proto::PrId>, group: Option<usize>) {
+    /// Lay out the rows; the cursor keeps its PR, in its group when the PR
+    /// is still there: a PR can be in two (review of #557). `gone`: where
+    /// it goes when its PR is gone.
+    fn build(&mut self, gone: Gone) {
         self.rows.clear();
-        self.items.clear();
         let Some(map) = self.map.clone() else {
             return;
         };
@@ -459,7 +502,6 @@ impl OverlapView {
             shown.extend(members.iter().map(|&m| &group.prs[m].pr.id));
             self.rows.push(Row::Group(g));
             for m in members {
-                self.items.push(self.rows.len());
                 self.rows.push(Row::Member(g, m));
             }
             self.rows.push(Row::Paths(g));
@@ -479,7 +521,6 @@ impl OverlapView {
             shown.extend(not_known.iter().map(|&i| &map.not_known[i].pr.id));
             self.rows.push(Row::NotKnownHead);
             for i in not_known {
-                self.items.push(self.rows.len());
                 self.rows.push(Row::NotKnown(i));
             }
         }
@@ -490,21 +531,28 @@ impl OverlapView {
         if shown == 0 && all > 0 {
             self.rows.push(Row::NoMatch);
         }
-        let at = |id: &ngt_proto::PrId, group: Option<usize>| {
-            self.items.iter().position(|&r| {
-                group.is_none_or(|g| matches!(self.rows[r], Row::Member(x, _) if x == g))
-                    && self.pr_at(r).is_some_and(|p| p.id == *id)
-            })
-        };
-        self.sel = before
-            .and_then(|id| {
-                group
-                    .and_then(|g| at(&id, Some(g)))
-                    .or_else(|| at(&id, None))
-            })
-            // A PR that is gone leaves the cursor in its place (NEX-257).
-            .unwrap_or(self.sel)
-            .min(self.items.len().saturating_sub(1));
+        // The blank line after the last group holds nothing apart.
+        if self.rows.last() == Some(&Row::Blank) {
+            self.rows.pop();
+        }
+        let at = self.list.placed(
+            gone,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |pick| {
+                let holds = |r: &usize| self.pr_at(*r).is_some_and(|p| p.id == pick.id);
+                // Its own group, else the first one that holds the PR.
+                let mut best: Option<(usize, usize)> = None;
+                for r in (0..self.rows.len()).filter(holds) {
+                    let shares = self.group_at(r).map_or(0, |g| pick.shares(&map, g));
+                    if best.is_none_or(|(_, most)| shares > most) {
+                        best = Some((r, shares));
+                    }
+                }
+                best.map(|(r, _)| r)
+            },
+        );
+        self.go(at);
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
@@ -876,14 +924,8 @@ impl Component for OverlapView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let last = self.items.len().saturating_sub(1);
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(last),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = last,
-            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (OPEN, _) => {
                 return self
                     .chosen()
@@ -903,7 +945,7 @@ impl Component for OverlapView {
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.rebuild();
+                self.build(Gone::Place);
             }
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
@@ -927,9 +969,6 @@ impl Component for OverlapView {
         }
         match event {
             Update::Overlap(map) => {
-                // The rows index the map on screen: read the chosen PR
-                // before it changes.
-                let before = self.chosen().map(|p| p.id.clone());
                 self.map = Some(Arc::clone(map));
                 self.error = None;
                 // Once per map, not on each key of `/` (NEX-389).
@@ -944,7 +983,7 @@ impl Component for OverlapView {
                     .iter()
                     .map(|g| g.paths.iter().map(|p| p.to_lowercase()).collect())
                     .collect();
-                self.build(before, None);
+                self.build(Gone::Place);
             }
             Update::OverlapFailed(e) => self.error = Some(e.clone()),
             Update::Syncing(on) => self.syncing = *on,
@@ -994,29 +1033,12 @@ impl Component for OverlapView {
         };
         let cols = usize::from(body.width.max(1));
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
-        if height == 0 || self.rows.is_empty() {
-            return;
-        }
-        // Keep the chosen row on screen, with its group's heading when it
-        // is the group's first PR; only the rows on screen are drawn.
-        let chosen = self.items.get(self.sel).copied();
-        let mut top_row = self.top.get().min(self.rows.len() - 1);
-        if let Some(c) = chosen {
-            if c < top_row {
-                top_row = c;
-                if top_row > 0
-                    && matches!(self.rows[top_row - 1], Row::Group(_) | Row::NotKnownHead)
-                {
-                    top_row -= 1;
-                }
-            } else if c >= top_row + height {
-                top_row = c + 1 - height;
-            }
-        }
-        self.top.set(top_row);
-        let end = (top_row + height).min(self.rows.len());
-        let lines: Vec<Line<'static>> = (top_row..end)
+        let window = self
+            .list
+            .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
+        let (top_row, at) = (window.start, self.list.at());
+        let chosen = self.chosen_row().map(|_| at);
+        let lines: Vec<Line<'static>> = window
             .map(|i| {
                 let mut line = self.line(self.rows[i], cols, ctx);
                 if Some(i) == chosen {

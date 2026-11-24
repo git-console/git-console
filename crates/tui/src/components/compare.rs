@@ -19,7 +19,6 @@
 //! this view's order, at the chosen file. Back puts the cursor on the
 //! file the diff showed.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,6 +36,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx};
@@ -165,6 +165,18 @@ enum Row {
     In(Fold, usize),
 }
 
+/// A chosen row by what it shows: a read can bring files above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pick {
+    Path(String),
+    Fold(Fold),
+}
+
+/// Every row of the view is an item.
+fn item(_: usize) -> Kind {
+    Kind::Item
+}
+
 /// One side of the compare: a version's head and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Side {
@@ -207,10 +219,8 @@ pub struct CompareView {
     base_open: bool,
     moved_open: bool,
     rows: Vec<Row>,
-    sel: usize,
-    top: Cell<usize>,
-    /// Rows on screen less one, from the last draw: a page.
-    page: Cell<usize>,
+    /// The chosen row and the scroll (NEX-441).
+    list: Rows<Pick>,
     message: Option<Message>,
     /// The header's range when no versions name it: "since you looked"
     /// (NEX-261).
@@ -248,9 +258,7 @@ impl CompareView {
             base_open: false,
             moved_open: false,
             rows: Vec::new(),
-            sel: 0,
-            top: Cell::new(0),
-            page: Cell::new(20),
+            list: Rows::default(),
             message: None,
             range: None,
             left_at: super::diff::FileAt::default(),
@@ -336,7 +344,6 @@ impl CompareView {
     }
 
     fn lay_out(&mut self) {
-        let before = self.rows.get(self.sel).copied();
         let mut rows = Vec::new();
         if let Some(c) = &self.compare {
             // The author's own changes first; then what only moved with
@@ -356,18 +363,47 @@ impl CompareView {
             }
         }
         self.rows = rows;
-        if let Some(i) = before.and_then(|r| self.rows.iter().position(|x| *x == r)) {
-            self.sel = i;
-        }
-        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+        let at = self
+            .list
+            .placed(Gone::Place, self.rows.len(), item, |pick| self.row_of(pick));
+        self.go(at);
+    }
+
+    /// The row that shows `pick`.
+    fn row_of(&self, pick: &Pick) -> Option<usize> {
+        self.rows.iter().position(|r| match (*r, pick) {
+            (Row::Fold(f), Pick::Fold(p)) => f == *p,
+            (Row::File(i) | Row::In(_, i), Pick::Path(p)) => {
+                self.compare.as_ref().is_some_and(|c| c.files[i].path == *p)
+            }
+            _ => false,
+        })
+    }
+
+    /// The cursor on row `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at
+            .and_then(|i| self.rows.get(i))
+            .and_then(|r| match (*r, &self.compare) {
+                (Row::Fold(f), _) => Some(Pick::Fold(f)),
+                (Row::File(i) | Row::In(_, i), Some(c)) => {
+                    Some(Pick::Path(c.files[i].path.clone()))
+                }
+                _ => None,
+            });
+        self.list.put(at, key);
+    }
+
+    fn chosen(&self) -> Option<Row> {
+        self.rows.get(self.list.at()).copied()
     }
 
     /// The path of the file under the cursor: one the PR changed, or
     /// one only the new base changed.
     fn path_here(&self) -> Option<String> {
         let c = self.compare.as_ref()?;
-        match self.rows.get(self.sel)? {
-            Row::File(i) | Row::In(_, i) => Some(c.files.get(*i)?.path.clone()),
+        match self.chosen()? {
+            Row::File(i) | Row::In(_, i) => Some(c.files.get(i)?.path.clone()),
             Row::Fold(_) => None,
         }
     }
@@ -375,8 +411,8 @@ impl CompareView {
     /// The group `l` and `h` act on: the one under the cursor, else the
     /// first.
     fn fold_here(&self) -> Option<Fold> {
-        match self.rows.get(self.sel) {
-            Some(Row::Fold(f) | Row::In(f, _)) => Some(*f),
+        match self.chosen() {
+            Some(Row::Fold(f) | Row::In(f, _)) => Some(f),
             _ => self.rows.iter().find_map(|r| match r {
                 Row::Fold(f) => Some(*f),
                 _ => None,
@@ -391,7 +427,7 @@ impl CompareView {
         }
         self.lay_out();
         if !open && let Some(i) = self.rows.iter().position(|r| *r == Row::Fold(fold)) {
-            self.sel = i;
+            self.go(Some(i));
         }
     }
 
@@ -817,12 +853,8 @@ impl CompareView {
         let Some(path) = self.left_at.borrow_mut().take() else {
             return;
         };
-        let Some(c) = &self.compare else { return };
-        if let Some(at) = self.rows.iter().position(|r| match r {
-            Row::File(k) | Row::In(_, k) => c.files[*k].path == path,
-            Row::Fold(_) => false,
-        }) {
-            self.sel = at;
+        if let Some(at) = self.row_of(&Pick::Path(path)) {
+            self.go(Some(at));
         }
     }
 
@@ -953,17 +985,14 @@ impl Component for CompareView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let last = self.rows.len().saturating_sub(1);
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(last),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = last,
-            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
-            (ENTER, _) => match self.rows.get(self.sel) {
-                Some(&Row::Fold(f)) => self.fold(f, !self.is_open(f)),
-                Some(&Row::File(i) | &Row::In(_, i)) => return self.open_lines(i),
+            (MOVE | ENDS | PAGE, code) => {
+                let at = self.list.moved(code, self.rows.len(), item);
+                self.go(at);
+            }
+            (ENTER, _) => match self.chosen() {
+                Some(Row::Fold(f)) => self.fold(f, !self.is_open(f)),
+                Some(Row::File(i) | Row::In(_, i)) => return self.open_lines(i),
                 None => {}
             },
             (FOLD, code) => {
@@ -1062,7 +1091,6 @@ impl Component for CompareView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
         if height == 0 {
             return;
         }
@@ -1077,16 +1105,9 @@ impl Component for CompareView {
             }
             return;
         }
-        let sel = self.sel.min(self.rows.len() - 1);
-        let mut top_row = self.top.get().min(self.rows.len() - 1);
-        if sel < top_row {
-            top_row = sel;
-        } else if sel >= top_row + height {
-            top_row = sel + 1 - height;
-        }
-        self.top.set(top_row);
-        let end = (top_row + height).min(self.rows.len());
-        let lines: Vec<Line<'static>> = (top_row..end)
+        let window = self.list.window(height, self.rows.len(), item, |_| 1);
+        let (top_row, sel) = (window.start, self.list.at());
+        let lines: Vec<Line<'static>> = window
             .map(|i| {
                 let line = self.line(self.rows[i], cols, ctx);
                 if i == sel {

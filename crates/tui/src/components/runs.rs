@@ -5,7 +5,6 @@
 //! browser. A PR's checks have their own view (`ci.rs`): they are job
 //! rows of a PR's detail; these are run rows of a commit.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
@@ -22,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::landed::TITLE_MIN;
+use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms};
 use super::text::{cell, clean, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -188,10 +188,8 @@ pub struct RunsView {
     /// The widest name and state of the rows, in cells.
     names: usize,
     words: usize,
-    /// The first row on screen, and the chosen run's row.
-    top: usize,
-    sel: usize,
-    page: Cell<usize>,
+    /// The chosen run and the scroll (NEX-441).
+    list: Rows<u64>,
     /// The last read of the cache failed: why. Rows read before stay.
     error: Option<String>,
     /// The first read on its way.
@@ -208,6 +206,11 @@ pub struct RunsView {
     tz: TimeZone,
 }
 
+/// Every row of the view is an item.
+fn item(_: usize) -> Kind {
+    Kind::Item
+}
+
 impl RunsView {
     pub fn new(repo: String, oid: String, title: String, tz: TimeZone) -> Self {
         Self {
@@ -217,9 +220,7 @@ impl RunsView {
             data: None,
             names: 0,
             words: "STATE".len(),
-            top: 0,
-            sel: 0,
-            page: Cell::new(20),
+            list: Rows::default(),
             error: None,
             wait: super::status::Wait::default(),
             reading: false,
@@ -236,7 +237,7 @@ impl RunsView {
     }
 
     fn chosen(&self) -> Option<&WorkflowRun> {
-        self.runs().get(self.sel)
+        self.runs().get(self.list.at())
     }
 
     /// A sync came after the landing, and its list does not reach it.
@@ -248,19 +249,14 @@ impl RunsView {
         self.oid.chars().take(7).collect()
     }
 
-    fn select(&mut self, to: usize) {
-        self.sel = to.min(self.runs().len().saturating_sub(1));
-        let page = self.page.get().max(1);
-        if self.sel < self.top {
-            self.top = self.sel;
-        } else if self.sel >= self.top + page {
-            self.top = self.sel + 1 - page;
-        }
+    /// The cursor on row `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.and_then(|i| self.runs().get(i)).map(|r| r.run_id);
+        self.list.put(at, key);
     }
 
     /// New rows; the cursor stays on its run if it is still there.
     fn take(&mut self, data: &Arc<LandingRuns>) {
-        let keep = self.chosen().map(|r| r.run_id);
         self.names = data
             .runs
             .iter()
@@ -277,10 +273,10 @@ impl RunsView {
         self.data = Some(Arc::clone(data));
         self.error = None;
         self.wait.end();
-        let at = keep
-            .and_then(|id| data.runs.iter().position(|r| r.run_id == id))
-            .unwrap_or(0);
-        self.select(at);
+        let at = self.list.placed(Gone::Place, data.runs.len(), item, |id| {
+            data.runs.iter().position(|r| r.run_id == *id)
+        });
+        self.go(at);
     }
 
     /// The jobs Enter asked for came: open the failing job's log.
@@ -577,14 +573,11 @@ impl Component for RunsView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let page = self.page.get().max(1);
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.select(self.sel.saturating_sub(1)),
-            (MOVE, _) => self.select(self.sel + 1),
-            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page)),
-            (PAGE, _) => self.select(self.sel + page),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0),
-            (ENDS, _) => self.select(usize::MAX),
+            (MOVE | ENDS | PAGE, code) => {
+                let at = self.list.moved(code, self.runs().len(), item);
+                self.go(at);
+            }
             // New data comes back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             (BROWSE, _) => {
@@ -684,21 +677,12 @@ impl Component for RunsView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
         let height = usize::from(body.height);
-        self.page.set(height.max(1));
-        // The chosen row stays in view even if the body shrank.
-        let first = if self.sel >= self.top + height {
-            self.sel + 1 - height.max(1)
-        } else {
-            self.top
-        };
-        let lines: Vec<Line> = d
-            .runs
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(height)
+        let window = self.list.window(height, d.runs.len(), item, |_| 1);
+        let first = window.start;
+        let lines: Vec<Line> = window
+            .map(|at| (at, &d.runs[at]))
             .map(|(at, r)| {
-                let chosen = at == self.sel;
+                let chosen = at == self.list.at();
                 let line = Self::run_line(r, d.synced_at_ms, c, chosen, t);
                 if chosen {
                     ctx.select_row(body, at - first);

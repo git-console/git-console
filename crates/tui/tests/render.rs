@@ -26782,6 +26782,45 @@ mod change_areas {
         assert!(cursor > second, "{screen}");
     }
 
+    /// Review of #699: a new map keeps the cursor on the copy of its own
+    /// group, whatever the groups' order, also when the group got files;
+    /// when that group is gone, on the PR's other copy.
+    #[test]
+    fn a_new_map_keeps_the_copy_of_its_group() {
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        // #12 in the second group, the one of Cargo.lock.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        // The heading of the group the cursor is in.
+        let group = |h: &Harness| {
+            let screen = h.screen(100, 30);
+            let lines: Vec<&str> = screen.lines().collect();
+            let at = lines.iter().position(|l| l.starts_with("\"›")).unwrap();
+            assert!(lines[at].contains("#12"), "{screen}");
+            lines[..at]
+                .iter()
+                .rev()
+                .find(|l| l.contains(" onto main"))
+                .unwrap_or_else(|| panic!("no heading\n{screen}"))
+                .to_string()
+        };
+        assert!(group(&h).contains("2 PRs"), "{}", group(&h));
+        let mut m = map();
+        m.groups.swap(0, 1);
+        m.groups[0].paths.insert(0, "Cargo.toml".into());
+        m.groups[0].paths.sort();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+        assert!(group(&h).contains("2 PRs"), "{}", group(&h));
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        assert!(group(&h).contains("2 PRs"), "{}", group(&h));
+        let mut m = map();
+        m.groups.truncate(1);
+        h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+        assert!(group(&h).contains("3 PRs"), "{}", group(&h));
+    }
+
     /// NEX-389: `/` takes the PR list's fields; a group or the NOT KNOWN
     /// heading shows only with a PR that passes, and the header still
     /// counts the whole map. Esc clears it, and the cursor stays on its
