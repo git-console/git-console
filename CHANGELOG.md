@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `.` opens go to (NEX-441): a picker of where the thing under the
+  cursor leads, in every view whose row leads somewhere. The landed row,
+  its CI runs, the PR's checks, the PR it reverts or that reverted it,
+  the issues it fixes or the PRs that fix it, the parent, blockers and
+  sub-issues, the stack's other layers, the author's PRs in the cache and
+  the path view. It lists only what ngt knows and reads nothing to build
+  the list; a fact older than five minutes says its age, and a state whose
+  read time is not stored (a landing's CI) is not said. Type to find (an
+  entry's letter puts it first), Enter opens, and Esc comes back to the
+  same row. It opens again on the kind last chosen. The palette has it
+  under THIS ROW. A kind shows 20 entries and says how many more.
 - `d`, `C` and `T` work on every row that names a PR (NEX-441): `T`
   (x-ray) also in landed, activity, search, overlap, the CI board and
   the path view; all three on an issue row of the issues view, Triage
@@ -2196,6 +2207,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed opened at a commit that its rows do not hold (from search, the
+  CI board or go to) says so and selects no other commit (NEX-441).
+- A PR opened from its issue, or from any view but its checks, opens on
+  top: Esc comes back (NEX-441).
 - A PR that is found late no longer opens over a dialog, a popup or an
   input: your keys went to it (NEX-441). The header says so; press the
   key again.

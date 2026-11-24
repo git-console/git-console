@@ -947,7 +947,14 @@ impl Component for CompareView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        Subject::of_pr(&self.pr)
+        let file = match (self.chosen(), &self.compare) {
+            (Some(Row::File(i) | Row::In(_, i)), Some(c)) => c.files.get(i),
+            _ => None,
+        };
+        Subject {
+            path: file.map(|f| (self.pr.pr_ref.full_name.as_str(), f.path.as_str())),
+            ..Subject::of_pr(&self.pr)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

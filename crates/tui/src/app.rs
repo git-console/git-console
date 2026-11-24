@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 
 use crate::action::{Action, Goal};
 use crate::components::command_bar::{self, BarEvent, CommandBar, Palette};
+use crate::components::goto::{self, GoTo};
 use crate::components::landed::ROOMY;
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
@@ -162,6 +163,16 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "issues",
     },
+    // NEX-441 (founder, 2026-11-24): where the thing under the cursor
+    // leads. Last, as `S` and `I`.
+    Entry {
+        keys: &[Key::char('.')],
+        hint: ".",
+        label: "go to",
+        priority: 9,
+        group: Group::GoTo,
+        short: "go to",
+    },
 ];
 
 /// What `A` opens: the activity of my world, default window.
@@ -224,6 +235,7 @@ const LANDED: usize = 10;
 const HEADER: usize = 11;
 const SCOPE: usize = 12;
 const ISSUES: usize = 13;
+const GOTO: usize = 14;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -556,6 +568,9 @@ pub struct App {
     scope: ngt_core::scope::Active,
     /// `S` or `:scope` alone, while it is open.
     scope_picker: Option<crate::components::scope_picker::ScopePicker>,
+    /// Go to (`.`, NEX-441), and the entry last chosen per kind of view.
+    goto: Option<GoTo>,
+    goto_last: std::collections::HashMap<&'static str, goto::Last>,
     /// The mode turned to `auto` before the terminal was asked: the run
     /// loop asks it (`take_ask_colours`).
     ask_colours: bool,
@@ -819,6 +834,8 @@ impl App {
             scopes: Vec::new(),
             scope: ngt_core::scope::Active::Off,
             scope_picker: None,
+            goto: None,
+            goto_last: std::collections::HashMap::new(),
             ask_colours: false,
             may_ask: true,
             saved_look: None,
@@ -1095,6 +1112,9 @@ impl App {
         }
         if self.scope_picker.is_some() {
             return self.scope_key(key);
+        }
+        if self.goto.is_some() {
+            return self.goto_key(key);
         }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
@@ -1695,6 +1715,7 @@ impl App {
                 hint,
                 key,
                 global,
+                row: false,
                 note: note.clone(),
             }
         };
@@ -1709,6 +1730,13 @@ impl App {
                     .map(action(false, top.note(i)))
             })
             .collect();
+        if self.global_usable(GOTO) {
+            let go_to = keys::palette_parts(&GLOBAL[GOTO]).into_iter();
+            out.extend(go_to.map(|part| command_bar::Action {
+                row: true,
+                ..action(false, None)(part)
+            }));
+        }
         // `[` is back too: offered where Esc means something else (a
         // feed's filter, review of #330).
         let back = if self.global_usable(BACK) {
@@ -2758,6 +2786,34 @@ impl App {
         known
     }
 
+    /// `.` (NEX-441): where the thing under the cursor leads.
+    fn open_goto(&mut self) {
+        let top = self.top();
+        let view = top.name();
+        let viewer = self.account.as_deref().and_then(|a| a.rsplit_once('@'));
+        let viewer = viewer.map(|(login, _)| login);
+        self.goto = GoTo::open(&top.subject(), view, viewer, self.goto_last.get(view));
+    }
+
+    fn goto_key(&mut self, key: KeyEvent) {
+        let Some(mut picker) = self.goto.take() else {
+            return;
+        };
+        let view = self.top().name();
+        match picker.key(key, self.now_ms, &self.tz, &self.queries) {
+            goto::Did::Open => self.goto = Some(picker),
+            goto::Did::Closed(last) => {
+                if let Some(last) = last {
+                    self.goto_last.insert(view, last);
+                }
+            }
+            goto::Did::Chosen(last, action) => {
+                self.goto_last.insert(view, last);
+                self.handle_action(action);
+            }
+        }
+    }
+
     fn open_scope_picker(&mut self) {
         let top = self.top();
         let here = top.chosen_pr().map(|p| p.pr_ref.full_name.clone());
@@ -2890,6 +2946,7 @@ impl App {
             || self.copy.is_some()
             || self.theme_picker.is_some()
             || self.scope_picker.is_some()
+            || self.goto.is_some()
             || self.top().typing()
     }
 
@@ -2916,6 +2973,7 @@ impl App {
             BACK | BACK_KEY => self.stack.len() > 1,
             FORWARD => !self.forward.is_empty(),
             LAST => self.swap || self.stack.len() > 1 || !self.forward.is_empty(),
+            GOTO => goto::leads(&self.top().subject(), self.top().name()),
             _ => true,
         }
     }
@@ -2974,6 +3032,10 @@ impl App {
             ACTIVITY => self.activity_view(activity_filter()),
             LANDED => self.landed_view(landed_filter()),
             ISSUES => self.issues_view(),
+            GOTO => {
+                self.open_goto();
+                Action::Consumed
+            }
             HELP => {
                 // The row last chosen in this kind of view (NEX-246).
                 let at = self
@@ -3134,6 +3196,10 @@ impl App {
             picker.paste(text);
             return;
         }
+        if let Some(picker) = self.goto.as_mut() {
+            picker.paste(text);
+            return;
+        }
         if let Some(help) = self.help.as_mut() {
             help.paste(text);
             return;
@@ -3209,10 +3275,12 @@ impl App {
                     self.revive(view);
                 }
             }
-            // The view under this one is that PR's (its checks, opened
-            // from it): back to it, not a second one (NEX-271).
+            // Its checks, opened from that PR's view: back to it, not a
+            // second one (NEX-271). From any other view the PR opens on
+            // top, so Esc comes back to it.
             Action::Open(pr)
-                if self.stack.len() >= 2
+                if self.top().name() == crate::components::ci::NAME
+                    && self.stack.len() >= 2
                     && self.stack[self.stack.len() - 2].name()
                         == crate::components::pr_detail::NAME
                     && self.stack[self.stack.len() - 2]
@@ -3602,6 +3670,8 @@ impl App {
                 // The new account's scope comes after its prefs.
                 self.scope = ngt_core::scope::Active::Off;
                 self.scope_picker = None;
+                self.goto = None;
+                self.goto_last.clear();
                 // What their popups last chose (NEX-246).
                 self.help_memory.clear();
                 self.copy_memory.clear();
@@ -4034,6 +4104,7 @@ impl App {
             || self.copy.is_some()
             || self.theme_picker.is_some()
             || self.scope_picker.is_some()
+            || self.goto.is_some()
         {
             self.links.take();
         }
@@ -4071,6 +4142,9 @@ impl App {
         if let Some(picker) = &self.scope_picker {
             picker.render(frame, body, &self.theme);
         }
+        if let Some(picker) = &self.goto {
+            picker.render(frame, body, &self.theme, self.now_ms);
+        }
         // A dialog covers the view's selection; the reviewer picker has
         // its own.
         if self.dialog_open() {
@@ -4085,7 +4159,11 @@ impl App {
     /// (NEX-85). An input (the bar, the help's filter, a view's filter)
     /// keeps the cursor it set.
     fn place_cursor(&self, frame: &mut Frame) {
-        let inputs = self.bar.is_some() || self.help.is_some() || self.top().has_input();
+        let inputs = self.bar.is_some()
+            || self.help.is_some()
+            || self.scope_picker.is_some()
+            || self.goto.is_some()
+            || self.top().has_input();
         if self.cursor != ngt_core::config::Cursor::Selection || inputs {
             return;
         }
@@ -4995,6 +5073,7 @@ impl App {
             || self.copy.is_some()
             || self.theme_picker.is_some()
             || self.scope_picker.is_some()
+            || self.goto.is_some()
             || self.help.is_some()
         {
             return Vec::new();

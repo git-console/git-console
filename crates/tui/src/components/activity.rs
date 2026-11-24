@@ -2311,6 +2311,10 @@ impl Component for ActivityView {
         let repo = row.repo.as_str();
         Subject {
             pr: row.pr.map(|number| PrAt::Number(repo, number)),
+            author: row.event.actor_login.as_deref(),
+            landed_at: (row.event.after_oid.as_deref())
+                .filter(|_| row.on_default && Self::has_page(row))
+                .map(|oid| (repo, oid, row.event.occurred_at_ms)),
             ..Subject::default()
         }
     }

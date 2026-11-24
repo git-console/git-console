@@ -911,3 +911,14 @@ actionable.
   `Action::Find` says "opening #n" and why it failed in the app: a view
   keeps no `finding` of its own. What opens late goes through
   `App::open_late`, which never opens over an input, a popup or a dialog.
+- Go to (`.`, `components/goto.rs`, NEX-441) lists `entries(subject)`:
+  a new link between things is a new `Kind` there, from a field of
+  `Subject` that its view fills. `leads` answers the key's hint in each
+  frame by the same rules without building the list; the contract's
+  `4 go to` compares the two in every view. No entry for what is not
+  known, none that needs a read, and none to a view under this one (Esc
+  would not come back). A letter is a word to type, never a jump. A
+  state word needs the time it was read: a landing's CI has none here.
+- `LandedView::at` keeps `focus` until a read holds that commit or the
+  user moves; until then the cursor is on no row (`Rows::put(None)`),
+  so a key that needs no row (`MOVE`) is available by `passing`.

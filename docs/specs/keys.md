@@ -102,6 +102,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `I` | issues (NEX-422, `docs/specs/issues.md`; as you left it: the tab, the row, the filter; it reads again). Last among the keys of the header's grid and footer, so no view's key gives way to it; `?` and the palette list it |
+| `.` | go to (NEX-441): a picker of where the thing under the cursor leads, in every view whose row leads somewhere: the landed row, its CI runs, the PR's checks, the PR it reverts or that reverted it, the issues it fixes or the PRs that fix it, the parent, blockers and sub-issues (issue view), the stack's other layers, the author's PRs in the cache, the path view. It lists only what ngt knows and reads nothing to build the list; a fact older than 5 minutes says its age, and a state with no stored read time (a landing's CI) is not said. A kind shows 20 entries and says how many more. The palette lists it under THIS ROW. Typing finds: a letter alone puts its entry first, and only Enter opens, so a letter never jumps. Esc closes, and Esc from the view it opened comes back to the same row. It opens again on the kind last chosen in that view |
 | `y` `Y` | copy menu, copy the ref (views with `o`) |
 | `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |

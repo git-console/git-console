@@ -816,7 +816,10 @@ impl Component for CiView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        Subject::of_pr(&self.pr)
+        Subject {
+            detail: self.detail.as_ref(),
+            ..Subject::of_pr(&self.pr)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

@@ -1498,8 +1498,14 @@ impl Component for CiBoardView {
         let Some(row) = self.chosen() else {
             return Subject::default();
         };
-        self.pr_of(row)
-            .map_or_else(Subject::default, Subject::of_pr)
+        if let Some(pr) = self.pr_of(row) {
+            return Subject::of_pr(pr);
+        }
+        let tip = self.branch_of(row).map(|b| &b.tip);
+        Subject {
+            landed: tip,
+            ..Subject::default()
+        }
     }
 
     fn row_verbs(&self) -> &'static [(usize, Goal)] {

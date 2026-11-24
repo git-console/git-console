@@ -73,6 +73,8 @@ pub struct Action {
     pub key: KeyEvent,
     /// A global key (go to a view, back, help), not the view's own.
     pub global: bool,
+    /// It acts on the thing under the cursor, in every view (go to).
+    pub row: bool,
     /// A fact from stored data beside it: why a merge waits.
     pub note: Option<super::ActionNote>,
 }
@@ -190,7 +192,7 @@ impl CommandBar {
 
     /// The popup's rows: past the first word, the grammar's candidates;
     /// before it, the palette's sections, each with a head: this view's
-    /// actions, the global ones, the commands, the recent lines. Actions
+    /// actions, what acts on the row, the global ones, the commands, the recent lines. Actions
     /// and commands rank by how well the typed word names them
     /// (`keys::rank`); the best row is chosen until ↑ or ↓.
     fn rows(&self, c: &Completion, p: Palette<'_>) -> Vec<Row> {
@@ -242,14 +244,18 @@ impl CommandBar {
                 rows.extend(items);
             }
         };
-        let of = |global: bool| -> Vec<Row> {
+        let of = |of: fn(&Action) -> bool| -> Vec<Row> {
             acts.iter()
-                .filter(|(_, i)| p.actions[*i].global == global)
+                .filter(|(_, i)| of(&p.actions[*i]))
                 .map(|(r, i)| Row::Act(*i, *r))
                 .collect()
         };
-        section(format!("this view · {}", p.view.to_lowercase()), of(false));
-        section("go to".into(), of(true));
+        section(
+            format!("this view · {}", p.view.to_lowercase()),
+            of(|a| !a.global && !a.row),
+        );
+        section("this row".into(), of(|a| a.row));
+        section("go to".into(), of(|a| a.global));
         // The PRs opened last, on an empty line (the round 2 mockup).
         if word.is_empty() {
             let recent = (0..p.prs.len().min(RECENT_PRS))
@@ -1164,6 +1170,7 @@ mod tests {
             hint: c.to_string(),
             key: key(KeyCode::Char(c)),
             global: false,
+            row: false,
             note: None,
         };
         let before = [act("open", 'o'), act("diff", 'd')];

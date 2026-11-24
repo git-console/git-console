@@ -453,6 +453,8 @@ pub struct LandedView {
     reading: bool,
     /// The commit to put the cursor on when the feed first arrives.
     focus: Option<(String, String)>,
+    /// It said that the rows do not have it.
+    missed: bool,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
     /// The `/` filter over the commits read (NEX-159), and how many pass.
@@ -679,6 +681,7 @@ impl LandedView {
             note: None,
             reading: false,
             focus: None,
+            missed: false,
             tz,
             query: None,
             facets: facets::Picker::default(),
@@ -839,6 +842,7 @@ impl LandedView {
     /// `n` and `N` (NEX-262): the next or previous landing whose CI
     /// failed, among the rows shown.
     fn next_red(&mut self, back: bool) {
+        self.focus = None;
         let now = self.now_ms.get();
         let Some(feed) = &self.feed else {
             return;
@@ -994,6 +998,7 @@ impl LandedView {
 
     /// `j`, `k`, the ends and the pages.
     fn move_by(&mut self, code: KeyCode) {
+        self.focus = None;
         let at = self
             .list
             .moved(code, self.rows.len(), |i| self.rows[i].kind());
@@ -1019,6 +1024,10 @@ impl LandedView {
     /// Day headers between the commits. The cursor keeps its commit while
     /// it shows, else `gone` says.
     fn build(&mut self, gone: Gone) {
+        // The user narrows the rows: no longer the commit it opened at.
+        if gone == Gone::First {
+            self.focus = None;
+        }
         let Some(feed) = &self.feed else {
             return;
         };
@@ -1066,17 +1075,29 @@ impl LandedView {
         self.any_closes = any_closes;
         self.tab_counts = counts;
         self.rows = rows;
-        let at = self.list.placed(
-            gone,
-            self.rows.len(),
-            |i| self.rows[i].kind(),
-            |(repo, oid)| {
-                self.rows.iter().position(|row| match row {
-                    Row::Commit(i) => feed.rows[*i].oid == *oid && feed.rows[*i].repo == *repo,
-                    Row::Day(_) | Row::Release(..) => false,
-                })
-            },
-        );
+        let find = |(repo, oid): &(String, String)| {
+            self.rows.iter().position(|row| match row {
+                Row::Commit(i) => feed.rows[*i].oid == *oid && feed.rows[*i].repo == *repo,
+                Row::Day(_) | Row::Release(..) => false,
+            })
+        };
+        // The commit the view opened at. Until a read has it or the user
+        // moves, the cursor is on no row: never on another commit.
+        if let Some(focus) = &self.focus {
+            let Some(at) = find(focus) else {
+                if !std::mem::replace(&mut self.missed, true) {
+                    let oid = clean(focus.1.get(..7).unwrap_or(&focus.1));
+                    self.note = Some(Message::info(format!("{oid} is not in the rows read")));
+                }
+                self.list.put(None, None);
+                return;
+            };
+            self.focus = None;
+            return self.go(Some(at));
+        }
+        let at = self
+            .list
+            .placed(gone, self.rows.len(), |i| self.rows[i].kind(), find);
         self.go(at);
     }
 
@@ -2636,7 +2657,9 @@ impl Component for LandedView {
         }
         match index {
             // No row: nothing to move to (NEX-280).
-            MOVE | PAGE | ENDS | BROWSE => self.chosen().is_some(),
+            // With the cursor on no row (`focus`) the keys still move.
+            MOVE | PAGE | ENDS => self.passing > 0,
+            BROWSE => self.chosen().is_some(),
             NEXT_RED | TAB => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
             // (NEX-231): the header must not offer "open PR". On a commit
@@ -2919,6 +2942,11 @@ impl Component for LandedView {
                 PrLink::Pr(number) => Some(PrAt::Number(&row.repo, number)),
                 PrLink::None | PrLink::Unknown => None,
             },
+            author: match &row.pr_facts {
+                Some(f) => f.author_login.as_deref(),
+                None => row.author_login.as_deref(),
+            },
+            landed: Some(row),
             ..Subject::default()
         }
     }
@@ -3056,10 +3084,6 @@ impl Component for LandedView {
                     self.pinned = Some(feed.last_looked.clone());
                 }
                 self.note_changes(feed);
-                // The commit the view opened at, once.
-                if let Some(focus) = self.focus.take() {
-                    self.list.put(Some(self.list.at()), Some(focus));
-                }
                 self.feed = Some((**feed).clone());
                 self.widest = Widest::of(feed);
                 let checks = self.checks();

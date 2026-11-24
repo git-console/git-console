@@ -2539,6 +2539,40 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     );
 }
 
+/// NEX-441: `.` over landed at its limit: the list is built when it
+/// opens, and each typed key filters and draws it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_go_to_picker_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let arrival = open_full_landed(&mut app);
+    app.update(&arrival);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
+    let timed = |app: &mut ngt_tui::app::App, term: &mut queue::Sink, code| {
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(code));
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        start.elapsed()
+    };
+    let (mut opened, mut typed) = (Vec::new(), Vec::new());
+    for _ in 0..RUNS {
+        opened.push(timed(&mut app, &mut term, KeyCode::Char('.')));
+        for c in "runs on 0000".chars() {
+            typed.push(timed(&mut app, &mut term, KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+    }
+    within_budget("go to: open", opened);
+    within_budget("go to: key to frame", typed);
+    app.handle_key(KeyEvent::from(KeyCode::Char('.')));
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("┌ go to"), "{screen}");
+}
+
 /// The landed row `i` of `open_full_landed`: every third has a PR, the
 /// others none or one not known.
 fn full_landed_pr(i: usize) -> ngt_core::landed::PrLink {

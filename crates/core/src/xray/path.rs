@@ -74,25 +74,14 @@ impl Ask {
     /// without a leading or trailing `/`, and `--since`.
     pub fn new(repo: &str, path: &str, since: Option<&str>) -> Result<Self> {
         let repo = repo.trim();
-        let parts: Vec<&str> = repo.split('/').collect();
-        let ok_part = |p: &str| {
-            !p.is_empty()
-                && p.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        };
-        if parts.len() != 2 || !parts.iter().all(|p| ok_part(p)) {
+        if !is_repo(repo) {
             return Err(Error::Usage(format!(
                 "`{}` is not a repo; use owner/name",
                 crate::text::clean(repo)
             )));
         }
-        let path = path.trim().trim_start_matches("./").trim_matches('/');
-        if path.is_empty()
-            || path.chars().any(char::is_control)
-            || path
-                .split('/')
-                .any(|p| p.is_empty() || p == "." || p == "..")
-        {
+        let path = in_repo(path);
+        if !is_path(path) {
             return Err(Error::Usage(format!(
                 "`{}` is not a path in a repo; use a path such as src/main.rs",
                 crate::text::clean(path)
@@ -105,6 +94,30 @@ impl Ask {
             since_ms,
         })
     }
+
+    /// Whether `new` takes this repo and path.
+    pub fn takes(repo: &str, path: &str) -> bool {
+        is_repo(repo.trim()) && is_path(in_repo(path))
+    }
+}
+
+fn is_repo(repo: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    repo.split_once('/').is_some_and(|(o, n)| ok(o) && ok(n))
+}
+
+fn in_repo(path: &str) -> &str {
+    path.trim().trim_start_matches("./").trim_matches('/')
+}
+
+fn is_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.chars().any(char::is_control)
+        && (path.split('/')).all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
 /// `--since`: `12h`, `30d` or `2w`, from 1 hour to 90 days.

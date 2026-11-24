@@ -316,6 +316,13 @@ impl SearchView {
         }
     }
 
+    /// The same, with the hits in hand (go to, NEX-441): the keys move
+    /// among them, and `/` changes the search.
+    pub fn reading(mut self) -> Self {
+        self.editing = false;
+        self
+    }
+
     /// What the preview shows under the hit's top block: a PR hit's PR,
     /// from the hit; a landed commit's PR by number, else the commit, as
     /// landed shows a landing.
@@ -891,6 +898,10 @@ impl Component for SearchView {
                 pr: match c.pr {
                     ngt_core::landed::PrLink::Pr(n) => Some(PrAt::Number(&c.repo, n)),
                     _ => None,
+                },
+                author: match &c.pr_author {
+                    Some((login, _)) => login.as_deref(),
+                    None => c.author.as_deref(),
                 },
                 ..Subject::default()
             },

@@ -3613,7 +3613,11 @@ impl Component for PrDetailView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        Subject::of_pr(&self.pr)
+        Subject {
+            landing: self.landing.as_ref(),
+            detail: self.detail.as_ref(),
+            ..Subject::of_pr(&self.pr)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

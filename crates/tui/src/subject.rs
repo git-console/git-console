@@ -5,9 +5,10 @@
 //! A subject borrows from the view and is asked for in each frame: it
 //! never reads, searches or allocates.
 
-use ngt_core::cache::{PrSummary, StoredIssue};
+use ngt_core::cache::{IssuePage, PrDetailView, PrSummary, StoredIssue};
 use ngt_core::grammar::PrTarget;
 use ngt_core::issues::{Fix, fix_of};
+use ngt_core::landed::{LandedRow, PrLanding};
 
 use crate::action::{Action, Goal};
 
@@ -57,6 +58,19 @@ impl PrAt<'_> {
 pub struct Subject<'a> {
     pub pr: Option<PrAt<'a>>,
     pub issue: Option<&'a StoredIssue>,
+    /// A path: its repo and the path.
+    pub path: Option<(&'a str, &'a str)>,
+    /// Who wrote it: a login.
+    pub author: Option<&'a str>,
+    /// The landed commit it is, or its PR's landings.
+    pub landed: Option<&'a LandedRow>,
+    pub landing: Option<&'a PrLanding>,
+    /// A commit on the default branch that is no landed row here: its
+    /// repo, oid and when it landed.
+    pub landed_at: Option<(&'a str, &'a str, i64)>,
+    /// The PR's stored detail, and the issue's stored page.
+    pub detail: Option<&'a PrDetailView>,
+    pub page: Option<&'a IssuePage>,
 }
 
 /// Why an issue row opens no PR, for `d`, `C` and `T` (as landed's rows).
@@ -73,6 +87,7 @@ impl<'a> Subject<'a> {
     pub fn of_pr(pr: &'a PrSummary) -> Self {
         Self {
             pr: Some(PrAt::Row(pr)),
+            author: pr.author_login.as_deref(),
             ..Self::default()
         }
     }
@@ -87,6 +102,28 @@ impl<'a> Subject<'a> {
         Self {
             pr: fix.map(|p| PrAt::Number(&p.repo.full_name, p.number)),
             issue: Some(issue),
+            author: issue.record.author_login.as_deref(),
+            ..Self::default()
         }
+    }
+
+    /// The landed commits it is or that landed it, newest first.
+    pub fn landings(&self) -> impl Iterator<Item = &'a LandedRow> {
+        let of_pr = self.landing.into_iter().flat_map(|l| &l.commits);
+        self.landed.into_iter().chain(of_pr)
+    }
+
+    /// The repo it is in.
+    pub fn repo(&self) -> Option<&'a str> {
+        let pr = match self.pr {
+            Some(PrAt::Row(pr)) => Some(pr.pr_ref.full_name.as_str()),
+            Some(PrAt::Number(repo, _)) => Some(repo),
+            None => None,
+        };
+        (self.issue.map(|i| i.record.repo.full_name.as_str()))
+            .or(pr)
+            .or(self.landed.map(|r| r.repo.as_str()))
+            .or(self.landed_at.map(|(r, _, _)| r))
+            .or(self.path.map(|(r, _)| r))
     }
 }

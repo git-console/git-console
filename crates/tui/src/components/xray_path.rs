@@ -1166,9 +1166,14 @@ impl Component for PathView {
 
     fn subject(&self) -> Subject<'_> {
         let repo = self.ask.repo.as_str();
+        let row = |v: &'_ View, i: usize| v.merged.rows.get(i).map(|r| r.pr.number);
         match (self.chosen_row(), &self.view) {
             (Some(Row::Merged(i)), Some(v)) => Subject {
-                pr: (v.merged.rows.get(i)).map(|r| PrAt::Number(repo, r.pr.number)),
+                pr: row(v, i).map(|number| PrAt::Number(repo, number)),
+                ..Subject::default()
+            },
+            (Some(Row::Co(i)), Some(v)) => Subject {
+                path: v.co_change.rows.get(i).map(|r| (repo, r.path.as_str())),
                 ..Subject::default()
             },
             _ => self.chosen().map_or_else(Subject::default, Subject::of_pr),

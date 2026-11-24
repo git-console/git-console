@@ -6,7 +6,7 @@ expression: screen
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      v approve                       r      sync                     : command       C checks        I issues                        "
-"  state    open                                                         c comment                       t      thread outline           d diff          T x-ray                                         "
+"  state    open                                                         c comment                       t      thread outline           d diff          T x-ray         . go to                         "
 "  CI       failing                                                      o open in browser               b      all text / folded        A activity      S scope                                         "
 "  updated  12m ago                      esc back                                                        ctrl-e small or large header    L landed        ? all keys                                      "
 "                                                                                                                                                                                                        "

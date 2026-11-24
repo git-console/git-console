@@ -7,6 +7,8 @@
 mod contract;
 #[path = "support/doctor.rs"]
 mod doctor_fixture;
+#[path = "support/goto.rs"]
+mod go_to_picker;
 
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -4406,8 +4408,8 @@ fn the_help_flows_into_columns() {
             .unwrap_or(0)
     };
     assert_eq!(heads_per_row(200, 50), 3);
-    // The list's help takes two columns from 51 rows (NEX-415).
-    assert_eq!(heads_per_row(120, 51), 2);
+    // The list's help takes two columns from 52 rows (NEX-441).
+    assert_eq!(heads_per_row(120, 52), 2);
     assert_eq!(heads_per_row(80, 24), 1);
     // A short result takes one column's width, not three.
     let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -4730,7 +4732,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 32 "), "{screen}");
+    assert!(screen.contains(" 9 of 33 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -17599,6 +17601,10 @@ fn every_view() -> Vec<(&'static str, Harness)> {
                 &[KeyCode::Char('d')],
             ),
         ),
+        (
+            "go to",
+            with_keys(landed_view::opened(IconSet::Unicode), &[KeyCode::Char('.')]),
+        ),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         // NEX-441: the views the size and key tests did not start in.
         ("next", next_view::with_queue(IconSet::Unicode)),
@@ -17718,6 +17724,7 @@ fn the_cursor_sits_on_the_selection() {
         "landed facets",
         "next facets",
         "ci facets",
+        "go to",
     ];
     // The reviewer picker of `every_view` has no reviewers to choose.
     // The issue view has no rows to choose (NEX-423).
@@ -17836,6 +17843,7 @@ fn every_view_draws_on_tiny_terminals() {
                     "next facets",
                     "ci facets",
                     "search",
+                    "go to",
                 ]
                 .contains(name);
                 // Above the list `q` goes back: `esc back` stands for it
@@ -18008,6 +18016,17 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             Box::new(|| {
                 let mut h = Harness::new(IconSet::Unicode).with(normal());
                 h.press(KeyCode::Char('?'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        // NEX-441.
+        (
+            "go to",
+            true,
+            Box::new(|| {
+                let mut h = landed_view::opened(IconSet::Unicode);
+                h.press(KeyCode::Char('.'));
                 h.press(KeyCode::Down);
                 h
             }),
@@ -20990,6 +21009,67 @@ mod search_view {
         };
         assert!(underlined(at), "{line}");
         assert!(!underlined(fix), "{line}");
+    }
+
+    /// A commit that the rows read do not hold (past the window or the
+    /// row limit): the view says so and the cursor is on no row, until a
+    /// read has it or the user moves.
+    #[test]
+    fn a_commit_not_in_the_rows_read_selects_no_other() {
+        let opened = || {
+            let mut h = shown(IconSet::Unicode);
+            let _ = h.screen(80, 24);
+            h.press(KeyCode::Esc);
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.press(KeyCode::Enter);
+            let filter = commands_of(&mut h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::Landed { filter, .. } => Some(filter),
+                    _ => None,
+                })
+                .expect("the landed feed");
+            let mut f = super::landed_view::feed();
+            f.filter = filter;
+            (h, f)
+        };
+        let cursor = |h: &Harness| {
+            let screen = h.screen(80, 24);
+            screen.lines().any(|l| l.starts_with("\"›"))
+        };
+        let (mut h, f) = opened();
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("c0ffeec is not in the rows read"),
+            "{screen}"
+        );
+        assert!(!cursor(&h), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), vec![], "no row to open");
+        // The same read again: still none.
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        assert!(!cursor(&h));
+        // A read that has it: the cursor goes there.
+        let mut held = f.clone();
+        held.rows[2].oid = "c0ffee".repeat(7)[..40].to_owned();
+        held.rows[2].repo = "org/api-gateway".into();
+        h.app.update(&Update::Landed(Box::new(held)));
+        assert!(cursor(&h), "{}", h.screen(80, 24));
+        // It was found: gone later, the row in its place.
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        assert!(cursor(&h), "{}", h.screen(80, 24));
+        // The user moves first: the first row, and it stays there.
+        let (mut h, f) = opened();
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        h.press(KeyCode::Char('j'));
+        let moved = h.screen(80, 24);
+        assert!(cursor(&h), "{moved}");
+        h.app.update(&Update::Landed(Box::new(f)));
+        assert_eq!(h.screen(80, 24), moved);
     }
 
     /// Enter on a landed commit opens the landed view of its repo, far
@@ -32775,6 +32855,7 @@ mod header_size {
                 "diff thread",
                 "search",
                 "reviewers",
+                "go to",
             ];
             if !own_keys.contains(&name) {
                 assert!(grid(&screen), "{name}:\n{screen}");

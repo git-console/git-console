@@ -1278,6 +1278,43 @@ const CHECKS: &[(&str, Check)] = &[
             .then_some(())
             .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
     }),
+    // Rule 4 for go to: the key is offered where it leads somewhere, and
+    // Esc from what it opened comes back to the same row and scroll.
+    ("4 go to", |v| {
+        let mut h = filled(v, &items());
+        end(&mut h);
+        put(&mut h, MIDDLE);
+        let before = small(&h);
+        let hinted = h.app.hints().iter().any(|(e, _)| e.hint == ".");
+        h.press(KeyCode::Char('.'));
+        let open = small(&h).text().contains("┌ go to");
+        if hinted != open {
+            return Err(format!("offered {hinted}, opened {open}"));
+        }
+        if !open {
+            return Ok(());
+        }
+        if !commands_of(&mut h).is_empty() {
+            return Err("building the list asks the session".into());
+        }
+        let depth = h.app.depth();
+        h.press(KeyCode::Enter);
+        for c in commands_of(&mut h) {
+            if let Command::Find(target) = c {
+                let pr = Box::new(summary(number_of(&target) - 1000, 0));
+                h.app.update(&Update::Found { target, pr });
+            }
+        }
+        if h.app.depth() != depth + 1 {
+            return Err(format!("it opened no view\n{}", small(&h).text()));
+        }
+        small(&h);
+        key(&mut h, KeyCode::Esc);
+        let after = small(&h);
+        (before == after)
+            .then_some(())
+            .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
+    }),
     // Rule 5: tab away and back is exact, in both tabs.
     ("5 tabs", |v| {
         let Some(tabs) = &v.tabs else {

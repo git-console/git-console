@@ -18,6 +18,7 @@ mod drift;
 pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
+pub(crate) mod goto;
 pub mod input;
 pub mod issue;
 pub mod issues;

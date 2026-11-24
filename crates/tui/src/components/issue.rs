@@ -1826,8 +1826,14 @@ impl Component for IssueView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        self.issue()
-            .map_or_else(Subject::default, Subject::of_issue)
+        let page = self.page.as_deref();
+        Subject {
+            landing: page.and_then(|p| p.landing.as_ref()),
+            page,
+            ..self
+                .issue()
+                .map_or_else(Subject::default, Subject::of_issue)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

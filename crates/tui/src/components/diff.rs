@@ -6861,7 +6861,13 @@ impl Component for DiffView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        Subject::of_pr(&self.pr)
+        let file = self
+            .file_at(self.top.get())
+            .and_then(|i| self.files().get(i));
+        Subject {
+            path: file.map(|f| (self.pr.pr_ref.full_name.as_str(), f.path.as_str())),
+            ..Subject::of_pr(&self.pr)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {

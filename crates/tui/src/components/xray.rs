@@ -1320,9 +1320,13 @@ impl XrayView {
 
     /// The path of the file, or of the thread's file, under the cursor.
     fn path_here(&self) -> Option<String> {
+        self.path_at_cursor().map(str::to_owned)
+    }
+
+    fn path_at_cursor(&self) -> Option<&str> {
         match self.rows.get(self.sel).copied()? {
-            Row::File(g, f) => Some(self.tree.groups[g].files[f].path.clone()),
-            Row::Thread(_, _, t) => Some(self.threads[t].path.clone()),
+            Row::File(g, f) => Some(&self.tree.groups[g].files[f].path),
+            Row::Thread(_, _, t) => Some(&self.threads[t].path),
             _ => None,
         }
     }
@@ -2435,7 +2439,12 @@ impl Component for XrayView {
     }
 
     fn subject(&self) -> Subject<'_> {
-        Subject::of_pr(&self.pr)
+        Subject {
+            path: self
+                .path_at_cursor()
+                .map(|p| (self.pr.pr_ref.full_name.as_str(), p)),
+            ..Subject::of_pr(&self.pr)
+        }
     }
 
     fn keymap(&self) -> &'static [Entry] {
