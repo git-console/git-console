@@ -1283,6 +1283,19 @@ const CHECKS: &[(&str, Check)] = &[
             .then_some(())
             .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
     }),
+    // A tab keeps the same item, else the first one it lists.
+    ("5 first visit", |v| {
+        let Some(tab) = v.sixth else {
+            return Ok(());
+        };
+        for (from, to) in [(35, 35), (MIDDLE, 5)] {
+            let mut h = filled(v, &items());
+            put(&mut h, from);
+            key(&mut h, KeyCode::Char(tab));
+            small(&h).cursor_on(to)?;
+        }
+        Ok(())
+    }),
     // Rule 6: Enter opens the main thing, in ngt: a command names it, and
     // none goes to the browser.
     ("6 enter", |v| {
@@ -1689,35 +1702,12 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("next", "3 shrinks", "doc 73, slice 3"),
     ("next", "5 tabs", "doc 73, slice 4"),
     ("next", "14 resize", "doc 73, slice 3"),
-    ("landed", "2 last gone", "doc 73, slice 2"),
-    ("landed", "2 typing", "doc 73, slice 2"),
-    ("landed", "3 pane", "doc 73, slice 2"),
-    ("landed", "3 end", "doc 73, slice 2"),
-    ("landed", "3 filter", "doc 73, slice 2"),
-    ("landed", "3 tab", "doc 73, slice 2"),
-    ("landed", "3 shrinks", "doc 73, slice 2"),
     ("landed", "5 tabs", "doc 73, slice 4"),
     ("landed", "8 d C T", "doc 73, slice 5"),
-    ("landed", "14 resize", "doc 73, slice 2"),
-    ("health", "2 last gone", "doc 73, slice 2"),
-    ("health", "3 shrinks", "doc 73, slice 2"),
-    ("health", "14 resize", "doc 73, slice 2"),
-    ("activity", "2 last gone", "doc 73, slice 2"),
-    ("activity", "2 typing", "doc 73, slice 2"),
-    ("activity", "3 end", "doc 73, slice 2"),
-    ("activity", "3 filter", "doc 73, slice 2"),
-    ("activity", "3 shrinks", "doc 73, slice 2"),
     ("activity", "5 tabs", "doc 73, slice 4"),
     ("activity", "8 d C T", "doc 73, slice 5"),
-    ("activity", "14 resize", "doc 73, slice 2"),
-    ("by PR", "2 last gone", "doc 73, slice 2"),
-    ("by PR", "2 typing", "doc 73, slice 2"),
-    ("by PR", "3 end", "doc 73, slice 2"),
-    ("by PR", "3 filter", "doc 73, slice 2"),
-    ("by PR", "3 shrinks", "doc 73, slice 2"),
     ("by PR", "5 tabs", "doc 73, slice 4"),
     ("by PR", "8 d C T", "doc 73, slice 5"),
-    ("by PR", "14 resize", "doc 73, slice 2"),
     ("search", "2 gone", "doc 73, slice 3"),
     ("search", "2 last gone", "doc 73, slice 3"),
     ("search", "3 filter", "doc 73, slice 3"),

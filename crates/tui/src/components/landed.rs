@@ -24,6 +24,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, mains, partial_empty,
 };
@@ -401,6 +402,20 @@ enum Row {
     Commit(usize),
 }
 
+impl Row {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Day(_) | Self::Release(..) => Kind::Head,
+            Self::Commit(_) => Kind::Item,
+        }
+    }
+}
+
+/// Every row of the Health tab is an item.
+fn check_row(_: usize) -> Kind {
+    Kind::Item
+}
+
 pub struct LandedView {
     filter: Filter,
     /// The filter it opened with: `m` widens `filter`, never this, so
@@ -415,10 +430,8 @@ pub struct LandedView {
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
     rows: Vec<Row>,
-    /// The first row on screen, and the chosen commit's row.
-    top: usize,
-    sel: usize,
-    page: std::cell::Cell<usize>,
+    /// The chosen landing, by repo and commit, and the scroll (NEX-441).
+    list: Rows<(String, String)>,
     /// The PR that Enter asked for, until it opens or fails (NEX-51).
     finding: Option<PrTarget>,
     /// What Enter did, for the header (NEX-157).
@@ -469,10 +482,9 @@ pub struct LandedView {
     pane: super::preview::Shared,
     /// The PRs the session was last asked to prefetch (NEX-381).
     prefetch: super::prefetch::Prefetch,
-    /// The Health tab (NEX-316): the chosen check and the first on
-    /// screen, by place in the feed's checks, and the widest names.
-    health_sel: usize,
-    health_top: usize,
+    /// The Health tab (NEX-316): the chosen check, by repo, name and
+    /// whether Actions runs it, and the widest names.
+    health: Rows<(String, String, bool)>,
     health_widest: health::Widest,
     /// The landings in the window whose CI is not settled, counted when
     /// the feed arrives, and whether only the rows read are counted.
@@ -648,9 +660,7 @@ impl LandedView {
             error: None,
             wait: super::status::Wait::default(),
             rows: Vec::new(),
-            top: 0,
-            sel: 0,
-            page: std::cell::Cell::new(20),
+            list: Rows::default(),
             finding: None,
             note: None,
             reading: false,
@@ -679,8 +689,7 @@ impl LandedView {
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
             prefetch: super::prefetch::Prefetch::default(),
-            health_sel: 0,
-            health_top: 0,
+            health: Rows::default(),
             health_widest: health::Widest::default(),
             unsettled: (0, false),
             pinned: None,
@@ -712,20 +721,16 @@ impl LandedView {
     /// The check the cursor is on, on the Health tab.
     fn chosen_check(&self) -> Option<&ngt_core::landed::health::Check> {
         self.on_health()
-            .then(|| self.checks().get(self.health_sel))
+            .then(|| self.checks().get(self.health.at()))
             .flatten()
     }
 
-    /// Move the Health tab's cursor to `to`, kept on screen.
-    fn select_check(&mut self, to: usize) {
-        let last = self.checks().len().saturating_sub(1);
-        self.health_sel = to.min(last);
-        let page = self.page.get().max(1);
-        if self.health_sel < self.health_top {
-            self.health_top = self.health_sel;
-        } else if self.health_sel >= self.health_top + page {
-            self.health_top = self.health_sel + 1 - page;
-        }
+    /// The Health tab's cursor on check `at`.
+    fn go_check(&mut self, at: Option<usize>) {
+        let key = at
+            .and_then(|i| self.checks().get(i))
+            .map(|c| (c.repo.clone(), c.name.clone(), c.actions));
+        self.health.put(at, key);
     }
 
     /// Enter on a check (NEX-316): its landings, on the All tab, through
@@ -744,7 +749,7 @@ impl LandedView {
         q.stop_editing();
         self.query = Some(q);
         self.tab = 0;
-        self.rebuild();
+        self.build(Gone::First);
         self.note = Some(Message::info(format!(
             "the landings of {name} · esc clears the filter"
         )));
@@ -780,24 +785,15 @@ impl LandedView {
     /// A step of the `/` filter (NEX-159).
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
         match step {
-            filter_line::Step::Changed => self.rebuild(),
+            filter_line::Step::Changed => self.build(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.rebuild();
+                self.build(Gone::Place);
             }
-            filter_line::Step::Move(KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
-    }
-
-    /// Build again; the cursor stays on its commit if it still shows.
-    fn rebuild(&mut self) {
-        let keep = self.chosen().map(|r| (r.repo.clone(), r.oid.clone()));
-        self.build(keep);
     }
 
     /// The view at one commit (a search hit, NEX-32): its repo only, far
@@ -838,12 +834,12 @@ impl LandedView {
             _ => false,
         };
         let found = if back {
-            (0..self.sel).rev().find(red)
+            (0..self.list.at()).rev().find(red)
         } else {
-            (self.sel + 1..self.rows.len()).find(red)
+            (self.list.at() + 1..self.rows.len()).find(red)
         };
         match found {
-            Some(at) => self.select(at, !back),
+            Some(at) => self.go(Some(at)),
             None => {
                 self.note = Some(Message::info(if back {
                     "no failed CI above"
@@ -928,7 +924,7 @@ impl LandedView {
 
     /// The commit the cursor is on; none on the Health tab.
     fn chosen(&self) -> Option<&LandedRow> {
-        self.commit_at(self.sel)
+        self.commit_at(self.list.at())
     }
 
     /// The commit at row `at`; none on the Health tab.
@@ -936,54 +932,43 @@ impl LandedView {
         if self.on_health() {
             return None;
         }
+        self.landing_at(at)
+    }
+
+    /// The landing at row `at`, also while Health is on screen.
+    fn landing_at(&self, at: usize) -> Option<&LandedRow> {
         match self.rows.get(at)? {
             Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
             Row::Day(_) | Row::Release(..) => None,
         }
     }
 
-    /// Move the cursor to the commit row nearest `to`, looking in the
-    /// direction of `down` first, and keep it on screen.
-    fn select(&mut self, to: usize, down: bool) {
-        let last = self.rows.len().saturating_sub(1);
-        let to = to.min(last);
-        let commit = |i: &usize| matches!(self.rows.get(*i), Some(Row::Commit(_)));
-        let near = if down {
-            (to..=last)
-                .find(commit)
-                .or_else(|| (0..to).rev().find(commit))
-        } else {
-            (0..=to)
-                .rev()
-                .find(commit)
-                .or_else(|| (to..=last).find(commit))
-        };
-        self.sel = near.unwrap_or(0);
-        // The chosen landing is seen (NEX-255): its mark goes.
-        if let Some(Row::Commit(i)) = self.rows.get(self.sel)
-            && let Some(r) = self.feed.as_ref().and_then(|f| f.rows.get(*i))
-        {
-            self.marks.remove(&(r.repo.clone(), r.oid.clone()));
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self
+            .list
+            .moved(code, self.rows.len(), |i| self.rows[i].kind());
+        self.go(at);
+    }
+
+    /// The cursor on row `at`. The chosen landing is seen (NEX-255): its
+    /// mark goes.
+    fn go(&mut self, at: Option<usize>) {
+        let key = at
+            .and_then(|i| self.landing_at(i))
+            .map(|r| (r.repo.clone(), r.oid.clone()));
+        if let Some(key) = &key {
+            self.marks.remove(key);
             if self.marks.is_empty() {
                 self.burst = false;
             }
         }
-        let page = self.page.get().max(1);
-        // Keep the day and release heads above a commit in view.
-        let mut head = self.sel;
-        while head > 0 && !matches!(self.rows[head - 1], Row::Commit(_)) {
-            head -= 1;
-        }
-        if head < self.top {
-            self.top = head;
-        } else if self.sel >= self.top + page {
-            self.top = self.sel + 1 - page;
-        }
+        self.list.put(at, key);
     }
 
-    /// Day headers between the commits. The cursor stays on `keep`, the
-    /// commit it was on before the feed changed.
-    fn build(&mut self, keep: Option<(String, String)>) {
+    /// Day headers between the commits. The cursor keeps its commit while
+    /// it shows, else `gone` says.
+    fn build(&mut self, gone: Gone) {
         let Some(feed) = &self.feed else {
             return;
         };
@@ -1031,16 +1016,18 @@ impl LandedView {
         self.any_closes = any_closes;
         self.tab_counts = counts;
         self.rows = rows;
-        self.top = self.top.min(self.rows.len().saturating_sub(1));
-        let at = keep
-            .and_then(|(repo, oid)| {
+        let at = self.list.placed(
+            gone,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |(repo, oid)| {
                 self.rows.iter().position(|row| match row {
-                    Row::Commit(i) => feed.rows[*i].repo == repo && feed.rows[*i].oid == oid,
+                    Row::Commit(i) => feed.rows[*i].oid == *oid && feed.rows[*i].repo == *repo,
                     Row::Day(_) | Row::Release(..) => false,
                 })
-            })
-            .unwrap_or(self.sel);
-        self.select(at, true);
+            },
+        );
+        self.go(at);
     }
 
     /// The summary line, the red branches now, and the notes that say how
@@ -2458,20 +2445,13 @@ impl LandedView {
         // The rows first; then as much of the legend as fits.
         let shown = checks.len().min(height);
         let room = height.saturating_sub(shown + 1);
-        self.page.set(shown.max(1));
-        let top = if self.health_sel >= self.health_top + shown.max(1) {
-            self.health_sel + 1 - shown.max(1)
-        } else {
-            self.health_top.min(self.health_sel)
-        };
-        let mut lines: Vec<Line<'static>> = checks
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(shown)
+        let window = self.health.window(height, checks.len(), check_row, |_| 1);
+        let top = window.start;
+        let mut lines: Vec<Line<'static>> = window
+            .map(|at| (at, &checks[at]))
             .map(|(at, check)| {
                 let mut line = health::row(check, &c, feed.since_ms, ctx);
-                if at != self.health_sel {
+                if at != self.health.at() {
                     return line;
                 }
                 ctx.select_row(body, at - top);
@@ -2753,7 +2733,7 @@ impl Component for LandedView {
     /// with no known PR asks for nothing. While the pane shows, it reads
     /// the chosen PR from the host itself when the cache lacks it.
     fn wants_prefetch(&mut self) -> Option<Command> {
-        let selected = (!self.on_health()).then_some(self.sel);
+        let selected = (!self.on_health()).then_some(self.list.at());
         let ahead = self.prefetch.rows(selected, self.rows.len());
         // The pane's own PR, while the pane reads it: on any row.
         let skip = self
@@ -2906,32 +2886,19 @@ impl Component for LandedView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let page = self.page.get().max(1);
         if self.on_health() {
-            let at = self.health_sel;
             match (index, key.code) {
-                (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.select_check(at.saturating_sub(1)),
-                (MOVE, _) => self.select_check(at + 1),
-                (PAGE, KeyCode::PageUp) => self.select_check(at.saturating_sub(page)),
-                (PAGE, _) => self.select_check(at + page),
-                (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select_check(0),
-                (ENDS, _) => self.select_check(usize::MAX),
+                (MOVE | ENDS | PAGE, code) => {
+                    let at = self.health.moved(code, self.checks().len(), check_row);
+                    self.go_check(at);
+                    return Action::Consumed;
+                }
                 (OPEN, _) => return self.check_landings(),
                 _ => {}
             }
-            if matches!(index, MOVE | PAGE | ENDS) {
-                return Action::Consumed;
-            }
         }
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            (MOVE, _) => self.select(self.sel + 1, true),
-            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
-            (PAGE, _) => self.select(self.sel + page, true),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
-            (ENDS, _) => self.select(usize::MAX, false),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (OPEN, _) => return self.find(Goal::Pr),
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
@@ -3004,12 +2971,14 @@ impl Component for LandedView {
                     KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1').min(n - 1),
                     _ => self.tab,
                 };
-                self.rebuild();
+                // A tab narrows the rows, as `/` does: the same landing,
+                // else the first one.
+                self.build(Gone::First);
             }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.rebuild();
+                self.build(Gone::Place);
             }
             _ => return Action::None,
         }
@@ -3028,28 +2997,27 @@ impl Component for LandedView {
                     self.pinned = Some(feed.last_looked.clone());
                 }
                 self.note_changes(feed);
-                let keep = self
-                    .focus
-                    .take()
-                    .or_else(|| self.chosen().map(|r| (r.repo.clone(), r.oid.clone())));
-                // NEX-316: the Health cursor stays on its check.
-                let check = self
-                    .checks()
-                    .get(self.health_sel)
-                    .map(|c| (c.repo.clone(), c.name.clone(), c.actions));
+                // The commit the view opened at, once.
+                if let Some(focus) = self.focus.take() {
+                    self.list.put(Some(self.list.at()), Some(focus));
+                }
                 self.feed = Some((**feed).clone());
                 self.widest = Widest::of(feed);
                 let checks = self.checks();
                 let widest = health::Widest::of(checks);
-                let at = check.and_then(|(repo, name, actions)| {
-                    checks
-                        .iter()
-                        .position(|c| c.repo == repo && c.name == name && c.actions == actions)
-                });
+                // NEX-316: the Health cursor stays on its check.
+                let at = self.health.placed(
+                    Gone::Place,
+                    checks.len(),
+                    check_row,
+                    |(repo, name, actions)| {
+                        checks.iter().position(|c| {
+                            c.name == *name && c.repo == *repo && c.actions == *actions
+                        })
+                    },
+                );
                 self.health_widest = widest;
-                if let Some(at) = at {
-                    self.health_sel = at;
-                }
+                self.go_check(at);
                 let now = self.now_ms.get();
                 let unsettled = feed
                     .rows
@@ -3057,13 +3025,12 @@ impl Component for LandedView {
                     .filter(|r| matches!(r.ci_at(now), Ci::Running | Ci::Unknown | Ci::Cancelled))
                     .count() as u64;
                 self.unsettled = (unsettled, (feed.rows.len() as u64) < feed.total);
-                self.select_check(self.health_sel);
                 self.listed.clear();
                 for r in feed.rows.iter().filter(|r| r.release == Release::NotYet) {
                     *self.listed.entry(r.repo.clone()).or_default() += 1;
                 }
                 self.error = None;
-                self.build(keep);
+                self.build(Gone::Place);
             }
             Update::LandedFailed { filter, message } if *filter == self.filter => {
                 self.error = Some(message.clone());
@@ -3276,20 +3243,14 @@ impl Component for LandedView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(&c, t), head);
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
-        // A footer that just appeared can cover the chosen row: draw from
-        // further down so it stays in view.
-        let top = if self.sel >= self.top + height {
-            self.sel + 1 - height
-        } else {
-            self.top
-        };
-        let lines: Vec<Line> = self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(height)
+        // A footer that just appeared can cover the chosen row: the
+        // window keeps it in view.
+        let window = self
+            .list
+            .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
+        let top = window.start;
+        let lines: Vec<Line> = window
+            .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
                 // Group names are faint (NEX-262, design.md).
                 Row::Day(d) => Line::styled(
@@ -3301,7 +3262,7 @@ impl Component for LandedView {
                     t.faint,
                 ),
                 Row::Release(repo, tag) => self.release_head(feed, *repo, *tag, ctx, cols),
-                Row::Commit(i) if at == self.sel => {
+                Row::Commit(i) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
                     let r = &feed.rows[*i];
                     let mut line = Self::commit_line(r, ctx, &self.tz, &c);

@@ -13106,10 +13106,15 @@ mod activity_view {
         };
         assert!(chosen(&h).contains("#4812"), "{}", chosen(&h));
         h.press(KeyCode::Char('/'));
-        // `@lena-s`: #4812's newest push (sam-k's) no longer passes.
-        type_text(&mut h, "@lena-s");
+        // #4812's newest push (sam-k's) no longer passes; the group above
+        // it still does.
+        h.app.handle_paste("-@sam-k");
         let screen = h.screen(200, 34);
         assert!(chosen(&h).contains("#4812"), "{screen}");
+        let first = screen
+            .lines()
+            .find_map(|l| l.find('#').map(|at| l[at..].to_owned()));
+        assert!(!first.unwrap_or_default().starts_with("#4812"), "{screen}");
     }
 
     /// NEX-314: the `f` picker's count is what its term keeps, in both

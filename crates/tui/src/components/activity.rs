@@ -22,6 +22,7 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::{REPO_W, TITLE_CAP, TITLE_MIN, share_over};
+use super::rows::{Gone, Kind, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
     partial_empty,
@@ -195,6 +196,15 @@ enum Row {
     Group(usize),
 }
 
+impl Row {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Day(_) => Kind::Head,
+            Self::Event(_) | Self::Group(_) => Kind::Item,
+        }
+    }
+}
+
 pub struct ActivityView {
     filter: Filter,
     /// The filter it opened with: `m` widens `filter`, never this, so
@@ -206,11 +216,9 @@ pub struct ActivityView {
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
     rows: Vec<Row>,
-    /// The first row on screen, and the chosen event's row (NEX-70: `o`
-    /// opens it).
-    top: usize,
-    sel: usize,
-    page: std::cell::Cell<usize>,
+    /// The chosen event (NEX-70: `o` opens it) or group, and the scroll
+    /// (NEX-441).
+    list: Rows<Keep>,
     /// What the last key did, for the header (NEX-157).
     note: Option<Message>,
     /// The PR that Enter asked for, until it opens or fails (NEX-231).
@@ -461,9 +469,7 @@ impl ActivityView {
             error: None,
             wait: super::status::Wait::default(),
             rows: Vec::new(),
-            top: 0,
-            sel: 0,
-            page: std::cell::Cell::new(20),
+            list: Rows::default(),
             note: None,
             finding: None,
             comparing: None,
@@ -636,15 +642,12 @@ impl ActivityView {
     /// A step of the `/` filter (NEX-159).
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
         match step {
-            filter_line::Step::Changed => self.build(),
+            filter_line::Step::Changed => self.build(Gone::First),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.build();
+                self.build(Gone::Place);
             }
-            filter_line::Step::Move(KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Move(code) => self.move_by(code),
             filter_line::Step::Kept => {}
         }
         Action::Consumed
@@ -662,7 +665,7 @@ impl ActivityView {
     /// The event the cursor is on; on a group (NEX-314), its newest
     /// event: Enter, `d`, `C` and `o` act on it as on that event's row.
     fn chosen(&self) -> Option<&FeedRow> {
-        self.event_at(self.sel)
+        self.event_at(self.list.at())
     }
 
     /// The event at row `at`; on a group, its newest event, as `chosen`.
@@ -680,7 +683,11 @@ impl ActivityView {
 
     /// The group the cursor is on, in "By PR".
     fn chosen_group(&self) -> Option<&PrGroup> {
-        match self.rows.get(self.sel)? {
+        self.group_at(self.list.at())
+    }
+
+    fn group_at(&self, row: usize) -> Option<&PrGroup> {
+        match self.rows.get(row)? {
             Row::Group(g) => self.groups.get(*g),
             _ => None,
         }
@@ -705,35 +712,23 @@ impl ActivityView {
         Some((row.repo.clone(), number, push))
     }
 
-    /// Move the cursor to the event row nearest `to`, looking in the
-    /// direction of `down` first, and keep it on screen.
-    fn select(&mut self, to: usize, down: bool) {
-        let last = self.rows.len().saturating_sub(1);
-        let to = to.min(last);
-        let event = |i: &usize| matches!(self.rows.get(*i), Some(Row::Event(_) | Row::Group(_)));
-        let near = if down {
-            (to..=last)
-                .find(event)
-                .or_else(|| (0..to).rev().find(event))
-        } else {
-            (0..=to)
-                .rev()
-                .find(event)
-                .or_else(|| (to..=last).find(event))
-        };
-        self.sel = near.unwrap_or(0);
-        let page = self.page.get().max(1);
-        // Keep the day header above the first event of a day in view.
-        let head = if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::Day(_)) {
-            self.sel - 1
-        } else {
-            self.sel
-        };
-        if head < self.top {
-            self.top = head;
-        } else if self.sel >= self.top + page {
-            self.top = self.sel + 1 - page;
-        }
+    /// `j`, `k`, the ends and the pages.
+    fn move_by(&mut self, code: KeyCode) {
+        let at = self
+            .list
+            .moved(code, self.rows.len(), |i| self.rows[i].kind());
+        self.go(at);
+    }
+
+    /// The cursor on row `at`. It keeps the event, and in By PR its group
+    /// (review of #477: while `/` is typed, the group's newest event can
+    /// stop passing; the group stays).
+    fn go(&mut self, at: Option<usize>) {
+        let key = at.map(|i| Keep {
+            event: self.event_at(i).map(|r| r.event.key.clone()),
+            group: self.group_at(i).map(|g| g.key.clone()),
+        });
+        self.list.put(at, key);
     }
 
     /// The page of an event (NEX-70, founder 2026-09-27): what a push
@@ -777,23 +772,8 @@ impl ActivityView {
     }
 
     /// Day headers between the events that pass the filter. The cursor
-    /// stays on its event.
-    fn build(&mut self) {
-        let keep = self.keep();
-        self.build_keeping(keep);
-    }
-
-    /// What the cursor is on, to keep it there: the chosen event, and in
-    /// By PR its group (review of #477: while `/` is typed, the group's
-    /// newest event can stop passing; the group stays).
-    fn keep(&self) -> Keep {
-        Keep {
-            event: self.chosen().map(|r| r.event.key.clone()),
-            group: self.chosen_group().map(|g| g.key.clone()),
-        }
-    }
-
-    fn build_keeping(&mut self, keep: Keep) {
+    /// keeps its event, or its group, while it shows, else `gone` says.
+    fn build(&mut self, gone: Gone) {
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
             return;
@@ -861,23 +841,31 @@ impl ActivityView {
         self.all_groups = all_groups;
         self.group_count = group_count;
         self.group_widest = widest;
-        self.top = self.top.min(self.rows.len().saturating_sub(1));
-        let by_group = keep.group.as_ref().and_then(|k| {
-            self.rows
-                .iter()
-                .position(|r| matches!(r, Row::Group(g) if self.groups[*g].key == *k))
-        });
-        let at = by_group.or_else(|| {
-            let k = keep.event.as_ref()?;
-            let feed = self.feed.as_ref()?;
-            let holds = |i: &usize| feed.rows[*i].event.key == *k;
-            self.rows.iter().position(|r| match r {
-                Row::Event(i) => holds(i),
-                Row::Group(g) => self.groups[*g].rows.iter().any(holds),
-                Row::Day(_) => false,
-            })
-        });
-        self.select(at.unwrap_or(self.sel), true);
+        let Some(feed) = &self.feed else {
+            return;
+        };
+        let at = self.list.placed(
+            gone,
+            self.rows.len(),
+            |i| self.rows[i].kind(),
+            |keep| {
+                let by_group = keep.group.as_ref().and_then(|k| {
+                    self.rows
+                        .iter()
+                        .position(|r| matches!(r, Row::Group(g) if self.groups[*g].key == *k))
+                });
+                by_group.or_else(|| {
+                    let k = keep.event.as_ref()?;
+                    let holds = |i: &usize| feed.rows[*i].event.key == *k;
+                    self.rows.iter().position(|r| match r {
+                        Row::Event(i) => holds(i),
+                        Row::Group(g) => self.groups[*g].rows.iter().any(holds),
+                        Row::Day(_) => false,
+                    })
+                })
+            },
+        );
+        self.go(at);
     }
 
     /// The summary line, and the notes that say how far to trust it,
@@ -2018,7 +2006,7 @@ impl Component for ActivityView {
     /// it reads the chosen PR from the host itself when the cache lacks
     /// it.
     fn wants_prefetch(&mut self) -> Option<Command> {
-        let ahead = self.prefetch.rows(Some(self.sel), self.rows.len());
+        let ahead = self.prefetch.rows(Some(self.list.at()), self.rows.len());
         // The pane's own PR, while the pane reads it: on any row.
         let skip = self
             .chosen()
@@ -2313,16 +2301,8 @@ impl Component for ActivityView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let page = self.page.get().max(1);
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
-                self.select(self.sel.saturating_sub(1), false);
-            }
-            (MOVE, _) => self.select(self.sel + 1, true),
-            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
-            (PAGE, _) => self.select(self.sel + page, true),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
-            (ENDS, _) => self.select(usize::MAX, false),
+            (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (OPEN, _) => return self.find(Goal::Pr),
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
@@ -2366,7 +2346,7 @@ impl Component for ActivityView {
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.build();
+                self.build(Gone::Place);
             }
             (PREVIEW, _) => {
                 let (note, cmd) = super::preview::toggle(&self.pane, 'p');
@@ -2385,9 +2365,8 @@ impl Component for ActivityView {
                 };
                 if tab != self.tab {
                     // The chosen event stays chosen, or its group.
-                    let keep = self.keep();
                     self.tab = tab;
-                    self.build_keeping(keep);
+                    self.build(Gone::Place);
                 }
             }
             _ => return Action::None,
@@ -2404,7 +2383,6 @@ impl Component for ActivityView {
             // answer for a view that was replaced has another filter.
             Update::Activity(feed) if feed.filter == self.filter => {
                 self.preview.refresh();
-                let keep = self.keep();
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());
                 }
@@ -2412,7 +2390,7 @@ impl Component for ActivityView {
                 self.feed = Some((**feed).clone());
                 self.widest = Widest::of(feed);
                 self.error = None;
-                self.build_keeping(keep);
+                self.build(Gone::Place);
             }
             Update::ActivityFailed { filter, message } if *filter == self.filter => {
                 self.error = Some(message.clone());
@@ -2578,8 +2556,6 @@ impl Component for ActivityView {
             }
             _ => body,
         };
-        let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
         let Some(feed) = &self.feed else {
             return;
         };
@@ -2647,32 +2623,26 @@ impl Component for ActivityView {
             frame.render_widget(Self::heads(w, t), heads);
         }
         let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
-        // The page can be smaller than when the cursor last moved: keep
-        // the chosen row in view.
-        let top = if self.sel >= self.top + height {
-            self.sel + 1 - height
-        } else {
-            self.top
-        };
-        let lines: Vec<Line> = self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(height)
+        // The page can be smaller than when the cursor last moved: the
+        // window keeps the chosen row in view.
+        let window = self
+            .list
+            .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
+        let top = window.start;
+        let lines: Vec<Line> = window
+            .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
                 // A group name: faint, as landed's day heads.
                 Row::Day(d) => Line::styled(
                     format!(" {}", super::feed::day(*d, ctx.now_ms, &self.tz)),
                     t.faint,
                 ),
-                Row::Event(i) if at == self.sel => {
+                Row::Event(i) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
                     Self::event_line(&feed.rows[*i], ctx, &self.tz, w, true).style(t.selected)
                 }
                 Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, w, false),
-                Row::Group(g) if at == self.sel => {
+                Row::Group(g) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
                     self.group_line(*g, ctx, gw, true).style(t.selected)
                 }

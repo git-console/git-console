@@ -2190,6 +2190,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed, its Health tab and activity never leave blank lines below
+  while rows are hidden above (#664, NEX-441): after `2 Red` or another
+  tab, a filter, a sync or a larger window the rows above show, and `G`
+  ends on the last line. While you type `/`, and on a tab that does not
+  list the chosen row, the first row is chosen.
 - Overlap, the path view, the compare, the checks and the runs never
   leave blank lines below while rows are hidden above (#664, NEX-441):
   after a filter, a sync or a larger window the rows above show. The
