@@ -30,7 +30,7 @@ use super::landed::share_title;
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
@@ -179,6 +179,7 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "stale",
     },
+    crate::keys::XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -200,6 +201,7 @@ const CHECKS: usize = 15;
 const PREVIEW: usize = 16;
 const SCROLL_PREVIEW: usize = 17;
 const FOLD: usize = 18;
+const XRAY: usize = 19;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -2428,6 +2430,11 @@ impl Component for NextView {
                 return self
                     .chosen()
                     .map_or(Action::Consumed, |r| Action::Ci(Box::new(r.pr.clone())));
+            }
+            (XRAY, _) => {
+                return self.chosen().map_or(Action::Consumed, |r| {
+                    Goal::Xray.open(Box::new(r.pr.clone()))
+                });
             }
             (SNOOZE, _) => {
                 return self.chosen().map_or(Action::Consumed, |r| {

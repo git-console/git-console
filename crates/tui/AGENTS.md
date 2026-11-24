@@ -508,8 +508,9 @@ actionable.
 - `d` and `C` on a row with a PR are `keys::DIFF` and `keys::CHECKS`
   (NEX-289). They return `Action::Diff` or `Action::Ci`; a row that
   knows its PR only by number returns `Action::Find(target, Goal)`, and
-  the app opens that view when the PR is found. Never a second way to
-  open a diff or checks. A view where `d` or `C` means something else
+  the app opens that view when the PR is found. `T` on a row is
+  `keys::XRAY` through `Goal::Xray.open` (NEX-415). Never a second way to
+  open a diff, checks or an x-ray. A view where `d` or `C` means something else
   (the diff's commit steps, `:ci`'s `C`) keeps its own meaning.
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",

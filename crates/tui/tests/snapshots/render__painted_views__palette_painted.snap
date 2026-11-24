@@ -6,7 +6,7 @@ expression: "shot(&h, 100, 24)"
 ccccc
  1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort updated ▾ ──────────
 ..................cc
- C R  REPO┌ 9 of 31 ─────────────────────────────────────────────────────────────────────┐      UPD
+ C R  REPO┌ 9 of 32 ─────────────────────────────────────────────────────────────────────┐      UPD
 ›✗ ◦  api-│ :                                                                            │g     12m
 cr.........cc
  ◉ ◦  web-│ THIS VIEW · PR LIST                                                          │       1h
@@ -39,7 +39,8 @@ cr.........cc
 ...........ccc
           │   merge, when ready                                                        m │
 ...........ccc
+          │   x-ray: commits, files, threads                                           T │
+...........ccc
           └ up/down choose · enter run · tab complete · esc close ───────────────────────┘
-
 
                                                                                   torben@github.com

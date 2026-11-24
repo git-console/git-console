@@ -6,10 +6,10 @@ expression: "super::diff_view::painted(&h, 160, 40)"
 ccccc
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
-  account  torben@github.com            j/k   move              z snooze/wake           r       sync            : command               d      diff
-  showing  6 waiting, 1 snoozed         enter open              o open in browser       /       filter          A activity              C      checks
-  oldest   not known                    J/K   scroll preview                            tab/1-2 tabs            L landed                p      preview
-  filter   none                         esc   back                                      f       values          ? all keys              ctrl-e header
+  account  torben@github.com            j/k   move              z snooze/wake           r       sync            : command               d diff
+  showing  6 waiting, 1 snoozed         enter open              o open in browser       /       filter          A activity              C checks
+  oldest   not known                    J/K   scroll preview                            tab/1-2 tabs            L landed                p preview
+  filter   none                         esc   back                                      f       values          ? all keys              T x-ray
 
  1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────────────────────────────────────────────
 ................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy

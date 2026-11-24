@@ -224,15 +224,7 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "close / reopen",
     },
-    // NEX-33: Shift and a letter opens a view (NEX-158).
-    Entry {
-        keys: &[Key::char('T')],
-        hint: "T",
-        label: "x-ray: commits, files, threads",
-        priority: 7,
-        group: Group::GoTo,
-        short: "x-ray",
-    },
+    crate::keys::XRAY,
     crate::keys::COPY,
     // NEX-387 (founder 2026-11-14): the PRs merged into the base since
     // the PR's merge base. The Base line names it.

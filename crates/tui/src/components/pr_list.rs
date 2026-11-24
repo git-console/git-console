@@ -31,7 +31,7 @@ use super::status::{Fresh, Message};
 use super::tabs::Fit;
 use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{age, ago};
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
@@ -192,6 +192,7 @@ const KEYS: &[Entry] = &[
     },
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    crate::keys::XRAY,
 ];
 
 const OPEN: usize = 0;
@@ -212,6 +213,7 @@ const SORT: usize = 15;
 const MERGE: usize = 16;
 const PREVIEW: usize = 17;
 const SCROLL_PREVIEW: usize = 18;
+const XRAY: usize = 19;
 
 /// A popup over the list (NEX-159).
 enum Popup {
@@ -1641,7 +1643,9 @@ impl Component for PrListView {
             FACETS => !self.shown.is_empty(),
             // No row (first run, empty, or filtered out): nothing to open
             // or move to (NEX-280).
-            OPEN | MOVE | ENDS | PAGE | BROWSE | CI | DIFF | MERGE => self.selected().is_some(),
+            OPEN | MOVE | ENDS | PAGE | BROWSE | CI | DIFF | MERGE | XRAY => {
+                self.selected().is_some()
+            }
             // Only where the preview fits: a key works where it is
             // offered (NEX-44).
             PREVIEW => self.preview_room(),
@@ -1704,6 +1708,11 @@ impl Component for PrListView {
                 return self
                     .selected()
                     .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
+            }
+            XRAY => {
+                return self
+                    .selected()
+                    .map_or(Action::Consumed, |p| Goal::Xray.open(Box::new(p.clone())));
             }
             OVERLAP => {
                 return Action::Top(Box::new(crate::components::overlap::OverlapView::new(None)));

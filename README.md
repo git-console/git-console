@@ -71,7 +71,7 @@ The keys to start with:
 | `/` | filter the list (`author:lena ci:fail fix`) |
 | `⏎` `esc` | open, back |
 | `d` `C` | the diff, the checks |
-| `T` | in a PR, the x-ray: each version of the PR and where each thread was written |
+| `T` | on a PR, the x-ray: each version of the PR and where each thread was written |
 | `?` | every key, in the view you are in |
 
 ## What waits on you

@@ -201,6 +201,18 @@ pub const CHECKS: Entry = Entry {
     short: "checks",
 };
 
+/// `T`: the x-ray of the chosen PR: the PR view's (NEX-33) and a row's
+/// in the list and `:next` (NEX-415), through `Goal::Xray`. Shift and a
+/// letter opens a view (NEX-158).
+pub const XRAY: Entry = Entry {
+    keys: &[Key::char('T')],
+    hint: "T",
+    label: "x-ray: commits, files, threads",
+    priority: 7,
+    group: Group::GoTo,
+    short: "x-ray",
+};
+
 /// `p`: the preview pane beside the list on wide terminals (NEX-254).
 /// One choice per account, as Ctrl-D is, in every view with a pane
 /// (founder, 2026-11-05).

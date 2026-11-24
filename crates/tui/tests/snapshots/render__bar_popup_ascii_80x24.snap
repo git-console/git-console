@@ -4,7 +4,7 @@ expression: screen
 ---
 " ngt                                                              synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   -- sort: updated v ------------"
-" C+ 1 of 30 -----------------------------------------------------------------+D "
+" C+ 1 of 31 -----------------------------------------------------------------+D "
 ">x| :                                                                        |m "
 " *| THIS VIEW · PR LIST                                                      |h "
 " +| > open                                                             enter |h "
@@ -21,8 +21,8 @@ expression: screen
 "  |   filter by value                                                      f |  "
 "  |   sort                                                                 s |  "
 "  |   merge, when ready                                                    m |  "
+"  |   x-ray: commits, files, threads                                       T |  "
 "  + up/down choose · enter run · tab complete · esc close -------------------+  "
-"                                                                                "
 "                                                                                "
 "                                                              torben@github.com "
 "                                                                                "

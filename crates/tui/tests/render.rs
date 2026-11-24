@@ -4404,7 +4404,8 @@ fn the_help_flows_into_columns() {
             .unwrap_or(0)
     };
     assert_eq!(heads_per_row(200, 50), 3);
-    assert_eq!(heads_per_row(120, 50), 2);
+    // The list's help takes two columns from 51 rows (NEX-415).
+    assert_eq!(heads_per_row(120, 51), 2);
     assert_eq!(heads_per_row(80, 24), 1);
     // A short result takes one column's width, not three.
     let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -4727,7 +4728,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 31 "), "{screen}");
+    assert!(screen.contains(" 9 of 32 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -20681,7 +20682,7 @@ mod next_view {
         s
     }
 
-    fn with_issues(icons: IconSet) -> Harness {
+    pub(super) fn with_issues(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         answered(&mut h, issues_shown(), false, None);
         h
@@ -26525,6 +26526,31 @@ mod xray_view {
             files_of: None,
         });
         h
+    }
+
+    /// NEX-415: the tree that `T` opens from a row, with no PR view under
+    /// it: the PR list's first row, and the session's answer.
+    fn tree_from_a_row(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('T'));
+        h.app.update(&Update::Xray {
+            id: pr().summary.id,
+            stored: std::sync::Arc::new(stored()),
+            reading: false,
+            files_of: None,
+        });
+        h
+    }
+
+    #[test]
+    fn x_ray_from_a_row_snapshots() {
+        for (name, icons, w, rows) in [
+            ("xray_from_a_row_80x24", IconSet::Unicode, 80, 24),
+            ("xray_from_a_row_200x50", IconSet::Unicode, 200, 50),
+            ("xray_from_a_row_ascii_80x24", IconSet::Ascii, 80, 24),
+        ] {
+            insta::assert_snapshot!(name, tree_from_a_row(icons).screen(w, rows));
+        }
     }
 
     /// NEX-283: from 160 columns a commit's title stops at 72 cells, cut
@@ -37570,6 +37596,74 @@ mod go_to_keys {
         assert!(offers(&mut h, "d", "diff"));
         assert!(offers(&mut h, "C", "checks"));
         opens_the_rows_pr(&mut h, Via::Row);
+    }
+
+    /// NEX-415: `T` on a row of the list and of `:next` (never the first,
+    /// so a cursor that went back to the top fails) opens the row's x-ray
+    /// on top and asks for its tree; Esc comes back to the same row. With
+    /// no row, `T` is not offered.
+    #[test]
+    fn t_opens_the_rows_x_ray() {
+        for mut h in [
+            Harness::new(IconSet::Unicode).with(normal()),
+            next_view::with_queue(IconSet::Unicode),
+        ] {
+            h.press(KeyCode::Char('j'));
+            let _ = h.screen(200, 50);
+            assert!(offers(&mut h, "T", "x-ray: commits, files, threads"));
+            let (depth, name) = (h.app.depth(), h.app.view_name());
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let id = h.opened_id().expect("Enter opens the row's PR");
+            h.press(KeyCode::Esc);
+            for _ in 0..2 {
+                let _ = commands_of(&mut h);
+                h.press(KeyCode::Char('T'));
+                assert_eq!(h.app.view_name(), "x-ray", "{name}");
+                assert_eq!(h.app.depth(), depth + 1, "on top of {name}");
+                let asked = Command::Xray {
+                    id: id.clone(),
+                    refresh: false,
+                };
+                let cmds = commands_of(&mut h);
+                assert!(cmds.contains(&asked), "{name}: {cmds:?}");
+                h.press(KeyCode::Esc);
+                assert_eq!((h.app.depth(), h.app.view_name()), (depth, name));
+            }
+            // In the filter `T` is text; with no row it is not offered.
+            h.press(KeyCode::Char('/'));
+            h.press(KeyCode::Char('T'));
+            assert_eq!(h.app.view_name(), name, "`T` is typed");
+            type_text(&mut h, "o such row");
+            h.press(KeyCode::Enter);
+            assert!(!offers(&mut h, "T", "x-ray: commits, files, threads"));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('T'));
+            assert_eq!(h.app.view_name(), name, "no row");
+        }
+    }
+
+    /// NEX-415: an issue row of `:next` has no x-ray: `T` is not offered
+    /// and opens nothing.
+    #[test]
+    fn t_is_not_offered_on_an_issue_row() {
+        let mut h = next_view::with_issues(IconSet::Unicode).no_preview();
+        let _ = h.screen(200, 50);
+        assert!(offers(&mut h, "T", "x-ray: commits, files, threads"));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains("›") && l.contains("billing#1219")),
+            "an issue row: {screen}"
+        );
+        assert!(!offers(&mut h, "T", "x-ray: commits, files, threads"));
+        let (depth, _) = (h.app.depth(), commands_of(&mut h));
+        h.press(KeyCode::Char('T'));
+        assert_eq!(h.app.depth(), depth, "no view opens");
+        assert!(commands_of(&mut h).is_empty());
     }
 
     /// A landing's PR is found by number. A commit without a known PR

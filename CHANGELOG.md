@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `T` on a row of the PR list and of `:next` opens that PR's x-ray
+  (NEX-415), as it does in the PR view. An issue row has none.
 - `:next` returns a PR when someone asks you on it (NEX-372): a
   conversation comment or a review's text that names `@you` outside
   code, written by another account after your last comment or review

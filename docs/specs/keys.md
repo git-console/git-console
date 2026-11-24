@@ -227,7 +227,7 @@ each one.
 | `t` | PR | thread outline |
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); from 100 columns `t` opens it beside the diff; below 100 columns `t` shows the tree in place of the diff, with the keys (NEX-258, NEX-298) |
 | `t` | log | times |
-| `T` | PR | x-ray: commits, files, threads |
+| `T` | list, `:next`, PR | x-ray of the PR: commits, files, threads. In the list and `:next` the PR on the row (NEX-415); an issue row of YOUR ISSUES has none |
 | `T` | diff, x-ray, versions compared | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray, versions compared; NEX-349): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
