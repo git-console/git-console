@@ -31,10 +31,6 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-[licenses.private]
-# Our own crates are unlicensed until the licence decision (NEX-8).
-ignore = true
-
 [bans]
 # Becomes "deny" with a skip list once the full stack is in (see ADR 0011).
 multiple-versions = "warn"

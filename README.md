@@ -238,4 +238,7 @@ The demos above are recorded from the real app with demo data:
 
 ## Licence
 
-Not decided yet. All rights reserved until a licence is chosen.
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice.
+Unless you say otherwise, a contribution you submit is licensed the same
+way, with no other terms. Notices for other work in ngt are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -1,6 +1,7 @@
 ---
 name: ngt
 description: Read the user's GitHub world with the ngt CLI - one bounded context pack for a pull request, whether an issue is fixed and in which release, the state of all their open PRs, what waits on them, pushes, merges, CI on the default branch, releases, why a pull request cannot merge, why its CI failed, its review threads, which open PRs change the same files, which commit a review thread is on - and supervise a pull request until it is green or merged. Use it to answer "what is this PR and what is left to do", "what state are my open PRs in", "what waits on me", "what landed today", "is main green", "what broke main", "can this PR merge", "why did CI fail", "what do the reviewers ask", "which PRs will conflict" "which commit is this thread on" and "is this issue fixed, and where", and to babysit a PR without polling.
+license: MIT OR Apache-2.0
 ---
 
 # ngt for agents

@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- ngt is licensed under MIT OR Apache-2.0 (NEX-8, ADR 0035). Release
+  archives carry both texts.
 - `V` in the diff marks the file on top Viewed on GitHub and goes to the
   next file not viewed (NEX-297). The marks wait in ngt (`2 to send`);
   when you leave the diff, one dialog sends them all or keeps them local.

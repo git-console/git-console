@@ -36,7 +36,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `ngt skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
 | MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config. Built (ADR 0028): `ngt mcp` exposes read tools and `pr_write_plan`; `--allow-writes` adds `pr_write_send`. The current tool list is in `docs/specs/cli.md` |
 | Name | Open | Working title "next-gen tui" | Needs: short, lowercase, non-host-specific; crates.io, GitHub org and domain free together |
-| Licence | Open | Undecided | Report 3 proposes MIT OR Apache-2.0 with DCO; needs its own research before launch |
+| Licence | Decided 2026-11-24 | MIT OR Apache-2.0 | No CLA, no DCO sign-off at the start (ADR 0035, NEX-8) |
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
 | Config format | Default until changed | TOML | YAML acceptable if it eases k9s-style skins |
 | Telemetry | Default until changed | None by default, opt-in only | No-telemetry is a selling point in this category |
@@ -229,11 +229,10 @@ A feature is done when it passes every gate below, not when it works on the auth
 
 ## Open questions and research backlog
 
-Three questions block the launch and should be answered before P0 ends; the rest can wait for P1.
+Two questions block the launch or P1 priorities; the rest can wait for P1. The licence is decided (ADR 0035).
 
 | Question | Blocks | Owner | Notes |
 | --- | --- | --- | --- |
-| Licence: MIT OR Apache-2.0 with DCO, or something else? | Launch | Founder | Consider patent grant and contributor friction; a CLA would signal relicensing intent |
 | Name | Launch, crate and org names | Founder | Short, lowercase, typo-proof, non-host-specific; check crates.io, GitHub org, Homebrew formula and a .dev or .sh domain together |
 | Is multi-host a core wedge or a later delighter? | P1 priority | Team | All demand evidence is GitHub-first; validate with interviews or launch feedback before building GitLab |
 | Exact SQLite schema and ID scheme across hosts | Done | Engineering | ADR 0006, ADR 0010, `docs/specs/cache-schema.md` |

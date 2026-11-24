@@ -92,9 +92,9 @@ Filter words keep all aliases. AGE is always "since opened". `:next`
 shows WAIT: since your review was asked, or since the reply; `?` when
 GitHub gave no ask time.
 
-## 6. For the founder
+## 6. Decided (founder, 2026-11-24): the recommendations
 
-| Question | Recommended |
+| Question | Decision |
 | --- | --- |
 | Level | slices 0 to 6, in order; 0 to 4 can start now |
 | Item gone while typing `/` | the first match; a sync keeps the place |

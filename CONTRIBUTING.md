@@ -27,6 +27,11 @@ place when it opens.
 - Fully AI-generated PRs not tied to an accepted issue are closed without review.
 - Repeat low-quality submissions are blocked.
 
+## Licence of contributions
+ngt is licensed under MIT OR Apache-2.0 ([ADR 0035](docs/adr/0035-licence.md)).
+Unless you say otherwise, a contribution you submit is licensed the same way,
+with no other terms. There is no CLA and no sign-off.
+
 ## Commit messages
 `type(scope): imperative description`, under 72 characters, for example
 `fix(sync): honour retry-after on 429 (NEX-20)`. A short body that says why.

@@ -339,7 +339,7 @@ crates.io (only if published; the workspace says `publish = false`):
   - `core/src/skill.rs` has `include_str!("../../../skills/…")` from outside
     the crate, so `cargo publish` cannot package it (move `skills/` or copy it
     into the crate);
-  - the licence is still open (NEX-8).
+  - the licence was open then (NEX-8); ADR 0035 decides it.
 - Reserve all seven names at the same time.
 
 MCP clients:
