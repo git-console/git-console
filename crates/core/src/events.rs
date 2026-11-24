@@ -210,7 +210,10 @@ pub struct OlderEvents {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventState {
     pub etag: Option<String>,
-    /// The newest stored event, and its time.
+    /// The newest event of the last whole walk, and its time: where the
+    /// known part starts. `None` for the time when that event is no
+    /// longer stored. Events stored since (a first page stored early,
+    /// #691) are newer and are no known part.
     pub newest_key: Option<String>,
     pub newest_at_ms: Option<i64>,
     pub complete_since_ms: Option<i64>,
@@ -271,10 +274,12 @@ impl NewWalk {
             stored_complete_ms: state.complete_since_ms,
             oldest_kept: now_ms - RETENTION.as_millis() as i64,
             // Only a good sync's events say where the known part starts. A
-            // first sync stores its first page before the walk ends
-            // (NEX-169); after a failed or stopped walk that page is no
-            // known part: reading only down to it would mark the whole
-            // retention complete and leave a gap.
+            // sync stores its first page before the walk ends (NEX-169);
+            // after a failed or stopped walk that page is no known part:
+            // reading only down to it would mark the whole retention
+            // complete and leave a gap. So the state's time is that of
+            // the last whole walk's newest event (#691), and a first
+            // sync has no success yet.
             overlap_from: state
                 .last_success_ms
                 .and(state.newest_at_ms)

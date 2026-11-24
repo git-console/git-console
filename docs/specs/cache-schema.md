@@ -925,13 +925,16 @@ only when the stored field of its own direction is 0.
 17. Events (schema step 6, NEX-48) come from each world repo's activity
     feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;
     stored once, never changed) and `event_sync` (the first page's ETag,
-    the newest stored event, and `complete_since_ms`: from then on the
-    store holds every event). One repo's sync is one transaction, which
+    the newest event of the last whole sync, and `complete_since_ms`: from
+    then on the store holds every event). One repo's sync is one transaction, which
     also removes events older than 90 days (founder) and moves an older
     `complete_since_ms` up to that limit (NEX-233): the store no longer
     holds what it removed. A sync reads 10
-    minutes past the newest event it holds, because the host can list an
-    event late (NEX-60); stored events are skipped. If it stops at 10 pages
+    minutes past the newest event of the last whole sync, because the host
+    can list an event late (NEX-60); stored events are skipped. A newer
+    event that a sync stored before it failed or stopped (its first page
+    is stored at once) is no known part: the next sync reads past it
+    (#691). If it stops at 10 pages
     first, the store is complete only from the oldest event it read;
     later syncs read the older pages (rule 36). A repo's first sync stores
     its first page as it comes, in a transaction of its own: the events

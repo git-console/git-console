@@ -2215,6 +2215,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity and Landed no longer lose events for ever after a sync that
+  stopped behind its first page (#691). A sync stores its first page at
+  once. When its next page failed, or ngt quit, or a rate limit ended
+  the round, the next sync took that page as known, read only down to
+  it, and still called the history whole. It now reads down to the
+  newest event of the last whole sync.
 - `ngt activity` and the MCP tool `activity` no longer print stored
   events of a repo that left my world (#653), as the TUI's feed does not
   show them, also with `--filter`, `--after` and `--repo`. `--repo R` for

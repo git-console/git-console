@@ -3970,10 +3970,18 @@ mod erased {
 }
 
 /// Where one repo's stored events stand.
+///
+/// The newest time is that of `newest_key`, the newest event of the last
+/// whole walk, never the newest stored event (#691): a walk stores its
+/// first page before it ends, and a walk that started before the stored
+/// one adds only its events. Neither is a known part. When that event
+/// is gone (older than the retention), no time is known, and the next
+/// walk reads all that is kept.
 pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::events::EventState> {
     conn.query_row(
         "SELECT etag, newest_key, complete_since_ms, last_success_ms,
-                (SELECT max(occurred_at_ms) FROM events WHERE repo_db_id = ?1),
+                (SELECT occurred_at_ms FROM events
+                 WHERE event_key = event_sync.newest_key AND repo_db_id = ?1),
                 older_cursor
          FROM event_sync WHERE repo_db_id = ?1",
         [to_i64(repo_db_id, "repo ID")?],

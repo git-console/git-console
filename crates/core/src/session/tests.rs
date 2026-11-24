@@ -8924,6 +8924,78 @@ mod events {
         assert!(state7.last_success_ms.is_some());
     }
 
+    /// #691: a later sync stores its first page early too, and then its
+    /// second page fails. The page stored early is no known part: the
+    /// next sync reads down to the newest event of the last whole walk,
+    /// so the events behind that page are not lost.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_later_sync_leaves_no_gap_behind_its_first_page() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events-later-failed").await;
+        let at = |id: u64, ago: Duration| {
+            let mut e = ev(id);
+            e.occurred_at_ms = clock() - ms_of(ago);
+            e
+        };
+        let hour = Duration::from_secs(3600);
+        // Sync 1: whole, one old event.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .extend([Ok(ActivityPage::Page {
+                events: vec![at(1, 9 * hour)],
+                next: None,
+                etag: Some("E1".into()),
+            })]);
+        run.send(Command::Active).await;
+        run.world_synced().await;
+        // Sync 2: page 1 is stored early, page 2 fails.
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![at(4, hour), at(3, 2 * hour)],
+                next: Some("c1".into()),
+                etag: Some("E2".into()),
+            }),
+            Err(Error::Internal("page 2 failed".into())),
+        ]);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let known = cache.event_state(7).await.unwrap();
+        assert_eq!(known.newest_key.as_deref(), Some("activity:1"));
+        assert_eq!(known.newest_at_ms, Some(clock() - ms_of(9 * hour)));
+        // Sync 3: the host has event 2 behind the page stored early.
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![at(5, MIN), at(4, hour), at(3, 2 * hour)],
+                next: Some("c2".into()),
+                etag: Some("E3".into()),
+            }),
+            Ok(ActivityPage::Page {
+                events: vec![at(2, 3 * hour), at(1, 9 * hour)],
+                next: None,
+                etag: None,
+            }),
+        ]);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        let asked: Vec<Option<String>> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.1.clone())
+            .collect();
+        assert_eq!(
+            asked,
+            [None, None, Some("c1".into()), None, Some("c2".into())]
+        );
+        assert_eq!(read_feed(&mut run).await.total, 5, "no gap behind page 1");
+        let whole = cache.event_state(7).await.unwrap();
+        assert_eq!(whole.newest_key.as_deref(), Some("activity:5"));
+    }
+
     /// Act as the TUI with the feed open, for `until` of paused time:
     /// answer every `EventsChanged` with a feed read, press no key.
     async fn answer_feeds(run: &mut Run, until: Duration) {
