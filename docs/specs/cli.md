@@ -604,7 +604,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   resynced: `sync --full`) or one older than what the retention removed is
   `cursor_gone` (7).
 - **`--repo R`** (`activity`, `landed`) narrows my world to R; it never
-  reads a repo outside it (NEX-224). `meta.repo_in_world` says whether R
+  reads a repo outside it (NEX-224), nor prints the stored events of a
+  repo that left it (NEX-272, #653): its sync state no longer says how
+  far they can be trusted. They show again when R is back. A cursor that
+  `activity` gave meanwhile is past them: read the window without
+  `--after` to get them. `meta.repo_in_world` says whether R
   is in my world: a repo of my sections, of `[changes] repos` (also
   before its first sync, and when GitHub did not find it), or one that
   was there lately. `false` means ngt reads no data for R, so 0 rows say

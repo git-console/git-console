@@ -1786,6 +1786,127 @@ mod agent {
         );
     }
 
+    /// An event of `org/old`, a repo that left my world, stored now.
+    pub(super) fn store_left(store: &fixture::Events, id: u64, now: i64) {
+        use ngt_core::events::{EventRecord, RepoEvents};
+        let repo = ngt_core::cache::RepoRecord {
+            db_id: 8,
+            node_id: "R_8".into(),
+            full_name: "org/old".into(),
+            is_private: false,
+        };
+        store.rt_block(store.cache.record_repo(repo, now)).unwrap();
+        let event = EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 8,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: Some(format!("{:040x}", id * 2)),
+            after_oid: Some(format!("{:040x}", id * 2 + 1)),
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(3),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
+            occurred_at: format!("host time {id}"),
+            occurred_at_ms: now - HOUR,
+        };
+        let events = RepoEvents {
+            repo_db_id: 8,
+            events: vec![event],
+            etag: None,
+            complete_since_ms: Some(0),
+            not_modified: false,
+            older_cursor: None,
+        };
+        store
+            .rt_block(store.cache.record_repo_events(events, now, now))
+            .unwrap();
+    }
+
+    /// #653: `activity` prints the rows the TUI's feed shows, so no stored
+    /// event of a repo that left my world (NEX-272): in the window, in
+    /// pages after a cursor, with `--filter`, and with `--repo`, which then
+    /// says that ngt does not read it. The events show again when the repo
+    /// is back.
+    #[test]
+    fn a_repo_that_left_my_world_shows_in_no_page() {
+        use ngt_core::events::{FeedLooks, Filter};
+        let sb = Sandbox::new("agent-left-world");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store(&[(1, 2 * HOUR)], now);
+        store_left(&store, 2, now);
+        store.store(&[(3, HOUR)], now);
+        store_left(&store, 4, now);
+        store.store(&[(5, HOUR / 2)], now);
+        let in_world = ["activity:1", "activity:3", "activity:5"];
+        let run = |args: &[&str]| {
+            let mut all = vec!["activity", "--ndjson"];
+            all.extend(args);
+            records(&sb.run(&all, &[]))
+        };
+        // The rows of the TUI's feed, in the order stored.
+        let feed = |repo: Option<&str>, world: Vec<u64>| -> Vec<String> {
+            let filter = Filter {
+                repo: repo.map(str::to_owned),
+                ..Filter::default()
+            };
+            let window =
+                FeedLooks::default().window(filter.since, ngt_core::events::DEFAULT_SINCE, now);
+            let mut rows = store
+                .rt_block(store.cache.event_feed(filter, window, world))
+                .unwrap()
+                .rows;
+            rows.sort_by_key(|r| r.seq);
+            rows.into_iter().map(|r| r.event.key).collect()
+        };
+        assert_eq!(feed(None, vec![7]), in_world, "the TUI");
+        assert_eq!(ids(&run(&[])), in_world);
+        assert_eq!(ids(&run(&["--filter", "kind:push"])), in_world);
+        assert!(ids(&run(&["--filter", "repo:old"])).is_empty());
+        assert_eq!(ids(&run(&["--since", "7d", "--actor", "lena"])), in_world);
+
+        // Pages: each row once, and the end says so.
+        for filter in [&[][..], &["--filter", "kind:push"]] {
+            let mut found = Vec::new();
+            let mut after: Option<String> = None;
+            for at in 0..3 {
+                let mut args = vec!["--limit", "1"];
+                args.extend(filter);
+                args.extend(after.iter().flat_map(|a| ["--after", a.as_str()]));
+                let page = run(&args);
+                found.extend(ids(&page));
+                assert_eq!(page.last().unwrap()["more"], at < 2, "{page:?}");
+                after = Some(next(&page));
+            }
+            assert_eq!(found, in_world);
+            // Nothing new is left after the last page.
+            let end = run(&["--after", after.as_deref().unwrap()]);
+            assert!(ids(&end).is_empty());
+        }
+
+        // An explicit ask: no rows, as in the TUI, and why.
+        assert!(feed(Some("org/old"), vec![7]).is_empty());
+        for more in [&[][..], &["--filter", "kind:push"]] {
+            let mut args = vec!["--repo", "org/old"];
+            args.extend(more);
+            let page = run(&args);
+            assert!(ids(&page).is_empty(), "{page:?}");
+            assert_eq!(page[0]["repo_in_world"], false);
+            assert_eq!(page[0]["repo_status"], "not_read");
+            assert!(page[0]["repo_hint"].as_str().unwrap().contains("org/old"));
+        }
+
+        // Back in my world.
+        store
+            .rt_block(store.cache.mark_world(vec![7, 8], now))
+            .unwrap();
+        assert_eq!(ids(&run(&[])), feed(None, vec![7, 8]));
+        assert_eq!(
+            ids(&run(&["--repo", "org/old"])),
+            ["activity:2", "activity:4"]
+        );
+    }
+
     /// NEX-414: pages with `--filter` hold `--limit` rows that pass, and
     /// together every one exactly once: also an event stored between two
     /// pages, listed late with an old host time.
@@ -4816,8 +4937,18 @@ mod mcp {
         let sb = Sandbox::new("mcp-repo-status");
         let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
         store.store(&[(1, 3_600_000)], ngt_core::time::now_ms());
+        // #653: a repo that left my world, with a stored event.
+        super::agent::store_left(&store, 2, ngt_core::time::now_ms());
         let mut c = Client::start(&sb, &[], &[]);
         c.initialize();
+        let r = c.call("activity", serde_json::json!({}));
+        let items = r["structuredContent"]["items"].as_array().unwrap();
+        let ids: Vec<_> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["activity:1"]);
+        let r = c.call("activity", serde_json::json!({ "repo": "org/old" }));
+        let v = &r["structuredContent"];
+        assert_eq!(v["items"], serde_json::json!([]), "{v}");
+        assert_eq!(v["meta"]["repo_status"], "not_read", "{v}");
         for tool in ["activity", "landed"] {
             let r = c.call(tool, serde_json::json!({ "repo": "astral-sh/uv" }));
             assert_eq!(r["isError"], false, "{r}");

@@ -965,7 +965,8 @@ only when the stored field of its own direction is 0.
     (NEX-272, founder 2026-11-01): a repo that left it keeps its stored
     events for the retention, but they do not show, since its sync state
     no longer says how far they can be trusted. They show again when the
-    repo is back.
+    repo is back. An agent's page (`ngt activity`, MCP) covers the same
+    repos (#653).
 
 18. "New since I last looked" (`:activity`) is by insertion order, not by
     event time: an event the host lists late is still new. Each event gets

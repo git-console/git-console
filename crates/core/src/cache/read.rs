@@ -3167,7 +3167,10 @@ pub(super) fn event_page_sql(after: bool) -> String {
     )
 }
 
+/// ?8 lists the repos of my world, as ?9 in `FEED_FILTER`: the page holds
+/// the rows the TUI's feed shows (#653).
 const EVENT_PAGE_FILTER: &str = "
+       AND e.repo_db_id IN (SELECT value FROM json_each(?8))
        AND (?3 IS NULL OR r.full_name = ?3 COLLATE NOCASE)
        AND (?4 IS NULL OR e.actor_login = ?4 COLLATE NOCASE)
        AND (CASE WHEN json_array_length(?5) = 0
@@ -3177,11 +3180,12 @@ const EVENT_PAGE_FILTER: &str = "
      LIMIT ?7 + 1";
 
 /// At most `limit` + 1 events of an agent's page, in insertion order
-/// after `after`, with no links. `marks`: each repo's mark, whose later
-/// events are new.
+/// after `after`, with no links. `world`: the repos of my world, as JSON.
+/// `marks`: each repo's mark, whose later events are new.
 fn event_page_rows(
     conn: &Connection,
     f: &crate::events::Filter,
+    world: &str,
     since_ms: Option<i64>,
     after: Option<i64>,
     marks: &std::collections::BTreeMap<u64, i64>,
@@ -3200,7 +3204,8 @@ fn event_page_rows(
                 f.actor,
                 json(&f.kinds)?,
                 json(&HIDDEN_KINDS)?,
-                limit_i
+                limit_i,
+                world
             ],
             |r| {
                 let row = FeedRow {
@@ -3251,6 +3256,9 @@ fn event_page_rows(
 /// never skips a row. `since_ms` filters by host time, as asked. `pick`
 /// (NEX-414): only the rows that pass it fill the page, so the page reads
 /// on until `limit` rows pass or no event is left, in one transaction.
+/// Only the repos of `world` have rows: a repo that left keeps its stored
+/// events, but they do not show (NEX-272, #653). An agent whose cursor
+/// passed them while it was away does not get them when it is back.
 pub(super) fn event_page(
     conn: &Connection,
     f: &crate::events::Filter,
@@ -3273,13 +3281,13 @@ pub(super) fn event_page(
     let (mut rows, more) = match pick {
         None => {
             let none = std::collections::BTreeMap::new();
-            let mut rows = event_page_rows(&tx, f, since_ms, after, &none, limit)?;
+            let mut rows = event_page_rows(&tx, f, &world_json, since_ms, after, &none, limit)?;
             let more = rows.len() > limit;
             rows.truncate(limit);
             link_events(&tx, &mut rows)?;
             (rows, more)
         }
-        Some(pick) => picked_events(&tx, f, since_ms, after, limit, pick)?,
+        Some(pick) => picked_events(&tx, f, &world_json, since_ms, after, limit, pick)?,
     };
     event_sizes(&tx, &mut rows)?;
     let meta = |key: &str| -> Result<Option<String>> {
@@ -3322,6 +3330,7 @@ pub(super) fn event_page(
 fn picked_events(
     conn: &Connection,
     f: &crate::events::Filter,
+    world: &str,
     since_ms: Option<i64>,
     after: Option<i64>,
     limit: usize,
@@ -3331,7 +3340,7 @@ fn picked_events(
     let mut at = after;
     let mut kept = Vec::new();
     loop {
-        let mut rows = event_page_rows(conn, f, since_ms, at, &pick.marks, STEP)?;
+        let mut rows = event_page_rows(conn, f, world, since_ms, at, &pick.marks, STEP)?;
         let last_step = rows.len() <= STEP;
         rows.truncate(STEP);
         at = rows.last().map(|r| r.seq).or(at);

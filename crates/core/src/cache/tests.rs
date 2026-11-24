@@ -6345,7 +6345,7 @@ mod events {
                         read::event_page_sql(true)
                     ))
                     .unwrap();
-                let values: Vec<Option<i64>> = vec![None; 7];
+                let values: Vec<Option<i64>> = vec![None; 8];
                 Ok(stmt
                     .query_map(rusqlite::params_from_iter(values), |r| {
                         r.get::<_, String>(3)

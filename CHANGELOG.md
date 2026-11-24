@@ -2215,6 +2215,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt activity` and the MCP tool `activity` no longer print stored
+  events of a repo that left my world (#653), as the TUI's feed does not
+  show them, also with `--filter`, `--after` and `--repo`. `--repo R` for
+  such a repo prints no rows; `meta.repo_status` is `not_read`.
 - Triage's header no longer says `synced` after a failed read (NEX-441).
 - The CI board says why a sync failed and how long a rate limit holds the
   next one (NEX-441). A failed sync showed no reason.
