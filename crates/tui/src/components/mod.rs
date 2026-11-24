@@ -514,6 +514,15 @@ pub trait Component {
     /// app gives it to each view it opens. Only the diff keeps it.
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}
 
+    /// The app's Viewed marks that wait to be sent (NEX-297), and whether
+    /// ngt is read-only. Only the diff marks files.
+    fn share_viewed(&mut self, _waiting: &diff::WaitingMarks, _read_only: bool) {}
+
+    /// The PR whose Viewed marks wait for this view's leave (NEX-297).
+    fn marks_to_send(&self) -> Option<ngt_proto::PrId> {
+        None
+    }
+
     /// The account's `p` choice for the preview pane and the terminal's
     /// size: one for every view that has a pane (founder, 2026-11-05).
     fn share_preview(&mut self, _pane: &preview::Shared) {}

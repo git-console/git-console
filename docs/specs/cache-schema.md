@@ -1374,8 +1374,10 @@ only when the stored field of its own direction is 0.
 34. Viewed marks (schema step 34, NEX-156). GitHub's "Viewed" checkbox
     per file, for the viewer: `PullRequest.files(first: 100)
     { nodes { path viewerViewedState } }` with the PR's `headRefOid`,
-    1 point per page (dry run, 2026-10-05), at most 30 pages. ngt reads
-    the marks and never sets them (`markFileAsViewed` is never sent).
+    1 point per page (dry run, 2026-10-05), at most 30 pages. The
+    diff's `V` sets marks on GitHub (NEX-297); the cache holds only what
+    a read brought: marks that wait to be sent are in memory, and after a
+    send the marks are read again.
     - `pr_viewed`: the head the marks are for, `complete`, and the read's
       start time; `pr_viewed_files`: one row per path, `viewed`,
       `unviewed` or `dismissed` (changed since viewed). The schema refuses

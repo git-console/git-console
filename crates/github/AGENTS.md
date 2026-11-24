@@ -611,3 +611,11 @@ actionable.
   declares `$pr: ID, $number: Int, $required: Boolean = …`; the batch
   (`nodes(ids:)`) sets false. A contract replay of a fixture recorded
   without the field passes `"required": false`, or the shapes differ.
+- A mutation of several fields (NEX-297): `Client::mutate_each` gives each
+  aliased field its answer or its error (`errors[].path[0]` is the alias;
+  a field that failed is `null`, and the others still ran). A field with
+  a value ran, whatever the errors say. An error with no path is for the
+  fields without a value; with no type either it does not say what ran:
+  a lost answer. So is a write GitHub stopped after 10 s (`TIMED_OUT`,
+  `refused_write`). `markFileAsViewed` takes no expected
+  head: read `pullRequest { headRefOid }` in the answer.

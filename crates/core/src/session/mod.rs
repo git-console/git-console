@@ -625,6 +625,23 @@ pub enum Update {
     NextFailed {
         problem: String,
     },
+    /// Viewed marks ready to confirm (NEX-297).
+    ViewedPrepared(Box<crate::viewed::Plan>),
+    /// Viewed marks that did not reach the host: the PR moved, the read
+    /// before them failed, not prepared, or another write runs. Nothing
+    /// was sent.
+    ViewedRefused {
+        pr: PrId,
+        message: String,
+    },
+    /// Viewed marks were sent: what became of each. `refresh_failed`:
+    /// reading the marks after it failed, so those on screen are from
+    /// before.
+    ViewedSent {
+        pr: PrId,
+        sent: crate::viewed::Sent,
+        refresh_failed: Option<String>,
+    },
     /// A re-run ready to confirm (NEX-31, ADR 0024).
     RerunPrepared(Box<crate::rerun::RerunPlan>),
     /// A re-run that did not reach the host: refused before asking, not
@@ -836,6 +853,9 @@ impl Update {
             Self::LandingRunsFailed { .. } => "LandingRunsFailed",
             Self::RunJobs { .. } => "RunJobs",
             Self::RunJobsFailed { .. } => "RunJobsFailed",
+            Self::ViewedPrepared(_) => "ViewedPrepared",
+            Self::ViewedRefused { .. } => "ViewedRefused",
+            Self::ViewedSent { .. } => "ViewedSent",
             Self::RerunPrepared(_) => "RerunPrepared",
             Self::RerunRefused { .. } => "RerunRefused",
             Self::Rerun { .. } => "Rerun",
@@ -1103,6 +1123,13 @@ pub enum Command {
     /// replaces a commit read still running, and a commit read replaces
     /// it. Answered with `SinceDiff` or `SinceDiffFailed`.
     SinceDiff { id: PrId, from: String, to: String },
+    /// Prepare sending Viewed marks (NEX-297): read the PR's head.
+    /// Answered with `ViewedPrepared` or `ViewedRefused`.
+    PrepareViewed(Box<crate::viewed::Plan>),
+    /// Send prepared Viewed marks, once, then read the marks. Answered
+    /// with `Viewed` (the marks read) and `ViewedSent`, or
+    /// `ViewedRefused`.
+    SendViewed(Box<crate::viewed::Plan>),
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -2580,6 +2607,17 @@ enum Done<P> {
     /// `:next`'s sync, the cache of the account it wrote, and whether it
     /// read details (an asked sync, not the alert round).
     NextSynced(PathBuf, bool, Result<()>),
+    /// Viewed marks prepared: why they are not sent, if so; and the cache
+    /// of the account they are for.
+    ViewedPrepared(Box<crate::viewed::Plan>, PathBuf, Result<Option<String>>),
+    /// Viewed marks sent, and the marks as read after it; `None`: none
+    /// went out, so none were read.
+    ViewedSent(
+        Box<crate::viewed::Plan>,
+        PathBuf,
+        crate::viewed::Sent,
+        Option<Result<crate::diff::ViewedFiles>>,
+    ),
     /// A re-run prepared, and the cache of the account it read for.
     RerunPrepared(PrId, PathBuf, Result<crate::rerun::RerunPlan>),
     /// A re-run sent: what happened, and whether reading the PR again worked.
@@ -2953,6 +2991,9 @@ struct Session<P> {
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
     rerun_prepared: Option<(crate::rerun::RerunPlan, PathBuf)>,
+    /// The Viewed marks prepared last, and the cache of their account:
+    /// only these may be sent (NEX-297).
+    viewed_prepared: Option<(crate::viewed::Plan, PathBuf)>,
     /// Runs `:doctor` (NEX-153); `None` where the front-end has none.
     doctor: Option<crate::doctor::Runner>,
     /// Repos of my world beyond my sections' (NEX-48).
@@ -3356,6 +3397,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.detail_next_ms = None;
             self.prepared = None;
             self.rerun_prepared = None;
+            self.viewed_prepared = None;
             self.reopen = None;
             // `:next`'s problems were the old account's, and so were the
             // reads alerts compare with.
@@ -3370,6 +3412,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // the new cache.
             self.prepared = None;
             self.rerun_prepared = None;
+            self.viewed_prepared = None;
             if self.open_pr.is_some() {
                 self.detail_next_ms = Some((self.clock)());
             }
@@ -3963,6 +4006,131 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             Done::Written(w, result, refreshed)
         })))
+    }
+
+    /// Read what Viewed marks depend on (NEX-297): the PR's head. Nothing
+    /// is sent.
+    fn prepare_viewed<'a>(
+        &mut self,
+        plan: Box<crate::viewed::Plan>,
+    ) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+            return Err(Box::new(Update::ViewedRefused {
+                pr: plan.pr.clone(),
+                message: "not connected to the host".into(),
+            }));
+        };
+        Ok(Box::pin(as_user(async move {
+            let result = crate::viewed::prepare(&*provider, &plan).await;
+            Done::ViewedPrepared(plan, cache.path().to_owned(), result)
+        })))
+    }
+
+    async fn viewed_prepared(
+        &mut self,
+        plan: Box<crate::viewed::Plan>,
+        cache: PathBuf,
+        result: Result<Option<String>>,
+    ) -> bool {
+        let refused = match result {
+            Ok(why) => why,
+            Err(e) => Some(logged("cannot prepare the Viewed marks", &e)),
+        };
+        if let Some(message) = refused {
+            return self
+                .send(Update::ViewedRefused {
+                    pr: plan.pr,
+                    message,
+                })
+                .await;
+        }
+        // Only this plan, for this account, may be sent.
+        self.viewed_prepared = Some(((*plan).clone(), cache));
+        self.send(Update::ViewedPrepared(plan)).await
+    }
+
+    /// Send prepared Viewed marks once, then read the marks and store them
+    /// (NEX-297): the read says what the host holds.
+    fn send_viewed<'a>(
+        &mut self,
+        plan: Box<crate::viewed::Plan>,
+    ) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let prepared = self.viewed_prepared.take();
+        let (provider, cache) = match (self.provider.clone(), self.shown.clone(), prepared) {
+            (Some(p), Some((cache, _)), Some((prepared, path)))
+                if prepared == *plan && path == cache.path() =>
+            {
+                (p, cache)
+            }
+            _ => {
+                return Err(Box::new(Update::ViewedRefused {
+                    pr: plan.pr.clone(),
+                    message: crate::viewed::not_prepared().to_string(),
+                }));
+            }
+        };
+        let clock = self.clock;
+        Ok(Box::pin(as_user(async move {
+            let sent = crate::viewed::send(&*provider, &plan).await;
+            // Counts only: a path is the host's text (ADR 0008).
+            tracing::info!(
+                files = plan.marks.len(),
+                done = sent.done(),
+                "Viewed marks sent"
+            );
+            let marks = if sent.none_sent() {
+                None
+            } else {
+                let read = async {
+                    read_viewed_and_files(&*provider, &cache, &plan.pr, clock).await?;
+                    cache
+                        .get_pr_viewed(plan.pr.clone())
+                        .await?
+                        .ok_or_else(|| Error::Internal("the stored marks are gone".into()))
+                };
+                Some(read.await)
+            };
+            Done::ViewedSent(plan, cache.path().to_owned(), sent, marks)
+        })))
+    }
+
+    async fn viewed_sent(
+        &mut self,
+        plan: Box<crate::viewed::Plan>,
+        cache: PathBuf,
+        sent: crate::viewed::Sent,
+        marks: Option<Result<crate::diff::ViewedFiles>>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        let (sent, refresh_failed) = match marks {
+            None => (sent, None),
+            Some(Ok(marks)) => {
+                let sent = crate::viewed::settle(&plan, sent, &marks);
+                let viewed = Update::Viewed {
+                    id: plan.pr.clone(),
+                    viewed: std::sync::Arc::new(marks),
+                };
+                if !self.send(viewed).await {
+                    return false;
+                }
+                (sent, None)
+            }
+            Some(Err(e)) => (sent, Some(logged("reading the Viewed marks failed", &e))),
+        };
+        self.send(Update::ViewedSent {
+            pr: plan.pr,
+            sent,
+            refresh_failed,
+        })
+        .await
     }
 
     /// Read what a re-run acts on: the job's run, and its jobs that did not
@@ -7774,6 +7942,7 @@ pub async fn run<P, C, F>(
         state_dir,
         prepared: None,
         rerun_prepared: None,
+        viewed_prepared: None,
         doctor,
         config_file,
         theme_writes: std::sync::Arc::default(),
@@ -8859,6 +9028,32 @@ pub async fn run<P, C, F>(
                         }
                     }
                 }
+                Some(Command::PrepareViewed(plan)) => {
+                    if write_pending.is_some() {
+                        s.send(Update::ViewedRefused { pr: plan.pr.clone(), message: "another write is still running".into() }).await
+                    } else {
+                        match s.prepare_viewed(plan) {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
+                Some(Command::SendViewed(plan)) => {
+                    if write_pending.is_some() {
+                        s.send(Update::ViewedRefused { pr: plan.pr.clone(), message: "another write is still running; nothing was sent".into() }).await
+                    } else {
+                        match s.send_viewed(plan) {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
                 Some(Command::PrepareRerun { pr, job_id }) => {
                     if write_pending.is_some() {
                         s.send(Update::RerunRefused { pr, message: "another write is still running".into() }).await
@@ -8968,6 +9163,8 @@ pub async fn run<P, C, F>(
                     | Done::NextSynced(..)
                     | Done::IssuesSynced(..)
                     | Done::IssueRead(..)
+                    | Done::ViewedPrepared(..)
+                    | Done::ViewedSent(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
                     | Done::TriagePrepared(..)
@@ -8986,6 +9183,8 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Prepared(target, kind, cache, result, pr) => s.prepared_done(target, kind, cache, result, pr).await,
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
+                    Done::ViewedPrepared(plan, cache, result) => s.viewed_prepared(plan, cache, result).await,
+                    Done::ViewedSent(plan, cache, sent, marks) => s.viewed_sent(plan, cache, sent, marks).await,
                     Done::RerunPrepared(pr, cache, result) => s.rerun_prepared(pr, cache, result).await,
                     Done::Rerun(plan, outcome, refreshed) => s.rerun_done(plan, outcome, refreshed).await,
                     Done::TriagePrepared(cache, result) => s.triage_prepared(cache, result).await,

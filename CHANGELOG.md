@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `V` in the diff marks the file on top Viewed on GitHub and goes to the
+  next file not viewed (NEX-297). The marks wait in ngt (`2 to send`);
+  when you leave the diff, one dialog sends them all or keeps them local.
+  They are bound to the commit you read: new commits send nothing. A file that could not be marked
+  keeps its old mark and says why. Not in read-only mode.
 - The diff links to GitHub in terminals that show links (NEX-301): a
   hunk's `lines 82-86` to those lines at the diff's head, and a comment's
   author to the comment. Enter on a gap of 40 hidden lines or fewer shows

@@ -6004,3 +6004,114 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
     within_budget("issue view: arrival", arrivals);
     within_budget("issue view: key to frame", times);
 }
+
+/// NEX-297: every file of a diff at GitHub's limit marked Viewed and not
+/// sent yet: `V` and other keys, the question about them, and the report
+/// when each file is refused for a reason of its own.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn viewed_marks_at_the_limit_repaint_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use ngt_core::session::Update;
+    use ngt_core::viewed::{Outcome, Plan, Sent};
+    use ngt_tui::action::Action;
+    use ngt_tui::components::diff::DiffView;
+    let (mut app, mut term, mut commands) = queue::app_with_full_list_and_commands();
+    let pr = queue::pr(0);
+    let view = DiffView::new(pr.clone(), &[]).with_node_id(Some("PR_1".into()));
+    app.handle_action(Action::Push(Box::new(view)));
+    let files: Vec<FileDiff> = (0..3_000)
+        .map(|i| FileDiff {
+            path: format!("crates/c{}/src/m{}/f{i}.rs", i / 100, i / 10),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 3,
+            deletions: 1,
+            patch: Some("@@ -1,2 +1,4 @@\n a\n-b\n+c\n+d\n+e".into()),
+            blob_oid: None,
+        })
+        .collect();
+    app.update(&Update::Diff {
+        id: pr.id.clone(),
+        diff: std::sync::Arc::new(DiffRows::new(PrDiff {
+            head_oid: "e".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files_total: 3_000,
+            files,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        })),
+        current: true,
+    });
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let mut frame = |app: &mut ngt_tui::app::App, k: KeyEvent| {
+        while commands.try_recv().is_ok() {}
+        let start = Instant::now();
+        app.handle_key(k);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        start.elapsed()
+    };
+    for _ in 0..2_900 {
+        app.handle_key(key('V'));
+    }
+    let times = (0..200)
+        .map(|i| frame(&mut app, key(['V', 'j', '}', 'u'][i % 4])))
+        .collect();
+    within_budget("viewed marks: key to frame", times);
+    let check = |app: &ngt_tui::app::App| {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| app.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    let screen = check(&app);
+    assert!(screen.contains(" to send"), "{screen}");
+
+    // The question, and each key in it: `j` does nothing there.
+    let asks = (0..RUNS)
+        .map(|_| {
+            let took = frame(&mut app, KeyEvent::from(KeyCode::Esc));
+            assert!(app.dialog_open());
+            app.handle_key(key('n'));
+            app.handle_key(key(']'));
+            took
+        })
+        .collect();
+    within_budget("viewed marks: leave to question", asks);
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    let screen = check(&app);
+    assert!(screen.contains("files Viewed on GitHub?"), "{screen}");
+    let plan = app.marks_asked().expect("the question").clone();
+    app.update(&Update::ViewedPrepared(Box::new(plan.clone())));
+    let times = (0..100).map(|_| frame(&mut app, key('j'))).collect();
+    within_budget("viewed marks: question key to frame", times);
+
+    app.handle_key(key('y'));
+    let sent = |plan: &Plan| Sent {
+        files: plan
+            .marks
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let why = format!("refused {i}: {}", "a long reason ".repeat(8));
+                (m.clone(), Outcome::Failed(why))
+            })
+            .collect(),
+        moved_to: None,
+    };
+    let report = Update::ViewedSent {
+        pr: plan.pr.clone(),
+        sent: sent(&plan),
+        refresh_failed: None,
+    };
+    let start = Instant::now();
+    app.update(&report);
+    let took = start.elapsed();
+    assert!(took.as_millis() < 16, "the report took {took:?}");
+    let times = (0..100).map(|_| frame(&mut app, key('j'))).collect();
+    within_budget("viewed marks: report key to frame", times);
+    let screen = check(&app);
+    assert!(screen.contains("more, for other reasons"), "{screen}");
+}

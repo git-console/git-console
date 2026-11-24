@@ -87,6 +87,10 @@ struct State {
     drift_asked: Mutex<Vec<(String, String)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
+    /// The Viewed marks of each `set_viewed`, and its answers (NEX-297);
+    /// with none queued, every mark is taken.
+    marked: Mutex<Vec<Vec<crate::viewed::Mark>>>,
+    marked_answers: Mutex<VecDeque<Result<crate::viewed::Answer>>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
     /// Answered when the queue is empty.
     fallback: Mutex<Option<Vec<PrRecord>>>,
@@ -731,6 +735,22 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::rerun::RunInfo>> {
         let next = self.0.head_runs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no runs-for-head answer".into())))
+    }
+
+    async fn set_viewed(
+        &self,
+        _node_id: &str,
+        marks: &[crate::viewed::Mark],
+    ) -> Result<crate::viewed::Answer> {
+        self.0.request("set_viewed").await;
+        self.0.marked.lock().unwrap().push(marks.to_vec());
+        let next = self.0.marked_answers.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Ok(crate::viewed::Answer {
+                files: marks.iter().map(|_| Ok(())).collect(),
+                head_oid: None,
+            })
+        })
     }
 
     async fn rerun_failed(&self, _full_name: &str, run_id: u64) -> Result<()> {
@@ -6122,8 +6142,16 @@ mod writes {
         }
         let refused = locked.rerun_failed("org/app", 7).await.unwrap_err();
         assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
+        // NEX-297: and Viewed marks.
+        let marks = [crate::viewed::Mark {
+            path: "a.rs".into(),
+            viewed: true,
+        }];
+        let refused = locked.set_viewed("PR_1", &marks).await.unwrap_err();
+        assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
         assert!(state.writes.lock().unwrap().is_empty(), "no write sent");
         assert!(state.reruns.lock().unwrap().is_empty(), "no re-run sent");
+        assert!(state.marked.lock().unwrap().is_empty(), "no mark sent");
         state.contexts.lock().unwrap().push_back(Ok(context(false)));
         assert!(
             locked.write_context("PR_1", None).await.is_ok(),
@@ -6133,6 +6161,8 @@ mod writes {
         let open = Guarded::new(Fake(state.clone()), false);
         open.write(&w).await.unwrap();
         open.rerun_failed("org/app", 7).await.unwrap();
+        open.set_viewed("PR_1", &marks).await.unwrap();
+        assert_eq!(state.marked.lock().unwrap().len(), 1);
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Approve]);
         assert_eq!(*state.reruns.lock().unwrap(), [7]);
     }
@@ -15421,6 +15451,559 @@ mod job_logs {
                 "{u:?}"
             );
         }
+    }
+}
+
+/// NEX-297, ADR 0019: Viewed marks are prepared, confirmed and sent once,
+/// and the marks read after it say what the host holds.
+mod viewed_marks {
+    use super::*;
+    use crate::diff::{Viewed, ViewedFiles};
+    use crate::viewed::{Answer, BATCH, Mark, Outcome, Plan, Sent};
+
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn plan(marks: &[(&str, bool)]) -> Box<Plan> {
+        Box::new(Plan {
+            pr: pr_id(1),
+            pr_ref: ngt_proto::PrRef {
+                host: Host::github_com(),
+                full_name: pr(1).repo.full_name,
+                number: 1,
+            },
+            node_id: "PR_1".into(),
+            head_oid: HEAD.into(),
+            marks: marks
+                .iter()
+                .map(|(path, viewed)| Mark {
+                    path: (*path).into(),
+                    viewed: *viewed,
+                })
+                .collect(),
+        })
+    }
+
+    fn context(head: &str) -> crate::review::WriteContext {
+        crate::review::WriteContext {
+            head_oid: head.into(),
+            ..crate::review::WriteContext::default()
+        }
+    }
+
+    fn marks(head: &str, files: &[(&str, Viewed)]) -> ViewedFiles {
+        ViewedFiles {
+            head_oid: head.into(),
+            files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+            complete: true,
+            fetched_at_ms: clock(),
+        }
+    }
+
+    fn limited() -> Error {
+        Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        }
+    }
+
+    fn lost() -> Error {
+        Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }
+    }
+
+    async fn prepare(run: &mut Run, state: &State, head: &str, plan: &Plan) -> Update {
+        state.contexts.lock().unwrap().clear();
+        state.contexts.lock().unwrap().push_back(Ok(context(head)));
+        run.send(Command::PrepareViewed(Box::new(plan.clone())))
+            .await;
+        run.until(|u| matches!(u, Update::ViewedPrepared(_) | Update::ViewedRefused { .. }))
+            .await
+    }
+
+    /// Prepare `plan` and send it; the PR stays at its head. `read`: the
+    /// marks read after it.
+    async fn send(
+        run: &mut Run,
+        state: &State,
+        plan: &Plan,
+        read: Result<ViewedFiles>,
+    ) -> (Sent, Option<String>) {
+        let u = prepare(run, state, HEAD, plan).await;
+        assert!(matches!(u, Update::ViewedPrepared(_)), "{u:?}");
+        // The head is read again before each request.
+        for _ in plan.marks.chunks(BATCH) {
+            state.contexts.lock().unwrap().push_back(Ok(context(HEAD)));
+        }
+        send_now(run, state, plan, read).await
+    }
+
+    async fn send_now(
+        run: &mut Run,
+        state: &State,
+        plan: &Plan,
+        read: Result<ViewedFiles>,
+    ) -> (Sent, Option<String>) {
+        state.viewed.lock().unwrap().push_back(read);
+        run.send(Command::SendViewed(Box::new(plan.clone()))).await;
+        match run
+            .until(|u| matches!(u, Update::ViewedSent { .. } | Update::ViewedRefused { .. }))
+            .await
+        {
+            Update::ViewedSent {
+                sent,
+                refresh_failed,
+                ..
+            } => (sent, refresh_failed),
+            u => panic!("{u:?}"),
+        }
+    }
+
+    fn outcomes(sent: &Sent) -> Vec<&Outcome> {
+        sent.files.iter().map(|(_, o)| o).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prepared_marks_are_sent_once_and_read_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("marks-ok").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_viewed(
+                pr_id(1),
+                clock() - 1_000,
+                marks(
+                    HEAD,
+                    &[("a.rs", Viewed::Unviewed), ("b.rs", Viewed::Viewed)],
+                ),
+            )
+            .await
+            .unwrap();
+        let plan = plan(&[("a.rs", true), ("b.rs", false)]);
+        let after = marks(
+            HEAD,
+            &[("a.rs", Viewed::Viewed), ("b.rs", Viewed::Unviewed)],
+        );
+        let (sent, failed) = send(&mut run, &state, &plan, Ok(after.clone())).await;
+        assert_eq!(outcomes(&sent), [&Outcome::Done, &Outcome::Done]);
+        assert_eq!((sent.moved_to, failed), (None, None));
+        assert_eq!(
+            *state.marked.lock().unwrap(),
+            std::slice::from_ref(&plan.marks)
+        );
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files, after.files);
+        // The marks come before the outcome, so a diff shows them with it.
+        let kinds: Vec<&str> = run
+            .seen
+            .iter()
+            .filter(|u| matches!(u, Update::Viewed { .. } | Update::ViewedSent { .. }))
+            .map(Update::kind)
+            .collect();
+        assert_eq!(kinds, ["Viewed", "ViewedSent"]);
+        // Prepare is spent: the same plan again sends nothing.
+        run.send(Command::SendViewed(plan)).await;
+        let u = run
+            .until(|u| matches!(u, Update::ViewedRefused { .. }))
+            .await;
+        assert!(format!("{u:?}").contains("nothing was sent"), "{u:?}");
+        assert_eq!(state.marked.lock().unwrap().len(), 1);
+    }
+
+    /// A refused file says why; the others are done. The marks stored are
+    /// those read after it: the refused file keeps its old mark.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_file_says_why_and_keeps_its_mark() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("marks-partial").await;
+        state.marked_answers.lock().unwrap().push_back(Ok(Answer {
+            files: vec![
+                Ok(()),
+                Err(Error::HostRefused {
+                    host: "github.com".into(),
+                    message: "Path is not in the diff".into(),
+                }),
+            ],
+            head_oid: Some(HEAD.into()),
+        }));
+        let plan = plan(&[("a.rs", true), ("gone.rs", true)]);
+        let after = marks(
+            HEAD,
+            &[("a.rs", Viewed::Viewed), ("gone.rs", Viewed::Changed)],
+        );
+        let (sent, _) = send(&mut run, &state, &plan, Ok(after)).await;
+        let out = outcomes(&sent);
+        assert_eq!(out[0], &Outcome::Done);
+        assert!(
+            matches!(out[1], Outcome::Failed(why) if why.contains("Path is not in the diff")),
+            "{out:?}"
+        );
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files[1].1, Viewed::Changed);
+    }
+
+    /// A 403 for the repo, and a rate limit: nothing is sent again, and
+    /// the stored marks stay. After the rate limit the next files are not
+    /// sent.
+    #[tokio::test(start_paused = true)]
+    async fn a_403_and_a_429_change_nothing_and_stop() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("marks-limits").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let old = marks(HEAD, &[("f0", Viewed::Unviewed)]);
+        cache
+            .record_pr_viewed(pr_id(1), clock() - 1_000, old.clone())
+            .await
+            .unwrap();
+        let refused = Error::no_permission("github.com".into(), "Resource not accessible");
+        assert!(!refused.may_have_applied());
+        let names: Vec<String> = (0..=BATCH).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        let many = plan(&many);
+
+        state.marked_answers.lock().unwrap().push_back(Err(refused));
+        let read = || Err(Error::Internal("no read".into()));
+        let one = plan(&[("f0", true)]);
+        let (sent, failed) = send(&mut run, &state, &one, read()).await;
+        assert!(
+            matches!(outcomes(&sent)[0], Outcome::Failed(why)
+            if why.contains("Resource not accessible")),
+            "{sent:?}"
+        );
+        assert!(failed.is_some_and(|f| f.contains("no read")));
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files, old.files);
+
+        state.marked.lock().unwrap().clear();
+        state
+            .marked_answers
+            .lock()
+            .unwrap()
+            .push_back(Err(limited()));
+        let (sent, _) = send(&mut run, &state, &many, read()).await;
+        let out = outcomes(&sent);
+        assert_eq!(out.len(), BATCH + 1);
+        // The files of the limited request wait too: the next leave can
+        // send them.
+        assert!(
+            out[..BATCH]
+                .iter()
+                .all(|o| matches!(o, Outcome::NotSent(why) if why.contains("rate limit")))
+        );
+        assert!(
+            matches!(out[BATCH], Outcome::NotSent(why) if why.contains("rate limit")),
+            "{:?}",
+            out[BATCH]
+        );
+        assert_eq!(
+            state.marked.lock().unwrap().len(),
+            1,
+            "one request, no retry"
+        );
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files, old.files);
+    }
+
+    /// The host's rate limit can also come as one file's error: the next
+    /// request is not sent.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_in_one_file_stops_the_next_request() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-limit-in-file").await;
+        let names: Vec<String> = (0..=BATCH).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        let mut files: Vec<Result<()>> = (0..BATCH).map(|_| Ok(())).collect();
+        files[BATCH - 1] = Err(limited());
+        state.marked_answers.lock().unwrap().push_back(Ok(Answer {
+            files,
+            head_oid: Some(HEAD.into()),
+        }));
+        let (sent, _) = send(&mut run, &state, &plan(&many), Err(limited())).await;
+        let out = outcomes(&sent);
+        assert_eq!(sent.done(), BATCH - 1);
+        assert!(
+            matches!(out[BATCH], Outcome::NotSent(_)),
+            "{:?}",
+            out[BATCH]
+        );
+        assert_eq!(state.marked.lock().unwrap().len(), 1);
+    }
+
+    /// A lost answer is never sent again. The marks read after it say
+    /// what happened; without them it is not known, and the stored marks
+    /// stay.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_answer_is_known_from_the_marks_read_after_it() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("marks-lost").await;
+        let plan = plan(&[("a.rs", true), ("b.rs", true), ("c.rs", false)]);
+        state.marked_answers.lock().unwrap().push_back(Err(lost()));
+        let after = marks(
+            HEAD,
+            &[
+                ("a.rs", Viewed::Viewed),
+                ("b.rs", Viewed::Unviewed),
+                ("c.rs", Viewed::Unviewed),
+            ],
+        );
+        let (sent, _) = send(&mut run, &state, &plan, Ok(after.clone())).await;
+        let out = outcomes(&sent);
+        assert_eq!((out[0], out[2]), (&Outcome::Done, &Outcome::Done));
+        // A read that does not show the mark proves nothing: the write can
+        // still come.
+        assert!(matches!(out[1], Outcome::Unknown(why) if why.contains("the answer was lost")));
+
+        state.marked_answers.lock().unwrap().push_back(Err(lost()));
+        let (sent, failed) = send(&mut run, &state, &plan, Err(lost())).await;
+        assert!(
+            outcomes(&sent)
+                .iter()
+                .all(|o| matches!(o, Outcome::Unknown(_))),
+            "{sent:?}"
+        );
+        assert!(failed.is_some());
+        assert_eq!(state.marked.lock().unwrap().len(), 2, "each sent once");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files, after.files);
+
+        // Marks of another head do not say what the lost answer did.
+        state.marked_answers.lock().unwrap().push_back(Err(lost()));
+        let other = marks(NEXT, &[("a.rs", Viewed::Viewed)]);
+        let (sent, _) = send(&mut run, &state, &plan, Ok(other)).await;
+        assert!(
+            matches!(outcomes(&sent)[0], Outcome::Unknown(_)),
+            "{sent:?}"
+        );
+    }
+
+    /// The marks are for the head the user read. A PR that moved since is
+    /// refused before the question; one that moves while they are sent
+    /// stops the rest and says so.
+    #[tokio::test(start_paused = true)]
+    async fn marks_are_bound_to_the_head_the_user_read() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-head").await;
+        let one = plan(&[("a.rs", true)]);
+        let u = prepare(&mut run, &state, NEXT, &one).await;
+        assert!(
+            matches!(&u, Update::ViewedRefused { message, .. }
+                if message.contains("aaaaaaa then, bbbbbbb now")),
+            "{u:?}"
+        );
+        run.send(Command::SendViewed(one)).await;
+        run.until(|u| matches!(u, Update::ViewedRefused { .. }))
+            .await;
+        assert!(state.marked.lock().unwrap().is_empty());
+
+        let names: Vec<String> = (0..=BATCH).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        state.marked_answers.lock().unwrap().push_back(Ok(Answer {
+            files: (0..BATCH).map(|_| Ok(())).collect(),
+            head_oid: Some(NEXT.into()),
+        }));
+        let (sent, _) = send(&mut run, &state, &plan(&many), Err(lost())).await;
+        assert_eq!(sent.moved_to.as_deref(), Some(NEXT));
+        assert!(matches!(outcomes(&sent)[BATCH], Outcome::NotSent(_)));
+        assert_eq!(state.marked.lock().unwrap().len(), 1);
+    }
+
+    /// Only what was prepared is sent: not a changed plan, and not while
+    /// another write runs. A read before it that fails says why.
+    #[tokio::test(start_paused = true)]
+    async fn only_prepared_marks_are_sent() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-unprepared").await;
+        let mut one = plan(&[("a.rs", true)]);
+        let u = prepare(&mut run, &state, HEAD, &one).await;
+        assert!(matches!(u, Update::ViewedPrepared(_)), "{u:?}");
+        one.marks[0].path = "other.rs".into();
+        run.send(Command::SendViewed(one.clone())).await;
+        run.until(|u| matches!(u, Update::ViewedRefused { .. }))
+            .await;
+        state.contexts.lock().unwrap().push_back(Err(lost()));
+        run.send(Command::PrepareViewed(one)).await;
+        let u = run
+            .until(|u| matches!(u, Update::ViewedRefused { .. }))
+            .await;
+        assert!(format!("{u:?}").contains("timed out"), "{u:?}");
+        assert!(state.marked.lock().unwrap().is_empty());
+    }
+
+    /// Read-only: the provider refuses, whatever asks (NEX-82).
+    #[tokio::test]
+    async fn read_only_sends_no_mark() {
+        let state = Arc::new(State::default());
+        let ready = || state.contexts.lock().unwrap().push_back(Ok(context(HEAD)));
+        let locked = crate::provider::Guarded::new(Fake(state.clone()), true);
+        ready();
+        let sent = crate::viewed::send(&locked, &plan(&[("a.rs", true)])).await;
+        assert!(
+            matches!(outcomes(&sent)[0], Outcome::NotSent(why) if why.contains("read-only")),
+            "{sent:?}"
+        );
+        assert!(state.marked.lock().unwrap().is_empty());
+        let open = crate::provider::Guarded::new(Fake(state.clone()), false);
+        ready();
+        let sent = crate::viewed::send(&open, &plan(&[("a.rs", true)])).await;
+        assert_eq!(sent.done(), 1);
+    }
+
+    /// Review of #656: the user can leave the question open for hours. The
+    /// head is read again before each request, and another head than the
+    /// one the user read sends nothing. Nothing sent: no marks are read.
+    #[tokio::test(start_paused = true)]
+    async fn the_head_is_checked_again_before_each_request() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-head-again").await;
+        let next = || state.contexts.lock().unwrap().push_back(Ok(context(NEXT)));
+        let one = plan(&[("a.rs", true)]);
+        let u = prepare(&mut run, &state, HEAD, &one).await;
+        assert!(matches!(u, Update::ViewedPrepared(_)), "{u:?}");
+        next();
+        let (sent, failed) = send_now(&mut run, &state, &one, Err(lost())).await;
+        assert!(
+            matches!(outcomes(&sent)[0], Outcome::NotSent(why)
+                if why.contains("aaaaaaa then, bbbbbbb now")),
+            "{sent:?}"
+        );
+        assert!(state.marked.lock().unwrap().is_empty());
+        assert_eq!(
+            (failed, state.viewed_calls.load(Ordering::SeqCst)),
+            (None, 0)
+        );
+
+        // It moves between two requests: only the first one went.
+        let names: Vec<String> = (0..=BATCH).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        let many = plan(&many);
+        let u = prepare(&mut run, &state, HEAD, &many).await;
+        assert!(matches!(u, Update::ViewedPrepared(_)), "{u:?}");
+        state.contexts.lock().unwrap().push_back(Ok(context(HEAD)));
+        next();
+        let (sent, _) = send_now(&mut run, &state, &many, Err(lost())).await;
+        assert_eq!(sent.done(), BATCH);
+        assert!(
+            matches!(outcomes(&sent)[BATCH], Outcome::NotSent(why) if why.contains("new commits")),
+            "{:?}",
+            outcomes(&sent)[BATCH]
+        );
+        assert_eq!(state.marked.lock().unwrap().len(), 1);
+
+        // The head could not be read: nothing is sent.
+        state.marked.lock().unwrap().clear();
+        let u = prepare(&mut run, &state, HEAD, &one).await;
+        assert!(matches!(u, Update::ViewedPrepared(_)), "{u:?}");
+        state.contexts.lock().unwrap().push_back(Err(lost()));
+        let (sent, _) = send_now(&mut run, &state, &one, Err(lost())).await;
+        assert!(
+            matches!(outcomes(&sent)[0], Outcome::NotSent(why) if why.contains("timed out")),
+            "{sent:?}"
+        );
+        assert!(state.marked.lock().unwrap().is_empty());
+    }
+
+    /// Review of #656: the marks read after the send are the truth. A
+    /// refused file the host shows as marked is done; a mark it does not
+    /// show leaves the refusal. Marks of another head say nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_mark_the_host_shows_is_set() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-shown").await;
+        let plan = plan(&[("a.rs", true), ("b.rs", true), ("c.rs", false)]);
+        let refused = || {
+            state.marked_answers.lock().unwrap().push_back(Ok(Answer {
+                files: (0..3)
+                    .map(|_| {
+                        Err(Error::Host {
+                            host: "github.com".into(),
+                            message: "odd".into(),
+                        })
+                    })
+                    .collect(),
+                head_oid: None,
+            }));
+        };
+        refused();
+        let after = [
+            ("a.rs", Viewed::Viewed),
+            ("b.rs", Viewed::Unviewed),
+            ("c.rs", Viewed::Unviewed),
+        ];
+        let (sent, _) = send(&mut run, &state, &plan, Ok(marks(HEAD, &after))).await;
+        let out = outcomes(&sent);
+        assert_eq!((out[0], out[2]), (&Outcome::Done, &Outcome::Done));
+        assert!(matches!(out[1], Outcome::Failed(_)), "{out:?}");
+
+        refused();
+        let (sent, _) = send(&mut run, &state, &plan, Ok(marks(NEXT, &after))).await;
+        assert!(
+            outcomes(&sent)
+                .iter()
+                .all(|o| matches!(o, Outcome::Failed(_))),
+            "{sent:?}"
+        );
+    }
+
+    /// Review of #656: the viewer may not mark files in this repo, as a
+    /// refusal of each file, of the request, or a plain HTTP 403: one
+    /// request tells it, and no other goes out.
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_permission_stops_the_send() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-forbidden").await;
+        let names: Vec<String> = (0..3 * BATCH).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        let many = plan(&many);
+        let forbidden = || Error::no_permission("github.com".into(), "not allowed");
+        let plain = Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 403: Resource not accessible".into(),
+        };
+        let per_file = Answer {
+            files: (0..BATCH).map(|_| Err(forbidden())).collect(),
+            head_oid: None,
+        };
+        for answer in [Ok(per_file), Err(forbidden()), Err(plain)] {
+            state.marked.lock().unwrap().clear();
+            state.marked_answers.lock().unwrap().push_back(answer);
+            let (sent, _) = send(&mut run, &state, &many, Err(lost())).await;
+            assert_eq!(state.marked.lock().unwrap().len(), 1, "{:?}", sent.files[0]);
+            let out = outcomes(&sent);
+            assert!(matches!(out[0], Outcome::Failed(_)), "{:?}", out[0]);
+            assert!(
+                out[BATCH..]
+                    .iter()
+                    .all(|o| matches!(o, Outcome::NotSent(_))),
+                "{:?}",
+                out[BATCH]
+            );
+        }
+    }
+
+    /// The question names what is marked and what is taken off, the files
+    /// cleaned, and the rest counted.
+    #[test]
+    fn the_question_names_the_files() {
+        let lines = |p: &Plan| crate::viewed::describe(p);
+        let two = lines(&plan(&[("a.rs", true), ("b\u{202e}\u{1b}.rs", true)]));
+        assert_eq!(two[0], "Mark 2 files Viewed on GitHub?");
+        assert!(two.contains(&"a.rs".to_owned()), "{two:?}");
+        assert!(!two.concat().contains(['\u{202e}', '\u{1b}']), "{two:?}");
+        let off = lines(&plan(&[("a.rs", false)]));
+        assert_eq!(off[0], "Mark 1 file not Viewed on GitHub?");
+        assert!(off.contains(&"a.rs (not Viewed)".to_owned()), "{off:?}");
+        let both = lines(&plan(&[("a.rs", true), ("b.rs", false), ("c.rs", false)]));
+        assert_eq!(
+            both[0],
+            "Mark 1 file Viewed and 2 files not Viewed on GitHub?"
+        );
+        let names: Vec<String> = (0..20).map(|i| format!("f{i}")).collect();
+        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        assert!(lines(&plan(&many)).contains(&"and 12 more".to_owned()));
     }
 }
 

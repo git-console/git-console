@@ -290,6 +290,14 @@ enum Flow {
     ConfirmingRerun(Box<ngt_core::rerun::RerunPlan>),
     /// Sent; the PR's ref names it in the outcome (NEX-200).
     SendingRerun(PrId, String),
+    /// The Viewed marks of a diff that left (NEX-297): waiting for the
+    /// PR's head, asking (default No), then sent. `true`: `y` was pressed
+    /// too early.
+    PreparingViewed(Box<ngt_core::viewed::Plan>, bool),
+    ConfirmingViewed(Box<ngt_core::viewed::Plan>),
+    SendingViewed(Box<ngt_core::viewed::Plan>),
+    /// What was not marked and why, file by file: a title and lines.
+    ViewedReport(String, Vec<String>),
 }
 
 /// A review write from the `:` bar (NEX-45). The bar finds the PR and
@@ -570,6 +578,12 @@ pub struct App {
     copy_memory: Memories<&'static str, &'static str>,
     reviewer_memory: Memories<PrId, String>,
     file_picks: crate::components::diff::FilePicks,
+    /// Viewed marks not sent yet, per PR (NEX-297).
+    waiting_marks: crate::components::diff::WaitingMarks,
+    /// PRs whose diff left with marks, to ask about one after another, and
+    /// when the open question was asked (NEX-297).
+    marks_asks: std::collections::VecDeque<ngt_proto::PrId>,
+    marks_asked_ms: i64,
     /// The `f` picker's last choice per kind of view (NEX-270), shared
     /// with each view of that kind, so one opened again finds it.
     facet_memory: std::collections::HashMap<&'static str, crate::components::facets::Shared>,
@@ -813,6 +827,9 @@ impl App {
             copy_memory: Memories::new(VIEW_KINDS_KEPT),
             reviewer_memory: Memories::new(PRS_KEPT),
             file_picks: crate::components::diff::file_picks(),
+            waiting_marks: crate::components::diff::WaitingMarks::default(),
+            marks_asks: std::collections::VecDeque::new(),
+            marks_asked_ms: 0,
             facet_memory: std::collections::HashMap::new(),
             issue_tabs: ngt_core::issues::Tab::defaults(),
             bar: None,
@@ -1036,6 +1053,11 @@ impl App {
     /// The top view gets the key first. Keys it does not use fall through to
     /// the keys that work in every view.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        self.take_key(key);
+        self.next_marks_ask();
+    }
+
+    fn take_key(&mut self, key: KeyEvent) {
         if self
             .active_sent_ms
             .is_none_or(|at| self.now_ms - at >= ACTIVE_EVERY_MS)
@@ -1201,6 +1223,14 @@ impl App {
         }
     }
 
+    /// The Viewed marks the open question is about (NEX-297).
+    pub fn marks_asked(&self) -> Option<&ngt_core::viewed::Plan> {
+        match &self.flow {
+            Some(Flow::PreparingViewed(plan, _) | Flow::ConfirmingViewed(plan)) => Some(plan),
+            _ => None,
+        }
+    }
+
     /// Whether a write dialog (reviewer choice or confirmation) is open.
     pub fn dialog_open(&self) -> bool {
         matches!(
@@ -1212,6 +1242,9 @@ impl App {
                     | Flow::Confirming(_)
                     | Flow::PreparingRerun(..)
                     | Flow::ConfirmingRerun(_)
+                    | Flow::PreparingViewed(..)
+                    | Flow::ConfirmingViewed(_)
+                    | Flow::ViewedReport(..)
             )
         )
     }
@@ -1435,6 +1468,43 @@ impl App {
                     self.notify("cancelled; nothing was sent".into(), false);
                 }
                 _ => self.flow = Some(Flow::PreparingRerun(pr, pr_ref, early)),
+            },
+            // The head is not checked yet: `y` sends nothing (NEX-154).
+            Some(Flow::PreparingViewed(plan, early)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.flow = Some(Flow::PreparingViewed(plan, true));
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.keep_marks(plan.marks.len());
+                }
+                KeyCode::Char('c') if !plain => self.keep_marks(plan.marks.len()),
+                _ => self.flow = Some(Flow::PreparingViewed(plan, early)),
+            },
+            Some(Flow::ConfirmingViewed(plan)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.notify(
+                        format!("sending: Viewed marks{}", self.theme.icons.ellipsis),
+                        false,
+                    );
+                    let pr = plan.pr.clone();
+                    self.marks_sending(&pr, true);
+                    self.flow = Some(Flow::SendingViewed(plan.clone()));
+                    self.send_write(Command::SendViewed(plan));
+                    // The session did not take it.
+                    if self.flow.is_none() {
+                        self.marks_sending(&pr, false);
+                    }
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.keep_marks(plan.marks.len());
+                }
+                KeyCode::Char('c') if !plain => self.keep_marks(plan.marks.len()),
+                _ => self.flow = Some(Flow::ConfirmingViewed(plan)),
+            },
+            Some(Flow::ViewedReport(title, lines)) => match key.code {
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {}
+                KeyCode::Char('c') if !plain => {}
+                _ => self.flow = Some(Flow::ViewedReport(title, lines)),
             },
             Some(Flow::ConfirmingRerun(plan)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
@@ -2170,7 +2240,180 @@ impl App {
             }
             popped.push(view);
         }
+        self.ask_marks(&popped);
         popped
+    }
+
+    /// Diffs with Viewed marks that wait left (NEX-297): each is asked
+    /// about, one after another.
+    fn ask_marks(&mut self, left: &[Box<dyn Component>]) {
+        // Read-only mode (NEX-82): `V` marked nothing.
+        if self.read_only {
+            return;
+        }
+        for id in left.iter().filter_map(|v| v.marks_to_send()) {
+            // On their way: what stays after the answer waits for the next
+            // leave.
+            let sending = |w: &crate::components::diff::Waiting| w.sending;
+            let on_the_way = self.waiting_marks.borrow().get(&id).is_some_and(sending);
+            if !on_the_way && !self.marks_asks.contains(&id) {
+                self.marks_asks.push_back(id);
+            }
+        }
+    }
+
+    /// Ask about the next diff that left with marks, once no other write
+    /// or text is on its way. The dialog opens at once; the PR's head is
+    /// read meanwhile.
+    fn next_marks_ask(&mut self) {
+        while self.flow.is_none() && self.edit.is_none() {
+            let Some(id) = self.marks_asks.pop_front() else {
+                return;
+            };
+            // Its diff is open again: its next leave asks.
+            let open = self
+                .stack
+                .iter()
+                .any(|v| v.marks_to_send().as_ref() == Some(&id));
+            let plan = self
+                .waiting_marks
+                .borrow()
+                .get(&id)
+                .filter(|w| !open && !w.sending && !w.marks.is_empty())
+                .map(|w| Box::new(w.plan(&id)));
+            if let Some(plan) = plan {
+                self.marks_asked_ms = self.now_ms;
+                self.flow = Some(Flow::PreparingViewed(plan.clone(), false));
+                self.send_write(Command::PrepareViewed(plan));
+            }
+        }
+    }
+
+    /// The PR got new commits while the question is open: the marks are
+    /// for the files the user read, so nothing is sent.
+    fn marks_moved(&mut self, event: &AppEvent) {
+        let (Some(plan), head) = (
+            self.marks_asked(),
+            match event {
+                Update::Diff {
+                    id,
+                    diff,
+                    current: true,
+                } => Some((id, diff.diff.head_oid.as_str())),
+                // Only a read that started after the question: the stored
+                // one can be older than the diff.
+                Update::Pr(view) => view
+                    .detail
+                    .as_ref()
+                    .filter(|d| d.fetched_at_ms > self.marks_asked_ms)
+                    .and_then(|d| Some((&view.summary.id, d.head_sha.as_deref()?))),
+                _ => None,
+            },
+        ) else {
+            return;
+        };
+        if let Some((id, head)) = head
+            && *id == plan.pr
+            && head != plan.head_oid
+        {
+            self.flow = Some(Flow::ViewedReport(
+                format!("No Viewed mark was sent ({})", plan.pr_ref),
+                vec![ngt_core::viewed::moved(plan, head)],
+            ));
+        }
+    }
+
+    /// The marks of `pr` are on their way, or their answer came.
+    fn marks_sending(&mut self, pr: &ngt_proto::PrId, on: bool) {
+        if let Some(w) = self.waiting_marks.borrow_mut().get_mut(pr) {
+            w.sending = on;
+        }
+    }
+
+    /// `n` in the dialog: the marks wait for the next time.
+    fn keep_marks(&mut self, n: usize) {
+        let marks = crate::components::status::count(n as u64, "Viewed mark", "Viewed marks");
+        self.notify(
+            format!("{marks} kept here; nothing was sent · the diff's next leave asks again"),
+            false,
+        );
+    }
+
+    /// Viewed marks were sent (NEX-297): what is done or refused no longer
+    /// waits; what was not sent, or is not known, does.
+    fn marks_sent(
+        &mut self,
+        plan: &ngt_core::viewed::Plan,
+        sent: &ngt_core::viewed::Sent,
+        refresh_failed: Option<&str>,
+    ) {
+        use ngt_core::viewed::Outcome;
+        {
+            let mut waiting = self.waiting_marks.borrow_mut();
+            if let Some(w) = waiting
+                .get_mut(&plan.pr)
+                .filter(|w| w.head_oid == plan.head_oid)
+            {
+                w.sending = false;
+                for (mark, outcome) in &sent.files {
+                    let settled = matches!(outcome, Outcome::Done | Outcome::Failed(_));
+                    if settled && w.marks.get(&mark.path) == Some(&mark.viewed) {
+                        w.marks.remove(&mark.path);
+                    }
+                }
+                if w.marks.is_empty() {
+                    waiting.remove(&plan.pr);
+                }
+            }
+        }
+        let all = sent.files.len();
+        let done = sent.done();
+        let files = crate::components::status::count(all as u64, "file", "files");
+        // By why, with the first files of each: the dialog stays short.
+        const WHYS: usize = 5;
+        const NAMES: usize = 5;
+        let problems = sent.problems();
+        let mut lines: Vec<String> = Vec::new();
+        for (why, paths) in problems.iter().take(WHYS) {
+            if let [path] = paths[..] {
+                lines.push(format!("{}: {why}", clean(path)));
+                continue;
+            }
+            lines.push(format!("{} files: {why}", paths.len()));
+            let mut names: Vec<String> = paths.iter().take(NAMES).map(|p| clean(p)).collect();
+            if paths.len() > NAMES {
+                names.push(format!("and {} more", paths.len() - NAMES));
+            }
+            lines.push(format!("  {}", names.join(", ")));
+        }
+        if problems.len() > WHYS {
+            let rest: usize = problems[WHYS..].iter().map(|(_, p)| p.len()).sum();
+            let files = crate::components::status::count(rest as u64, "file", "files");
+            lines.push(format!("{files} more, for other reasons"));
+        }
+        if let Some(head) = &sent.moved_to {
+            let short: String = head.chars().take(7).collect();
+            lines.push(format!(
+                "The PR got new commits while the marks were sent (now {short}): the files \
+                 marked can differ from those you read."
+            ));
+        }
+        if let Some(why) = refresh_failed {
+            lines.push(format!(
+                "Reading the marks again failed ({why}): those on screen are from before."
+            ));
+        }
+        if lines.is_empty() {
+            return self.say(Message::success(format!(
+                "Viewed marks sent for {files} ({})",
+                plan.pr_ref
+            )));
+        }
+        self.message = None;
+        self.flow = Some(Flow::ViewedReport(
+            format!("Viewed marks set on {done} of {files} of {}", plan.pr_ref),
+            lines,
+        ));
     }
 
     /// The PR the session keeps fresh, and the read that keeps it so: the
@@ -2931,6 +3174,7 @@ impl App {
                 }
                 view.update(&Update::Scope(self.scope.clone()));
                 view.share_file_picks(&self.file_picks);
+                view.share_viewed(&self.waiting_marks, self.read_only);
                 view.share_preview(&self.pane);
                 let facets = self.facet_memory.entry(view.name()).or_default();
                 view.share_facet_memory(facets);
@@ -3048,6 +3292,7 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.share_file_picks(&self.file_picks);
+                view.share_viewed(&self.waiting_marks, self.read_only);
                 self.stack.push(Box::new(view));
             }
             Action::Send(Command::PrepareRerun { pr, job_id }) => {
@@ -3294,6 +3539,12 @@ impl App {
 
     /// Give a worker result to every view on the stack.
     pub fn update(&mut self, event: &AppEvent) {
+        self.marks_moved(event);
+        self.take_update(event);
+        self.next_marks_ask();
+    }
+
+    fn take_update(&mut self, event: &AppEvent) {
         let scope_changed = matches!(event, Update::Scope(s) if *s != self.scope);
         let waited = (self.stack.len(), self.top().waiting());
         if self.awaited.is_some()
@@ -3334,6 +3585,8 @@ impl App {
                 self.copy_memory.clear();
                 self.reviewer_memory.clear();
                 self.file_picks.borrow_mut().clear();
+                self.waiting_marks.borrow_mut().clear();
+                self.marks_asks.clear();
                 self.facet_memory.clear();
                 // What the old account's views asked for.
                 self.kept.borrow_mut().clear();
@@ -3459,6 +3712,33 @@ impl App {
                         *kind,
                         format!("{text}; nothing was sent"),
                     ));
+                }
+            }
+            Update::ViewedPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingViewed(p, _)) if p == plan) =>
+            {
+                self.flow = Some(Flow::ConfirmingViewed(plan.clone()));
+            }
+            Update::ViewedRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingViewed(p, _) | Flow::SendingViewed(p)) if p.pr == *pr) =>
+            {
+                let pr_ref = match self.flow.take() {
+                    Some(Flow::PreparingViewed(p, _) | Flow::SendingViewed(p)) => {
+                        self.marks_sending(&p.pr, false);
+                        p.pr_ref.to_string()
+                    }
+                    _ => String::new(),
+                };
+                self.flow = Some(Flow::ViewedReport(
+                    format!("No Viewed mark was sent ({pr_ref})"),
+                    vec![message.clone()],
+                ));
+            }
+            Update::ViewedSent {
+                pr,
+                sent,
+                refresh_failed,
+            } if matches!(&self.flow, Some(Flow::SendingViewed(p)) if p.pr == *pr) => {
+                if let Some(Flow::SendingViewed(plan)) = self.flow.take() {
+                    self.marks_sent(&plan, sent, refresh_failed.as_deref());
                 }
             }
             Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr, ..)) if *pr == plan.pr) =>
@@ -3791,6 +4071,27 @@ impl App {
         }
     }
 
+    /// The Viewed marks' question, who sends them, and the files (NEX-297).
+    fn marks_lines(&self, plan: &ngt_core::viewed::Plan, room: usize) -> Vec<Line<'static>> {
+        let t = &self.theme;
+        let described = ngt_core::viewed::describe(plan);
+        let mut lines = Vec::new();
+        for (i, l) in described.iter().enumerate() {
+            let style = if i == 0 { t.body } else { t.muted };
+            lines.extend(
+                wrap(&clean(l), room)
+                    .into_iter()
+                    .map(|part| Line::styled(format!(" {part}"), style)),
+            );
+            if i == 0
+                && let Some(account) = &self.account
+            {
+                lines.push(Line::styled(format!(" as {}", clean(account)), t.muted));
+            }
+        }
+        lines
+    }
+
     /// The reviewer choice or the confirmation of a write, over the view.
     fn render_dialog(&self, frame: &mut Frame, area: Rect) {
         let t = &self.theme;
@@ -3897,6 +4198,59 @@ impl App {
                     ],
                     rows,
                 )
+            }
+            // Opened at once, with the files to mark (NEX-297).
+            Some(Flow::PreparingViewed(plan, early)) => {
+                let mut lines = self.marks_lines(plan, room);
+                lines.push(if *early {
+                    Line::styled(
+                        " y waits until the head is checked; nothing was sent",
+                        t.warn,
+                    )
+                } else {
+                    Line::styled(
+                        format!(" checking the head on GitHub{}", t.icons.ellipsis),
+                        t.muted,
+                    )
+                });
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "yes, once checked"), ("n/q/esc/enter", "keep local")],
+                    lines,
+                )
+            }
+            Some(Flow::ConfirmingViewed(plan)) => (
+                "confirm · nothing is sent without y",
+                &[("y", "yes"), ("n/q/esc/enter", "keep local")],
+                self.marks_lines(plan, room),
+            ),
+            Some(Flow::ViewedReport(title, lines)) => {
+                let mut rows: Vec<Line<'static>> = wrap(&clean(title), room)
+                    .into_iter()
+                    .map(|part| Line::styled(format!(" {part}"), t.body))
+                    .collect();
+                // The box shows what fits: a small screen counts the rest.
+                let fits = usize::from(area.height)
+                    .saturating_sub(rows.len() + 3)
+                    .max(1);
+                let all: Vec<String> = lines.iter().flat_map(|l| wrap(&clean(l), room)).collect();
+                let shown = if all.len() <= fits {
+                    all.len()
+                } else {
+                    fits - 1
+                };
+                rows.extend(
+                    all[..shown]
+                        .iter()
+                        .map(|l| Line::styled(format!(" {l}"), t.warn)),
+                );
+                if all.len() > shown {
+                    rows.push(Line::styled(
+                        format!(" {} {} more lines", t.icons.ellipsis, all.len() - shown),
+                        t.muted,
+                    ));
+                }
+                ("viewed marks", &[("n/q/esc/enter", "close")], rows)
             }
             // Opened at once (NEX-169): the run is read in the user lane.
             Some(Flow::PreparingRerun(_, pr_ref, early)) => {

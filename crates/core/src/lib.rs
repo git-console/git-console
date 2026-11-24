@@ -63,6 +63,7 @@ pub mod timing;
 pub mod triage;
 pub mod update;
 pub mod verify;
+pub mod viewed;
 pub mod watch;
 pub mod web;
 pub mod writes;

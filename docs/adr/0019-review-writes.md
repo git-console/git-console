@@ -112,3 +112,32 @@ Checked on github.com with a private sandbox repo on the Free plan
 - The live CLI run: a dry run, `--confirm` merged (squash), a second dry
   run said "merged already"; a push after the dry run gave `plan_stale`
   (exit 11) and nothing was sent.
+
+## Amended 2026-11-24 (NEX-297): Viewed marks, one question for many files
+Founder decision D3 (2026-11-03). `V` in the diff marks files in memory
+while the user reads; one dialog sends them when the diff leaves. The
+same three steps:
+- **Prepare** reads the PR's head (1 point). Another head than the one
+  the user read: refused, nothing is sent. The dialog opens at once and
+  names the files; `y` waits for the answer. New commits that show while
+  it is open close it. Several diffs that leave at once are asked about
+  one after another.
+- **Confirm** asks once for all files of a PR. `n`, Esc, `q` and Enter
+  keep the marks local; quitting sends nothing.
+- **Send once**: one mutation with a field per file (`markFileAsViewed`,
+  `unmarkFileAsViewed`), at most 50 files in a request, so 100 files do
+  not take 100 seconds at one write a second. 50 is the batch of GitHub's
+  own VS Code extension, which says that more risks a timeout
+  (`BATCH_SIZE` in `pullRequestModel.ts`, read 2026-11-24); GitHub stops
+  a request after 10 s. GitHub answers each field on its own (seen with
+  an unknown node, 2026-11-24): a field with a value ran, whatever else
+  failed. The mutation takes no expected head and no `commitOID`, so the
+  head is read again before each request (1 point), and the answer's
+  `headRefOid` tells that the PR moved in between; the rest is then not
+  sent. Marking is idempotent, but a lost answer is still not sent again.
+  The marks are read after every send that went out: a mark it shows is
+  set; one it does not show leaves the outcome (a lost answer stays "not
+  known", and waits for the next leave with what was not sent).
+
+A refused file keeps its old mark and says why, file by file. The
+success answer was not seen live: no test writes to a real repo.

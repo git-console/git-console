@@ -109,6 +109,7 @@ back to threads. (c) Hits on `;` and `,`. Recommend (a). It keeps one
 meaning per key across views.
 
 **P1.3 Mark Viewed on GitHub from the diff (M, medium risk: a new write). D3.**
+Built in NEX-297; `docs/specs/design.md` and ADR 0019 hold what shipped.
 Use GitHub's `markFileAsViewed` and `unmarkFileAsViewed`, through a new
 provider capability. One key marks the file on top and goes to the next
 unviewed file, as Gerrit's `M` does and as tuicr #575 asks. The pane's

@@ -382,6 +382,15 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "since review",
     },
+    // NEX-297 (founder 2026-11-03, D3 c): pairs with the pane's `V`.
+    Entry {
+        keys: &[Key::char('V')],
+        hint: "V",
+        label: "mark viewed on GitHub, sent when you leave",
+        priority: 7,
+        group: Group::Act,
+        short: "mark viewed",
+    },
     // NEX-301: `b` is "all text, or folded" in the PR view and the issue
     // view too.
     Entry {
@@ -551,7 +560,8 @@ const SEARCH: usize = 29;
 const CLEAR: usize = 30;
 const PICK: usize = 31;
 const SINCE: usize = 32;
-const ALL_TEXT: usize = 33;
+const MARK: usize = 33;
+const ALL_TEXT: usize = 34;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -776,6 +786,44 @@ const WRAP_ROWS: usize = 100;
 /// each diff it opens: the diff of the same PR, opened again in the same
 /// run, puts the pane's cursor on that row.
 pub type FilePicks = Rc<RefCell<Memories<PrId, String>>>;
+
+/// The Viewed marks the user set with `V` and did not send yet (NEX-297),
+/// per PR. The app owns them and shares them with each diff it opens: a
+/// diff that leaves and comes back shows them again. Only in memory: a
+/// mark is GitHub's, and ngt holds none of its own.
+pub type WaitingMarks = Rc<RefCell<HashMap<PrId, Waiting>>>;
+
+/// A PR's marks that wait, for the head whose files the user read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub pr_ref: ngt_proto::PrRef,
+    /// The PR's host ID.
+    pub node_id: String,
+    pub head_oid: String,
+    /// By path: `true` marks it Viewed, `false` takes the mark back.
+    pub marks: BTreeMap<String, bool>,
+    /// They are on their way: `V` changes none of them until the answer.
+    pub sending: bool,
+}
+
+impl Waiting {
+    pub fn plan(&self, pr: &PrId) -> ngt_core::viewed::Plan {
+        ngt_core::viewed::Plan {
+            pr: pr.clone(),
+            pr_ref: self.pr_ref.clone(),
+            node_id: self.node_id.clone(),
+            head_oid: self.head_oid.clone(),
+            marks: self
+                .marks
+                .iter()
+                .map(|(path, viewed)| ngt_core::viewed::Mark {
+                    path: path.clone(),
+                    viewed: *viewed,
+                })
+                .collect(),
+        }
+    }
+}
 
 /// A new [`FilePicks`].
 pub fn file_picks() -> FilePicks {
@@ -1100,6 +1148,10 @@ pub struct DiffView {
     file_viewed: Vec<Option<Viewed>>,
     /// Reading the marks failed: why.
     viewed_error: Option<String>,
+    /// The marks `V` set that were not sent yet (NEX-297).
+    waiting: WaitingMarks,
+    /// ngt sends no writes: `V` is not offered.
+    read_only: bool,
     /// Files asked for syntax colour for this diff, while in view
     /// (NEX-72), and read ahead (NEX-156).
     asked: HashSet<String>,
@@ -1236,6 +1288,8 @@ impl DiffView {
             viewed: None,
             file_viewed: Vec::new(),
             viewed_error: None,
+            waiting: WaitingMarks::default(),
+            read_only: false,
             asked: HashSet::new(),
             ahead: HashSet::new(),
             coloured: HashSet::new(),
@@ -1730,6 +1784,148 @@ impl DiffView {
         match (&self.diff, &self.viewed) {
             (Some(d), Some(v)) => v.head_oid == d.diff.head_oid,
             _ => false,
+        }
+    }
+
+    /// The marks `V` set and did not send yet (NEX-297): for the PR's diff
+    /// at the head the user read.
+    fn marks_here(&self) -> Option<Ref<'_, BTreeMap<String, bool>>> {
+        if self.versions.is_some() || self.shown_commit().is_some() {
+            return None;
+        }
+        let head = &self.diff.as_ref()?.diff.head_oid;
+        Ref::filter_map(self.waiting.borrow(), |w| {
+            let w = w.get(self.id()).filter(|w| w.head_oid == *head)?;
+            Some(&w.marks)
+        })
+        .ok()
+    }
+
+    /// The mark that waits on file `i`.
+    fn waits_for(&self, i: usize) -> Option<bool> {
+        self.marks_here()?.get(&self.files().get(i)?.path).copied()
+    }
+
+    /// File `i`'s mark with the one that waits.
+    fn viewed_or_waits(&self, i: usize) -> Option<Viewed> {
+        match self.waits_for(i) {
+            Some(true) => Some(Viewed::Viewed),
+            Some(false) => Some(Viewed::Unviewed),
+            None => self.file_viewed.get(i).copied().flatten(),
+        }
+    }
+
+    /// `1 to send`, for the header and the pane (NEX-297).
+    fn to_send(&self) -> Option<String> {
+        let n = self.marks_here()?.len();
+        (n > 0).then(|| format!("{n} to send"))
+    }
+
+    /// `V` (NEX-297): mark the file on top Viewed, here, and go to the next
+    /// file not viewed. On a file that waits, the mark is taken back; on
+    /// one viewed on GitHub, `V` takes that mark off. All are sent when
+    /// the diff leaves, after one question.
+    fn mark_file(&mut self) {
+        let (Some(i), Some(d)) = (self.file_at(self.top.get()), self.diff.clone()) else {
+            return self.note("no file on screen");
+        };
+        let head = &d.diff.head_oid;
+        let path = self.files()[i].path.clone();
+        let Some(node_id) = self.node_id.clone() else {
+            return;
+        };
+        // The change since my review can hold a file that is not the PR's.
+        if !self.markable(i) {
+            return self.note("not a file of this PR as GitHub lists it: no Viewed mark");
+        }
+        if self
+            .waiting
+            .borrow()
+            .get(self.id())
+            .is_some_and(|w| w.sending)
+        {
+            return self.note("the marks of this PR are on their way: wait for the answer");
+        }
+        let viewed = self.file_viewed.get(i).copied().flatten() == Some(Viewed::Viewed);
+        let taken_back = {
+            let mut waiting = self.waiting.borrow_mut();
+            let w = waiting
+                .entry(self.pr.id.clone())
+                .or_insert_with(|| Waiting {
+                    pr_ref: self.pr.pr_ref.clone(),
+                    node_id,
+                    head_oid: head.clone(),
+                    marks: BTreeMap::new(),
+                    sending: false,
+                });
+            // Marks for another head are not for these files.
+            if w.head_oid != *head {
+                w.head_oid.clone_from(head);
+                w.marks.clear();
+            }
+            let taken_back = w.marks.remove(&path).is_some();
+            if !taken_back {
+                w.marks.insert(path, !viewed);
+            }
+            if w.marks.is_empty() {
+                waiting.remove(&self.pr.id);
+            }
+            taken_back
+        };
+        if taken_back {
+            return self.note("mark taken back");
+        }
+        if viewed {
+            return self.note("mark taken off here · sent on leave");
+        }
+        let n = self.files().len();
+        let next = (1..n)
+            .map(|k| (i + k) % n)
+            .filter(|&j| self.markable(j) && self.viewed_or_waits(j) != Some(Viewed::Viewed))
+            .find_map(|j| self.file_place(j));
+        match next {
+            Some(at) => {
+                self.top.set(at);
+                self.note("marked here · sent on leave");
+            }
+            None => self.note("marked here · sent on leave · no other file to view"),
+        }
+    }
+
+    /// Only the file on top keeps `V` from acting.
+    fn mark_hidden_here(&self) -> bool {
+        self.narrowed()
+            && !self.read_only
+            && self.node_id.is_some()
+            && self.current
+            && self
+                .file_at(self.top.get())
+                .is_some_and(|i| !self.markable(i))
+    }
+
+    /// `V` can mark file `i`. The change since my review (`i`) also lists
+    /// files the PR does not have (a revert, the base's): there, only one
+    /// GitHub listed for this head.
+    fn markable(&self, i: usize) -> bool {
+        !self.narrowed() || self.file_viewed.get(i).copied().flatten().is_some()
+    }
+
+    /// The PR's diff is of `head` now: marks for another head are not for
+    /// the files the user reads (NEX-297).
+    fn drop_old_marks(&mut self, head: &str) {
+        let old = self
+            .waiting
+            .borrow()
+            .get(self.id())
+            .filter(|w| w.head_oid != head)
+            .map(|w| w.marks.len());
+        if let Some(n) = old {
+            self.waiting.borrow_mut().remove(self.id());
+            let marks = super::status::count(n as u64, "Viewed mark", "Viewed marks");
+            self.said = Some((
+                format!("the PR has new commits: {marks} not sent dropped"),
+                true,
+            ));
         }
     }
 
@@ -3418,7 +3614,7 @@ impl DiffView {
         let start = self.file_at(self.top.get()).map_or(0, |i| i + 1);
         let unviewed = |i: &usize| {
             matches!(
-                self.file_viewed[*i],
+                self.viewed_or_waits(*i),
                 Some(Viewed::Unviewed | Viewed::Changed)
             )
         };
@@ -3914,6 +4110,11 @@ impl DiffView {
                 t.warn,
             ));
         }
+        // The marks `V` set that wait (NEX-297): the pane says them when
+        // it shows.
+        if let Some(text) = self.to_send().filter(|_| !pane) {
+            spans.push(Span::styled(format!("· {text} "), t.pending));
+        }
         spans.push(Span::styled("· i whole PR", t.muted));
         let here: usize = self.file_threads.iter().sum();
         let elsewhere = self.list.len().saturating_sub(here);
@@ -4031,6 +4232,12 @@ impl DiffView {
             text.push(' ');
             // Before the head: a narrow header keeps it.
             spans.insert(viewed_at, Span::raw(text));
+        }
+        // The marks `V` set that wait (NEX-297), also when GitHub's are not
+        // known or `/` filters: what leaves is always said.
+        // Before GitHub's count: a narrow header keeps it.
+        if let Some(text) = self.to_send().filter(|_| !pane) {
+            spans.insert(viewed_at, Span::styled(format!("· {text} "), t.pending));
         }
         if let Some(e) = &self.viewed_error {
             spans.push(Span::styled(
@@ -5190,6 +5397,11 @@ impl DiffView {
             Some(Viewed::Changed) => tail.push_str(" · changed since viewed"),
             Some(Viewed::Unviewed) | None => {}
         }
+        let waits = match self.waits_for(i) {
+            Some(true) => " · viewed, to send",
+            Some(false) => " · not viewed, to send",
+            None => "",
+        };
         if let Some(seen) = self.file_seen(i) {
             tail.push_str(&seen);
         }
@@ -5200,7 +5412,8 @@ impl DiffView {
         let status = status_style(&f.status, t);
         let lead_w = width(t.icons.rule) + 1 + width(&letter) + 1;
         // Two rule cells stay at the end.
-        let room = cols.saturating_sub(lead_w + counts_w + width(&hidden) + width(&tail) + 2);
+        let room = cols
+            .saturating_sub(lead_w + counts_w + width(&hidden) + width(waits) + width(&tail) + 2);
         // The file's own name stays whole (review of #369): a squeezed
         // path shows `⋯/name`, and the end of the line gives way.
         let base = name.rsplit_once('/').map_or(name.as_str(), |(_, b)| b);
@@ -5212,7 +5425,7 @@ impl DiffView {
         } else {
             fit_middle(&name, room.max(8), t.icons.ellipsis)
         };
-        let used = lead_w + width(&name) + counts_w + width(&hidden) + width(&tail);
+        let used = lead_w + width(&name) + counts_w + width(&hidden) + width(waits) + width(&tail);
         let fill = cols.saturating_sub(used);
         let mut spans = vec![
             Span::styled(format!("{} ", t.icons.rule), t.rule),
@@ -5222,6 +5435,7 @@ impl DiffView {
         spans.extend(self.marked(name, t.body, t));
         spans.extend(counts);
         spans.push(Span::styled(hidden, t.notable));
+        spans.push(Span::styled(waits, t.pending));
         spans.push(Span::styled(tail, t.muted));
         spans.push(Span::styled(t.icons.rule.repeat(fill), t.rule));
         Line::from(spans)
@@ -5522,6 +5736,9 @@ impl DiffView {
             if let Some(v) = viewed_text {
                 line.push(v);
             }
+            if let Some(text) = self.to_send() {
+                line.push(Span::styled(format!(" · {text}"), t.pending));
+            }
             if let Some(gap) = room.checked_sub(w(&line) + w(&right) + 1) {
                 line.push(Span::raw(" ".repeat(gap + 1)));
                 line.extend(right);
@@ -5655,7 +5872,16 @@ impl DiffView {
                         // of #368). A commit's files have none: Viewed is
                         // the PR's (NEX-258), and so have a versions diff's.
                         if self.shown_commit().is_none() && self.versions.is_none() {
+                            // A mark that waits has the pending tone: `V`,
+                            // or `-` for one taken off (NEX-297).
+                            let waits = self.waits_for(*index);
                             right.push(match self.file_viewed.get(*index).copied().flatten() {
+                                _ if waits == Some(true) => {
+                                    Span::styled(format!(" {}", i.viewed), t.pending)
+                                }
+                                _ if waits == Some(false) => {
+                                    Span::styled(format!(" {}", i.none), t.pending)
+                                }
                                 Some(Viewed::Viewed) => {
                                     Span::styled(format!(" {}", i.viewed), t.faint)
                                 }
@@ -6357,6 +6583,16 @@ impl Component for DiffView {
     }
 
     /// The hunks seen since the last save (NEX-258), for the local state.
+    fn share_viewed(&mut self, waiting: &WaitingMarks, read_only: bool) {
+        self.waiting = Rc::clone(waiting);
+        self.read_only = read_only;
+    }
+
+    fn marks_to_send(&self) -> Option<PrId> {
+        let waits = self.waiting.borrow().contains_key(self.id());
+        (waits && self.versions.is_none()).then(|| self.id().clone())
+    }
+
     fn saves(&self) -> Option<Command> {
         if !self.fresh.replace(false) {
             return None;
@@ -6643,7 +6879,7 @@ impl Component for DiffView {
         }
         // A versions diff is not the PR's: no writes, no Viewed marks
         // (NEX-233).
-        if self.versions.is_some() && matches!(index, APPROVE | COMMENT | ACT | UNVIEWED) {
+        if self.versions.is_some() && matches!(index, APPROVE | COMMENT | ACT | UNVIEWED | MARK) {
             return false;
         }
         // A commit's diff is not the PR's either: no line writes, no
@@ -6652,7 +6888,7 @@ impl Component for DiffView {
         if self.commit.is_some()
             && matches!(
                 index,
-                APPROVE | COMMENT | ACT | UNVIEWED | ORDER | MORE | WHOLE | UNFOLD
+                APPROVE | COMMENT | ACT | UNVIEWED | MARK | ORDER | MORE | WHOLE | UNFOLD
             )
         {
             return false;
@@ -6718,6 +6954,16 @@ impl Component for DiffView {
                 self.node_id.is_some() && super::pr_detail::offered(WriteKind::Approve, &self.pr)
             }
             COMMENT => self.node_id.is_some(),
+            // For the head the PR has, as far as ngt knows (NEX-297).
+            MARK => {
+                !self.read_only
+                    && self.node_id.is_some()
+                    && self.current
+                    && !self.files().is_empty()
+                    && self
+                        .file_at(self.top.get())
+                        .is_none_or(|i| self.markable(i))
+            }
             ACT => self.node_id.is_some() && self.shown().threads > 0,
             _ => true,
         }
@@ -6731,8 +6977,15 @@ impl Component for DiffView {
             FILE => free && !self.files().is_empty(),
             // `i` says why it has nothing to narrow to (NEX-299).
             SINCE => free && self.versions.is_none() && self.diff.is_some(),
+            // On a file that is not the PR's, `V` says so.
+            MARK => free && self.mark_hidden_here(),
             _ => false,
         }
+    }
+
+    /// `V` keeps its cell on a file it cannot mark, so no key moves.
+    fn reserved(&self, index: usize) -> bool {
+        index == MARK && self.pane.is_none() && self.menu.is_none() && self.mark_hidden_here()
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -6874,6 +7127,7 @@ impl Component for DiffView {
                 return Action::Send(Command::DiffHideSpace(self.hide_space));
             }
             (UNVIEWED, _) => self.next_unviewed(),
+            (MARK, _) => self.mark_file(),
             (UNSEEN, _) => self.next_unseen(),
             (ORDER, _) => {
                 let order = self
@@ -7001,6 +7255,15 @@ impl Component for DiffView {
         if self.versions.is_some() {
             self.update_versions(event);
             return;
+        }
+        if let Update::Diff {
+            id,
+            diff,
+            current: true,
+        } = event
+            && id == self.id()
+        {
+            self.drop_old_marks(&diff.diff.head_oid);
         }
         match event {
             // While a commit shows, the PR's diff waits for `C` or Esc.

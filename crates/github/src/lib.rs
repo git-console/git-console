@@ -886,6 +886,14 @@ impl Provider for GitHub {
         actions::runs_for_head(&self.client, full_name, head_sha).await
     }
 
+    async fn set_viewed(
+        &self,
+        node_id: &str,
+        marks: &[ngt_core::viewed::Mark],
+    ) -> Result<ngt_core::viewed::Answer> {
+        viewed::set_viewed(&self.client, node_id, marks).await
+    }
+
     async fn rerun_failed(&self, full_name: &str, run_id: u64) -> Result<()> {
         actions::rerun_failed(&self.client, full_name, run_id).await
     }

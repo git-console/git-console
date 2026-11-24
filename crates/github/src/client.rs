@@ -370,6 +370,23 @@ impl Client {
         decode(&self.host, &headers, &bytes, Asked::Mutation)
     }
 
+    /// Run one GraphQL mutation of several fields, sent once as `mutate`:
+    /// one answer or error for each of `fields` (their names in `query`),
+    /// in order. GitHub answers each on its own.
+    pub async fn mutate_each(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+        fields: &[String],
+    ) -> Result<Vec<Result<serde_json::Value>>> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let mut last = self.space_mutation().await;
+        let sent = self.send_once(&body).await;
+        *last = Some(Instant::now());
+        let (headers, bytes) = sent.map_err(refused_write)?;
+        decode_each(&self.host, &headers, &bytes, fields)
+    }
+
     /// Wait until `mutation_gap` has passed since the last write ended.
     /// Hold the guard while the write is sent, then stamp its end: a
     /// write that waited behind a slow read still keeps the gap.
@@ -982,6 +999,11 @@ fn refused_write(e: Error) -> Error {
         Error::Host { host, message } if message.starts_with("HTTP 422") => {
             Error::HostRefused { host, message }
         }
+        // GitHub stopped it after 10 s: it can have run, as after any 5xx.
+        Error::Host { host, message } if message.starts_with(TIMED_OUT) => Error::Host {
+            host,
+            message: format!("HTTP 5xx: {message}"),
+        },
         other => other,
     }
 }
@@ -1018,6 +1040,120 @@ enum Asked {
     Partial,
     /// A mutation: an `UNPROCESSABLE` error is a refusal (NEX-196).
     Mutation,
+}
+
+/// What one error of an answer means.
+fn error_of(host: &Host, headers: &HeaderMap, first: &GqlError, asked: Asked) -> Error {
+    let bad = |what: String| Error::Host {
+        host: host.to_string(),
+        message: what,
+    };
+    if first.kind.as_deref() == Some("RATE_LIMITED")
+        || first.message.to_ascii_lowercase().contains("rate limit")
+    {
+        // GraphQL rate limits come as HTTP 200; the headers say how long.
+        return Error::RateLimited {
+            host: host.to_string(),
+            retry_after_secs: rate_limit_wait(headers, b"").unwrap_or(60),
+        };
+    }
+    if first.kind.as_deref() == Some("RESOURCE_LIMITS_EXCEEDED") {
+        // Since 2025-09 a costly query stops with partial data (NEX-76).
+        // Nothing of it is stored; the same query would stop again.
+        return bad(format!("{TOO_MUCH} (resource limits)"));
+    }
+    if first.kind.as_deref() == Some("NOT_FOUND") {
+        // A node that is gone, or that this token cannot see.
+        return Error::NotFound {
+            what: host_text(&first.message),
+        };
+    }
+    if asked == Asked::Mutation && first.kind.as_deref() == Some("FORBIDDEN") {
+        // The viewer may not do this here ("does not have the correct
+        // permissions to execute"): nothing applied, and the repo's
+        // other issues get the same answer (review of #610).
+        return Error::no_permission(host.to_string(), &host_text(&first.message));
+    }
+    if asked == Asked::Mutation && first.kind.as_deref() == Some("UNPROCESSABLE") {
+        // GitHub refused the write as it is: a stale head, a merge
+        // method or queue the repo does not have, a merged PR
+        // (`write_sandbox_answers.json`). Retrying gives the same.
+        return Error::HostRefused {
+            host: host.to_string(),
+            message: host_text(&first.message),
+        };
+    }
+    bad(host_text(&first.message))
+}
+
+/// `decode` for a mutation of several fields. A field with a value ran,
+/// whatever else failed; a field without one takes the error that names
+/// it, else one that names no field.
+fn decode_each(
+    host: &Host,
+    headers: &HeaderMap,
+    bytes: &[u8],
+    fields: &[String],
+) -> Result<Vec<Result<serde_json::Value>>> {
+    let env: Envelope<serde_json::Value> =
+        serde_json::from_slice(bytes).map_err(|e| Error::Host {
+            host: host.to_string(),
+            message: format!("unexpected answer: {e}"),
+        })?;
+    let error = |e: &GqlError| {
+        let saml = e
+            .extensions
+            .as_ref()
+            .and_then(|x| x.get("saml_failure"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        let denied = crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host);
+        match (denied, error_of(host, headers, e, Asked::Mutation)) {
+            (Some(d), _) => d.error(host),
+            // No type and no field: GitHub does not say what ran.
+            (None, Error::Host { host, message }) if e.kind.is_none() && e.path.is_none() => {
+                Error::Host {
+                    host,
+                    message: format!("unexpected answer: {message}"),
+                }
+            }
+            (None, e) => e,
+        }
+    };
+    let names = |e: &GqlError, field: &str| {
+        let first = e.path.as_ref().and_then(|p| p.first()?.as_str());
+        first == Some(field)
+    };
+    let any = env
+        .errors
+        .iter()
+        .find(|e| !fields.iter().any(|f| names(e, f)));
+    let Some(mut data) = env.data.filter(serde_json::Value::is_object) else {
+        return Err(match any.or(env.errors.first()) {
+            Some(e) => error(e),
+            None => Error::Host {
+                host: host.to_string(),
+                message: "unexpected answer: no data".into(),
+            },
+        });
+    };
+    Ok(fields
+        .iter()
+        .map(|field| {
+            let value = data.get_mut(field).map(serde_json::Value::take);
+            if let Some(value) = value.filter(|v| !v.is_null()) {
+                return Ok(value);
+            }
+            match env.errors.iter().find(|e| names(e, field)).or(any) {
+                Some(e) => Err(error(e)),
+                // As `write::check_answer`.
+                None => Err(Error::Host {
+                    host: host.to_string(),
+                    message: "GitHub made no change".into(),
+                }),
+            }
+        })
+        .collect())
 }
 
 fn decode<T: DeserializeOwned>(
@@ -1063,45 +1199,7 @@ fn decode<T: DeserializeOwned>(
         return Err(d.error(host));
     }
     if let Some(first) = env.errors.iter().find(|e| !partial || deny(e).is_none()) {
-        if first.kind.as_deref() == Some("RATE_LIMITED")
-            || first.message.to_ascii_lowercase().contains("rate limit")
-        {
-            // GraphQL rate limits come as HTTP 200; the headers say how long.
-            return Err(Error::RateLimited {
-                host: host.to_string(),
-                retry_after_secs: rate_limit_wait(headers, b"").unwrap_or(60),
-            });
-        }
-        if first.kind.as_deref() == Some("RESOURCE_LIMITS_EXCEEDED") {
-            // Since 2025-09 a costly query stops with partial data (NEX-76).
-            // Nothing of it is stored; the same query would stop again.
-            return Err(bad(format!("{TOO_MUCH} (resource limits)")));
-        }
-        if first.kind.as_deref() == Some("NOT_FOUND") {
-            // A node that is gone, or that this token cannot see.
-            return Err(Error::NotFound {
-                what: host_text(&first.message),
-            });
-        }
-        if asked == Asked::Mutation && first.kind.as_deref() == Some("FORBIDDEN") {
-            // The viewer may not do this here ("does not have the correct
-            // permissions to execute"): nothing applied, and the repo's
-            // other issues get the same answer (review of #610).
-            return Err(Error::no_permission(
-                host.to_string(),
-                &host_text(&first.message),
-            ));
-        }
-        if asked == Asked::Mutation && first.kind.as_deref() == Some("UNPROCESSABLE") {
-            // GitHub refused the write as it is: a stale head, a merge
-            // method or queue the repo does not have, a merged PR
-            // (`write_sandbox_answers.json`). Retrying gives the same.
-            return Err(Error::HostRefused {
-                host: host.to_string(),
-                message: host_text(&first.message),
-            });
-        }
-        return Err(bad(host_text(&first.message)));
+        return Err(error_of(host, headers, first, asked));
     }
     let data = env.data.ok_or_else(|| bad("answer has no data".into()))?;
     Ok(Answer {

@@ -161,7 +161,8 @@ actionable.
   to the disk: on macOS that costs about 7 ms per write. A test fills a
   big file in one plain write, not with a loop of saves (NEX-360).
 - Read-only mode (NEX-82): the binary wraps every provider in
-  `provider::Guarded`, which refuses `write` and `rerun_failed`. A new
+  `provider::Guarded`, which refuses `write`, `issue_write`,
+  `rerun_failed` and `set_viewed`. A new
   write method on `Provider` must be refused there too, and get a test in
   `read_only_refuses_every_write_before_it_is_sent`.
 - Each new schema step must also be undone in
@@ -1135,3 +1136,10 @@ actionable.
   never hide an edit. A test patch needs true `@@` lengths: a wrong one
   gives a `Row::Note`, and a test of "no move" then proves nothing
   (`counted` in its tests).
+- Viewed marks (NEX-297, `viewed.rs`): `Provider::set_viewed` answers per
+  file. `viewed::send` reads the head again before each request (a
+  question can be open for hours), and `viewed::settle` takes a mark as
+  set only when the read after the send shows it; a read that does not
+  show it proves nothing. A new write goes into `provider::Guarded`, the session's
+  `write_pending` slot, and the two places that clear prepared writes on
+  an account change.

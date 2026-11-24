@@ -870,3 +870,10 @@ actionable.
 - An unfolded thread's wrapped lines are kept per width
   (`DiffView::wrapped`), since `b` unfolds them all. Clear it where
   `list` changes.
+- Viewed marks that wait (NEX-297) live in the app's `WaitingMarks`, not
+  in the diff view: a diff that left and comes back shows them. They are
+  drawn per frame from that store, only at the head they were set on.
+  `App::take_above` queues them (`ask_marks`) and `next_marks_ask` opens
+  the question after each key and update, so every way out of the
+  diff does; `leave_views` (quit) must not. A test that needs read-only
+  mode sets it before the diff opens: `share_viewed` carries it.

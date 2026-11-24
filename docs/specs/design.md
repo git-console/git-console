@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
 | `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) and commit steps (`C`, `(` `)`) built |
-| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back`; moved code (D7) built, with the rule of the spike, not git's |
+| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back`; moved code (D7) built, with the rule of the spike, not git's; Viewed writes (D3) built: the dialog opens after the diff left, so Esc keeps the marks, not `esc stay` |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -1967,6 +1967,26 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (ascii `#`, `*`, `+`, `-`, `~`, `.`). A file that shows no lines
   (folded, too large) marks what GitHub counts for it. Its column does
   not switch the split view: the width for that counts it.
+- Viewed marks in the diff (NEX-297, founder 2026-11-03: D3 c, diff v3
+  mockup). `V` marks the file on top here and goes to the next file not
+  viewed; the note is `marked here · sent on leave`. In the pane a mark
+  that waits is `V` in the pending tone (`-` for one taken off), and its
+  head counts `2 to send` after the viewed count, in the pending tone.
+  Without the pane the header says it before GitHub's count, so a narrow
+  header keeps it. The file's header says `· viewed, to send`. The count
+  `N viewed` stays GitHub's. When the diff leaves, a dialog opens over the
+  view the user goes to: `Mark 2 files Viewed on GitHub?`, who sends, the
+  PR and the commit, at most 8 files and `and 4 more`, `Only you see
+  Viewed marks.` Its keys: `y yes · n/q/esc/enter keep local`. The mockup
+  drew the dialog over the diff with `esc stay`: the diff has left here,
+  and Esc keeps the marks, so going back to the diff shows them again.
+  After the send: `Viewed marks sent for 2 files`, or a report that
+  groups the files not marked by why, with the first five names of each
+  and at most five whys (3,000 refused files are one line). A refused
+  mark goes back to the old one; a file not sent, or not known, waits for
+  the next leave. In the change since my review the header says `· 1 to
+  send` too, and `V` keeps its cell, blank, on a file that is not the
+  PR's.
 - The diff's links, gap steps and thread text (NEX-301). A hunk's
   `lines 82-86` is a terminal link to `blob/<head>/<path>#L82-L86`, the
   sticky head's too; not for a hunk that only removes, a new file's

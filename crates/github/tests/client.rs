@@ -6391,6 +6391,218 @@ mod actions {
         (server, client)
     }
 
+    fn marks(files: &[(&str, bool)]) -> Vec<ngt_core::viewed::Mark> {
+        files
+            .iter()
+            .map(|(path, viewed)| ngt_core::viewed::Mark {
+                path: (*path).into(),
+                viewed: *viewed,
+            })
+            .collect()
+    }
+
+    /// NEX-297: each file is its own field of one mutation, its path a
+    /// variable, sent once. GitHub answers each field on its own (the
+    /// error's shape is GitHub's, from an unknown node, 2026-11-24).
+    #[tokio::test]
+    async fn viewed_marks_go_in_one_mutation_with_an_answer_per_file() {
+        let (server, client) = client().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").path("/graphql").json_body(json!({
+                    "query": "mutation ($id: ID!, $p0: String!, $p1: String!, $p2: String!) {\n  f0: markFileAsViewed(input: {pullRequestId: $id, path: $p0}) { pullRequest { headRefOid } }\n  f1: unmarkFileAsViewed(input: {pullRequestId: $id, path: $p1}) { pullRequest { headRefOid } }\n  f2: markFileAsViewed(input: {pullRequestId: $id, path: $p2}) { pullRequest { headRefOid } }\n}",
+                    "variables": { "id": "PR_1", "p0": "a \"b\".rs", "p1": "c.rs", "p2": "d.rs" }
+                }));
+                then.status(200).json_body(json!({
+                    "data": {
+                        "f0": { "pullRequest": { "headRefOid": "AB".repeat(20) } },
+                        "f1": null,
+                        "f2": null
+                    },
+                    "errors": [{
+                        "type": "NOT_FOUND",
+                        "path": ["f1"],
+                        "locations": [{ "line": 1, "column": 44 }],
+                        "message": "Could not resolve to a node with the global id of 'PR_1'"
+                    }]
+                }));
+            })
+            .await;
+        let answer = ngt_github::viewed::set_viewed(
+            &client,
+            "PR_1",
+            &marks(&[("a \"b\".rs", true), ("c.rs", false), ("d.rs", true)]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer.head_oid, Some("ab".repeat(20)));
+        assert!(answer.files[0].is_ok(), "{answer:?}");
+        let gone = answer.files[1].as_ref().unwrap_err();
+        assert_eq!(gone.code(), ErrorCode::NotFound);
+        // `null` with no error: no change (ADR 0019).
+        let none = answer.files[2].as_ref().unwrap_err();
+        assert!(none.to_string().contains("GitHub made no change"), "{none}");
+        mock.assert_async().await;
+    }
+
+    /// NEX-297: an answer that fails whole fails whole: a 403, a rate
+    /// limit (429, or GraphQL's with HTTP 200 and no field), a lost answer
+    /// and one that is no answer. Nothing is sent twice.
+    #[tokio::test]
+    async fn a_failed_request_of_viewed_marks_is_sent_once() {
+        let refused = json!({ "message": "Resource not accessible by integration" });
+        let limited = json!({
+            "data": null,
+            "errors": [{ "type": "RATE_LIMITED", "message": "API rate limit exceeded" }]
+        });
+        let cases = [
+            (403, refused.to_string(), Some(false), false),
+            (
+                429,
+                json!({ "message": "slow down" }).to_string(),
+                Some(false),
+                true,
+            ),
+            (200, limited.to_string(), Some(false), true),
+            (502, String::new(), Some(true), false),
+            (200, "<html>".to_owned(), Some(true), false),
+            (
+                200,
+                json!({ "data": null, "errors": [{ "message": "odd", "path": ["f0"] }] })
+                    .to_string(),
+                Some(false),
+                false,
+            ),
+            // No type, no field: GitHub does not say what ran.
+            (
+                200,
+                json!({ "data": null, "errors": [{ "message": "Something went wrong" }] })
+                    .to_string(),
+                Some(true),
+                false,
+            ),
+        ];
+        for (status, body, applied, stops) in cases {
+            let (server, client) = client().await;
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST").path("/graphql");
+                    then.status(status).body(body.clone());
+                })
+                .await;
+            let err = ngt_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                Some(err.may_have_applied()),
+                applied,
+                "{status} {body}: {err}"
+            );
+            assert_eq!(err.stops_all(), stops, "{status} {body}: {err}");
+            mock.assert_calls_async(1).await;
+        }
+    }
+
+    /// Review of #656: a field with a value ran, whatever else the answer
+    /// holds. An error that names no field is for the fields without one
+    /// only; with no type it does not say what ran, so they are lost. A
+    /// field's error can be deeper than the field.
+    #[tokio::test]
+    async fn a_viewed_mark_with_an_answer_is_set_whatever_failed() {
+        let (server, client) = client().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": {
+                        "f0": { "pullRequest": { "headRefOid": "a".repeat(40) } },
+                        "f1": null,
+                        "f2": { "pullRequest": null },
+                        "f3": null
+                    },
+                    "errors": [
+                        { "message": "Something went wrong" },
+                        { "message": "no head", "path": ["f2", "pullRequest"] },
+                        { "type": "RATE_LIMITED", "message": "slow down", "path": ["f3"] }
+                    ]
+                }));
+            })
+            .await;
+        let four = marks(&[("a", true), ("b", true), ("c", true), ("d", true)]);
+        let answer = ngt_github::viewed::set_viewed(&client, "PR_1", &four)
+            .await
+            .unwrap();
+        assert!(answer.files[0].is_ok(), "{answer:?}");
+        assert!(answer.files[2].is_ok(), "{answer:?}");
+        let lost = answer.files[1].as_ref().unwrap_err();
+        assert!(lost.may_have_applied(), "{lost}");
+        let limited = answer.files[3].as_ref().unwrap_err();
+        assert!(limited.stops_all(), "{limited}");
+        assert_eq!(answer.head_oid, Some("a".repeat(40)));
+    }
+
+    /// Review of #656: GitHub stops a request after 10 s with a 502. A
+    /// write it stopped can have run, so its answer is lost, not refused.
+    #[tokio::test]
+    async fn a_write_github_stopped_for_time_is_a_lost_answer() {
+        let server = MockServer::start_async().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.base_url()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                query_limit: Duration::ZERO,
+                ..fast()
+            },
+        )
+        .unwrap();
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(502);
+            })
+            .await;
+        let err = ngt_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
+            .await
+            .unwrap_err();
+        assert!(err.may_have_applied(), "{err}");
+        assert!(err.to_string().contains("took too long"), "{err}");
+        mock.assert_calls_async(1).await;
+    }
+
+    /// NEX-297: the viewer may not mark files of this repo: each file
+    /// says so.
+    #[tokio::test]
+    async fn a_forbidden_viewed_mark_says_so_for_its_file() {
+        let (server, client) = client().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": { "f0": null, "f1": { "pullRequest": { "headRefOid": "a".repeat(40) } } },
+                    "errors": [{
+                        "type": "FORBIDDEN",
+                        "path": ["f0"],
+                        "message": "ana does not have the correct permissions to execute `MarkFileAsViewed`"
+                    }]
+                }));
+            })
+            .await;
+        let answer = ngt_github::viewed::set_viewed(
+            &client,
+            "PR_1",
+            &marks(&[("a.rs", true), ("b.rs", true)]),
+        )
+        .await
+        .unwrap();
+        let refused = answer.files[0].as_ref().unwrap_err();
+        assert!(!refused.may_have_applied(), "{refused}");
+        assert!(
+            refused.to_string().contains("correct permissions"),
+            "{refused}"
+        );
+        assert!(answer.files[1].is_ok());
+    }
+
     /// NEX-81: a check run's annotations, from real answers. servo's
     /// clippy run has two on code and two of the runner's own; pytest's
     /// only the runner's.

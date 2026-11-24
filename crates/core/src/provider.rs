@@ -896,6 +896,15 @@ pub trait Provider {
         head_sha: &str,
     ) -> impl Future<Output = Result<Vec<crate::rerun::RunInfo>>> + Send;
 
+    /// Set or take back the viewer's Viewed marks on files of a PR, by its
+    /// host ID (NEX-297): a write, sent once. At most `viewed::BATCH`
+    /// marks; the answer has one result per mark.
+    fn set_viewed(
+        &self,
+        node_id: &str,
+        marks: &[crate::viewed::Mark],
+    ) -> impl Future<Output = Result<crate::viewed::Answer>> + Send;
+
     /// Re-run a run's failed jobs: a write, sent once (ADR 0024).
     fn rerun_failed(&self, full_name: &str, run_id: u64)
     -> impl Future<Output = Result<()>> + Send;
@@ -1431,6 +1440,20 @@ impl<P: Provider> Provider for Guarded<P> {
         head_sha: &str,
     ) -> impl Future<Output = Result<Vec<crate::rerun::RunInfo>>> + Send {
         self.inner.runs_for_head(full_name, head_sha)
+    }
+
+    fn set_viewed(
+        &self,
+        node_id: &str,
+        marks: &[crate::viewed::Mark],
+    ) -> impl Future<Output = Result<crate::viewed::Answer>> + Send {
+        let sent = (!self.read_only).then(|| self.inner.set_viewed(node_id, marks));
+        async move {
+            match sent {
+                Some(f) => f.await,
+                None => Err(Error::ReadOnly),
+            }
+        }
     }
 
     fn rerun_failed(

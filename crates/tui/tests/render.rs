@@ -7267,6 +7267,725 @@ mod diff_view {
         insta::assert_snapshot!(all_text(IconSet::Ascii).screen(80, 24));
     }
 
+    /// The `V` marks (NEX-297).
+    pub(super) mod marks {
+        use super::*;
+        use ngt_core::viewed::{Mark, Outcome, Plan, Sent};
+
+        /// The diff with GitHub's marks, the files pane shown.
+        fn diff(theme: Theme) -> Harness {
+            let mut h = generated_viewed(open_pane(theme, generated_sample(), true));
+            let _ = h.screen(140, 35);
+            let _ = commands_of(&mut h);
+            h
+        }
+
+        /// `V` on the first file not viewed, twice: `Cargo.lock` is first
+        /// after `src/session.rs`, which is viewed on GitHub.
+        pub(crate) fn two_marked(theme: Theme) -> Harness {
+            let mut h = diff(theme);
+            h.press(KeyCode::Char('u'));
+            for _ in 0..2 {
+                h.press(KeyCode::Char('V'));
+                let _ = h.screen(140, 35);
+            }
+            h
+        }
+
+        fn plan(marks: &[(&str, bool)]) -> Box<Plan> {
+            let pr = queue()[0].clone();
+            Box::new(Plan {
+                pr: pr.id,
+                pr_ref: pr.pr_ref,
+                node_id: "PR_1".into(),
+                head_oid: generated_sample().head_oid,
+                marks: marks
+                    .iter()
+                    .map(|(path, viewed)| Mark {
+                        path: (*path).into(),
+                        viewed: *viewed,
+                    })
+                    .collect(),
+            })
+        }
+
+        fn two() -> Box<Plan> {
+            plan(&[("Cargo.lock", true), ("docs/SESSION.md", true)])
+        }
+
+        fn writes(h: &mut Harness) -> Vec<Command> {
+            commands_of(h)
+                .into_iter()
+                .filter(|c| matches!(c, Command::PrepareViewed(_) | Command::SendViewed(_)))
+                .collect()
+        }
+
+        /// Left with two marks; `confirm`: the head is checked.
+        pub(crate) fn asked(theme: Theme, confirm: bool) -> Harness {
+            let mut h = two_marked(theme);
+            h.press(KeyCode::Esc);
+            if confirm {
+                h.app.update(&Update::ViewedPrepared(two()));
+            }
+            h
+        }
+
+        pub(crate) fn asking() -> Harness {
+            asked(Theme::new(IconSet::Unicode, false), true)
+        }
+
+        pub(crate) fn checking() -> Harness {
+            asked(Theme::new(IconSet::Unicode, false), false)
+        }
+
+        pub(crate) fn report() -> Harness {
+            let mut h = asking();
+            h.press(KeyCode::Char('y'));
+            h.app.update(&sent(
+                &two(),
+                vec![
+                    Outcome::Done,
+                    Outcome::Failed("GitHub refused it: Path is not in the diff".into()),
+                ],
+            ));
+            h
+        }
+
+        fn sent(plan: &Plan, outcomes: Vec<Outcome>) -> Update {
+            Update::ViewedSent {
+                pr: plan.pr.clone(),
+                sent: Sent {
+                    files: plan.marks.iter().cloned().zip(outcomes).collect(),
+                    moved_to: None,
+                },
+                refresh_failed: None,
+            }
+        }
+
+        /// The diff open again, from the PR view.
+        fn reopen(h: &mut Harness) -> String {
+            h.press(KeyCode::Char('d'));
+            h.app.update(&Update::Diff {
+                id: queue()[0].id.clone(),
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                current: true,
+            });
+            h.screen(140, 35)
+        }
+
+        /// The pane's row of `file`.
+        fn row(screen: &str, file: &str) -> String {
+            pane_of(screen)
+                .into_iter()
+                .find(|l| l.contains(file))
+                .unwrap_or_else(|| panic!("{file}\n{screen}"))
+        }
+
+        /// `V` marks the file on top here and goes to the next file not
+        /// viewed; nothing is sent. The pane and the header count what
+        /// waits. `V` on a file that waits takes the mark back, and on
+        /// one viewed on GitHub takes that mark off.
+        #[test]
+        fn v_marks_here_and_goes_on() {
+            let mut h = diff(Theme::new(IconSet::Unicode, false));
+            // `u` goes to the first file not viewed on GitHub.
+            h.press(KeyCode::Char('u'));
+            let before = h.screen(140, 35);
+            assert!(before.contains("Cargo.lock"), "{before}");
+            h.press(KeyCode::Char('V'));
+            let one = h.screen(140, 35);
+            assert!(one.contains("marked here · sent on leave"), "{one}");
+            assert!(one.contains("2 viewed, 1 not known · 1 to send"), "{one}");
+            // On to the next: `docs/SESSION.md`.
+            h.press(KeyCode::Char('V'));
+            let both = h.screen(140, 35);
+            assert!(both.contains("· 2 to send"), "{both}");
+            assert!(row(&both, "SESSION.md").ends_with(" V"), "{both}");
+            // Without the pane the header says it, and the file's header.
+            h.press(KeyCode::Char('g'));
+            let narrow = h.screen(120, 30);
+            assert!(
+                narrow.contains("· 2 to send · 2/7 viewed, 1 not known · on"),
+                "{narrow}"
+            );
+            assert!(narrow.contains(" · viewed, to send"), "{narrow}");
+            // Back on the marked file: taken back.
+            let _ = h.screen(140, 35);
+            for _ in 0..2 {
+                h.press(KeyCode::Char('}'));
+                let _ = h.screen(140, 35);
+            }
+            h.press(KeyCode::Char('V'));
+            let back = h.screen(140, 35);
+            assert!(back.contains("mark taken back"), "{back}");
+            assert!(back.contains("· 1 to send"), "{back}");
+            assert_eq!(writes(&mut h), [], "nothing is sent");
+        }
+
+        /// A file viewed on GitHub: `V` takes the mark off, and stays.
+        #[test]
+        fn v_takes_a_viewed_mark_off() {
+            let mut h = diff(Theme::new(IconSet::Unicode, false));
+            // `src/session.rs`, the first file, is viewed.
+            h.press(KeyCode::Char('g'));
+            h.press(KeyCode::Char('}'));
+            let _ = h.screen(140, 35);
+            h.press(KeyCode::Char('V'));
+            let off = h.screen(140, 35);
+            assert!(off.contains("mark taken off here · sent on leave"), "{off}");
+            assert!(row(&off, "session.rs").ends_with(" -"), "{off}");
+            h.press(KeyCode::Esc);
+            assert_eq!(
+                writes(&mut h),
+                [Command::PrepareViewed(plan(&[("src/session.rs", false)]))]
+            );
+            let screen = h.screen(100, 30);
+            assert!(
+                screen.contains("Mark 1 file not Viewed on GitHub?"),
+                "{screen}"
+            );
+        }
+
+        /// Esc leaves and asks, once, over the view it goes back to. `y`
+        /// sends nothing before the head is checked; then it sends what
+        /// was asked. What went through no longer waits.
+        #[test]
+        fn leaving_asks_once_and_sends_on_y() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.press(KeyCode::Esc);
+            assert_eq!(writes(&mut h), [Command::PrepareViewed(two())]);
+            let screen = h.screen(100, 30);
+            assert!(
+                screen.contains("Mark 2 files Viewed on GitHub?"),
+                "{screen}"
+            );
+            assert!(screen.contains("docs/SESSION.md"), "{screen}");
+            assert!(screen.contains("checking the head on GitHub"), "{screen}");
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), []);
+            assert!(
+                h.screen(100, 30)
+                    .contains("y waits until the head is checked")
+            );
+            // Another plan's answer is not this one's.
+            h.app
+                .update(&Update::ViewedPrepared(plan(&[("a.rs", true)])));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), []);
+            h.app.update(&Update::ViewedPrepared(two()));
+            // Other keys do nothing; `y` sends, once.
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('y'));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), [Command::SendViewed(two())]);
+            h.app
+                .update(&sent(&two(), vec![Outcome::Done, Outcome::Done]));
+            let screen = h.screen(100, 30);
+            assert!(screen.contains("Viewed marks sent for 2 files"), "{screen}");
+            let screen = reopen(&mut h);
+            assert!(!screen.contains("to send"), "{screen}");
+            h.press(KeyCode::Esc);
+            assert_eq!(writes(&mut h), [], "nothing waits");
+        }
+
+        /// `n`, Esc, `q`, Enter and Ctrl-C keep the marks local: nothing
+        /// is sent, the diff shows them again, and its next leave asks
+        /// again. `q` in the diff leaves as Esc does.
+        #[test]
+        fn no_keeps_the_marks_here() {
+            for confirm in [false, true] {
+                for key in [
+                    KeyEvent::from(KeyCode::Char('n')),
+                    KeyEvent::from(KeyCode::Esc),
+                    KeyEvent::from(KeyCode::Char('q')),
+                    KeyEvent::from(KeyCode::Enter),
+                    KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
+                ] {
+                    let mut h = asked(Theme::new(IconSet::Unicode, false), confirm);
+                    let _ = writes(&mut h);
+                    h.app.handle_key(key);
+                    assert_eq!(writes(&mut h), [], "{key:?}");
+                    assert!(!h.app.dialog_open(), "{key:?}");
+                    assert!(h.screen(120, 30).contains("2 Viewed marks kept here"));
+                    // A late answer opens nothing.
+                    h.app.update(&Update::ViewedPrepared(two()));
+                    assert!(!h.app.dialog_open());
+                    assert!(reopen(&mut h).contains("· 2 to send"));
+                    h.press(KeyCode::Char('q'));
+                    assert_eq!(writes(&mut h), [Command::PrepareViewed(two())]);
+                }
+            }
+        }
+
+        /// Every way out of the diff asks: a top-level view, `-`, the bar.
+        /// Quitting with Ctrl-C asks nothing and sends nothing.
+        #[test]
+        fn every_leave_asks_and_quit_sends_nothing() {
+            for keys in [
+                vec![KeyCode::Char('A')],
+                vec![KeyCode::Char('L')],
+                vec![KeyCode::Char('-')],
+            ] {
+                let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+                for k in &keys {
+                    h.press(*k);
+                }
+                assert_eq!(writes(&mut h), [Command::PrepareViewed(two())], "{keys:?}");
+                assert!(h.app.dialog_open(), "{keys:?}");
+            }
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "doctor");
+            h.press(KeyCode::Enter);
+            assert_eq!(writes(&mut h), [Command::PrepareViewed(two())]);
+
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.app.handle_key(KeyEvent::new(
+                KeyCode::Char('c'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ));
+            assert_eq!(writes(&mut h), []);
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "q");
+            h.press(KeyCode::Enter);
+            assert_eq!(writes(&mut h), []);
+            assert!(!h.app.dialog_open());
+            // A view over the diff is no leave.
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.press(KeyCode::Char('T'));
+            assert_eq!(writes(&mut h), []);
+            assert!(!h.app.dialog_open());
+        }
+
+        /// What was not marked says why, file by file. A refused mark
+        /// goes back to the old one; one that was not sent, or is not
+        /// known, waits.
+        #[test]
+        fn a_failure_says_why_per_file() {
+            let mut h = report();
+            let screen = h.screen(100, 30);
+            assert!(
+                screen.contains("Viewed marks set on 1 of 2 files"),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("docs/SESSION.md: GitHub refused it"),
+                "{screen}"
+            );
+            assert!(!screen.contains("Cargo.lock:"), "{screen}");
+            h.press(KeyCode::Enter);
+            assert!(!h.app.dialog_open());
+            assert!(!reopen(&mut h).contains("to send"));
+
+            for outcome in [
+                Outcome::NotSent("not sent after a rate limit".into()),
+                Outcome::Unknown("the answer was lost".into()),
+            ] {
+                let mut h = asking();
+                h.press(KeyCode::Char('y'));
+                h.app
+                    .update(&sent(&two(), vec![Outcome::Done, outcome.clone()]));
+                h.press(KeyCode::Esc);
+                assert!(reopen(&mut h).contains("· 1 to send"), "{outcome:?}");
+            }
+        }
+
+        /// The PR moved while the marks were sent, or the marks could not
+        /// be read again: said, though every file is done.
+        #[test]
+        fn a_moved_pr_and_a_failed_read_are_said() {
+            let mut h = asking();
+            h.press(KeyCode::Char('y'));
+            let Update::ViewedSent { pr, mut sent, .. } =
+                sent(&two(), vec![Outcome::Done, Outcome::Done])
+            else {
+                unreachable!()
+            };
+            sent.moved_to = Some("b".repeat(40));
+            h.app.update(&Update::ViewedSent {
+                pr,
+                sent,
+                refresh_failed: Some("HTTP 502".into()),
+            });
+            let screen = h.screen(100, 30);
+            assert!(screen.contains("(now bbbbbbb)"), "{screen}");
+            assert!(screen.contains("failed (HTTP 502)"), "{screen}");
+        }
+
+        /// Refused before the question: the dialog says why, nothing was
+        /// sent, and the marks wait.
+        #[test]
+        fn a_refused_prepare_says_why() {
+            let mut h = checking();
+            let _ = writes(&mut h);
+            h.app.update(&Update::ViewedRefused {
+                pr: queue()[0].id.clone(),
+                message: "the PR has new commits (3f7d57f then, bbbbbbb now)".into(),
+            });
+            let screen = h.screen(100, 30);
+            assert!(screen.contains("No Viewed mark was sent"), "{screen}");
+            assert!(screen.contains("new commits (3f7d57f then"), "{screen}");
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), []);
+            h.press(KeyCode::Esc);
+            assert!(!h.app.dialog_open());
+        }
+
+        /// A new head drops marks for the old one, and says so: they were
+        /// for other files. The stored copy of an old head drops none.
+        #[test]
+        fn a_new_head_drops_the_marks() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            let arrive = |h: &mut Harness, head: &str, current| {
+                let mut d = generated_sample();
+                d.head_oid = head.into();
+                h.app.update(&Update::Diff {
+                    id: queue()[0].id.clone(),
+                    diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                    current,
+                });
+            };
+            arrive(&mut h, &"c".repeat(40), false);
+            assert!(!h.screen(140, 35).contains("to send"), "another head");
+            arrive(&mut h, &generated_sample().head_oid, true);
+            assert!(h.screen(140, 35).contains("· 2 to send"));
+            arrive(&mut h, &"c".repeat(40), true);
+            let screen = h.screen(140, 35);
+            assert!(
+                screen.contains("new commits: 2 Viewed marks not sent dropped"),
+                "{screen}"
+            );
+            h.press(KeyCode::Esc);
+            assert_eq!(writes(&mut h), []);
+        }
+
+        /// Not offered in commit steps, in a versions diff, for an older
+        /// head, without the PR's ID, or in read-only mode.
+        #[test]
+        fn v_is_offered_only_for_the_prs_own_diff() {
+            let offered = |h: &Harness| h.screen(200, 50).contains("V mark viewed");
+            let mut h = diff(Theme::new(IconSet::Unicode, false));
+            assert!(offered(&h));
+            h.press(KeyCode::Char('C'));
+            commit_arrives(&mut h, 0);
+            assert!(!offered(&h), "commit steps");
+            h.press(KeyCode::Char('V'));
+            assert!(!h.screen(200, 50).contains("to send"));
+            h.press(KeyCode::Esc);
+            assert!(offered(&h));
+            // The last commit has the PR's head: its files have no marks
+            // that wait either.
+            h.press(KeyCode::Char('u'));
+            h.press(KeyCode::Char('V'));
+            assert!(h.screen(200, 50).contains("· 1 to send"));
+            h.press(KeyCode::Char('C'));
+            h.app.update(&Update::CommitDiff {
+                id: queue()[0].id.clone(),
+                steps: std::sync::Arc::new(steps()),
+                at: 2,
+                total: 3,
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+            });
+            assert!(!h.screen(200, 50).contains("to send"), "the last commit");
+            h.press(KeyCode::Esc);
+            assert!(h.screen(200, 50).contains("· 1 to send"));
+            h.app.update(&Update::Diff {
+                id: queue()[0].id.clone(),
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                current: false,
+            });
+            assert!(!offered(&h), "an older head");
+
+            let mut h = Harness::themed(Theme::new(IconSet::Unicode, false)).with(normal());
+            h.app.set_read_only(true);
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            reopen(&mut h);
+            assert!(!offered(&h), "read-only");
+            h.press(KeyCode::Char('V'));
+            assert!(!h.screen(200, 50).contains("to send"));
+            // `d` in the list gives the diff no ID of the PR: it comes
+            // with the PR's detail.
+            let mut h = Harness::themed(Theme::new(IconSet::Unicode, false)).with(normal());
+            reopen(&mut h);
+            assert!(!offered(&h), "no ID yet");
+            h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            assert!(offered(&h));
+        }
+
+        /// Another account's marks go with its views.
+        #[test]
+        fn another_account_has_no_marks() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            h.app.update(&Update::Account {
+                label: "ana@github.com".into(),
+                previous: Some("torben@github.com".into()),
+            });
+            assert_eq!(writes(&mut h), []);
+            let mut h = h.with(normal());
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            let screen = reopen(&mut h);
+            assert!(screen.contains("FILES 7"), "{screen}");
+            assert!(!screen.contains("to send"), "{screen}");
+        }
+
+        /// Review of #656: new commits that show while the question is
+        /// open close it, from the diff or from a read of the PR that is
+        /// newer than the question. An older read says nothing.
+        #[test]
+        fn new_commits_close_the_question() {
+            let moved = "c".repeat(40);
+            let pr = |at: i64, head: &str| {
+                let mut v = with_detail(0);
+                let d = v.detail.as_mut().unwrap();
+                (d.fetched_at_ms, d.head_sha) = (at, Some(head.into()));
+                Update::Pr(Box::new(v))
+            };
+            let mut d = generated_sample();
+            d.head_oid = moved.clone();
+            let diff = |current| Update::Diff {
+                id: queue()[0].id.clone(),
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d.clone())),
+                current,
+            };
+            for confirm in [false, true] {
+                for (event, closes) in [
+                    (pr(NOW + 1, &moved), true),
+                    (pr(NOW - 1, &moved), false),
+                    (pr(NOW + 1, &generated_sample().head_oid), false),
+                    (diff(true), true),
+                    (diff(false), false),
+                ] {
+                    let mut h = asked(Theme::new(IconSet::Unicode, false), confirm);
+                    let _ = writes(&mut h);
+                    h.app.update(&event);
+                    let screen = h.screen(100, 30);
+                    assert!(h.app.dialog_open(), "{screen}");
+                    assert_eq!(
+                        screen.contains("new commits (3f7d57f then, ccccccc now)"),
+                        closes,
+                        "{event:?}\n{screen}"
+                    );
+                    if closes {
+                        h.press(KeyCode::Char('y'));
+                        assert_eq!(writes(&mut h), []);
+                    }
+                }
+            }
+        }
+
+        /// While the marks are on their way, `V` in the same PR's diff
+        /// changes none of them, and its leave asks nothing. After the
+        /// answer it works again.
+        #[test]
+        fn v_waits_for_the_answer() {
+            let mut h = asking();
+            h.press(KeyCode::Char('y'));
+            let _ = writes(&mut h);
+            let screen = reopen(&mut h);
+            assert!(screen.contains("· 2 to send"), "{screen}");
+            h.press(KeyCode::Char('}'));
+            h.press(KeyCode::Char('V'));
+            let screen = h.screen(140, 35);
+            assert!(screen.contains("on their way"), "{screen}");
+            assert!(screen.contains("· 2 to send"), "{screen}");
+            h.press(KeyCode::Esc);
+            h.app.update(&sent(
+                &two(),
+                vec![Outcome::Done, Outcome::NotSent("a limit".into())],
+            ));
+            h.press(KeyCode::Esc);
+            assert_eq!(writes(&mut h), []);
+            reopen(&mut h);
+            h.press(KeyCode::Char('}'));
+            h.press(KeyCode::Char('V'));
+            let screen = h.screen(140, 35);
+            assert!(screen.contains("marked here"), "{screen}");
+            assert!(screen.contains("· 2 to send"), "{screen}");
+        }
+
+        /// 3,000 refused files are one line: the report groups by why and
+        /// names the first files.
+        #[test]
+        fn the_report_groups_files_by_why() {
+            let names: Vec<String> = (0..3_000).map(|i| format!("src/f{i:04}.rs")).collect();
+            let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+            let many = plan(&many);
+            let mut h = asking();
+            h.press(KeyCode::Char('y'));
+            let outcomes = (0..3_000)
+                .map(|i| match i {
+                    0 => Outcome::Done,
+                    1..=50 => Outcome::Failed("no permission: not allowed".into()),
+                    51 => Outcome::Unknown("the answer was lost".into()),
+                    _ => Outcome::NotSent("stopped after no permission".into()),
+                })
+                .collect();
+            h.app.update(&sent(&many, outcomes));
+            let screen = h.screen(100, 30);
+            for text in [
+                "Viewed marks set on 1 of 3000 files",
+                "50 files: no permission: not allowed",
+                "src/f0001.rs, src/f0002.rs",
+                "and 45 more",
+                "src/f0051.rs: not known: the answer was lost",
+                "2948 files: not sent: stopped after no permission",
+            ] {
+                assert!(screen.contains(text), "{text}\n{screen}");
+            }
+            assert!(!screen.contains("more lines"), "{screen}");
+        }
+
+        /// Two diffs with marks can leave at once: the second is asked
+        /// about after the first is answered.
+        #[test]
+        fn each_diff_that_leaves_is_asked_about() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            // Another PR's diff over it, with one mark.
+            let mut other = with_detail(MIN).summary;
+            other.id.number = 7;
+            other.pr_ref.number = 7;
+            let view = ngt_tui::components::diff::DiffView::new(other.clone(), &[])
+                .with_node_id(Some("PR_7".into()));
+            h.app
+                .handle_action(ngt_tui::action::Action::Push(Box::new(view)));
+            h.app.update(&Update::Diff {
+                id: other.id.clone(),
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                current: true,
+            });
+            let _ = h.screen(140, 35);
+            h.press(KeyCode::Char('}'));
+            h.press(KeyCode::Char('V'));
+            let _ = writes(&mut h);
+            h.press(KeyCode::Char('A'));
+            let first = writes(&mut h);
+            assert!(
+                matches!(&first[..], [Command::PrepareViewed(p)] if p.pr == other.id),
+                "{first:?}"
+            );
+            h.press(KeyCode::Char('n'));
+            assert_eq!(writes(&mut h), [Command::PrepareViewed(two())]);
+            assert!(h.screen(100, 30).contains("Mark 2 files Viewed"));
+            h.press(KeyCode::Char('n'));
+            assert!(!h.app.dialog_open());
+        }
+
+        /// Review of #656: the change since my review can list a file the
+        /// PR does not have (a revert). There `V` is offered only for a
+        /// file GitHub listed for this head, and says why else.
+        #[test]
+        fn v_in_the_change_since_my_review_marks_only_the_prs_files() {
+            let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+            let head = sample().head_oid;
+            h.app.update(&Update::Viewed {
+                id: queue()[0].id.clone(),
+                viewed: std::sync::Arc::new(ngt_core::diff::ViewedFiles {
+                    head_oid: head.clone(),
+                    files: vec![("src/session.rs".into(), ngt_core::diff::Viewed::Unviewed)],
+                    complete: true,
+                    fetched_at_ms: NOW,
+                }),
+            });
+            let _ = h.screen(200, 50);
+            h.press(KeyCode::Char('i'));
+            let mut d = sample();
+            let gone = file("reverted.rs", "modified", 1, 1, Some("@@ -1 +1 @@\n-a\n+b"));
+            d.files = vec![gone, d.files[0].clone()];
+            d.files_total = 2;
+            h.app.update(&Update::SinceDiff {
+                id: queue()[0].id.clone(),
+                from: REVIEWED.into(),
+                to: head.clone(),
+                since: std::sync::Arc::new(ngt_core::xray::since::Since {
+                    shown: ngt_core::xray::since::Shown::Rows {
+                        how: ngt_core::xray::compare::How::Pushed,
+                        rows: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                    },
+                    pushes: None,
+                }),
+            });
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("reverted.rs"), "{screen}");
+            assert!(!screen.contains("V mark viewed"), "{screen}");
+            h.press(KeyCode::Char('V'));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("not a file of this PR"), "{screen}");
+            assert!(!screen.contains("to send"), "{screen}");
+            h.press(KeyCode::Char('}'));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("V mark viewed"), "{screen}");
+            h.press(KeyCode::Char('V'));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("1 to send"), "{screen}");
+            assert!(screen.contains("no other file to view"), "{screen}");
+        }
+
+        /// The next file skips what waits, and `u` too; at the end `V`
+        /// says there is no other.
+        #[test]
+        fn v_and_u_skip_what_waits() {
+            let mut h = diff(Theme::new(IconSet::Unicode, false));
+            h.press(KeyCode::Char('u'));
+            let mut last = String::new();
+            // Four files are not viewed on GitHub, and one is not known.
+            for _ in 0..5 {
+                h.press(KeyCode::Char('V'));
+                last = h.screen(140, 35);
+            }
+            assert!(last.contains("· 5 to send"), "{last}");
+            assert!(last.contains("no other file to view"), "{last}");
+            h.press(KeyCode::Char('u'));
+            assert!(h.screen(140, 35).contains("no unviewed file"));
+        }
+
+        #[test]
+        fn diff_marked_80x24() {
+            insta::assert_snapshot!(two_marked(Theme::new(IconSet::Unicode, false)).screen(80, 24));
+        }
+
+        #[test]
+        fn diff_marked_200x50() {
+            insta::assert_snapshot!(
+                two_marked(Theme::new(IconSet::Unicode, false)).screen(200, 50)
+            );
+        }
+
+        #[test]
+        fn diff_marked_ascii_140x35() {
+            insta::assert_snapshot!(two_marked(Theme::new(IconSet::Ascii, false)).screen(140, 35));
+        }
+
+        /// The pane's mark that waits, and `2 to send`, in the pending tone.
+        #[test]
+        fn diff_marked_painted() {
+            let h = two_marked(Theme::new(IconSet::Unicode, true));
+            insta::assert_snapshot!(painted(&h, 140, 30));
+        }
+
+        #[test]
+        fn diff_marks_asked_80x24() {
+            insta::assert_snapshot!(asking().screen(80, 24));
+        }
+
+        #[test]
+        fn diff_marks_asked_200x50() {
+            insta::assert_snapshot!(asking().screen(200, 50));
+        }
+
+        #[test]
+        fn diff_marks_asked_ascii_80x24() {
+            insta::assert_snapshot!(asked(Theme::new(IconSet::Ascii, false), true).screen(80, 24));
+        }
+
+        #[test]
+        fn diff_marks_report_80x24() {
+            insta::assert_snapshot!(report().screen(80, 24));
+        }
+    }
+
     /// NEX-332: an unfolded thread that ngt read only in part says how
     /// much, and the key that opens the PR on GitHub, where the whole
     /// thread is.
@@ -17346,6 +18065,14 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h
             }),
         ),
+        // NEX-297: the Viewed marks' question and report.
+        ("marks confirm", false, Box::new(diff_view::marks::asking)),
+        (
+            "marks checking",
+            false,
+            Box::new(diff_view::marks::checking),
+        ),
+        ("marks report", false, Box::new(diff_view::marks::report)),
         ("re-run confirm", false, Box::new(ci_view::asked)),
         // NEX-169: open before the run is read.
         (
@@ -29664,6 +30391,7 @@ mod xray_view {
                 "comment",
                 "reply or resolve a thread",
                 "next unviewed file",
+                "mark viewed on GitHub, sent when you leave",
             ] {
                 let i = keys.iter().position(|e| e.label == label).unwrap();
                 assert!(!view.available(i), "{label} is offered");
@@ -32869,6 +33597,14 @@ mod shots {
             ("diff code", diff_view::code_coloured(t), 100, 24),
             // NEX-300: moved code, in two files.
             ("diff moved", diff_view::moved_in(t), 120, 35),
+            // NEX-297: Viewed marks that wait, and their question.
+            ("diff marked", diff_view::marks::two_marked(t), 140, 35),
+            (
+                "diff marks asked",
+                diff_view::marks::asked(t, true),
+                120,
+                30,
+            ),
             // NEX-296: `/` in the diff, filtered to the hunk with a match.
             view("diff search", &|| diff_view::searched(IconSet::Unicode)),
             popup("theme picker", &|| {

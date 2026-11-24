@@ -11,12 +11,13 @@ same change as a key.
   view (`A`, `L`, `I`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
-  `J`, `K`, `P` and `S` act and open no view. `N` and `G` go the other way of `n`
+  `J`, `K`, `P`, `S` and the diff's `V` act and open no view. `N` and `G` go the other way of `n`
   and `g`; `J` and `K` scroll the preview while `j` and `k` move the
   list (NEX-254; landed and activity too, founder 2026-11-05; `:next`,
   search, overlap and the CI board too); `P` shows or hides the CI
   board's preview, as `p` does elsewhere, because `p` there is the PR
-  (founder 2026-11-06); `S` opens the scope picker, which acts on every
+  (founder 2026-11-06); `V` marks a file Viewed, as the pane's `V` mark
+  says it (founder 2026-11-03, D3, NEX-297); `S` opens the scope picker, which acts on every
   view (founder 2026-11-08, NEX-321); the others came before the rule
   and stay, as keys are additive.
 - Keys are additive. A key that moves or goes keeps working for one
@@ -235,6 +236,7 @@ each one.
 | `u` | diff | next unviewed file |
 | `U` | diff | next unseen hunk: one whose lines have not all been on screen (NEX-258) |
 | `v` | PR, diff | approve |
+| `V` | diff | mark the file on top Viewed on GitHub and go to the next file not viewed (NEX-297). The mark waits here: the pane shows it in the pending tone and the header says `1 to send`. `V` on a file that waits takes the mark back; on a file viewed on GitHub it takes that mark off. When the diff leaves (Esc, `q`, `-`, a top-level view, the bar), one dialog asks `Mark 2 files Viewed on GitHub?`: `y` sends, `n` `q` Esc Enter keep the marks local, and the next leave asks again. Ctrl-C and `:q` quit and send nothing. While the marks are on their way, `V` in that PR's diff changes none of them. Not offered in commit steps (`C`), in a versions diff, for an older head than the PR's, or in read-only mode. In the change since your review (`i`), only on a file that GitHub listed for this head: the range can hold a file the PR does not have, and there `V` says so |
 | `w` | diff | wrap or cut long lines |
 | `W` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
 | `C` | diff | commit steps: one commit of the PR at a time, from the chosen thread's commit or the first; `C` again or Esc: the whole PR (NEX-258). It leaves the change since your review (`i`): one scope at a time (NEX-299) |

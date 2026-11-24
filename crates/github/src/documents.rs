@@ -162,6 +162,11 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "file_lists", crate::file_lists::QUERY.into()),
         (All, "commits", crate::commits::QUERY.into()),
         (All, "viewed", crate::viewed::QUERY.into()),
+        (
+            All,
+            "viewed_marks",
+            crate::viewed::marks_mutation(&[true, false]),
+        ),
         (All, "diff_head", crate::files::HEAD.into()),
         (All, "since_start", crate::since::START.into()),
         (All, "since_trees", crate::since::trees_query(2)),
@@ -326,6 +331,7 @@ mod tests {
         ("file_lists.rs", "QUERY", "file_lists"),
         ("commits.rs", "QUERY", "commits"),
         ("viewed.rs", "QUERY", "viewed"),
+        ("viewed.rs", "&marks_mutation(&viewed)", "viewed_marks"),
         ("files.rs", "HEAD", "diff_head"),
         ("since.rs", "START", "since_start"),
         ("since.rs", "&query", "since_trees"),
@@ -378,7 +384,7 @@ mod tests {
     /// `.mutate` call in `text`.
     fn first_arguments(text: &str) -> Vec<String> {
         let mut out = Vec::new();
-        for method in [".graphql", ".graphql_partial", ".mutate"] {
+        for method in [".graphql", ".graphql_partial", ".mutate", ".mutate_each"] {
             for (at, _) in text.match_indices(method) {
                 let rest = &text[at + method.len()..];
                 // `.graphql_partial` also matches `.graphql`: skip it there.

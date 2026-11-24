@@ -580,8 +580,8 @@ Controls:
   (`crates/core/src/review.rs:355`).
 - Read-only mode (`[safety] read_only`, or `NGT_READ_ONLY=1`, which can
   only turn it on): the binary wraps every provider in
-  `provider::Guarded`, which refuses `write` and `rerun_failed`
-  (`crates/core/src/provider.rs:395`, `connect` in `crates/ngt/src/session.rs`).
+  `provider::Guarded`, which refuses `write`, `rerun_failed` and
+  `set_viewed` (`crates/core/src/provider.rs:395`, `connect` in `crates/ngt/src/session.rs`).
   The CLI refuses a confirmed write before any read (`source` in `session.rs`).
   It wins over `--allow-writes`. Test
   `read_only_refuses_every_write_before_it_is_sent`.
@@ -614,6 +614,34 @@ Controls:
   `a_lost_answer_is_unknown_and_the_plan_goes_stale`,
   `a_swapped_text_or_label_set_is_held_back`,
   `issue_writes_need_allow_writes_and_a_person`.
+- Viewed marks (NEX-297): `V` in the diff marks files in memory only;
+  when the diff leaves, one dialog names the files and the commit, and
+  only `y` sends (`viewed::send`, the mutations `markFileAsViewed` and
+  `unmarkFileAsViewed`, one field per file, at most 50 in a request, each
+  sent once). Prepare reads the PR's head: when it is not the head the
+  user read, nothing is sent. The user can leave the question open, so
+  the head is read again before each request, and new commits that show
+  while it is open close it. A new head in the diff drops the marks that
+  wait. GitHub takes no expected head for this mutation, so a PR that
+  moves between that read and the write is found from the head in the
+  answer: the rest is not sent, and the report says so. After a rate
+  limit, a refused token, a missing permission or a lost answer the rest
+  is not sent. A lost answer is never sent again by itself; a mark that
+  the read after the send shows is set, whatever the answer said, and one
+  it does not show stays "not known". The session sends only the plan it prepared, for
+  its account; an account switch drops the marks; quitting sends nothing.
+  `provider::Guarded` refuses `set_viewed` in read-only mode, where `V`
+  is not offered. A mark is seen by the viewer alone and can be taken
+  back. The TUI only: no CLI command and no MCP tool sends it. Paths are
+  host text: they go to GitHub as GraphQL variables, and the dialog
+  cleans them. Tests `prepared_marks_are_sent_once_and_read_again`,
+  `marks_are_bound_to_the_head_the_user_read`,
+  `a_403_and_a_429_change_nothing_and_stop`,
+  `a_lost_answer_is_known_from_the_marks_read_after_it`,
+  `the_head_is_checked_again_before_each_request`,
+  `a_mark_the_host_shows_is_set`, `a_missing_permission_stops_the_send`,
+  `new_commits_close_the_question`,
+  `read_only_sends_no_mark`, `every_leave_asks_and_quit_sends_nothing`.
 - Triage writes (NEX-424): the Triage tab stages decisions in the
   cache (no host write), and `w` sends them through the same write
   core (`issue_writes`): the prepare step reads every staged issue

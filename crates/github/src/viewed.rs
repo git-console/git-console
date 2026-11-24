@@ -1,5 +1,5 @@
 //! GitHub's "Viewed" marks of a PR's files, for the viewer (NEX-156).
-//! Read only: ngt never calls `markFileAsViewed`.
+//! The diff's `V` sets them too (NEX-297, `ngt_core::viewed`).
 //!
 //! `PullRequest.files` gives each file's `viewerViewedState`, 100 files
 //! per page, 1 point per page (`rateLimit(dryRun: true)` on cli/cli#14578,
@@ -173,6 +173,57 @@ impl Read {
         };
         Ok((viewed, list))
     }
+}
+
+/// The mutation that sets or takes back each mark (`true`: Viewed), one
+/// field per file, with its path as a variable. GitHub runs the fields in
+/// order, and answers each on its own.
+pub fn marks_mutation(viewed: &[bool]) -> String {
+    let vars: String = (0..viewed.len())
+        .map(|i| format!(", $p{i}: String!"))
+        .collect();
+    let fields: String = viewed
+        .iter()
+        .enumerate()
+        .map(|(i, on)| {
+            let field = if *on { "markFileAsViewed" } else { "unmarkFileAsViewed" };
+            format!(
+                "  f{i}: {field}(input: {{pullRequestId: $id, path: $p{i}}}) {{ pullRequest {{ headRefOid }} }}\n"
+            )
+        })
+        .collect();
+    format!("mutation ($id: ID!{vars}) {{\n{fields}}}")
+}
+
+/// Set the marks, sent once (NEX-297).
+pub async fn set_viewed(
+    client: &Client,
+    node_id: &str,
+    marks: &[ngt_core::viewed::Mark],
+) -> Result<ngt_core::viewed::Answer> {
+    let viewed: Vec<bool> = marks.iter().map(|m| m.viewed).collect();
+    let mut vars = serde_json::Map::new();
+    vars.insert("id".into(), json!(node_id));
+    for (i, m) in marks.iter().enumerate() {
+        vars.insert(format!("p{i}"), json!(m.path));
+    }
+    let fields: Vec<String> = (0..marks.len()).map(|i| format!("f{i}")).collect();
+    let answers = client
+        .mutate_each(&marks_mutation(&viewed), vars.into(), &fields)
+        .await?;
+    let mut head_oid = None;
+    let files = answers
+        .into_iter()
+        .map(|answer| {
+            let value = answer?;
+            let head = &value["pullRequest"]["headRefOid"];
+            if let Some(head) = head.as_str().filter(|h| is_oid(h)) {
+                head_oid = Some(head.to_ascii_lowercase());
+            }
+            Ok(())
+        })
+        .collect();
+    Ok(ngt_core::viewed::Answer { files, head_oid })
 }
 
 pub async fn viewed_files(
