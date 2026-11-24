@@ -4951,6 +4951,12 @@ impl App {
         }
     }
 
+    /// The key table of the view on top, also keys in the help only: the
+    /// contract test compares the views' letters (NEX-441).
+    pub fn keymap(&self) -> &'static [Entry] {
+        self.top().keymap()
+    }
+
     /// The keys the header offers now (NEX-253), in order: the view's
     /// mode keys (priority 0: clear a filter, leave an input), then the
     /// other keys by priority, then back, quit and help: the footer

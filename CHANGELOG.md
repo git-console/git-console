@@ -2190,6 +2190,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The overlap map no longer ends ngt when a sync brings fewer groups,
+  and the cursor stays on its PR when groups come or go (NEX-441).
+- With `[ui] cursor = "selection"`, the cursor sits on the chosen row in
+  Triage too (NEX-441).
 - A PR with review threads no longer depends on a field GitHub is
   removing (#666). ngt read each review comment's ID from `databaseId`,
   which GitHub deprecated there with the removal date 2024-07-01. A host

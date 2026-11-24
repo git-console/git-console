@@ -38,6 +38,13 @@ tests never start in them.
 | 13 | `?` and the footer come from one table | – |
 | 14 | Resize keeps the cursor on screen and leaves no hole | rule 3 |
 
+Slice 0 measured it (`crates/tui/tests/support/contract.rs`, its list
+`KNOWN`): overlap broke rule 1 too, and a map with fewer groups ended
+ngt (fixed with slice 0); issues breaks rule 2; rule 9 is broken in the
+list and the issues once `/` is applied, not in the x-ray; the CI board
+breaks rule 10 (held: no word). Triage did not place the screen reader's
+cursor (fixed).
+
 ## 3. The shared part
 
 State only: `Rows<K>` (selection by key, one offset rule, page and ends),

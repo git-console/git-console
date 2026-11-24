@@ -2338,6 +2338,16 @@ impl TriageTab {
             .map(|i| self.slot_line(self.slots[i], q, &c, ctx))
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        // The cursor for screen readers (NEX-85), unless a dialog is open.
+        if self.dialog.is_none()
+            && let Some(s) = self
+                .cursor
+                .selected()
+                .and_then(|p| self.row_slot.get(p))
+                .and_then(|s| s.checked_sub(view.offset))
+        {
+            ctx.select_row(body, s);
+        }
         self.render_dialog(frame, ctx);
     }
 

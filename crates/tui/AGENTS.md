@@ -877,3 +877,15 @@ actionable.
   the question after each key and update, so every way out of the
   diff does; `leave_views` (quit) must not. A test that needs read-only
   mode sets it before the diff opens: `share_viewed` carries it.
+- The contract of every view with rows (NEX-441, doc 73) is one table in
+  `tests/support/contract.rs`: views, checks, and `KNOWN`, the breaks of
+  today. A break that is not listed fails, and so does a listed one that
+  passes: take it out in the PR that fixes it, never add one. A new view
+  with rows adds a `View` there and to `every_view()`. `LETTERS` says what
+  a letter means; `LETTER_EXCEPTIONS` can only shrink. A
+  state check names the view's own words (`View::empty`) and the status
+  place: words found anywhere in the frame also sit in a header, and the
+  check cannot fail.
+- A view that keeps its cursor by key reads the chosen key before it
+  takes new data: the rows still index the old data (overlap read them
+  over the new map and panicked).

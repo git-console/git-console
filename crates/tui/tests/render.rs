@@ -3,6 +3,8 @@
 //! one with the ascii icon set (ADR 0005). All times are fixed, so every
 //! age on screen is exact.
 
+#[path = "support/contract.rs"]
+mod contract;
 #[path = "support/doctor.rs"]
 mod doctor_fixture;
 
@@ -17593,6 +17595,18 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ),
         ),
         ("overlap", change_areas::shown(IconSet::Unicode)),
+        // NEX-441: the views the size and key tests did not start in.
+        ("next", next_view::with_queue(IconSet::Unicode)),
+        ("issues", issues_view::open(IconSet::Unicode)),
+        ("triage", triage_view::open(IconSet::Unicode)),
+        ("checks", ci_view::shown(IconSet::Unicode)),
+        ("ci board", ci_board::shown(IconSet::Unicode)),
+        ("search", search_view::shown(IconSet::Unicode)),
+        (
+            "log",
+            ci_view::with_log(IconSet::Unicode, ci_view::job_log(0)),
+        ),
+        ("doctor", doctor_view::harness(IconSet::Unicode)),
         ("tree", xray_view::unfolded(IconSet::Unicode)),
         ("path", xray_path_view::shown(IconSet::Unicode)),
         (
@@ -17640,12 +17654,6 @@ fn the_cursor_sits_on_the_selection() {
     };
     let mut views = every_view();
     views.extend([
-        ("next", next_view::with_queue(IconSet::Unicode)),
-        // NEX-422.
-        ("issues", issues_view::open(IconSet::Unicode)),
-        ("ci", ci_view::shown(IconSet::Unicode)),
-        ("ci board", ci_board::shown(IconSet::Unicode)),
-        ("search", search_view::shown(IconSet::Unicode)),
         ("scrolled list", {
             let row = &queue()[0];
             let prs = (0..100)
@@ -17708,7 +17716,15 @@ fn the_cursor_sits_on_the_selection() {
     ];
     // The reviewer picker of `every_view` has no reviewers to choose.
     // The issue view has no rows to choose (NEX-423).
-    let none = ["diff", "confirm", "reviewer picker", "issue"];
+    // The log and the doctor are text.
+    let none = [
+        "diff",
+        "confirm",
+        "reviewer picker",
+        "issue",
+        "log",
+        "doctor",
+    ];
     for (name, mut h) in views {
         let (before, _) = draw(&h);
         h.app.set_cursor(Cursor::Selection);
@@ -17814,6 +17830,7 @@ fn every_view_draws_on_tiny_terminals() {
                     "landed facets",
                     "next facets",
                     "ci facets",
+                    "search",
                 ]
                 .contains(name);
                 // Above the list `q` goes back: `esc back` stands for it
@@ -26577,6 +26594,28 @@ mod change_areas {
         h
     }
 
+    /// NEX-441: the chosen PR is read from the map on screen, not from
+    /// the new one: a map with fewer groups ended ngt, and one with a
+    /// new group above moved the cursor to another PR.
+    #[test]
+    fn a_new_map_keeps_the_chosen_pr() {
+        let mut h = shown(IconSet::Unicode);
+        // #14, in the second group.
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let chosen = |h: &Harness| reversed_row(h, 80, 24).unwrap_or_default();
+        assert!(chosen(&h).contains("#14"), "{}", chosen(&h));
+        let mut more = map();
+        more.groups.insert(0, more.groups[0].clone());
+        h.app.update(&Update::Overlap(std::sync::Arc::new(more)));
+        assert!(chosen(&h).contains("#14"), "{}", chosen(&h));
+        let mut less = map();
+        less.groups.truncate(1);
+        h.app.update(&Update::Overlap(std::sync::Arc::new(less)));
+        assert!(chosen(&h).contains('#'), "{}", h.screen(80, 24));
+    }
+
     /// NEX-283: from 160 columns a PR's title stops at 72 cells, cut with
     /// the ellipsis, and the row ends sooner; a note beside the title
     /// moves no column.
@@ -32576,7 +32615,9 @@ mod header_size {
                 assert!(grid(&screen), "{name}:\n{screen}");
                 // The view's own keys come first; help always shows
                 // (founder, 2026-11-01). Quit only where a row is free.
-                assert!(keys.contains("? all keys"), "{name}\n{screen}");
+                // The column pads its keys to the widest (`enter`).
+                let words = keys.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(words.contains("? all keys"), "{name}\n{screen}");
             }
             for (w, rows) in [(119, 35), (120, 34)] {
                 let screen = h.screen(w, rows);
@@ -42612,7 +42653,7 @@ mod triage_view {
 
     /// The queue: the mockup's rows, `staged` (by number) decided in
     /// that order, three waiting on their reporter and two snoozed.
-    fn queue(staged: &[(u64, Vec<Write>)]) -> Queue {
+    pub(super) fn queue(staged: &[(u64, Vec<Write>)]) -> Queue {
         queue_known(staged, &[])
     }
 
@@ -42660,14 +42701,14 @@ mod triage_view {
     }
 
     /// The issues view on its Triage tab with `q`.
-    fn open_with(mut h: Harness, q: Queue) -> Harness {
+    pub(super) fn open_with(mut h: Harness, q: Queue) -> Harness {
         h.press(KeyCode::Char('I'));
         h.press(KeyCode::Char('4'));
         h.app.update(&Update::TriageQueue(Arc::new(q)));
         h
     }
 
-    fn open(icons: IconSet) -> Harness {
+    pub(super) fn open(icons: IconSet) -> Harness {
         open_with(Harness::new(icons), queue(&[]))
     }
 

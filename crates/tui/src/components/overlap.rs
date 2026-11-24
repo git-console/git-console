@@ -382,10 +382,10 @@ impl OverlapView {
     fn filter_step(&mut self, step: filter_line::Step) -> Action {
         let last = self.items.len().saturating_sub(1);
         match step {
-            filter_line::Step::Changed => self.build(true),
+            filter_line::Step::Changed => self.rebuild(),
             filter_line::Step::Cleared => {
                 self.query = None;
-                self.build(true);
+                self.rebuild();
             }
             filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
             filter_line::Step::Move(_) => self.sel = (self.sel + 1).min(last),
@@ -407,15 +407,20 @@ impl OverlapView {
         self.items.get(self.sel).and_then(|r| self.pr_at(*r))
     }
 
-    /// Lay out the rows; keep the cursor on the same PR. `same_map`: the
-    /// map did not change, so the cursor also keeps its group: a PR can
-    /// be in two (review of #557).
-    fn build(&mut self, same_map: bool) {
+    /// Lay out the same map's rows again: the cursor also keeps its
+    /// group, as a PR can be in two (review of #557).
+    fn rebuild(&mut self) {
         let before = self.chosen().map(|p| p.id.clone());
         let group = match self.chosen_row() {
-            Some(Row::Member(g, _)) if same_map => Some(g),
+            Some(Row::Member(g, _)) => Some(g),
             _ => None,
         };
+        self.build(before, group);
+    }
+
+    /// Lay out the rows; keep the cursor on the PR `before`, in `group`
+    /// when it is there.
+    fn build(&mut self, before: Option<ngt_proto::PrId>, group: Option<usize>) {
         self.rows.clear();
         self.items.clear();
         let Some(map) = self.map.clone() else {
@@ -898,7 +903,7 @@ impl Component for OverlapView {
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
-                self.build(true);
+                self.rebuild();
             }
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
@@ -922,6 +927,9 @@ impl Component for OverlapView {
         }
         match event {
             Update::Overlap(map) => {
+                // The rows index the map on screen: read the chosen PR
+                // before it changes.
+                let before = self.chosen().map(|p| p.id.clone());
                 self.map = Some(Arc::clone(map));
                 self.error = None;
                 // Once per map, not on each key of `/` (NEX-389).
@@ -936,7 +944,7 @@ impl Component for OverlapView {
                     .iter()
                     .map(|g| g.paths.iter().map(|p| p.to_lowercase()).collect())
                     .collect();
-                self.build(false);
+                self.build(before, None);
             }
             Update::OverlapFailed(e) => self.error = Some(e.clone()),
             Update::Syncing(on) => self.syncing = *on,

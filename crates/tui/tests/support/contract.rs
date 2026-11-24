@@ -1,0 +1,1893 @@
+//! The contract of every view with rows (NEX-441, doc 73 section 2): one
+//! table of views, one list of checks, and the breaks known today. A
+//! break that is not in `KNOWN` fails the test; a listed break that
+//! passes fails it too, so the list can only shrink.
+//!
+//! Each view gets the same items: item `n` shows `item0NN` in its row.
+//! The checks read the rows and the cursor from the drawn cells alone.
+
+use super::*;
+use std::sync::Arc;
+
+/// The items a check starts from: more than three screens at 80x24.
+const ITEMS: std::ops::Range<u64> = 0..60;
+
+/// Where most checks put the cursor: rows above it and below it are
+/// hidden.
+const MIDDLE: u64 = 30;
+
+fn items() -> Vec<u64> {
+    ITEMS.collect()
+}
+
+fn token(n: u64) -> String {
+    format!("item{n:03}")
+}
+
+/// A view with rows, and how to feed it.
+struct View {
+    name: &'static str,
+    /// The view on top, before its first answer.
+    open: fn() -> Harness,
+    /// Its answer: these items, in this order, newest first.
+    fill: fn(&mut Harness, &[u64]),
+    /// `/` with this text, over items `fill` gave; `None`: no `/`.
+    narrow: Option<fn(&mut Harness, &str, &[u64])>,
+    /// The key of a tab of the same view that keeps only every sixth
+    /// item, from 5 on.
+    sixth: Option<char>,
+    /// Another tab and the way back.
+    tabs: Option<Tabs>,
+    /// Enter on the middle item opens a view; the answer it needs.
+    opens: Option<fn(&mut Harness)>,
+    /// What names the middle item in the command Enter sends.
+    names: &'static str,
+    /// What the view says with no item.
+    empty: &'static str,
+    /// Its rows name PRs: rule 8.
+    prs: bool,
+    /// `/` is the view's own filter line: rule 9.
+    slash: bool,
+    /// Rows that are no item come after the last one: the cursor goes
+    /// there when the last item is gone.
+    tail: bool,
+    /// Blank lines below that hide no row: a row taller than the rest
+    /// of the screen, or a group's own last line.
+    slack: usize,
+}
+
+struct Tabs {
+    away: KeyCode,
+    /// The other tab's answer, when the view asks for one.
+    there: fn(&mut Harness),
+    back: KeyCode,
+}
+
+const VIEWS: &[View] = &[
+    View {
+        name: "list",
+        open: list,
+        fill: fill_list,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('2'),
+            there: |h| {
+                let prs = (700..760).enumerate().map(|(at, n)| summary(n, at));
+                h.app.update(&Update::Section(mine_view(prs.collect())));
+            },
+            back: KeyCode::Char('1'),
+        }),
+        opens: Some(nothing),
+        names: "1030",
+        empty: "No pull requests in",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "issues",
+        open: issues,
+        fill: fill_issues,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('2'),
+            there: |h| issue_tab(h, 1, &(700..760).collect::<Vec<_>>()),
+            back: KeyCode::Char('1'),
+        }),
+        opens: Some(nothing),
+        names: "1030",
+        empty: "No issues in",
+        prs: false,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "triage",
+        open: triage,
+        fill: fill_triage,
+        narrow: None,
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('1'),
+            there: |h| issue_tab(h, 0, &(700..760).collect::<Vec<_>>()),
+            back: KeyCode::Char('4'),
+        }),
+        opens: Some(nothing),
+        names: "1030",
+        empty: "Nothing waits on you.",
+        prs: false,
+        slash: false,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "next",
+        open: next,
+        fill: fill_next,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('2'),
+            there: nothing,
+            back: KeyCode::Char('1'),
+        }),
+        opens: Some(nothing),
+        names: "1030",
+        empty: "Nothing waits on you.",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "landed",
+        open: landed,
+        fill: fill_landed,
+        narrow: Some(slash),
+        sixth: Some('2'),
+        tabs: Some(Tabs {
+            away: KeyCode::Char('2'),
+            there: nothing,
+            back: KeyCode::Char('1'),
+        }),
+        opens: Some(found),
+        names: "1030",
+        empty: "Nothing landed in this window",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "health",
+        open: health,
+        fill: fill_landed,
+        narrow: None,
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('1'),
+            there: nothing,
+            back: KeyCode::Char('7'),
+        }),
+        // Enter lists the check's landings on the All tab.
+        opens: None,
+        names: "1030",
+        empty: "Nothing landed in this window",
+        prs: false,
+        slash: false,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "activity",
+        open: activity,
+        fill: fill_activity,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('2'),
+            there: nothing,
+            back: KeyCode::Char('1'),
+        }),
+        opens: Some(found),
+        names: "1030",
+        empty: "Nothing happened in this window",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "by PR",
+        open: by_pr,
+        fill: fill_activity,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('1'),
+            there: nothing,
+            back: KeyCode::Char('2'),
+        }),
+        opens: Some(found),
+        names: "1030",
+        empty: "Nothing happened in this window",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "search",
+        open: search,
+        fill: fill_search,
+        narrow: Some(|h, text, ids| {
+            // The query is `item`: the rest of the text makes it longer.
+            h.press(KeyCode::Char('/'));
+            for c in text.trim_start_matches("item").chars() {
+                h.press(KeyCode::Char(c));
+            }
+            let ids: Vec<u64> = ids
+                .iter()
+                .copied()
+                .filter(|n| token(*n).contains(text))
+                .collect();
+            fill_search(h, &ids);
+        }),
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "1030",
+        empty: "No cached PR or landed commit matches",
+        prs: true,
+        slash: false,
+        tail: false,
+        slack: 1,
+    },
+    View {
+        name: "ci board",
+        open: ci_board,
+        fill: fill_ci_board,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "1030",
+        empty: "none failing, running or waiting",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 1,
+    },
+    View {
+        name: "overlap",
+        open: overlap,
+        fill: fill_overlap,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "1030",
+        empty: "No two open PRs on one base change the same file",
+        prs: true,
+        slash: true,
+        tail: false,
+        slack: 1,
+    },
+    View {
+        name: "path",
+        open: path,
+        fill: fill_path,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: None,
+        opens: Some(found),
+        names: "1030",
+        empty: "no merged PR touched it in the window",
+        prs: true,
+        slash: true,
+        tail: true,
+        slack: 0,
+    },
+    View {
+        name: "compare",
+        open: compare,
+        fill: fill_compare,
+        narrow: None,
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "item030",
+        empty: "no file differs between",
+        prs: false,
+        slash: false,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "checks",
+        open: checks,
+        fill: fill_checks,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "130",
+        empty: "No checks to list",
+        prs: false,
+        slash: true,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "runs",
+        open: runs,
+        fill: fill_runs,
+        narrow: None,
+        sixth: None,
+        tabs: None,
+        opens: Some(|h| {
+            let run_id = commands_of(h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::RunJobs { run_id, .. } => Some(run_id),
+                    _ => None,
+                })
+                .expect("Enter asks for the run's jobs");
+            h.app.update(&Update::RunJobs {
+                repo: "org/web-app".into(),
+                run_id,
+                jobs: Arc::new(vec![ngt_core::rerun::JobInfo {
+                    id: 1,
+                    name: "job".into(),
+                    status: "completed".into(),
+                    conclusion: Some("failure".into()),
+                    started_at_ms: Some(NOW - HOUR),
+                    completed_at_ms: Some(NOW - HOUR + MIN),
+                }]),
+            });
+        }),
+        names: "130",
+        empty: "No workflow ran on this commit",
+        prs: false,
+        slash: false,
+        tail: false,
+        slack: 0,
+    },
+    View {
+        name: "x-ray",
+        open: xray,
+        fill: fill_xray,
+        narrow: Some(slash),
+        sixth: None,
+        tabs: None,
+        // Enter unfolds a commit.
+        opens: None,
+        names: "1030",
+        empty: "0 commits",
+        prs: false,
+        slash: true,
+        tail: true,
+        slack: 0,
+    },
+];
+
+// ---- The views, and the items as each takes them.
+
+fn nothing(_: &mut Harness) {}
+
+/// The list under each view.
+fn under() -> Harness {
+    let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+    h.app
+        .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+    let _ = commands_of(&mut h);
+    h
+}
+
+fn pressed(mut h: Harness, keys: &str) -> Harness {
+    for c in keys.chars() {
+        h.press(KeyCode::Char(c));
+    }
+    h
+}
+
+fn bar(mut h: Harness, command: &str) -> Harness {
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, command);
+    h.press(KeyCode::Enter);
+    h
+}
+
+fn slash(h: &mut Harness, text: &str, _: &[u64]) {
+    h.press(KeyCode::Char('/'));
+    type_text(h, text);
+}
+
+/// The answer to a PR asked for by its number: that PR.
+fn found(h: &mut Harness) {
+    let target = commands_of(h)
+        .into_iter()
+        .find_map(|c| match c {
+            Command::Find(t) => Some(t),
+            _ => None,
+        })
+        .expect("Enter finds the PR");
+    let n = match &target {
+        ngt_core::grammar::PrTarget::Ref { number, .. } => *number - 1000,
+        other => panic!("not by number: {other:?}"),
+    };
+    h.app.update(&Update::Found {
+        target,
+        pr: Box::new(summary(n, 0)),
+    });
+}
+
+fn summary(n: u64, at: usize) -> PrSummary {
+    pr(
+        "org/app",
+        1000 + n,
+        &token(n),
+        Some("lena-s"),
+        (at as i64 + 1) * MIN,
+        Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+    )
+}
+
+fn summaries(ids: &[u64]) -> Vec<PrSummary> {
+    ids.iter()
+        .enumerate()
+        .map(|(at, n)| summary(*n, at))
+        .collect()
+}
+
+fn list() -> Harness {
+    Harness::new(IconSet::Unicode).no_preview()
+}
+
+fn fill_list(h: &mut Harness, ids: &[u64]) {
+    h.app.update(&Update::Section(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs: summaries(ids),
+    }));
+}
+
+fn issues() -> Harness {
+    pressed(under(), "I")
+}
+
+fn issue_tab(h: &mut Harness, tab: usize, ids: &[u64]) {
+    issue_tab_synced(h, tab, ids, synced(MIN, None));
+}
+
+fn issue_tab_synced(h: &mut Harness, tab: usize, ids: &[u64], sync: SyncStatus) {
+    let issues = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            super::issues_view::issue("app", 1000 + n, &token(*n), (at as i64 + 1) * MIN)
+        })
+        .collect();
+    h.app.update(&Update::IssueTab {
+        key: ngt_core::issues::Tab::defaults()[tab].key.clone(),
+        view: Arc::new(ngt_core::cache::IssueTabView {
+            sync: Some(sync),
+            issues,
+        }),
+    });
+}
+
+fn fill_issues(h: &mut Harness, ids: &[u64]) {
+    issue_tab(h, 0, ids);
+}
+
+fn triage() -> Harness {
+    pressed(under(), "I4")
+}
+
+fn triage_queue(ids: &[u64]) -> ngt_core::triage::Queue {
+    use ngt_core::triage::Lane;
+    let mut q = super::triage_view::queue(&[]);
+    let row = q
+        .lanes
+        .iter()
+        .find(|(l, _)| *l == Lane::New)
+        .expect("a lane of new issues")
+        .1[0]
+        .clone();
+    let rows = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            let mut r = row.clone();
+            // A repo the queue holds.
+            r.issue =
+                super::issues_view::issue("infra", 1000 + n, &token(*n), (at as i64 + 1) * MIN);
+            r.similar.clear();
+            r.tags.clear();
+            r
+        })
+        .collect();
+    q.lanes = vec![(Lane::New, rows)];
+    q.on_reporter.clear();
+    q.snoozed.clear();
+    q
+}
+
+fn fill_triage(h: &mut Harness, ids: &[u64]) {
+    h.app
+        .update(&Update::TriageQueue(Arc::new(triage_queue(ids))));
+}
+
+fn next() -> Harness {
+    bar(under(), "next")
+}
+
+fn next_shown(ids: &[u64]) -> ngt_core::next::Shown {
+    use ngt_core::next::Reason;
+    let mut s = super::next_view::shown();
+    let row = s.queue.rows[0].clone();
+    let of = |n: u64, at: usize, reason: Reason| {
+        let mut r = row.clone();
+        r.pr = summary(n, at);
+        r.gates.clear();
+        r.reasons = vec![reason];
+        r
+    };
+    // Two lanes: new items and the first 20 wait on me.
+    s.queue.rows = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            let mine = (20..100).contains(n);
+            of(
+                *n,
+                at,
+                if mine {
+                    Reason::ChangesRequestedOnMine
+                } else {
+                    Reason::ReviewRequested
+                },
+            )
+        })
+        .collect();
+    s.queue.unknown = Default::default();
+    s.snoozed = (700..760)
+        .enumerate()
+        .map(|(at, n)| of(n, at, Reason::ReviewRequested))
+        .collect();
+    s
+}
+
+fn fill_next(h: &mut Harness, ids: &[u64]) {
+    super::next_view::answered(h, next_shown(ids), false, None);
+}
+
+fn landed() -> Harness {
+    pressed(under(), "L")
+}
+
+fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
+    use ngt_core::landed::{Ci, PrLink};
+    let mut f = super::landed_view::health_feed();
+    let row = f.rows[4].clone();
+    f.rows = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            let mut r = row.clone();
+            r.repo = "org/app".into();
+            r.oid = format!("{:040x}", 0xabc_0000 + n);
+            r.headline = token(*n);
+            r.kind = "pr_merge".into();
+            r.pr = PrLink::Pr(1000 + n);
+            r.ci = if n % 6 == 5 { Ci::Fail } else { Ci::Pass };
+            r.landed_at_ms = NOW - (at as i64 + 1) * MIN;
+            r
+        })
+        .collect();
+    f.total = ids.len() as u64;
+    f.problem = None;
+    (f.failing, f.releases_failing) = (0, 0);
+    let facts = f.facts.as_mut().expect("the window's facts");
+    let check = facts.health.checks[6].clone();
+    facts.health = Arc::new(ngt_core::landed::health::Health {
+        checks: ids
+            .iter()
+            .map(|n| {
+                let mut c = check.clone();
+                c.name = token(*n);
+                c
+            })
+            .collect(),
+    });
+    f
+}
+
+/// Landings with no PR number: Enter and `C` open their runs.
+fn fill_no_pr(h: &mut Harness, ids: &[u64]) {
+    let mut f = landed_feed(ids);
+    for r in &mut f.rows {
+        r.pr = ngt_core::landed::PrLink::None;
+        r.ci = ngt_core::landed::Ci::Pass;
+    }
+    h.app.update(&Update::Landed(Box::new(f)));
+}
+
+/// Landings whose CI failed: `C` opens their runs.
+fn fill_red(h: &mut Harness, ids: &[u64]) {
+    let mut f = landed_feed(ids);
+    for r in &mut f.rows {
+        r.ci = ngt_core::landed::Ci::Fail;
+    }
+    h.app.update(&Update::Landed(Box::new(f)));
+}
+
+fn fill_landed(h: &mut Harness, ids: &[u64]) {
+    h.app.update(&Update::Landed(Box::new(landed_feed(ids))));
+}
+
+fn health() -> Harness {
+    let mut h = landed();
+    fill_landed(&mut h, &items());
+    pressed(h, "7")
+}
+
+fn activity() -> Harness {
+    pressed(under(), "A")
+}
+
+fn activity_feed(ids: &[u64]) -> ngt_core::events::Feed {
+    let mut f = super::activity_view::feed();
+    let row = f.rows[1].clone();
+    f.rows = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            let mut r = row.clone();
+            r.event.key = format!("activity:{n}");
+            r.event.git_ref = format!("refs/heads/{}", token(*n));
+            r.event.kind = "push".into();
+            r.event.occurred_at_ms = NOW - (at as i64 + 1) * MIN;
+            r.repo = "org/app".into();
+            r.seq = 1000 - at as i64;
+            r.pr = Some(1000 + n);
+            r.pr_title = Some(token(*n));
+            r.pr_branch = true;
+            r.commits = None;
+            r.new = false;
+            r
+        })
+        .collect();
+    f.total = ids.len() as u64;
+    f.failing = 0;
+    f.hidden = 0;
+    f.new_count = 0;
+    f
+}
+
+fn fill_activity(h: &mut Harness, ids: &[u64]) {
+    h.app
+        .update(&Update::Activity(Box::new(activity_feed(ids))));
+}
+
+fn by_pr() -> Harness {
+    let mut h = activity();
+    fill_activity(&mut h, &items());
+    pressed(h, "2")
+}
+
+fn search() -> Harness {
+    bar(under(), "search item")
+}
+
+fn fill_search(h: &mut Harness, ids: &[u64]) {
+    // The newest query's number: the answer a view takes.
+    let asked = super::search_view::searches(h);
+    let seq = asked.last().map_or(SEQ.get(), |(seq, _)| *seq);
+    SEQ.set(seq);
+    let f = super::search_view::found();
+    let hit = f.hits[2].clone();
+    let hits = summaries(ids)
+        .into_iter()
+        .map(|pr| ngt_core::search::Hit { pr, ..hit.clone() })
+        .collect();
+    super::search_view::answered(
+        h,
+        seq,
+        ngt_core::search::Found {
+            hits,
+            total: ids.len(),
+            commits: Vec::new(),
+            commits_total: 0,
+            ..f
+        },
+    );
+}
+
+thread_local! {
+    /// The newest query a check answered.
+    static SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+fn ci_board() -> Harness {
+    bar(under(), "ci")
+}
+
+fn board(ids: &[u64]) -> ngt_core::ci::CiBoard {
+    ngt_core::ci::CiBoard {
+        mine: summaries(ids)
+            .into_iter()
+            .map(|pr| ngt_core::ci::BoardRow {
+                pr,
+                ci: CiState::Failure,
+                detail: None,
+            })
+            .collect(),
+        mine_total: ids.len(),
+        mine_sync: Some(synced(MIN, None)),
+        landed_synced_at_ms: Some(NOW - MIN),
+        ..Default::default()
+    }
+}
+
+fn fill_ci_board(h: &mut Harness, ids: &[u64]) {
+    h.app.update(&Update::CiBoard(Arc::new(board(ids))));
+}
+
+fn overlap() -> Harness {
+    pressed(under(), "O")
+}
+
+fn overlap_map(ids: &[u64]) -> ngt_core::overlap::Map {
+    let mut m = super::change_areas::map();
+    let (group, member) = (m.groups[1].clone(), m.groups[1].prs[0].clone());
+    m.groups = summaries(ids)
+        .chunks(3)
+        .map(|prs| ngt_core::overlap::Group {
+            prs: prs
+                .iter()
+                .map(|pr| ngt_core::overlap::Member {
+                    pr: pr.clone(),
+                    ..member.clone()
+                })
+                .collect(),
+            ..group.clone()
+        })
+        .collect();
+    m.not_known.clear();
+    m.problems.clear();
+    m
+}
+
+fn fill_overlap(h: &mut Harness, ids: &[u64]) {
+    h.app.update(&Update::Overlap(Arc::new(overlap_map(ids))));
+}
+
+fn path() -> Harness {
+    use super::xray_path_view::PATH;
+    bar(under(), &format!("xray path org/api-gateway {PATH}"))
+}
+
+fn fill_path(h: &mut Harness, ids: &[u64]) {
+    use super::xray_path_view::{PATH, ask, merged, stored};
+    let mut s = stored();
+    s.open.clear();
+    s.landed.clear();
+    s.merged_cut.clear();
+    s.merged = ids
+        .iter()
+        .enumerate()
+        .map(|(at, n)| {
+            let mut m = merged(1000 + n, (at as i64 + 1) * MIN, &[PATH], 1);
+            m.title = token(*n);
+            m
+        })
+        .collect();
+    h.app.update(&Update::XrayPath {
+        view: Arc::new(ngt_core::xray::path::build(&ask(), &s, NOW)),
+        reading: false,
+    });
+}
+
+fn compare() -> Harness {
+    super::xray_view::compare::opened(IconSet::Unicode).0
+}
+
+fn fill_compare(h: &mut Harness, ids: &[u64]) {
+    let mut c = super::xray_view::compare::same_base();
+    let file = c.files[3].clone();
+    c.files = ids
+        .iter()
+        .map(|n| {
+            let mut f = file.clone();
+            f.path = format!("src/{}.rs", token(*n));
+            f
+        })
+        .collect();
+    h.app.update(&Update::Compare {
+        id: with_detail(MIN).summary.id,
+        a: super::xray_view::oid('a'),
+        b: super::xray_view::oid('c'),
+        compare: Some(Arc::new(c)),
+        reading: false,
+        counting: false,
+        slow: Vec::new(),
+        budget_reached: false,
+    });
+}
+
+fn checks() -> Harness {
+    pressed(under(), "C")
+}
+
+fn fill_checks(h: &mut Harness, ids: &[u64]) {
+    let mut view = super::ci_view::detail();
+    let d = view.detail.as_mut().expect("a detail");
+    let check = d.checks[0].clone();
+    d.checks = ids
+        .iter()
+        .map(|n| {
+            let mut c = check.clone();
+            c.key = format!("run:{}", 100 + n);
+            c.name = token(*n);
+            c
+        })
+        .collect();
+    d.checks_total = ids.len() as u64;
+    h.app.update(&Update::Pr(Box::new(view)));
+}
+
+fn runs() -> Harness {
+    super::runs_view::reading(IconSet::Unicode).no_preview()
+}
+
+fn fill_runs(h: &mut Harness, ids: &[u64]) {
+    let mut l = (*super::runs_view::red()).clone();
+    let run = l.runs[0].clone();
+    l.runs = ids
+        .iter()
+        .map(|n| {
+            let mut r = run.clone();
+            r.run_id = 100 + n;
+            r.workflow_id = 100 + n;
+            r.name = token(*n);
+            r
+        })
+        .collect();
+    h.app.update(&Update::LandingRuns(Arc::new(l)));
+}
+
+fn xray() -> Harness {
+    super::xray_view::tree(IconSet::Unicode)
+}
+
+fn fill_xray(h: &mut Harness, ids: &[u64]) {
+    let mut s = super::xray_view::stored();
+    s.files.clear();
+    let list = s.commits.as_mut().expect("commits");
+    let commit = list.commits[0].clone();
+    list.commits = ids
+        .iter()
+        .map(|n| {
+            let mut c = commit.clone();
+            c.oid = format!("{:040x}", 0xabc_0000 + n);
+            c.headline = token(*n);
+            c
+        })
+        .collect();
+    list.total = ids.len() as u64;
+    h.app.update(&Update::Xray {
+        id: with_detail(MIN).summary.id,
+        stored: Arc::new(s),
+        reading: false,
+        files_of: None,
+    });
+}
+
+// ---- What a frame shows.
+
+/// The rows of one frame, from its cells.
+#[derive(Debug, PartialEq)]
+struct Shot {
+    lines: Vec<String>,
+    /// The items on screen, top to bottom.
+    items: Vec<u64>,
+    /// The item in reverse video.
+    cursor: Option<u64>,
+    /// Some row is in reverse video.
+    chosen: bool,
+    /// Blank lines under the last row, above the filter line, the
+    /// detail lines and the footer.
+    gap: usize,
+}
+
+fn item_in(line: &str) -> Option<u64> {
+    let at = line.find("item")? + 4;
+    line.get(at..at + 3)?.parse().ok()
+}
+
+fn shot(h: &Harness, w: u16, rows: u16) -> Shot {
+    let backend = h.drawn(w, rows);
+    let buf = backend.buffer();
+    let lines: Vec<String> = (0..rows)
+        .map(|y| {
+            (0..w)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    // The preview beside the rows is not theirs.
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| match l.find('│') {
+            Some(at) => format!("{}│", &l[..at]),
+            None => l.clone(),
+        })
+        .collect();
+    let reversed = (1..rows).find(|&y| {
+        (0..w).any(|x| {
+            buf[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        })
+    });
+    let first = lines.iter().position(|l| item_in(l).is_some());
+    // The rows end at a rule (the detail of the chosen row), at the
+    // filter line, or at the footer.
+    let footer = !(w >= 120 && rows >= 35);
+    let mut end = lines.len() - usize::from(footer);
+    if lines[end - 1].trim_start().starts_with('/') {
+        end -= 1;
+    }
+    if let Some(first) = first {
+        let rule = |l: &String| l.len() > 3 && l.trim().chars().all(|c| c == '─');
+        if let Some(at) = lines[first..end].iter().position(rule) {
+            end = first + at;
+        }
+    }
+    let items = lines[..end].iter().filter_map(|l| item_in(l)).collect();
+    let gap = lines[..end]
+        .iter()
+        .rev()
+        .take_while(|l| l.trim_end_matches('│').trim().is_empty())
+        .count();
+    Shot {
+        cursor: reversed.and_then(|y| item_in(&lines[usize::from(y)])),
+        chosen: reversed.is_some(),
+        items,
+        gap,
+        lines,
+    }
+}
+
+impl Shot {
+    fn text(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    fn cursor_on(&self, n: u64) -> Result<(), String> {
+        (self.cursor == Some(n)).then_some(()).ok_or_else(|| {
+            format!(
+                "the cursor is on {:?}, not on {n}\n{}",
+                self.cursor,
+                self.text()
+            )
+        })
+    }
+
+    /// Rule 3: no blank line below while a row is hidden above; the
+    /// cursor is on screen.
+    fn no_hole(&self, v: &View, all: &[u64]) -> Result<(), String> {
+        let fail = |why: String| Err(format!("{why}\n{}", self.text()));
+        let (Some(first), true) = (self.items.first(), self.chosen) else {
+            return fail("no item or no cursor on screen".into());
+        };
+        if Some(first) != all.first() && self.gap > v.slack {
+            return fail(format!(
+                "{} blank lines below, and rows hidden above item {first}",
+                self.gap
+            ));
+        }
+        Ok(())
+    }
+
+    /// The rows and the cursor, without the header and the footer.
+    fn rows(&self) -> (&[u64], Option<u64>) {
+        (&self.items, self.cursor)
+    }
+}
+
+const W: u16 = 80;
+const H: u16 = 24;
+
+fn small(h: &Harness) -> Shot {
+    shot(h, W, H)
+}
+
+/// The view with the items, drawn once.
+fn filled(v: &View, ids: &[u64]) -> Harness {
+    let mut h = (v.open)();
+    (v.fill)(&mut h, ids);
+    if v.name == "search" {
+        h.press(KeyCode::Esc);
+    }
+    small(&h);
+    let _ = commands_of(&mut h);
+    h
+}
+
+/// A key, then a frame, as the main loop does.
+fn key(h: &mut Harness, code: KeyCode) {
+    h.press(code);
+    let _ = commands_of(h);
+    small(h);
+}
+
+/// A key, then a frame of another size.
+fn key_at(h: &mut Harness, code: KeyCode, (w, rows): (u16, u16)) {
+    h.press(code);
+    let _ = commands_of(h);
+    shot(h, w, rows);
+}
+
+/// The cursor on item `n`, row by row from the top.
+fn put(h: &mut Harness, n: u64) {
+    key(h, KeyCode::Char('g'));
+    for _ in 0..200 {
+        if small(h).cursor == Some(n) {
+            return;
+        }
+        key(h, KeyCode::Char('j'));
+    }
+    panic!("no row for item {n}\n{}", small(h).text());
+}
+
+/// The cursor on the last item, the rows at their end.
+fn end(h: &mut Harness) {
+    let last = ITEMS.end - 1;
+    key(h, KeyCode::Char('G'));
+    for _ in 0..20 {
+        if small(h).cursor == Some(last) {
+            return;
+        }
+        key(h, KeyCode::Char('k'));
+    }
+    panic!("no row for item {last}\n{}", small(h).text());
+}
+
+// ---- The checks.
+
+type Check = fn(&View) -> Result<(), String>;
+
+const CHECKS: &[(&str, Check)] = &[
+    // Rule 1: new data, and the cursor keeps its item.
+    ("1 grows", |v| {
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        let mut more: Vec<u64> = (900..905).collect();
+        more.extend(items());
+        (v.fill)(&mut h, &more);
+        let s = small(&h);
+        s.cursor_on(MIDDLE)?;
+        s.no_hole(v, &more)
+    }),
+    ("1 shrinks", |v| {
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        (v.fill)(&mut h, &items()[10..]);
+        small(&h).cursor_on(MIDDLE)
+    }),
+    // Rule 2: the item is gone.
+    ("2 gone", |v| {
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        let mut less = items();
+        less.retain(|n| *n != MIDDLE);
+        (v.fill)(&mut h, &less);
+        let s = small(&h);
+        s.cursor_on(MIDDLE + 1)?;
+        s.no_hole(v, &less)
+    }),
+    ("2 last gone", |v| {
+        let mut h = filled(v, &items());
+        end(&mut h);
+        (v.fill)(&mut h, &items()[..59]);
+        let s = small(&h);
+        if !v.tail {
+            s.cursor_on(58)?;
+        }
+        s.no_hole(v, &items()[..59])
+    }),
+    ("2 typing", |v| {
+        let Some(narrow) = v.narrow else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        narrow(&mut h, "item01", &items());
+        small(&h).cursor_on(10)
+    }),
+    // Rule 3: no blank rows below while rows are hidden above.
+    ("3 end", |v| {
+        let mut h = filled(v, &items());
+        end(&mut h);
+        small(&h).no_hole(v, &items())
+    }),
+    ("3 top", |v| {
+        let mut h = filled(v, &items());
+        key(&mut h, KeyCode::Char('g'));
+        let first = small(&h);
+        key(&mut h, KeyCode::Char('G'));
+        key(&mut h, KeyCode::Char('g'));
+        let again = small(&h);
+        (first.lines == again.lines).then_some(()).ok_or_else(|| {
+            format!(
+                "at the top:\n{}\nback at it:\n{}",
+                first.text(),
+                again.text()
+            )
+        })
+    }),
+    ("3 filter", |v| {
+        let Some(narrow) = v.narrow else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        end(&mut h);
+        narrow(&mut h, "item05", &items());
+        let s = small(&h);
+        s.no_hole(v, &items()[50..])?;
+        s.cursor_on(59)
+    }),
+    ("3 tab", |v| {
+        let Some(tab) = v.sixth else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        end(&mut h);
+        key(&mut h, KeyCode::Char(tab));
+        let sixth: Vec<u64> = ITEMS.filter(|n| n % 6 == 5).collect();
+        small(&h).no_hole(v, &sixth)
+    }),
+    ("3 shrinks", |v| {
+        let mut h = filled(v, &items());
+        end(&mut h);
+        (v.fill)(&mut h, &items()[50..]);
+        let s = small(&h);
+        s.no_hole(v, &items()[50..])?;
+        s.cursor_on(59)
+    }),
+    // Rules 3 and 14 with the preview beside the rows.
+    ("3 pane", |v| {
+        if !["list", "landed"].contains(&v.name) {
+            return Ok(());
+        }
+        let wide = (200, 50);
+        let pane = || {
+            let mut h = filled(v, &items());
+            shot(&h, wide.0, wide.1);
+            key_at(&mut h, KeyCode::Char('p'), wide);
+            if !shot(&h, wide.0, wide.1)
+                .lines
+                .iter()
+                .any(|l| l.ends_with('│'))
+            {
+                return Err("the pane is not on".to_owned());
+            }
+            Ok(h)
+        };
+        let mut h = pane()?;
+        key_at(&mut h, KeyCode::Char('G'), wide);
+        for (w, rows) in [wide, (160, 36), (120, 30), wide] {
+            let s = shot(&h, w, rows);
+            s.cursor_on(59).map_err(|e| format!("{w}x{rows}: {e}"))?;
+            s.no_hole(v, &items())
+                .map_err(|e| format!("{w}x{rows}: {e}"))?;
+        }
+        let Some(narrow) = v.narrow else {
+            return Ok(());
+        };
+        narrow(&mut h, "item05", &items());
+        let s = shot(&h, wide.0, wide.1);
+        s.no_hole(v, &items()[50..])?;
+        s.cursor_on(59)?;
+        let mut h = pane()?;
+        key_at(&mut h, KeyCode::Char('G'), wide);
+        (v.fill)(&mut h, &items()[40..]);
+        let s = shot(&h, wide.0, wide.1);
+        s.no_hole(v, &items()[40..])?;
+        s.cursor_on(59)
+    }),
+    // Rule 4: Back restores the item and the scroll, and Enter opened
+    // the item: what it opened names it.
+    ("4 back", |v| {
+        let Some(answer) = v.opens else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        end(&mut h);
+        put(&mut h, MIDDLE);
+        let (before, depth) = (small(&h), h.app.depth());
+        h.press(KeyCode::Enter);
+        answer(&mut h);
+        if h.app.depth() != depth + 1 {
+            return Err(format!("Enter opened no view\n{}", small(&h).text()));
+        }
+        let opened = shot(&h, 200, 50).text();
+        // The compare's diff shows its file once it is read; `6 enter`
+        // checks the file it asks for.
+        if v.name != "compare" && !opened.contains(&token(MIDDLE)) {
+            return Err(format!("not item {MIDDLE}\n{opened}"));
+        }
+        key(&mut h, KeyCode::Esc);
+        let after = small(&h);
+        (before == after)
+            .then_some(())
+            .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
+    }),
+    // Rule 5: tab away and back is exact.
+    ("5 tabs", |v| {
+        let Some(tabs) = &v.tabs else {
+            return Ok(());
+        };
+        let mut h = filled(v, &items());
+        end(&mut h);
+        // Not the row a scroll to the cursor would give.
+        for _ in 0..5 {
+            key(&mut h, KeyCode::Char('k'));
+        }
+        let before = small(&h);
+        key(&mut h, tabs.away);
+        (tabs.there)(&mut h);
+        key(&mut h, KeyCode::Char('j'));
+        key(&mut h, KeyCode::Char('j'));
+        key(&mut h, tabs.back);
+        if v.name != "next" && v.name != "landed" && v.name != "health" {
+            (v.fill)(&mut h, &items());
+        }
+        let after = small(&h);
+        (before.rows() == after.rows())
+            .then_some(())
+            .ok_or_else(|| format!("before:\n{}\nafter:\n{}", before.text(), after.text()))
+    }),
+    // Rule 6: Enter opens the main thing, in ngt: a command names it, and
+    // none goes to the browser.
+    ("6 enter", |v| {
+        if v.opens.is_none() {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        h.press(KeyCode::Enter);
+        let sent = commands_of(&mut h);
+        if sent.iter().any(|c| matches!(c, Command::Browse(_))) {
+            return Err(format!("Enter opens the browser: {sent:?}"));
+        }
+        format!("{sent:?}")
+            .contains(v.names)
+            .then_some(())
+            .ok_or_else(|| format!("no command names {}: {sent:?}", v.names))
+    }),
+    // Rule 8: the row verbs on every row with a PR.
+    ("8 d C T", |v| {
+        if !v.prs {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        put(&mut h, MIDDLE);
+        let keys = offered(&h);
+        for (letter, label) in [('d', "diff"), ('C', "checks"), ('T', "x-ray")] {
+            if !keys.iter().any(|(c, l)| *c == letter && l.contains(label)) {
+                return Err(format!("{letter} is not {label}"));
+            }
+        }
+        Ok(())
+    }),
+    // Rule 9: `/` is the last line above the footer.
+    ("9 slash", |v| {
+        if !v.slash {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        slash(&mut h, "item0", &items());
+        for (w, rows) in [(W, H), (120, 35)] {
+            let s = shot(&h, w, rows);
+            // The large header takes the footer's keys.
+            let last = usize::from(rows) - if rows == H { 2 } else { 1 };
+            if !s.lines[last].trim_start().starts_with('/') {
+                return Err(format!("`/` is not at the bottom\n{}", s.text()));
+            }
+        }
+        // Applied too, with its count.
+        key(&mut h, KeyCode::Enter);
+        let s = small(&h);
+        if !s.lines[usize::from(H) - 2].trim_start().starts_with('/') {
+            return Err(format!(
+                "the applied `/` is not at the bottom\n{}",
+                s.text()
+            ));
+        }
+        Ok(())
+    }),
+    // Rules 10 and 11: empty, failed, stale and held each say a word,
+    // and the view's age stays.
+    ("10 empty", |v| {
+        let mut h = filled(v, &[]);
+        h.waited(W, H);
+        let s = small(&h);
+        if !s.items.is_empty() {
+            return Err(format!("rows with no item\n{}", s.text()));
+        }
+        says(&s, v.empty)?;
+        aged(&s)
+    }),
+    ("10 failed", |v| {
+        let mut h = filled(v, &items());
+        fail_read(v, &mut h);
+        h.waited(W, H);
+        let s = small(&h);
+        if s.items.is_empty() {
+            return Err(format!("the rows are gone\n{}", s.text()));
+        }
+        // Why in the view, that it failed in the header.
+        says(&s, "boom")?;
+        if !s.status().contains("failed") {
+            return Err(format!("the header does not say it failed\n{}", s.text()));
+        }
+        aged(&s)
+    }),
+    ("10 stale", |v| {
+        let mut h = filled(v, &items());
+        h.app.set_now(NOW + 3 * DAY);
+        let s = small(&h);
+        let top = &s.lines[0];
+        (top.contains("STALE") && top.contains("3d"))
+            .then_some(())
+            .ok_or_else(|| format!("three days old\n{}", s.text()))
+    }),
+    ("10 held", |v| {
+        let mut h = filled(v, &items());
+        if !hold(v, &mut h) {
+            return Ok(());
+        }
+        h.waited(W, H);
+        let s = small(&h);
+        if s.items.is_empty() {
+            return Err(format!("the rows are gone\n{}", s.text()));
+        }
+        says(&s, "rate limited")?;
+        aged(&s)
+    }),
+    // Rule 13: each footer key runs, and `?` lists it.
+    ("13 footer", |v| {
+        footer(v, v.fill)?;
+        // Landed's other key tables: a commit with no PR, and a red PR.
+        if v.name == "landed" {
+            footer(v, fill_no_pr)?;
+            footer(v, fill_red)?;
+        }
+        Ok(())
+    }),
+    // Rule 14: a resize keeps the cursor on screen and leaves no hole.
+    ("14 resize", |v| {
+        let mut h = filled(v, &items());
+        shot(&h, 120, 35);
+        key(&mut h, KeyCode::Char('G'));
+        put(&mut h, 45);
+        for (w, rows) in [(120, 35), (80, 24), (80, 14), (120, 35), (200, 50)] {
+            let s = shot(&h, w, rows);
+            s.cursor_on(45).map_err(|e| format!("{w}x{rows}: {e}"))?;
+            s.no_hole(v, &items())
+                .map_err(|e| format!("{w}x{rows}: {e}"))?;
+        }
+        end(&mut h);
+        for (w, rows) in [(80, 14), (80, 24), (120, 35), (200, 50)] {
+            let s = shot(&h, w, rows);
+            s.cursor_on(59).map_err(|e| format!("{w}x{rows}: {e}"))?;
+            s.no_hole(v, &items())
+                .map_err(|e| format!("{w}x{rows}: {e}"))?;
+        }
+        Ok(())
+    }),
+];
+
+impl Shot {
+    /// The status place: the right end of the top line, where the header
+    /// says how fresh the view is.
+    fn status(&self) -> &str {
+        let top = self.lines[0].trim_end();
+        top.rfind("  ").map_or("", |at| top[at..].trim())
+    }
+
+    /// The view's own lines, without the top line and the footer.
+    fn body(&self) -> String {
+        self.lines[1..self.lines.len() - 1].join("\n")
+    }
+}
+
+/// Rule 11: the status place holds an age.
+fn aged(s: &Shot) -> Result<(), String> {
+    let status = s.status();
+    let age = status.split_whitespace().any(|w| {
+        let digits = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let unit = &w[digits.len()..];
+        !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit())
+            && ["s", "m", "h", "d", "w", "mo", "y"].contains(&unit)
+    });
+    (age || status.contains("just now"))
+        .then_some(())
+        .ok_or_else(|| format!("no age in {status:?}\n{}", s.text()))
+}
+
+/// Rule 10: `words` in the view's own lines.
+fn says(s: &Shot, words: &str) -> Result<(), String> {
+    s.body()
+        .contains(words)
+        .then_some(())
+        .ok_or_else(|| format!("the view does not say {words:?}\n{}", s.text()))
+}
+
+/// The view's read failed: `boom`.
+fn fail_read(v: &View, h: &mut Harness) {
+    let message = || "boom".to_owned();
+    let pr = with_detail(MIN).summary.id;
+    let update = match v.name {
+        "list" => Update::Section(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(20 * MIN, Some("boom"))),
+            prs: summaries(&items()),
+        }),
+        "issues" => {
+            return issue_tab_synced(h, 0, &items(), synced(20 * MIN, Some("boom")));
+        }
+        "triage" => Update::TriageFailed(message()),
+        "next" => Update::NextFailed { problem: message() },
+        "landed" | "health" => Update::LandedFailed {
+            filter: Default::default(),
+            message: message(),
+        },
+        "activity" | "by PR" => Update::ActivityFailed {
+            filter: Default::default(),
+            message: message(),
+        },
+        "search" => Update::SearchFailed {
+            seq: SEQ.get(),
+            message: message(),
+        },
+        "ci board" => Update::CiBoardFailed(message()),
+        "overlap" => Update::OverlapFailed(message()),
+        "path" => Update::XrayPathFailed {
+            ask: super::xray_path_view::ask(),
+            message: message(),
+        },
+        "compare" => Update::CompareFailed {
+            id: pr,
+            a: super::xray_view::oid('a'),
+            b: super::xray_view::oid('c'),
+            message: message(),
+            counting: false,
+        },
+        "checks" => Update::DetailFailed {
+            id: pr,
+            code: "host",
+            message: message(),
+        },
+        "runs" => Update::LandingRunsFailed {
+            repo: "org/web-app".into(),
+            oid: "c".repeat(40),
+            message: message(),
+        },
+        "x-ray" => Update::XrayFailed {
+            id: pr,
+            oid: None,
+            message: message(),
+        },
+        other => panic!("no failed read for {other}"),
+    };
+    h.app.update(&update);
+}
+
+/// A rate limit holds the view's next sync; `false`: the view has no
+/// sync of its own.
+fn hold(v: &View, h: &mut Harness) -> bool {
+    let held = || SyncStatus {
+        next_allowed_at_ms: Some(NOW + 5 * MIN),
+        ..synced(20 * MIN, Some("rate limited by github.com"))
+    };
+    let problem = || Some("github.com is rate limited; try again in 5 minutes".to_owned());
+    let update = match v.name {
+        "list" => Update::Section(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(held()),
+            prs: summaries(&items()),
+        }),
+        "issues" => {
+            issue_tab_synced(h, 0, &items(), held());
+            return true;
+        }
+        "triage" => {
+            let mut q = triage_queue(&items());
+            q.sync = Some(held());
+            for r in &mut q.repos {
+                r.sync = Some(held());
+            }
+            Update::TriageQueue(Arc::new(q))
+        }
+        "next" => {
+            let mut s = next_shown(&items());
+            for (_, sync) in &mut s.queue.sources {
+                *sync = Some(held());
+            }
+            Update::Next {
+                shown: Arc::new(s),
+                syncing: false,
+                problem: problem(),
+            }
+        }
+        "landed" | "health" => {
+            let mut f = landed_feed(&items());
+            f.problem = problem();
+            Update::Landed(Box::new(f))
+        }
+        "activity" | "by PR" => {
+            let mut f = activity_feed(&items());
+            f.problem = problem();
+            Update::Activity(Box::new(f))
+        }
+        "ci board" => {
+            let mut b = board(&items());
+            b.mine_sync = Some(held());
+            Update::CiBoard(Arc::new(b))
+        }
+        "overlap" => {
+            let mut m = overlap_map(&items());
+            m.problems = problem().into_iter().collect();
+            Update::Overlap(Arc::new(m))
+        }
+        _ => return false,
+    };
+    h.app.update(&update);
+    true
+}
+
+/// Rule 13 with the rows `fill` gives.
+fn footer(v: &View, fill: fn(&mut Harness, &[u64])) -> Result<(), String> {
+    use ngt_tui::keys::Hint;
+    let open = || {
+        let mut h = filled(v, &items());
+        fill(&mut h, &items());
+        // Off the first item, and off a section's heading.
+        for _ in 0..6 {
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        shot(&h, 200, 50);
+        h
+    };
+    let hints: Vec<_> = open()
+        .app
+        .hints()
+        .into_iter()
+        .filter(|(_, hint)| *hint != Hint::Blank)
+        .map(|(e, _)| e)
+        .collect();
+    let mut wrong = Vec::new();
+    for e in hints {
+        let ran = e.keys.iter().any(|k| {
+            let mut h = open();
+            let state = |h: &Harness| {
+                (
+                    shot(h, 200, 50),
+                    h.app.depth(),
+                    h.app.should_quit(),
+                    h.app.view_name(),
+                )
+            };
+            let before = state(&h);
+            h.app.handle_key(KeyEvent::new(k.code, k.mods));
+            let sent = !commands_of(&mut h).is_empty();
+            sent || state(&h) != before
+        });
+        if !ran {
+            wrong.push(format!("{} {} does nothing", e.hint, e.label));
+        }
+        if !offers(&mut open(), e.hint, e.label.trim_end()) {
+            wrong.push(format!("{} {} is not in `?`", e.hint, e.label));
+        }
+    }
+    wrong
+        .is_empty()
+        .then_some(())
+        .ok_or_else(|| wrong.join("\n"))
+}
+
+/// The letters the view offers on the row under the cursor, with their
+/// labels.
+fn offered(h: &Harness) -> Vec<(char, String)> {
+    use ngt_tui::keys::Hint;
+    h.app
+        .hints()
+        .into_iter()
+        .filter(|(_, hint)| *hint != Hint::Blank)
+        .flat_map(|(e, _)| {
+            e.keys
+                .iter()
+                .filter(|k| k.mods.is_empty())
+                .filter_map(|k| match k.code {
+                    KeyCode::Char(c) if c.is_ascii_alphabetic() => Some((c, e.label.to_owned())),
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// The letters of the view's key table, with their labels.
+fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
+    h.app
+        .keymap()
+        .iter()
+        .flat_map(|e| {
+            e.keys
+                .iter()
+                .filter(|k| k.mods.is_empty())
+                .filter_map(|k| match k.code {
+                    KeyCode::Char(c) if c.is_ascii_alphabetic() => Some((c, e.label)),
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// Breaks today: the view, the check, and what ends the break. A check
+/// that passes must leave this list.
+const KNOWN: &[(&str, &str, &str)] = &[
+    ("list", "9 slash", "doc 73, slice 6"),
+    ("list", "5 tabs", "doc 73, slice 4"),
+    ("issues", "2 gone", "doc 73, slice 4"),
+    ("issues", "2 last gone", "doc 73, slice 4"),
+    ("issues", "9 slash", "doc 73, slice 6"),
+    ("issues", "5 tabs", "doc 73, slice 4"),
+    ("triage", "4 back", "doc 73, section 6: the issue view"),
+    ("triage", "6 enter", "doc 73, section 6: the issue view"),
+    ("next", "2 last gone", "doc 73, slice 3"),
+    ("next", "2 typing", "doc 73, slice 3"),
+    ("next", "3 filter", "doc 73, slice 3"),
+    ("next", "3 shrinks", "doc 73, slice 3"),
+    ("next", "5 tabs", "doc 73, slice 4"),
+    ("next", "14 resize", "doc 73, slice 3"),
+    ("landed", "2 last gone", "doc 73, slice 2"),
+    ("landed", "2 typing", "doc 73, slice 2"),
+    ("landed", "3 pane", "doc 73, slice 2"),
+    ("landed", "3 end", "doc 73, slice 2"),
+    ("landed", "3 filter", "doc 73, slice 2"),
+    ("landed", "3 tab", "doc 73, slice 2"),
+    ("landed", "3 shrinks", "doc 73, slice 2"),
+    ("landed", "5 tabs", "doc 73, slice 4"),
+    ("landed", "8 d C T", "doc 73, slice 5"),
+    ("landed", "14 resize", "doc 73, slice 2"),
+    ("health", "2 last gone", "doc 73, slice 2"),
+    ("health", "3 shrinks", "doc 73, slice 2"),
+    ("health", "14 resize", "doc 73, slice 2"),
+    ("activity", "2 last gone", "doc 73, slice 2"),
+    ("activity", "2 typing", "doc 73, slice 2"),
+    ("activity", "3 end", "doc 73, slice 2"),
+    ("activity", "3 filter", "doc 73, slice 2"),
+    ("activity", "3 shrinks", "doc 73, slice 2"),
+    ("activity", "5 tabs", "doc 73, slice 4"),
+    ("activity", "8 d C T", "doc 73, slice 5"),
+    ("activity", "14 resize", "doc 73, slice 2"),
+    ("by PR", "2 last gone", "doc 73, slice 2"),
+    ("by PR", "2 typing", "doc 73, slice 2"),
+    ("by PR", "3 end", "doc 73, slice 2"),
+    ("by PR", "3 filter", "doc 73, slice 2"),
+    ("by PR", "3 shrinks", "doc 73, slice 2"),
+    ("by PR", "5 tabs", "doc 73, slice 4"),
+    ("by PR", "8 d C T", "doc 73, slice 5"),
+    ("by PR", "14 resize", "doc 73, slice 2"),
+    ("search", "2 gone", "doc 73, slice 3"),
+    ("search", "2 last gone", "doc 73, slice 3"),
+    ("search", "3 filter", "doc 73, slice 3"),
+    ("search", "3 shrinks", "doc 73, slice 3"),
+    ("search", "8 d C T", "doc 73, slice 5"),
+    (
+        "triage",
+        "10 failed",
+        "doc 73, slice 6: the header says synced",
+    ),
+    ("search", "10 empty", "doc 73, slice 6"),
+    ("search", "10 failed", "doc 73, slice 6"),
+    ("search", "10 stale", "doc 73, slice 6"),
+    ("search", "14 resize", "doc 73, slice 3"),
+    ("ci board", "2 last gone", "doc 73, slice 3"),
+    ("ci board", "2 typing", "doc 73, slice 3"),
+    ("ci board", "3 top", "doc 73, slice 3"),
+    ("ci board", "3 filter", "doc 73, slice 3"),
+    ("ci board", "3 shrinks", "doc 73, slice 3"),
+    ("ci board", "8 d C T", "doc 73, slice 5"),
+    ("ci board", "10 held", "doc 73, slice 6"),
+    ("ci board", "14 resize", "doc 73, slice 3"),
+    ("overlap", "2 typing", "doc 73, slice 1"),
+    ("overlap", "3 filter", "doc 73, slice 1"),
+    ("overlap", "3 shrinks", "doc 73, slice 1"),
+    ("overlap", "8 d C T", "doc 73, slice 5"),
+    ("overlap", "14 resize", "doc 73, slice 1"),
+    ("path", "2 typing", "doc 73, slice 1"),
+    ("path", "3 filter", "doc 73, slice 1"),
+    ("path", "3 shrinks", "doc 73, slice 1"),
+    ("path", "8 d C T", "doc 73, slice 5"),
+    ("path", "14 resize", "doc 73, slice 1"),
+    ("compare", "1 grows", "doc 73, slice 1"),
+    ("compare", "1 shrinks", "doc 73, slice 1"),
+    ("compare", "2 last gone", "doc 73, slice 1"),
+    ("compare", "3 shrinks", "doc 73, slice 1"),
+    ("compare", "14 resize", "doc 73, slice 1"),
+    ("checks", "2 gone", "doc 73, slice 1"),
+    ("checks", "2 last gone", "doc 73, slice 1"),
+    ("checks", "3 filter", "doc 73, slice 1"),
+    ("checks", "3 shrinks", "doc 73, slice 1"),
+    ("checks", "14 resize", "doc 73, slice 1"),
+    ("runs", "2 gone", "doc 73, slice 1"),
+    ("runs", "2 last gone", "doc 73, slice 1"),
+    ("runs", "3 shrinks", "doc 73, slice 1"),
+    ("runs", "14 resize", "doc 73, slice 1"),
+];
+
+/// Every check, over every view; each break must be in `KNOWN`, and each
+/// of `KNOWN` must break.
+#[test]
+fn every_view_with_rows_keeps_the_contract() {
+    let run = |v: &'static View| -> Vec<(&'static str, &'static str, String)> {
+        CHECKS
+            .iter()
+            .filter_map(|(id, check)| {
+                let done = std::panic::catch_unwind(|| check(v)).unwrap_or_else(|p| {
+                    let why = p
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                        .unwrap_or_default();
+                    Err(format!("panic: {why}"))
+                });
+                done.err().map(|why| (v.name, *id, why))
+            })
+            .collect()
+    };
+    let broken: Vec<_> = std::thread::scope(|s| {
+        let runs: Vec<_> = VIEWS.iter().map(|v| s.spawn(move || run(v))).collect();
+        runs.into_iter()
+            .flat_map(|r| r.join().expect("a view's checks"))
+            .collect()
+    });
+    let known = |view: &str, id: &str| KNOWN.iter().any(|(v, i, _)| (*v, *i) == (view, id));
+    let mut wrong: Vec<String> = broken
+        .iter()
+        .filter(|(v, id, _)| !known(v, id))
+        .map(|(v, id, why)| format!("=== {v}, {id}: {why}"))
+        .collect();
+    wrong.extend(
+        KNOWN
+            .iter()
+            .filter(|(v, id, _)| !broken.iter().any(|(bv, bid, _)| (bv, bid) == (v, id)))
+            .map(|(v, id, _)| format!("=== {v}, {id}: passes now; take it out of KNOWN")),
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Rule 7: what a letter means in every view with rows, by its labels.
+const LETTERS: &[(char, &[&str])] = &[
+    ('a', &["accept"]),
+    ('c', &["compare with another version"]),
+    ('C', &["checks"]),
+    ('d', &["diff"]),
+    ('f', &["filter by value"]),
+    ('g', &["first/last", "newest/oldest"]),
+    ('G', &["first/last", "newest/oldest"]),
+    (
+        'h',
+        &["unfold/fold", "unfold/fold stale", "show/hide folded files"],
+    ),
+    ('j', &["move"]),
+    ('J', &["scroll preview"]),
+    ('k', &["move"]),
+    ('K', &["scroll preview"]),
+    (
+        'l',
+        &["unfold/fold", "unfold/fold stale", "show/hide folded files"],
+    ),
+    ('m', &["older", "older: a longer window of merges"]),
+    ('n', &["next/previous red"]),
+    ('N', &["next/previous red"]),
+    ('o', &["open in browser", "open run"]),
+    ('O', &["overlap"]),
+    ('p', &["preview"]),
+    ('r', &["sync"]),
+    ('R', &["re-run failed jobs"]),
+    ('s', &["sort"]),
+    ('t', &["transfer"]),
+    ('T', &["x-ray: commits, files, threads"]),
+    ('u', &["undo"]),
+    ('w', &["send"]),
+    ('x', &["close"]),
+    ('y', &["copy menu / copy ref"]),
+    ('Y', &["copy menu / copy ref"]),
+    ('z', &["snooze", "snooze/wake"]),
+    ('Z', &["other tab"]),
+];
+
+/// Letters that mean something else in one view. `i` has no meaning of
+/// its own: it stays until go-to ships (founder, 2026-11-24). Each entry
+/// must be in its view's table: the list can only shrink.
+const LETTER_EXCEPTIONS: &[(&str, char, &str)] = &[
+    ("list", 'm', "merge, when ready"),
+    ("triage", 'c', "comment"),
+    ("triage", 'i', "needs info"),
+    ("triage", 'l', "labels"),
+    ("next", 'i', "since you looked"),
+    // A landing with no PR, or a red one: its runs (NEX-290, NEX-335).
+    ("landed", 'C', "runs  "),
+    ("landed", 'i', "the issue it closes"),
+    ("activity", 'i', "what changed"),
+    ("ci board", 'C', "checks / landed"),
+    ("ci board", 'p', "the PR"),
+    ("ci board", 'P', "preview"),
+    ("compare", 'T', "path: open PRs, merges, owners"),
+    ("checks", 'l', "log"),
+    ("checks", 'p', "the PR"),
+    ("runs", 'l', "log"),
+    ("x-ray", 'T', "path: open PRs, merges, owners"),
+];
+
+/// Rule 7: a letter means one thing in every view with rows, so a
+/// letter that writes is never a toggle elsewhere.
+#[test]
+fn a_letter_means_one_thing_in_every_view_with_rows() {
+    let mut wrong = Vec::new();
+    let mut used = std::collections::HashSet::new();
+    // Landed has a table of keys for Health, for a commit with no PR and
+    // for a red PR; by PR has activity's.
+    let tables = VIEWS.iter().map(|v| (v, v.fill)).chain(
+        [fill_no_pr as fn(&mut Harness, &[u64]), fill_red]
+            .into_iter()
+            .flat_map(|fill| {
+                VIEWS
+                    .iter()
+                    .filter(|v| v.name == "landed")
+                    .map(move |v| (v, fill))
+            }),
+    );
+    for (v, fill) in tables {
+        let name = match v.name {
+            "health" => "landed",
+            "by PR" => "activity",
+            name => name,
+        };
+        let mut h = filled(v, &items());
+        fill(&mut h, &items());
+        put(&mut h, MIDDLE);
+        for (letter, label) in letters_of(&h) {
+            let exception = (name, letter, label);
+            if LETTER_EXCEPTIONS.contains(&exception) {
+                used.insert(exception);
+                continue;
+            }
+            let means = LETTERS.iter().find(|(c, _)| *c == letter);
+            if !means.is_some_and(|(_, labels)| labels.contains(&label)) {
+                wrong.push(format!("{}: {letter} is {label:?}", v.name));
+            }
+        }
+    }
+    for e in LETTER_EXCEPTIONS {
+        if !used.contains(e) {
+            wrong.push(format!("{e:?}: no such key now; take it out"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
