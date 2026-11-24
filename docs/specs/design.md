@@ -1967,6 +1967,14 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (ascii `#`, `*`, `+`, `-`, `~`, `.`). A file that shows no lines
   (folded, too large) marks what GitHub counts for it. Its column does
   not switch the split view: the width for that counts it.
+- The diff's links, gap steps and thread text (NEX-301). A hunk's
+  `lines 82-86` is a terminal link to `blob/<head>/<path>#L82-L86`, the
+  sticky head's too; not for a hunk that only removes, a new file's
+  count, or a patch of patches. A thread's author and each comment's
+  author link to the comment by its stored ID. Enter on a gap of 40
+  hidden lines or fewer shows all of it; `e` keeps its 20. `b` shows the
+  text of every thread, and again none (`b` is "all text, or folded" in
+  the PR view and the issue view).
 - Moved code in the diff (NEX-300, founder 2026-11-03: D7, diff v3
   mockup; `diff::moves` in core). The rule is the spike's anchor rule,
   not git's `--color-moved` (21% of its marks were false, against 8%).

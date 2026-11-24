@@ -704,7 +704,9 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
         let Some(width) = std::num::NonZeroU16::new(w) else {
             continue;
         };
-        if !ngt_core::web::is_built(url) || !label.bytes().all(|b| b.is_ascii_graphic()) {
+        if !ngt_core::web::is_built(url)
+            || !label.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+        {
             continue;
         }
         let area = area.intersection(buf.area);

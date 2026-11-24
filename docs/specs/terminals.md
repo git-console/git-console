@@ -149,10 +149,13 @@ events and bracketed paste, leave the alternate screen, show the cursor.
 
 Refs ngt draws are links (OSC 8, NEX-84): a PR's `#number` in the list,
 its `owner/name#n` in the PR view, in `:next` and in `:search`, a
-commit's short ID in `:landed` and in `:search` (NEX-136). The link is `OSC 8 ;; <url> ST <label> OSC 8 ;; ST`, put in the
+commit's short ID in `:landed` and in `:search` (NEX-136), and in the
+diff a hunk's `lines 82-86` (the file at the diff's head) and a comment's
+author (the comment; NEX-301). The link is `OSC 8 ;; <url> ST <label> OSC 8 ;; ST`, put in the
 label's first cell, which counts as the label's width; ratatui skips the
 cells it covers. The URL comes only from `web::url` and is checked again
-(https, letters, digits, `-_./:`); the label is the ref it points to. A
+(https, letters, digits, `-_./:`, an encoded path, a line or a comment);
+the label is the ref it points to. A
 label in two styles, under an overlay, or in a view without an account
 is not linked. Terminals without OSC 8 show the label. tmux 3.4+ keeps
 links for iTerm2, WezTerm, Ghostty, foot, mintty and Rio by itself; for

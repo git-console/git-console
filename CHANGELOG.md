@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff links to GitHub in terminals that show links (NEX-301): a
+  hunk's `lines 82-86` to those lines at the diff's head, and a comment's
+  author to the comment. Enter on a gap of 40 hidden lines or fewer shows
+  all of it (`e` keeps its 20). `b` shows the text of every thread, or
+  folds it.
 - The diff marks code that moved (NEX-300): the sign of its lines is
   `⇄` (ascii `>`), and a head says where it came from or went, also in
   another file: `⇄ moved from src/session.rs 135-139 · indent +4 · 1

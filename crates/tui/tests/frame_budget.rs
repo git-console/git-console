@@ -1204,6 +1204,33 @@ fn a_diff_with_every_thread_repaints_within_budget() {
         })
         .collect();
     within_budget("diff with threads key to frame", times);
+    // NEX-301: `b` unfolds every thread's text, and folds it. Keys while
+    // it shows; `w` and `s` build the rows again.
+    let keys = [
+        KeyCode::Char('b'),
+        KeyCode::Char('j'),
+        KeyCode::Char('w'),
+        KeyCode::Char('s'),
+        KeyCode::Char('n'),
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..210)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("diff with all thread text, key to frame", times);
+    app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(
+        check.backend().to_string().contains("the text of 150"),
+        "{}",
+        check.backend()
+    );
 }
 
 /// NEX-109: a 20,000-line diff (100 files of 100 changed line pairs,

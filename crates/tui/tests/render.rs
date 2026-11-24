@@ -7008,6 +7008,265 @@ mod diff_view {
         insta::assert_snapshot!(thread_open(IconSet::Ascii).screen(80, 24));
     }
 
+    /// The diff's links in a frame, as a terminal gets them: the URL and
+    /// its label, in screen order.
+    fn osc_links(h: &Harness, w: u16, rows: u16) -> Vec<(String, String)> {
+        let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
+        terminal.draw(|f| h.app.render_linked(f)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter_map(|c| {
+                let link = c.symbol().strip_prefix("\x1b]8;;")?;
+                let (url, rest) = link.split_once("\x1b\\")?;
+                let label = rest.strip_suffix("\x1b]8;;\x1b\\")?;
+                Some((url.to_owned(), label.to_owned()))
+            })
+            .collect()
+    }
+
+    /// NEX-301: a hunk's lines link to the file at the diff's head, and a
+    /// thread's author rows to their comments, by the IDs ngt stored. A
+    /// removed file has no lines at the head, and a sticky hunk head links
+    /// as the head it stands for.
+    #[test]
+    fn hunks_and_comments_link_to_github() {
+        let head = sample().head_oid;
+        let mut d = sample();
+        d.files[0].path = "src/a b/\u{202e}session.rs".into();
+        let gone = file("gone.rs", "removed", 0, 2, Some("@@ -1,2 +0,0 @@\n-a\n-b"));
+        d.files.insert(1, gone);
+        let mut pr = with_detail(MIN);
+        let th = &mut pr.detail.as_mut().unwrap().threads[0];
+        th.path = d.files[0].path.clone();
+        th.comments[0].db_id = 4711;
+        th.comments[1].db_id = 4712;
+        let mut h = diff_open_of(IconSet::Unicode, pr, d);
+        let blob = |path: &str, lines: &str| {
+            format!("https://github.com/org/api-gateway/blob/{head}/{path}#{lines}")
+        };
+        let comment =
+            |id: u64| format!("https://github.com/org/api-gateway/pull/4812#discussion_r{id}");
+        let links = osc_links(&h, 100, 34);
+        assert!(
+            links.contains(&(
+                blob("src/a%20b/%E2%80%AEsession.rs", "L82-L86"),
+                "lines 82-86".into()
+            )),
+            "{links:#?}"
+        );
+        assert!(
+            links.contains(&(blob("docs/SESSION.md", "L1-L3"), "lines 1-3".into())),
+            "{links:#?}"
+        );
+        assert!(!links.iter().any(|(u, _)| u.contains("gone")), "{links:#?}");
+        assert!(
+            links.contains(&(comment(4711), "lena-s".into())),
+            "{links:#?}"
+        );
+        // Unfolded, each comment's author row links to its comment.
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        let links = osc_links(&h, 100, 34);
+        for id in [4711, 4712] {
+            assert!(
+                links.iter().any(|(u, _)| *u == comment(id)),
+                "{id}: {links:#?}"
+            );
+        }
+        // The head scrolled off: the sticky one links.
+        let sticky = blob("src/a%20b/%E2%80%AEsession.rs", "L82-L86");
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let links = osc_links(&h, 100, 34);
+        assert_eq!(
+            links.iter().filter(|(u, _)| *u == sticky).count(),
+            1,
+            "{links:#?}"
+        );
+        // Snapshots stay free of links.
+        assert!(!h.screen(100, 34).contains("]8;;"));
+    }
+
+    /// A row under the sticky file header has no link: the header's path
+    /// can hold the author's name.
+    #[test]
+    fn a_covered_row_has_no_link() {
+        let mut d = sample();
+        d.files[0].path = "a lena-s b.rs".into();
+        let mut pr = with_detail(MIN);
+        let th = &mut pr.detail.as_mut().unwrap().threads[0];
+        th.path = d.files[0].path.clone();
+        th.comments[0].db_id = 4711;
+        let mut h = diff_open_of(IconSet::Unicode, pr, d);
+        h.screen(100, 20);
+        let thread = "lena-s · 1h ago: This lock";
+        let mut presses = 0;
+        while h.screen(100, 20).contains(thread) {
+            assert!(!osc_links(&h, 100, 20).is_empty());
+            h.press(KeyCode::Char('j'));
+            presses += 1;
+            assert!(presses < 40);
+        }
+        // The sticky hunk head covered it; now the file's header does.
+        h.press(KeyCode::Char('j'));
+        let links = osc_links(&h, 100, 20);
+        assert!(
+            h.screen(100, 20).contains("a lena-s b.rs"),
+            "{}",
+            h.screen(100, 20)
+        );
+        assert!(
+            !links.iter().any(|(u, _)| u.contains("discussion")),
+            "{links:#?}"
+        );
+    }
+
+    /// A comment whose ID is not stored has no link.
+    #[test]
+    fn a_comment_without_an_id_has_no_link() {
+        let mut pr = with_detail(MIN);
+        for th in &mut pr.detail.as_mut().unwrap().threads {
+            for c in &mut th.comments {
+                c.db_id = 0;
+            }
+        }
+        let h = diff_open_of(IconSet::Unicode, pr, sample());
+        let links = osc_links(&h, 100, 34);
+        assert!(
+            !links.iter().any(|(u, _)| u.contains("discussion")),
+            "{links:#?}"
+        );
+        assert!(
+            links.iter().any(|(u, _)| u.contains("#L82-L86")),
+            "{links:#?}"
+        );
+    }
+
+    /// NEX-301: `b` shows the text of every thread, resolved ones too, and
+    /// again folds it; a thread that was open alone opens the others
+    /// first. A changed comment shows its new text. No thread: no key.
+    #[test]
+    fn b_unfolds_and_folds_every_thread() {
+        let mut pr = with_detail(MIN);
+        let threads = &mut pr.detail.as_mut().unwrap().threads;
+        let mut resolved = threads[0].clone();
+        resolved.node_id = "T_9".into();
+        resolved.is_resolved = true;
+        resolved.line = Some(85);
+        for (i, c) in resolved.comments.iter_mut().enumerate() {
+            c.body = format!("Settled {i}.");
+        }
+        threads.push(resolved);
+        let mut h = diff_open_of(IconSet::Unicode, pr.clone(), sample());
+        let hints = |h: &Harness| h.screen(200, 50);
+        assert!(hints(&h).contains("b all text"), "{}", hints(&h));
+        let texts = |h: &Harness| {
+            let s = h.screen(120, 60);
+            (s.contains("Settled 1."), s.matches('▾').count())
+        };
+        assert_eq!(texts(&h), (false, 0));
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        assert_eq!(texts(&h).1, 1);
+        h.press(KeyCode::Char('b'));
+        let (settled, open) = texts(&h);
+        assert!(settled && open >= 2, "{}", h.screen(120, 60));
+        assert!(h.screen(120, 60).contains("the text of "));
+
+        let detail = pr.detail.as_mut().unwrap();
+        detail.threads.last_mut().unwrap().comments[1].body = "Not settled.".into();
+        h.app.update(&Update::Pr(Box::new(pr)));
+        assert!(h.screen(120, 60).contains("Not settled."));
+
+        h.press(KeyCode::Char('b'));
+        assert_eq!(texts(&h), (false, 0));
+        assert!(h.screen(120, 60).contains(" folded"));
+
+        let mut none = with_detail(MIN);
+        none.detail.as_mut().unwrap().threads.clear();
+        let h = diff_open_of(IconSet::Unicode, none, sample());
+        assert!(!hints(&h).contains("b all text"), "{}", hints(&h));
+    }
+
+    /// Review of #652: `b` keeps the chosen thread on its row, so that `a`
+    /// and Enter act on it, also under a thread with a long text.
+    #[test]
+    fn b_keeps_the_chosen_thread_in_place() {
+        let mut pr = with_detail(MIN);
+        let threads = &mut pr.detail.as_mut().unwrap().threads;
+        threads.truncate(1);
+        let mut second = threads[0].clone();
+        second.node_id = "T_second".into();
+        second.line = Some(85);
+        second.comments[0].body = "The second thread.".into();
+        threads[0].comments[0].body = "A long text.\n\n".repeat(40);
+        threads.push(second);
+        let mut h = diff_open_of(IconSet::Unicode, pr, sample());
+        let _ = h.screen(100, 24);
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('n'));
+        let chosen = |h: &Harness| {
+            let s = h.screen(100, 24);
+            s.lines()
+                .position(|l| l.contains("›▸") || l.contains("›▾"))
+                .unwrap_or_else(|| panic!("no chosen thread on screen:\n{s}"))
+        };
+        let before = chosen(&h);
+        h.press(KeyCode::Char('b'));
+        assert_eq!(chosen(&h), before, "{}", h.screen(100, 24));
+        assert!(h.screen(100, 24).contains("The second thread."));
+        h.press(KeyCode::Char('b'));
+        assert_eq!(chosen(&h), before, "{}", h.screen(100, 24));
+    }
+
+    /// Review of #652: what `b` opens during a `/` filter stays open when
+    /// the filter ends, also a thread that the filter opened itself.
+    #[test]
+    fn b_outlives_the_filter() {
+        let open = |h: &Harness| h.screen(120, 60).matches('▾').count();
+        let mut pr = with_detail(MIN);
+        pr.detail.as_mut().unwrap().threads[0].comments[0].body = "A zebra here.".into();
+        let mut h = diff_open_of(IconSet::Unicode, pr, sample());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "zebra");
+        h.press(KeyCode::Enter);
+        answer_search(&mut h);
+        assert!(open(&h) > 0, "{}", h.screen(120, 60));
+        h.press(KeyCode::Char('b'));
+        h.press(KeyCode::Char('b'));
+        if open(&h) == 0 {
+            h.press(KeyCode::Char('b'));
+        }
+        assert!(open(&h) > 0, "{}", h.screen(120, 60));
+        h.press(KeyCode::Esc);
+        assert!(open(&h) > 0, "{}", h.screen(120, 60));
+    }
+
+    fn all_text(icons: IconSet) -> Harness {
+        let mut h = diff_open(icons);
+        h.press(KeyCode::Char('b'));
+        h
+    }
+
+    #[test]
+    fn diff_all_text_80x24() {
+        insta::assert_snapshot!(all_text(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_all_text_200x50() {
+        insta::assert_snapshot!(all_text(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_all_text_ascii_80x24() {
+        insta::assert_snapshot!(all_text(IconSet::Ascii).screen(80, 24));
+    }
+
     /// NEX-332: an unfolded thread that ngt read only in part says how
     /// much, and the key that opens the PR on GitHub, where the whole
     /// thread is.

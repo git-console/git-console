@@ -194,7 +194,8 @@ Recommend (a), with (b) added on true colour.
    15 ⇄ }
 ```
 
-**P2.4 OSC 8 links from stored IDs (S, low risk).**
+**P2.4 OSC 8 links from stored IDs (S, low risk).** Built in NEX-301, with
+the P3 gap steps and fold of all threads (`b`).
 Link a hunk's `lines 82-86` to `blob/<head_oid>/<path>#L82-L86`. The oid
 and path are stored. The path is host text: encode it and check it with
 `web::is_built`. Link a thread's author row to its comment, if the

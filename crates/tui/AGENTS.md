@@ -863,3 +863,10 @@ actionable.
   of the diff: seen marks, searches and line counts do not see it. A
   code that matches on `Item` for the row on top takes its row too, or
   the place is lost when the layout changes.
+- A terminal link's label may hold spaces (NEX-301): give it the one row
+  it is on as its area, since the first place it shows there becomes the
+  link. A row a sticky line covers gets none: the header's path can hold
+  an author's name.
+- An unfolded thread's wrapped lines are kept per width
+  (`DiffView::wrapped`), since `b` unfolds them all. Clear it where
+  `list` changes.

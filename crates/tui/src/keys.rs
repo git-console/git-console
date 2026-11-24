@@ -426,7 +426,12 @@ fn names(page: &Page, pr: &ngt_core::cache::PrSummary) -> bool {
         | Page::PrCommits { repo, number } => {
             *repo == pr.pr_ref.full_name && *number == pr.pr_ref.number
         }
-        Page::Commit { .. } | Page::Range { .. } | Page::Run { .. } | Page::Issue { .. } => false,
+        Page::Commit { .. }
+        | Page::Range { .. }
+        | Page::Run { .. }
+        | Page::Issue { .. }
+        | Page::Blob { .. }
+        | Page::Comment { .. } => false,
     }
 }
 

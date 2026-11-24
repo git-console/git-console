@@ -169,6 +169,7 @@ each one.
 | `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
 | `b` | issue | all text, or folded |
+| `b` | diff | all thread text, or folded (NEX-301): the text of every thread the diff shows, resolved ones too; again, none of it |
 | `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `(renovate)`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
@@ -257,6 +258,7 @@ each one.
 | Tab | diff | give the files pane the keys, and take them back (NEX-298) |
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
+| Enter | diff | unfold or fold a thread, or show hidden lines: all of a gap of 40 hidden lines or fewer (NEX-301), else 20 |
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
 | Enter | landed, on a commit with no PR number | its workflow runs: no PR, or a PR that is not known (NEX-290). The hint says `enter CI runs` |
 | Enter | landed's Health tab | the check's landings: the All tab with `/repo:R check:NAME` (NEX-316). The hint says `enter its landings`; `o`, `d`, `C`, `/`, `f` and `n`/`N` are not offered on a check |

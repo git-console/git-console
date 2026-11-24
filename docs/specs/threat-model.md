@@ -215,9 +215,15 @@ Controls:
 - OSC 8 links: only refs that ngt draws. `web::url`
   (`crates/core/src/web.rs:84`) builds the URL from checked parts: the
   host, `owner/name` (letters, digits, `-_.`), a number, 40 or 64 hex
-  digits. Never from host text (a check's details URL, a link in a body).
-  `terminal::link` checks it again with `is_built` (https, only
-  `A-Za-z0-9-_./:`) and takes only an ASCII label
+  digits, a comment's ID. Never from host text (a check's details URL, a
+  link in a body), with one exception: a diff's hunk links to its lines
+  (`Page::Blob`, NEX-301), and a file's path is host text. Each byte of it
+  but letters, digits and `-_./` is encoded as `%XX`, and a path with an
+  empty part, `.` or `..` has no link. `terminal::link` checks the URL
+  again with `is_built` (https, only `A-Za-z0-9-_./:` and whole `%XX`
+  escapes, at the end `#L1-L2` or `#discussion_r1`) and takes only an
+  ASCII label. Such a link is never opened by a key: `web::command`
+  refuses a URL with `%`, which Windows' `cmd` would expand
   (`crates/tui/src/terminal.rs:352`, `web.rs:240`).
 - OSC 52: write only, never a query; base64, so no byte ends the sequence
   (`crates/core/src/clip.rs:154`); at most 100,000 bytes (`clip.rs:21`).
@@ -815,8 +821,8 @@ Controls:
   (`review::editor_command`); `GH_BROWSER`, `BROWSER` or
   the system's opener (`web.rs:249`); a clipboard tool (`clip.rs:135`);
   `tmux load-buffer`. One exception, Windows: `cmd /C start "" <url>`
-  (`web.rs:275`), with a URL that passed `is_built` and so holds no cmd
-  special character.
+  (`web.rs:275`), with a URL that passed `is_built` and holds no `%`, so
+  no cmd special character.
 - A bare PR or issue number's repo (NEX-245, NEX-425) comes from
   `GH_REPO` or the current folder's `.git/config`, read as text (at
   most 1 MiB, `local_repo.rs`): no git command runs, so a checkout's

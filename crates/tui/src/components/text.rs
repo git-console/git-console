@@ -189,6 +189,10 @@ pub fn fit_fact(s: &str, max: usize, ellipsis: &str) -> String {
 /// Leading spaces stay (help text is indented).
 pub fn wrap(text: &str, room: usize) -> Vec<String> {
     let room = room.max(1);
+    // The common case is measured once, not once per word.
+    if width(text) <= room {
+        return vec![text.trim_end().to_owned()];
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_inclusive(' ') {

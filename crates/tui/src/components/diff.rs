@@ -17,7 +17,7 @@
 //!
 //! NEX-206: each hunk starts with a row that says how many unchanged lines
 //! come before it, and GitHub's section (often the function around it).
-//! `e` (or Enter on it) shows 20 more of them, `E` the whole file; the
+//! `e` shows 20 more of them (Enter all of a small gap), `E` the whole file; the
 //! lines come from the file's text at the head, read once.
 //!
 //! NEX-231: `v` approves and `c` comments, as in the PR view. On a review
@@ -382,6 +382,16 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "since review",
     },
+    // NEX-301: `b` is "all text, or folded" in the PR view and the issue
+    // view too.
+    Entry {
+        keys: &[Key::char('b')],
+        hint: "b",
+        label: "all thread text, or folded",
+        priority: 8,
+        group: Group::View,
+        short: "all text",
+    },
 ];
 
 /// The keys while the files pane has them (NEX-298, mockup diff v3 D5).
@@ -541,6 +551,7 @@ const SEARCH: usize = 29;
 const CLEAR: usize = 30;
 const PICK: usize = 31;
 const SINCE: usize = 32;
+const ALL_TEXT: usize = 33;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -554,6 +565,8 @@ const MENU_KEYS: &[(&str, &str)] = &[
 
 /// Lines `e` shows around a hunk (NEX-206), as GitHub's expand arrows.
 const MORE_LINES: u32 = 20;
+/// Enter shows a gap of at most this many hidden lines whole (NEX-301).
+const SMALL_GAP: u32 = 40;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -634,6 +647,16 @@ struct Gap {
     section: String,
     /// The hunk it is before; `None` for the tail.
     hunk: Option<usize>,
+}
+
+/// What a file's text is read for (NEX-206): the gap `k` of the file, or
+/// the whole file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    More(usize),
+    /// Enter: the whole gap when it is small (NEX-301).
+    Enter(usize),
+    Whole,
 }
 
 /// What one line row draws: its text, changed words, colour, kind and
@@ -817,6 +840,9 @@ enum TextLine {
     Cut(String),
 }
 
+/// A thread's lines and the width they are wrapped to.
+type Wrapped = (usize, Rc<Vec<TextLine>>);
+
 /// The rows on screen, in order: the layout's rows with each thread's row
 /// after its line, and an unfolded thread's text after its row.
 #[derive(Debug, Default)]
@@ -827,7 +853,7 @@ struct Shown {
     /// The places in `items` of the hunk headers, in order.
     hunks: Vec<usize>,
     /// The text of each unfolded thread, by thread index.
-    texts: HashMap<usize, Vec<TextLine>>,
+    texts: HashMap<usize, Rc<Vec<TextLine>>>,
     /// Thread rows, and those of open threads, on screen.
     threads: usize,
     open: usize,
@@ -1005,6 +1031,10 @@ pub struct DiffView {
     off_lines: Vec<Vec<usize>>,
     /// Unfolded threads, by node ID: a new detail keeps them.
     unfolded: HashSet<String>,
+    /// Unfolded threads' lines and the width they are wrapped to, by node
+    /// ID (NEX-301): with `b` every thread's, and each key that builds the
+    /// rows again would wrap them again. A new detail clears them.
+    wrapped: RefCell<HashMap<String, Wrapped>>,
     /// The thread `n`, `N`, Ctrl-n or Ctrl-p went to: Enter opens it.
     chosen: Option<String>,
     /// The rows on screen, built when needed (`shown`).
@@ -1127,7 +1157,7 @@ pub struct DiffView {
     whole: HashSet<String>,
     /// The file whose text is being read, and what to show when it comes:
     /// more lines in a gap (its place), or the whole file (`None`).
-    reading: Option<(String, Option<usize>)>,
+    reading: Option<(String, Want)>,
     /// The last frame showed syntax colour.
     syntax: Cell<bool>,
     /// The PR's host ID, for writes: from the view that opened the diff,
@@ -1173,6 +1203,7 @@ impl DiffView {
             wait: super::status::Wait::default(),
             threads: HashSet::new(),
             list: threads.to_vec(),
+            wrapped: RefCell::default(),
             after_row: HashMap::new(),
             on_lines: Vec::new(),
             off_lines: Vec::new(),
@@ -1915,8 +1946,17 @@ impl DiffView {
                 s.items.push(Item::Thread(k));
                 s.threads += 1;
                 s.open += usize::from(!self.list[k].is_resolved);
-                if self.unfolded.contains(&self.list[k].node_id) {
-                    let text = thread_text(&self.list[k], room);
+                let th = &self.list[k];
+                if self.unfolded.contains(&th.node_id) {
+                    let mut wrapped = self.wrapped.borrow_mut();
+                    let text = match wrapped.get(&th.node_id) {
+                        Some((r, text)) if *r == room => Rc::clone(text),
+                        _ => {
+                            let text = Rc::new(thread_text(th, room));
+                            wrapped.insert(th.node_id.clone(), (room, Rc::clone(&text)));
+                            text
+                        }
+                    };
                     s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
                     s.texts.insert(k, text);
                 }
@@ -2992,8 +3032,8 @@ impl DiffView {
 
     /// Enter (NEX-205): unfold or fold the chosen thread when it is on
     /// screen; else the first thread on screen, which becomes the chosen
-    /// one, or 20 more lines of the first gap (NEX-206), whichever comes
-    /// first.
+    /// one, or lines of the first gap (NEX-206), whichever comes first:
+    /// all of a gap of at most 40 hidden lines (NEX-301), else 20.
     fn enter(&mut self) -> Option<Command> {
         enum Found {
             Thread(usize),
@@ -3029,11 +3069,55 @@ impl DiffView {
                 self.reshow();
                 None
             }
-            Some(Found::Gap(g)) => self.more_lines(g),
+            Some(Found::Gap(g)) => self.more_lines(g, Want::Enter),
             None => {
                 self.note("no thread or hidden line on screen");
                 None
             }
+        }
+    }
+
+    /// `b` (NEX-301): the text of every thread the diff shows, or none of
+    /// it when each shows already. The line on top stays.
+    fn fold_threads(&mut self) {
+        let ids: Vec<String> = {
+            let s = self.shown();
+            s.items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Thread(k) => Some(self.list[*k].node_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // The chosen thread keeps its row on the screen: `a` and Enter then
+        // act on it, not on one that took its place (review of #652).
+        let chosen = |v: &Self| {
+            let s = v.shown();
+            s.items.iter().position(|it| {
+                matches!(it, Item::Thread(k)
+                    if v.chosen.as_deref() == Some(v.list[*k].node_id.as_str()))
+            })
+        };
+        let row = chosen(self)
+            .filter(|p| self.on_screen().contains(p))
+            .map(|p| p - self.top.get());
+        let n = super::status::count(ids.len() as u64, "thread", "threads");
+        // A thread that `/` or `W` hides keeps its fold.
+        if ids.iter().all(|id| self.unfolded.contains(id)) {
+            for id in &ids {
+                self.unfolded.remove(id);
+            }
+            self.note(&format!("{n} folded"));
+        } else {
+            self.unfolded.extend(ids);
+            self.note(&format!("the text of {n}"));
+        }
+        // The user chose now: the end of a search folds none of them.
+        self.search_opened.clear();
+        self.reshow();
+        if let (Some(row), Some(p)) = (row, chosen(self)) {
+            self.top.set(p.saturating_sub(row).min(self.max_top()));
         }
     }
 
@@ -3132,7 +3216,7 @@ impl DiffView {
             range.into_iter().find_map(|p| self.gap_at(shown.items[p]))
         };
         match found {
-            Some(g) => self.more_lines(g),
+            Some(g) => self.more_lines(g, Want::More),
             None => {
                 self.note("no hidden line on screen");
                 None
@@ -3140,17 +3224,38 @@ impl DiffView {
         }
     }
 
-    /// 20 more lines of gap `g`; its file's text is read first.
-    fn more_lines(&mut self, g: usize) -> Option<Command> {
+    /// More lines of gap `g`, as `want` says; its file's text is read
+    /// first.
+    fn more_lines(&mut self, g: usize, want: fn(usize) -> Want) -> Option<Command> {
         let (file, k) = (self.gaps[g].file, self.gaps[g].k);
         let path = self.files()[file].path.clone();
         if self.text_of(file).is_none() {
-            return self.read_text(path, Some(k));
+            return self.read_text(path, want(k));
         }
-        let n = self.opened.entry((path, k)).or_insert(0);
-        *n = n.saturating_add(MORE_LINES);
-        self.reshow();
+        self.show_more(file, want(k));
         None
+    }
+
+    /// Show lines of file `i`, whose text is read: 20 more of a gap (all
+    /// of a small one after Enter, NEX-301), or the whole file.
+    fn show_more(&mut self, i: usize, want: Want) {
+        let path = self.files()[i].path.clone();
+        let (k, enter) = match want {
+            Want::Whole => {
+                self.whole.insert(path);
+                return self.reshow();
+            }
+            Want::More(k) => (k, false),
+            Want::Enter(k) => (k, true),
+        };
+        let g = self.gaps.iter().position(|g| g.file == i && g.k == k);
+        let more = g
+            .and_then(|g| self.hidden(g))
+            .filter(|n| enter && *n <= SMALL_GAP)
+            .unwrap_or(MORE_LINES);
+        let n = self.opened.entry((path, k)).or_insert(0);
+        *n = n.saturating_add(more);
+        self.reshow();
     }
 
     /// `E` (NEX-206): the whole file on top, or only its hunks again.
@@ -3173,17 +3278,15 @@ impl DiffView {
             return None;
         }
         if self.text_of(i).is_none() {
-            return self.read_text(path, None);
+            return self.read_text(path, Want::Whole);
         }
-        self.whole.insert(path);
-        self.reshow();
+        self.show_more(i, Want::Whole);
         None
     }
 
-    /// Ask for the text of `path`, to show `want` when it comes (a gap's
-    /// place, or the whole file). One read at a time: a newer one replaces
+    /// Ask for the text of `path`, to show `want` when it comes. One read at a time: a newer one replaces
     /// it in the session too. The header says "updating" meanwhile.
-    fn read_text(&mut self, path: String, want: Option<usize>) -> Option<Command> {
+    fn read_text(&mut self, path: String, want: Want) -> Option<Command> {
         // The text read is of the PR's head (review of #370).
         if self.shown_commit().is_some() {
             self.note("no lines around the hunks in commit steps: C shows the whole PR");
@@ -4267,10 +4370,6 @@ impl DiffView {
             return Line::from(spans);
         };
         let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
-        let range = |what: &str, first: u32, len: u32| match len {
-            1 => format!("{what}line {first}"),
-            _ => format!("{what}lines {first}-{}", first + len.saturating_sub(1)),
-        };
         let count = |n: u32| format!("{n} {}", if n == 1 { "line" } else { "lines" });
         let place = self.hunk_place.get(&r).copied();
         // "new file" only for a file GitHub calls added: an empty file
@@ -4285,8 +4384,11 @@ impl DiffView {
             Some(FileStatus::Removed) if span.new_len == 0 => {
                 format!("removed file · {}", count(span.old_len))
             }
-            _ if span.new_len > 0 => range("", span.new_start, span.new_len),
-            _ => range("removed ", span.old_start, span.old_len.max(1)),
+            _ if span.new_len > 0 => line_words(span.new_start, span.new_len),
+            _ => format!(
+                "removed {}",
+                line_words(span.old_start, span.old_len.max(1))
+            ),
         };
         if let Some((k, of, _)) = place.filter(|(_, of, _)| *of > 1) {
             words.push_str(&format!(" · hunk {}/{of}", k + 1));
@@ -4450,6 +4552,38 @@ impl DiffView {
                 .push(Span::styled(format!(" · {above} {lines} above"), t.faint));
         }
         line
+    }
+
+    /// The words of hunk `r`'s head that name its lines, and those lines
+    /// on GitHub (NEX-301): the file at the commit the diff is of. None
+    /// for a hunk that only removes, or of a patch of patches, whose
+    /// numbers are not the file's.
+    fn lines_link(&self, r: usize) -> Option<(String, Page)> {
+        let d = self.diff.as_ref()?;
+        let (Row::Hunk(h), Row::Line(first)) = (self.row_at(r)?, self.row_at(r + 1)?) else {
+            return None;
+        };
+        let span = HunkSpan::of(h).filter(|s| s.new_len > 0 && first.inner.is_none())?;
+        let (_, _, i) = *self.hunk_place.get(&r)?;
+        let page = Page::Blob {
+            repo: self.pr.pr_ref.full_name.clone(),
+            oid: d.diff.head_oid.clone(),
+            path: self.files().get(i)?.path.clone(),
+            lines: (span.new_start, span.new_end()),
+        };
+        Some((line_words(span.new_start, span.new_len), page))
+    }
+
+    /// The author of comment `c` of thread `k`, as its row says it, and
+    /// the comment on GitHub (NEX-301).
+    fn comment_link(&self, k: usize, c: usize) -> Option<(String, Page)> {
+        let comment = self.list.get(k)?.comments.get(c)?;
+        let page = Page::Comment {
+            repo: self.pr.pr_ref.full_name.clone(),
+            number: self.pr.pr_ref.number,
+            comment: comment.db_id,
+        };
+        Some((super::text::author(comment.author_login.as_deref()), page))
     }
 
     /// Diff row `r`.
@@ -5258,6 +5392,37 @@ impl DiffView {
                 Item::NoMatch(a, b) => self.no_match_line((a, b), ctx, wide),
             });
         }
+        // NEX-301: a hunk's lines and a comment's author link to GitHub,
+        // on the rows no sticky line covers.
+        let link = |n: usize, found: Option<(String, Page)>| {
+            if let (Some((label, page)), Ok(y)) = (found, u16::try_from(n)) {
+                let y = area.y + y;
+                ctx.link(
+                    Rect {
+                        y,
+                        height: 1,
+                        ..area
+                    },
+                    label,
+                    page,
+                );
+            }
+        };
+        for (n, item) in shown.items.iter().skip(top).take(height).enumerate() {
+            if n < self.covered(&shown) {
+                continue;
+            }
+            match *item {
+                Item::Row(r) if matches!(d.rows[r], Row::Hunk(_)) => link(n, self.lines_link(r)),
+                Item::Thread(k) => link(n, self.comment_link(k, 0)),
+                Item::Text(k, j) => {
+                    if let Some(TextLine::Author(c)) = shown.texts.get(&k).and_then(|t| t.get(j)) {
+                        link(n, self.comment_link(k, *c));
+                    }
+                }
+                _ => {}
+            }
+        }
         // NEX-295: the current hunk's head sticks under the file header
         // once it scrolled off, with how many of its lines are above.
         if let Some((j, r)) = self.sticky_hunk(&shown)
@@ -5266,6 +5431,7 @@ impl DiffView {
             let lines_at = |p: usize| shown.marks[p.min(shown.marks.len() - 1)][3];
             let above = lines_at(top + 2).saturating_sub(lines_at(shown.hunks[j]));
             *second = self.sticky_head(r, above, ctx, num_w);
+            link(1, self.lines_link(r));
         }
         // The rows on screen and not covered, for the seen marks after
         // the frame (NEX-258): the sticky file header and hunk head cover
@@ -5918,6 +6084,14 @@ fn item_rows(it: Item) -> [Option<usize>; 2] {
     }
 }
 
+/// `lines 82-86`, as a hunk's head names them.
+fn line_words(first: u32, len: u32) -> String {
+    match len {
+        1 => format!("line {first}"),
+        _ => format!("lines {first}-{}", first + len.saturating_sub(1)),
+    }
+}
+
 /// The column where code starts: the thread mark, two line numbers and
 /// the sign (`row_line`).
 fn text_indent(num_w: usize) -> usize {
@@ -6533,6 +6707,7 @@ impl Component for DiffView {
             THREAD => self.shown().threads > 0,
             // Since my review, only threads (NEX-299).
             UNFOLD if self.narrowed() => self.shown().threads > 0,
+            ALL_TEXT => self.shown().threads > 0,
             UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
             OPEN_THREAD => self.shown().open > 0,
             // A wrapped line shows whole: nothing to scroll (NEX-177).
@@ -6746,6 +6921,7 @@ impl Component for DiffView {
             (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
             (OPEN_THREAD, _) => self.jump_thread(true, true),
             (UNFOLD, _) => return self.send(Self::enter),
+            (ALL_TEXT, _) => self.fold_threads(),
             (MORE, _) => return self.send(Self::more_here),
             (WHOLE, _) => return self.send(Self::toggle_whole),
             (WRAP, _) => {
@@ -6944,6 +7120,7 @@ impl Component for DiffView {
                 self.thread_commits.clone_from(&detail.thread_commits);
                 if detail.threads != self.list {
                     self.list.clone_from(&detail.threads);
+                    self.wrapped.borrow_mut().clear();
                     if let Some(diff) = self.diff.clone() {
                         self.mark_rows(&diff);
                     }
@@ -7039,16 +7216,9 @@ impl Component for DiffView {
                 }
                 self.texts.insert(path.clone(), Arc::clone(text));
                 match want {
-                    Some(Some(k)) => {
-                        let n = self.opened.entry((path.clone(), k)).or_insert(0);
-                        *n = n.saturating_add(MORE_LINES);
-                    }
-                    Some(None) => {
-                        self.whole.insert(path.clone());
-                    }
-                    None => {}
+                    Some(want) => self.show_more(i, want),
+                    None => self.reshow(),
                 }
-                self.reshow();
             }
             Update::ContextFailed { id, path, message } if id == self.id() => {
                 if self.reading.as_ref().is_some_and(|(p, _)| p == path) {
@@ -8074,7 +8244,7 @@ mod tests {
         let (top, at) = (v.top.get(), place(&v, 0));
         press(&mut v, KeyCode::Enter);
         assert_eq!((v.top.get(), place(&v, 0)), (top, at), "it stays in place");
-        let text: Vec<TextLine> = v.shown().texts[&0].clone();
+        let text: Vec<TextLine> = v.shown().texts[&0].to_vec();
         assert_eq!(
             text,
             [
@@ -8655,7 +8825,8 @@ mod tests {
     /// NEX-206: `e` reads the file's text once, then shows the 20 lines
     /// next to the hunk below the gap, numbered on both sides; the gap's
     /// row says how many stay hidden. The tail shows once the text is
-    /// known. Enter, with no thread on screen, does the same as `e`.
+    /// known. Enter, with no thread on screen, shows all of what is hidden
+    /// when that is 40 lines or fewer (NEX-301).
     #[test]
     fn e_shows_twenty_more_lines_after_reading_the_file() {
         let mut v = gapped(80);
@@ -8667,7 +8838,7 @@ mod tests {
         assert!(v.reading.is_some(), "the header says updating");
         assert!(
             matches!(
-                v.handle_key(KeyEvent::from(KeyCode::Enter)),
+                v.handle_key(KeyEvent::from(KeyCode::Char('e'))),
                 Action::Consumed
             ),
             "one read at a time"
@@ -8696,6 +8867,56 @@ mod tests {
         ));
         assert_eq!(v.hidden(0), Some(0));
         assert_eq!(new_lines(&v)[..29], (1..=29).collect::<Vec<_>>()[..]);
+    }
+
+    /// NEX-301: Enter on a gap of at most 40 hidden lines shows all of
+    /// it, also when its file's text is read first, and of the tail, whose
+    /// length comes with the text. A larger gap shows 20, as `e`.
+    #[test]
+    fn enter_shows_a_small_gap_whole() {
+        let mut v = gapped(80);
+        let ask = v.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(ask, Action::Send(Command::Context { .. })),
+            "{ask:?}"
+        );
+        v.update(&text_of("m.rs", &head_text()));
+        assert_eq!(v.hidden(0), Some(0), "29 lines at once");
+        assert_eq!(v.hidden(1), Some(17), "only that gap");
+        // The tail: 9 lines, known now.
+        v.top.set(v.shown().items.len());
+        while v.top.get() > 0 && !v.shown().items[v.top.get() - 1].eq(&Item::Tail(2)) {
+            v.top.set(v.top.get() - 1);
+        }
+        v.more_lines(2, Want::Enter);
+        assert_eq!(v.hidden(2), Some(0));
+
+        // 41 hidden lines are too many, 40 are not.
+        for (from, left) in [(42, Some(21)), (41, Some(0))] {
+            let mut v = DiffView::new(pr(), &[]);
+            v.set_diff(
+                rows(PrDiff {
+                    head_oid: "a".repeat(40),
+                    base_oid: "b".repeat(40),
+                    base_ref: None,
+                    files: vec![file(
+                        "m.rs",
+                        &format!("@@ -{from},1 +{from},2 @@\n l{from}\n+new"),
+                    )],
+                    files_total: 1,
+                    fetched_at_ms: 0,
+                    blob_oids_known: true,
+                }),
+                true,
+            );
+            press(&mut v, KeyCode::Enter);
+            let text: String = (1..=from)
+                .map(|n| format!("l{n}\n"))
+                .chain(["new\n".to_owned()])
+                .collect();
+            v.update(&text_of("m.rs", &text));
+            assert_eq!(v.hidden(0), left, "{from}");
+        }
     }
 
     /// NEX-206: `E` shows the whole file, each line once and in order, and

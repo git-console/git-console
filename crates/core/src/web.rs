@@ -2,7 +2,8 @@
 //! it (NEX-70). Line comments, merge and CI logs are better in the browser.
 //!
 //! A URL is built only from checked parts: the host, `owner/name`, a
-//! number, object IDs. Never from host text. The browser starts as gh
+//! number, object IDs. Never from host text, with one exception: a file's
+//! path, percent-encoded (`Page::Blob`, NEX-301). The browser starts as gh
 //! starts it: `GH_BROWSER`, then `BROWSER`, then the system's opener; no
 //! shell, the URL as the last argument, and no terminal (streams go to
 //! null), so a launcher cannot write over the screen.
@@ -62,6 +63,45 @@ pub enum Page {
         repo: String,
         number: u64,
     },
+    /// A file at one commit, at lines of it (NEX-301): a diff's hunk.
+    /// The path is host text; `url` encodes it.
+    Blob {
+        repo: String,
+        oid: String,
+        path: String,
+        /// The first and the last line; the same one for one line.
+        lines: (u32, u32),
+    },
+    /// A comment of a review thread, by its database ID (NEX-301).
+    Comment {
+        repo: String,
+        number: u64,
+        comment: u64,
+    },
+}
+
+/// A longer encoded path has no link: terminals leave out a link of more
+/// than about 2,000 bytes (VTE: 2,083).
+const MAX_PATH: usize = 1_800;
+
+/// A file's path as it goes into a URL: each byte but ASCII letters,
+/// digits, `-`, `_`, `.` and `/` as `%XX`. `None` for a path with an empty
+/// part, `.` or `..`: a browser would make another address of it.
+fn encoded_path(path: &str) -> Option<String> {
+    path.split('/')
+        .all(|part| !matches!(part, "" | "." | ".."))
+        .then_some(())?;
+    // GitHub's text for bytes that are not UTF-8: no page has that name.
+    (!path.contains('\u{fffd}')).then_some(())?;
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_./".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    (out.len() <= MAX_PATH).then_some(out)
 }
 
 /// `owner/name` with only the characters the host allows in them.
@@ -149,6 +189,32 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             (*number > 0).then_some(())?;
             Some(format!("{}/issues/{number}", base(repo)?))
         }
+        Page::Blob {
+            repo,
+            oid,
+            path,
+            lines: (first, last),
+        } => {
+            (is_oid(oid) && *first > 0 && first <= last).then_some(())?;
+            let lines = if first == last {
+                format!("L{first}")
+            } else {
+                format!("L{first}-L{last}")
+            };
+            let path = encoded_path(path)?;
+            Some(format!("{}/blob/{oid}/{path}#{lines}", base(repo)?))
+        }
+        Page::Comment {
+            repo,
+            number,
+            comment,
+        } => {
+            (*number > 0 && *comment > 0).then_some(())?;
+            Some(format!(
+                "{}/pull/{number}#discussion_r{comment}",
+                base(repo)?
+            ))
+        }
     }
 }
 
@@ -162,6 +228,7 @@ pub fn label(page: &Page) -> Option<String> {
         Page::Pr { repo, number, .. }
         | Page::Checks { repo, number, .. }
         | Page::PrCommits { repo, number }
+        | Page::Comment { repo, number, .. }
         | Page::Issue { repo, number } => {
             (*number > 0).then_some(())?;
             Some(format!("{}#{number}", checked_repo(repo)?))
@@ -177,6 +244,8 @@ pub fn label(page: &Page) -> Option<String> {
             short(from)?,
             short(to)?
         )),
+        // Only a link of the terminal: nothing copies it.
+        Page::Blob { .. } => None,
     }
 }
 
@@ -275,14 +344,33 @@ impl Os {
     }
 }
 
-/// Whether `url` has the shape `url` builds: https, and only letters,
-/// digits and `-_./:`. Checked again where it leaves ngt (a command line,
-/// a terminal link), so no escape, quote or space can reach it.
+/// Whether `url` has the shape `url` builds: https, then only letters,
+/// digits, `-_./:` and, for a file's path, `%` and two hex digits; at its
+/// end `#` and lines of a file or a comment. Checked again where it
+/// leaves ngt (a command line, a terminal link), so no escape, quote or
+/// space can reach it.
 pub fn is_built(url: &str) -> bool {
-    url.starts_with("https://")
-        && url
-            .bytes()
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let line = |s: &str| s.strip_prefix('L').is_some_and(number);
+    let (page, at) = match url.split_once('#') {
+        Some((page, at)) => (page, Some(at)),
+        None => (url, None),
+    };
+    let mut parts = page.split('%');
+    let plain = |s: &str| {
+        s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+    };
+    page.starts_with("https://")
+        && parts.next().is_some_and(plain)
+        && parts.all(|p| {
+            let hex = |b: &u8| matches!(b, b'0'..=b'9' | b'A'..=b'F');
+            p.len() >= 2 && p.as_bytes()[..2].iter().all(hex) && plain(p)
+        })
+        && at.is_none_or(|at| match at.split_once('-') {
+            Some((a, b)) => line(a) && line(b),
+            None => line(at) || at.strip_prefix("discussion_r").is_some_and(number),
+        })
 }
 
 /// The command that opens `url`, as its words. `Ok(None)`: no display.
@@ -295,7 +383,8 @@ pub fn command(
 ) -> Result<Option<Vec<String>>, String> {
     // Built by `url`: https and checked parts, never an option or a shell
     // word. Checked again, as this is what reaches a command line.
-    if !is_built(url) {
+    // A `%` is for links of the terminal only: `cmd` reads `%NAME%`.
+    if !is_built(url) || url.contains('%') {
         return Err("not a page ngt builds".into());
     }
     if let Some(launcher) = env.gh_browser.as_ref().or(env.browser.as_ref()) {
@@ -412,6 +501,92 @@ mod tests {
             let u = url(page, &gh).unwrap();
             assert!(command(&u, &env, Os::Mac, &|_| true).is_ok(), "{u}");
         }
+    }
+
+    /// NEX-301: a file's lines at a commit. The path is host text: each
+    /// byte that is not plain is encoded, and a path a browser would
+    /// change is refused. The result passes `is_built`, but never goes to
+    /// a command line with a `%`.
+    #[test]
+    fn a_files_lines_link_with_an_encoded_path() {
+        let gh = Host::github_com();
+        let blob = |path: &str, lines| Page::Blob {
+            repo: "cli/cli".into(),
+            oid: OID.into(),
+            path: path.into(),
+            lines,
+        };
+        let at = |path: &str| url(&blob(path, (82, 86)), &gh);
+        let base = format!("https://github.com/cli/cli/blob/{OID}");
+        assert_eq!(
+            at("src/a-b_c.rs"),
+            Some(format!("{base}/src/a-b_c.rs#L82-L86"))
+        );
+        assert_eq!(
+            url(&blob("a.rs", (5, 5)), &gh),
+            Some(format!("{base}/a.rs#L5"))
+        );
+        assert_eq!(
+            at("a b/\u{e9}#?%41\u{1b}]8;;\"'~.rs"),
+            Some(format!(
+                "{base}/a%20b/%C3%A9%23%3F%2541%1B%5D8%3B%3B%22%27%7E.rs#L82-L86"
+            ))
+        );
+        for bad in ["", "/a", "a/", "a//b", "../a", "a/../../b", "./a", "a/."] {
+            assert_eq!(at(bad), None, "{bad:?}");
+        }
+        assert_eq!(at("caf\u{fffd}.rs"), None, "bytes that are not UTF-8");
+        assert!(at(&"a".repeat(MAX_PATH)).is_some());
+        assert_eq!(at(&"a".repeat(MAX_PATH + 1)), None);
+        assert_eq!(url(&blob("a", (0, 4)), &gh), None);
+        assert_eq!(url(&blob("a", (5, 4)), &gh), None);
+        let oid = Page::Blob {
+            repo: "cli/cli".into(),
+            oid: "main".into(),
+            path: "a".into(),
+            lines: (1, 2),
+        };
+        assert_eq!(url(&oid, &gh), None);
+
+        let comment = |number, comment| Page::Comment {
+            repo: "cli/cli".into(),
+            number,
+            comment,
+        };
+        assert_eq!(
+            url(&comment(12, 1857), &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/12#discussion_r1857")
+        );
+        assert_eq!(url(&comment(12, 0), &gh), None, "no ID stored");
+        assert_eq!(url(&comment(0, 1), &gh), None);
+
+        for path in ["src/a.rs", "a b/\u{202e}%PATH%.rs"] {
+            assert!(is_built(&at(path).unwrap()), "{path}");
+        }
+        assert!(is_built(&url(&comment(12, 1), &gh).unwrap()));
+        for bad in [
+            "https://github.com/a%2",
+            "https://github.com/a%zz",
+            "https://github.com/a%2f",
+            "https://github.com/a%",
+            "https://github.com/a%20b c",
+            "https://github.com/a#L",
+            "https://github.com/a#L1-L",
+            "https://github.com/a#L1-2",
+            "https://github.com/a#x",
+            "https://github.com/a#discussion_r",
+            "https://github.com/a#L1#L2",
+            "http://github.com/a#L1",
+        ] {
+            assert!(!is_built(bad), "{bad}");
+        }
+        let env = Env {
+            gh_browser: Some("log-it".into()),
+            ..Env::default()
+        };
+        let opens = |path: &str| command(&at(path).unwrap(), &env, Os::Windows, &|_| true);
+        assert!(opens("src/a.rs").is_ok());
+        assert!(opens("%PATH%").is_err());
     }
 
     /// NEX-233: two versions compare with two dots, from checked parts.
