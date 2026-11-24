@@ -20,6 +20,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::landed::{TITLE_CAP, row_cells, title_before_note};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
@@ -569,7 +570,7 @@ impl OverlapView {
         let t = ctx.theme;
         let Some(map) = &self.map else {
             return vec![match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                Some(e) => super::form::failed(e, t),
                 None => Line::styled(
                     self.wait
                         .label("the files of open PRs", t.icons.ellipsis, ctx.now_ms),
@@ -716,24 +717,19 @@ impl OverlapView {
                 Line::styled(fit(&text, cols, t.icons.ellipsis), t.muted)
             }
             Row::Blank => Line::default(),
-            Row::NoMatch => Line::styled(
-                format!(
-                    "   No PR matches /{}. Esc clears the filter.",
-                    clean(self.query.as_ref().map_or("", FilterLine::text))
+            Row::NoMatch => {
+                let query = self.query.as_ref().map_or("", FilterLine::text);
+                form::no_match("PR", query, "", &[], t)
+            }
+            Row::NoGroup => match (map.prs, map.not_known.len()) {
+                (0, _) => form::says("No open PR in your sections", &[("r", "reads again")], t),
+                (_, 0) => form::says("No two open PRs on one base change the same file", &[], t),
+                _ => form::says(
+                    "No two open PRs whose files are known change the same file",
+                    &[("r", "reads again")],
+                    t,
                 ),
-                t.muted,
-            ),
-            Row::NoGroup => Line::styled(
-                match (map.prs, map.not_known.len()) {
-                    (0, _) => "   No open PR in your sections. r reads again.",
-                    (_, 0) => "   No two open PRs on one base change the same file.",
-                    _ => {
-                        "   No two open PRs whose files are known change the same file. \
-                         r reads again."
-                    }
-                },
-                t.muted,
-            ),
+            },
             // A group head in faint capitals, its count and why after it.
             Row::NotKnownHead => Line::from(vec![
                 Span::styled("  NOT KNOWN", t.faint),

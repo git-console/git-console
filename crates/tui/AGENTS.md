@@ -922,3 +922,7 @@ actionable.
 - `LandedView::at` keeps `focus` until a read holds that commit or the
   user moves; until then the cursor is on no row (`Rows::put(None)`),
   so a key that needs no row (`MOVE`) is available by `passing`.
+- What a view says in place of its rows goes through `components/form.rs`
+  (NEX-441): never a `Line` of its own for an empty view, no match, a
+  failed read or a rate limit. `/` is `FilterLine::render_row` in the last
+  row. The contract's `10 no match` checks both in each view.

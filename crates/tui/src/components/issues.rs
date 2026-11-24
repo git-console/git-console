@@ -19,7 +19,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::landed::title_before_note;
 use super::list_view::{ListCursor, Viewport};
 use super::preview::{fact, padded};
@@ -845,6 +846,9 @@ impl IssuesView {
         ) {
             (Some((message, _)), _, _) => Some(message.clone()),
             (None, Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED.to_owned()),
+            (None, ..) if self.on_triage() && self.triage.failed() => {
+                Some(super::status::READ_FAILED.to_owned())
+            }
             (None, _, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
             (None, _, None) => None,
         };
@@ -919,10 +923,8 @@ impl IssuesView {
     /// one line, as the PR list's.
     fn title_line(&self, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
         let t = ctx.theme;
-        let mut filter: Vec<Span<'static>> = match &self.filter {
-            Some(f) if f.shown() => f.chips(t, self.shown.len(), self.in_scope),
-            _ => Vec::new(),
-        };
+        // The filter is in the bottom row (doc 73, rule 9).
+        let mut filter: Vec<Span<'static>> = Vec::new();
         if self.burst && self.marks_shown > 0 {
             filter.push(Span::styled(
                 format!("{} {} updated ", t.icons.mark, self.marks_shown),
@@ -949,9 +951,6 @@ impl IssuesView {
         let (mut spans, mut fits) = self.tab_spans(ctx, room(&filter, &note));
         if fits < Fit::Whole {
             filter.clear();
-            if let Some(f) = self.filter.as_ref().filter(|f| f.shown()) {
-                filter.extend(f.count_only(t, self.shown.len(), self.in_scope));
-            }
             (spans, fits) = self.tab_spans(ctx, room(&filter, &note));
         }
         if fits == Fit::Cut {
@@ -974,45 +973,20 @@ impl IssuesView {
     /// the last good ones, and how old they are (as the PR list's).
     fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
-        let on = |style: Style| t.surface.patch(style);
         if let Some((message, hint)) = &self.blocked {
-            let mut text = format!(" {} {}", t.icons.bad, clean(message));
+            let mut text = clean(message);
             if let Some(h) = hint {
                 text.push_str(&format!(" · {}", clean(h)));
             }
-            return Some(
-                Line::from(Span::styled(format!("{text} "), on(t.alert))).style(t.surface),
-            );
+            return Some(form::banner(&text, t));
         }
         if let Some(why) = &self.failed {
-            return Some(
-                Line::from(Span::styled(
-                    format!(" {} cannot read the cache: {} ", t.icons.bad, clean(why)),
-                    on(t.alert),
-                ))
-                .style(t.surface),
-            );
-        }
-        let s = self.sync()?;
-        let err = s.last_error.as_ref()?;
-        let now = ctx.now_ms;
-        let mut why = format!(
-            " {} sync failed {}: {}",
-            t.icons.error,
-            ago(now, s.last_attempt_at_ms),
-            clean(&err.message)
-        );
-        if let Some(at) = s.next_allowed_at_ms.filter(|at| *at > now) {
-            why.push_str(&format!(" · next try in {}", super::pr_list::wait(now, at)));
-        }
-        let mut spans = vec![Span::styled(why, on(t.warn))];
-        if let Some(at) = s.last_synced_at_ms {
-            spans.push(Span::styled(
-                format!(" · showing data from {} ", ago(now, at)),
-                on(t.body),
+            return Some(form::banner(
+                &format!("cannot read the cache: {}", clean(why)),
+                t,
             ));
         }
-        Some(Line::from(spans).style(t.surface))
+        form::sync_banner(self.sync()?, ctx.now_ms, t)
     }
 
     /// The row under the list: what makes it incomplete, in warn.
@@ -1045,12 +1019,9 @@ impl IssuesView {
         // every tab and section of the account.
         if let Some(at) = s
             .next_allowed_at_ms
-            .filter(|at| *at > now && s.last_error.is_none())
+            .filter(|at| *at > now && s.last_error.is_none() && !self.issues().is_empty())
         {
-            spans.push(warn(format!(
-                " · rate limited: next sync in {}",
-                super::pr_list::wait(now, at)
-            )));
+            spans.push(warn(format!(" · {}", form::held(at, now))));
         }
         if let Some(first) = spans.first_mut()
             && let Some(rest) = first.content.strip_prefix(" · ")
@@ -1081,57 +1052,25 @@ impl IssuesView {
         ]))
     }
 
-    /// A tab with no rows. Never "nothing here" without a good sync.
+    /// A tab with no rows.
     fn empty_text(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
-        let now = ctx.now_ms;
-        let host = &self.host;
-        let ell = ctx.theme.icons.ellipsis;
-        let lines: Vec<String> = match (&self.view, &self.failed, &self.blocked) {
-            (None, Some(why), _) => vec![format!("Could not read the tab: {why}")],
-            (None, None, _) => vec![super::status::reading("the stored issues", ell)],
-            (Some(v), _, blocked) => match (v.sync.as_ref(), blocked) {
-                (None, Some((message, hint))) => vec![
-                    format!("Could not load the tab: {message}"),
-                    hint.clone().unwrap_or_default(),
-                ],
-                (None, None) if self.reading() => vec![format!("Fetching from {host}{ell}")],
-                (None, None) => vec!["Not synced yet. Press r to sync.".into()],
-                (Some(s), _) => match (s.last_synced_at_ms, &s.last_error) {
-                    (None, Some(err)) => vec![
-                        format!("Could not load the tab: {}", err.message),
-                        "Press r to retry.".into(),
-                    ],
-                    (None, None) => vec![format!("Fetching from {host}{ell}")],
-                    (Some(at), Some(_)) => vec![
-                        format!(
-                            "No issues matched at the last successful check, {}.",
-                            ago(now, at)
-                        ),
-                        "The latest check failed; see above. Press r to retry.".into(),
-                    ],
-                    (Some(at), None) if self.is_stale(now) => vec![
-                        format!(
-                            "No issues matched at the last successful check, {}.",
-                            ago(now, at)
-                        ),
-                        "This may be out of date. Press r to sync now.".into(),
-                    ],
-                    (Some(at), None) => vec![
-                        format!("No issues in \u{201c}{}\u{201d}.", self.tab().title),
-                        format!("Last checked {} on {host}.", ago(now, at)),
-                        "Press r to sync now.".into(),
-                    ],
-                },
-            },
+        let t = ctx.theme;
+        let Some(view) = &self.view else {
+            return vec![match &self.failed {
+                Some(why) => form::says(&format!("Could not read the tab: {why}"), &[], t),
+                None => form::loading("the stored issues", t),
+            }];
         };
-        let mut out = vec![Line::raw("")];
-        out.extend(
-            lines
-                .into_iter()
-                .filter(|l| !l.is_empty())
-                .map(|l| Line::raw(format!("   {}", clean(&l)))),
-        );
-        out
+        form::NoRows {
+            what: "issue",
+            name: &self.tab().title,
+            sync: view.sync.as_ref(),
+            blocked: self.blocked.as_ref(),
+            reading: self.reading(),
+            stale: self.is_stale(ctx.now_ms),
+            host: &self.host,
+        }
+        .lines(ctx.now_ms, t)
     }
 
     fn browse(&self) -> Action {
@@ -2360,23 +2299,26 @@ impl Component for IssuesView {
             return;
         }
         let banner = self.banner(ctx);
-        let editing = self.filter.as_ref().is_some_and(FilterLine::editing);
+        let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
-        let has_status = editing || status_line.width() > 0;
-        let [title, banner_area, body, status] = Layout::vertical([
+        let has_status = status_line.width() > 0;
+        let [title, banner_area, body, status, filter_row] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(u16::from(banner.is_some())),
             Constraint::Fill(1),
             Constraint::Length(u16::from(has_status)),
+            Constraint::Length(u16::from(filter.is_some())),
         ])
         .areas(area);
         frame.render_widget(self.title_line(ctx, usize::from(title.width)), title);
         if let Some(line) = banner {
             frame.render_widget(line, banner_area);
         }
-        match &self.filter {
-            Some(f) if f.editing() => f.render_input(frame, status, t, &self.values),
-            _ => frame.render_widget(status_line, status),
+        frame.render_widget(status_line, status);
+        // `/` at the bottom, as in every view (doc 73, rule 9).
+        if let Some(f) = filter {
+            let passing = (self.shown.len(), self.in_scope);
+            f.render_row(frame, filter_row, t, &self.values, passing);
         }
         let draw_facets = |frame: &mut Frame| {
             if self.facets.is_open() {
@@ -2394,43 +2336,29 @@ impl Component for IssuesView {
                 .as_ref()
                 .map(FilterLine::text)
                 .filter(|q| !q.trim().is_empty());
-            let mut lines = vec![Line::raw("")];
             let within = self
                 .scope
                 .scope()
                 .filter(|_| self.outside > 0)
                 .map(|s| format!(" in scope {}", clean(s.label())))
                 .unwrap_or_default();
-            match query {
-                Some(q) => lines.push(Line::raw(format!(
-                    "   No issues match /{}{within}",
-                    clean(q)
-                ))),
-                None => lines.push(Line::raw(format!("   No issue{within}."))),
-            }
+            let mut lines = vec![match query {
+                Some(q) => {
+                    form::no_match("issue", q, &within, &[("f", "picks values that match")], t)
+                }
+                None => form::says(&format!("No issue{within}"), &[], t),
+            }];
             if let Some(line) = self.outside_line(ctx) {
                 let mut spans = vec![Span::raw("  ")];
                 spans.extend(line.spans);
                 lines.push(Line::from(spans));
             }
-            if query.is_some() {
-                lines.push(Line::from(vec![
-                    Span::raw("   "),
-                    Span::styled("esc", t.key),
-                    Span::styled(" clears the filter · ", t.muted),
-                    Span::styled("f", t.key),
-                    Span::styled(" picks values that match", t.muted),
-                ]));
-            }
-            frame.render_widget(Paragraph::new(lines), body);
+            form::draw(frame, body, lines);
             draw_facets(frame);
             return;
         }
         if self.issues().is_empty() {
-            frame.render_widget(
-                Paragraph::new(self.empty_text(ctx)).wrap(Wrap { trim: false }),
-                body,
-            );
+            form::draw(frame, body, self.empty_text(ctx));
             draw_facets(frame);
             return;
         }

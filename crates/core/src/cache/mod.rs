@@ -1780,6 +1780,16 @@ impl Cache {
             .await
     }
 
+    /// How old what a search reads is. See [`read::search_age`].
+    pub async fn search_age(
+        &self,
+        sections: Vec<String>,
+        world: Vec<u64>,
+    ) -> Result<crate::search::Age> {
+        self.read(move |conn| read::search_age(conn, &sections, &world))
+            .await
+    }
+
     /// What `:next` is derived from. See [`read::next_inputs`].
     pub async fn next_inputs(&self, limit: usize) -> Result<crate::next::Inputs> {
         let host = self.account.host.clone();

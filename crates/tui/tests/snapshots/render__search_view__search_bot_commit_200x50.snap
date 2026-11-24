@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "on_a_bot_commit(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · search                                                                                                                                                                                           "
+" ngt · search                                                                                                                                                                             synced 3m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               /      change the search        : command       C checks        . go to                         "

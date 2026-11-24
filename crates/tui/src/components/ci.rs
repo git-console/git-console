@@ -21,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, right, width, wrap_indented};
@@ -960,14 +961,11 @@ impl Component for CiView {
             _ => body,
         };
         if self.rows.is_empty() {
-            let text = match &self.query {
-                Some(q) if !self.checks.is_empty() => format!(
-                    "   No check matches /{}. Esc clears the filter.",
-                    clean(q.text())
-                ),
-                _ => "   No checks to list · r syncs the PR".to_owned(),
+            let line = match &self.query {
+                Some(q) if !self.checks.is_empty() => form::no_match("check", q.text(), "", &[], t),
+                _ => form::says("No checks to list", &[("r", "syncs the PR")], t),
             };
-            frame.render_widget(Line::styled(text, t.muted), body);
+            form::draw(frame, body, vec![line]);
             return;
         }
         let names = self

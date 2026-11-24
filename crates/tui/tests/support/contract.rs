@@ -80,7 +80,7 @@ const VIEWS: &[View] = &[
         }),
         opens: Some(nothing),
         names: "1030",
-        empty: "No pull requests in",
+        empty: "No PR in",
         prs: true,
         slash: true,
         tail: false,
@@ -99,7 +99,7 @@ const VIEWS: &[View] = &[
         }),
         opens: Some(nothing),
         names: "1030",
-        empty: "No issues in",
+        empty: "No issue in",
         prs: true,
         slash: true,
         tail: false,
@@ -118,7 +118,7 @@ const VIEWS: &[View] = &[
         }),
         opens: Some(nothing),
         names: "1030",
-        empty: "Nothing waits on you.",
+        empty: "Nothing waits on you",
         prs: true,
         slash: false,
         tail: false,
@@ -137,7 +137,7 @@ const VIEWS: &[View] = &[
         }),
         opens: Some(nothing),
         names: "1030",
-        empty: "Nothing waits on you.",
+        empty: "Nothing waits on you",
         prs: true,
         slash: true,
         tail: false,
@@ -1536,6 +1536,27 @@ const CHECKS: &[(&str, Check)] = &[
         says(&s, v.empty)?;
         aged(&s)
     }),
+    ("10 no match", |v| {
+        if !v.slash {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        slash(&mut h, "zzzz", &items());
+        let s = small(&h);
+        if !s.items.is_empty() {
+            return Err(format!("rows with no match\n{}", s.text()));
+        }
+        // What it hides is counted while it is typed.
+        let row = &s.lines[usize::from(H) - 2];
+        if !row.contains("0 of ") {
+            return Err(format!("no count beside the text: {row:?}"));
+        }
+        // A view of fixed parts says it in each part.
+        if ["ci board", "path"].contains(&v.name) {
+            return says(&s, " hidden by the filter");
+        }
+        says(&s, "matches /zzzz · esc clears the filter")
+    }),
     ("10 failed", |v| {
         let mut h = filled(v, &items());
         fail_read(v, &mut h);
@@ -1667,6 +1688,7 @@ fn fail_read(v: &View, h: &mut Harness) {
             message: message(),
         },
         "search" => Update::SearchFailed {
+            code: "cache",
             seq: SEQ.get(),
             message: message(),
         },
@@ -1857,19 +1879,8 @@ fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
 /// Breaks today: the view, the check, and what ends the break. A check
 /// that passes must leave this list.
 const KNOWN: &[(&str, &str, &str)] = &[
-    ("list", "9 slash", "doc 73, slice 6"),
-    ("issues", "9 slash", "doc 73, slice 6"),
     ("triage", "4 back", "doc 73, section 6: the issue view"),
     ("triage", "6 enter", "doc 73, section 6: the issue view"),
-    (
-        "triage",
-        "10 failed",
-        "doc 73, slice 6: the header says synced",
-    ),
-    ("search", "10 empty", "doc 73, slice 6"),
-    ("search", "10 failed", "doc 73, slice 6"),
-    ("search", "10 stale", "doc 73, slice 6"),
-    ("ci board", "10 held", "doc 73, slice 6"),
 ];
 
 /// Every check, over every view; each break must be in `KNOWN`, and each

@@ -16834,6 +16834,62 @@ async fn a_search_answers_with_its_query_number() {
     assert_eq!((seq, found.total), (6, 0));
 }
 
+/// NEX-441: a search says how old what it reads is: the oldest of the
+/// sections, `:next`'s searches too, and what of it was never read. A
+/// query that does not parse is a usage error.
+#[tokio::test(start_paused = true)]
+async fn a_search_says_the_age_of_what_it_reads() {
+    fresh_clock();
+    let (mut run, _state, _dir) = open_session("search-age").await;
+    let age = async |run: &mut Run, seq| {
+        run.send(Command::Search {
+            seq,
+            query: "body".into(),
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::Searched { seq: s, .. } if *s == seq))
+            .await;
+        let Update::Searched { found, .. } = u else {
+            unreachable!()
+        };
+        assert_eq!(found.total, 1);
+        found.age
+    };
+    let first = age(&mut run, 1).await;
+    assert!(first.oldest_ms.is_some(), "{first:?}");
+    assert!(
+        first.synced < first.sections,
+        ":next was never synced: {first:?}"
+    );
+    let (shown, problem) = next_after_sync(&mut run).await;
+    assert_eq!(problem, None);
+    let oldest = (shown.queue.sources.iter())
+        .map(|(_, s)| {
+            s.as_ref()
+                .and_then(|s| s.last_synced_at_ms)
+                .expect("synced")
+        })
+        .min();
+    let all = age(&mut run, 2).await;
+    assert_eq!(all.synced, all.sections, "{all:?}");
+    assert!(all.oldest_ms <= oldest, "{all:?} {oldest:?}");
+    // The seeded PR's repo is in my world, and its landings were not read.
+    assert!(all.repos > 0 && all.unread == all.repos, "{all:?}");
+    run.send(Command::Search {
+        seq: 3,
+        query: "since:7".into(),
+    })
+    .await;
+    let u = run
+        .until(|u| matches!(u, Update::SearchFailed { seq: 3, .. }))
+        .await;
+    assert!(
+        matches!(&u, Update::SearchFailed { code: "usage", .. }),
+        "{u:?}"
+    );
+}
+
 /// NEX-325: a search reads under the session's scope, as the feeds do,
 /// and counts what it hides.
 #[tokio::test(start_paused = true)]

@@ -518,11 +518,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the list cuts at its limit. Under a scope a short count is the PRs in
   the scope with `+` (`(0+)`): the host's total counts every repo. A
   sync of any section updates its tab. The tabs never pass the room
-  the filter chips and the order leave (`tabs::spans`): after the names
+  the hidden drafts and the order leave (`tabs::spans`): after the names
   of the other tabs, their counts go, all together (`2  3  4`; next to
   a bare number, `2 3   3  4` reads as "tab 2 has 3"), then whole tabs
-  from the right (`⋯`). A count is never cut. When the tabs still lose
-  counts, the filter keeps only its count; when the tab on screen would
+  from the right (`⋯`). A count is never cut. When the tab on screen would
   lose its name, the order goes first. The title column takes the free
   width; status columns are glyphs. The title is the strongest text;
   repo, number, author, age and counts are muted; a bot (`(name)`) or
@@ -536,7 +535,25 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `DIM`), and a row the last sync did not see keeps them. The selected
   row: the cursor `›` in the accent on the selection tone (`▌` is East
   Asian Ambiguous, ADR 0005). Column heads and rules faint.
-- A filter shows as chips on the surface tone with "N of M" in warn.
+- A filter shows as chips on the surface tone with "N of M" in warn, in
+  the row at the bottom of the view (doc 73, rule 9). While it is typed,
+  what passes is at the right end of that row, also with an error: the
+  error, then `last good filter · 2 of 7`. Too long for the row, it loses
+  its words, never its count.
+- One form each (`components/form.rs`, doc 73 rule 10). In place of rows:
+  one muted line at three cells, what is so, then the keys that help
+  (`No PR matches /fix · esc clears the filter`). Loading: `Reading …⋯`.
+  Failed: the mark and why in alert, under a header that says failed; a
+  failed sync says when, why and the next try. Held: `rate limited: next
+  sync in 5m`, once, and no key that it holds. A list with no rows never
+  says "none" without a good sync. A line breaks between its keys, never
+  between a key and what it does.
+- Search's age is the oldest of what it read: its sections, `:next`'s
+  searches too, and my world's landings; never the newest. `synced 2m ago
+  · 2 of 4 searches` (the sections and `:next`'s own) when some were never read, and the line of its counts
+  says whose landings were not read or failed to sync. A PR in no section
+  says its own `read 3d ago`. A query that does not parse is no failed
+  read: the header says nothing of it.
 - A failed sync: a banner over the rows says why the sync failed, when
   it tries again and how old the rows are; the rows stay. It is in warn
   (the rows may be out of date); a list that cannot be read at all is

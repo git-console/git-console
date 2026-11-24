@@ -21,6 +21,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::landed::{REPO_W, TITLE_CAP, TITLE_MIN, share_over};
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{
@@ -884,7 +885,7 @@ impl ActivityView {
         let t = ctx.theme;
         let Some(f) = &self.feed else {
             let line = match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                Some(e) => super::form::failed(e, t),
                 None => Line::styled(
                     self.wait
                         .label("the activity", t.icons.ellipsis, ctx.now_ms),
@@ -2598,46 +2599,36 @@ impl Component for ActivityView {
                 nothing: "No events yet.",
                 then: "then their history",
             };
-            if let Some(lines) = super::feed::unread_lines(&unread, &self.scope) {
-                let lines: Vec<Line> = lines
-                    .into_iter()
-                    .map(|l| Line::styled(l, ctx.theme.muted))
-                    .collect();
-                frame.render_widget(Paragraph::new(lines), body);
-                return;
-            }
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
                 feed.failing > 0 || feed.problem.is_some(),
             );
-            let text = match partial {
-                Some(why) => why,
+            let mut hints: Vec<form::Hint> = Vec::new();
+            let quiet = if feed.filter.since == Since::LastLooked {
                 // The next step from `--since last` (NEX-340).
-                None if feed.filter.since == Since::LastLooked => {
-                    "   Nothing new since you looked · :activity shows the last 7 days"
+                hints.push((":activity", "shows the last 7 days"));
+                "Nothing new since you looked"
+            } else {
+                if self.available(OLDER) {
+                    hints.push(("m", "reads older events"));
                 }
-                None if self.available(OLDER) => {
-                    "   Nothing happened in this window · m reads older events"
-                }
-                None => "   Nothing happened in this window.",
+                "Nothing happened in this window"
             };
-            let all = feed.repos + feed.unsynced == 0;
-            let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
-                .unwrap_or_else(|| text.to_owned());
-            frame.render_widget(Line::styled(text, ctx.theme.muted), body);
+            let lines = super::feed::empty(
+                &unread,
+                partial,
+                quiet.to_owned(),
+                &hints,
+                &self.scope,
+                ctx.theme,
+            );
+            form::draw(frame, body, lines);
             return;
         }
         if self.rows.is_empty() {
-            frame.render_widget(
-                Line::styled(
-                    format!(
-                        "   No event matches /{}. Esc clears the filter.",
-                        clean(self.query.as_ref().map_or("", FilterLine::text))
-                    ),
-                    ctx.theme.muted,
-                ),
-                body,
-            );
+            let query = self.query.as_ref().map_or("", FilterLine::text);
+            let line = form::no_match("event", query, "", &[], ctx.theme);
+            form::draw(frame, body, vec![line]);
             return;
         }
         let t = ctx.theme;

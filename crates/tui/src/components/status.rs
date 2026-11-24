@@ -80,9 +80,9 @@ impl Wait {
 /// "nothing happened" then (NEX-231). `None`: the feed is complete.
 pub fn partial_empty(unsynced: bool, failed: bool) -> Option<&'static str> {
     if unsynced {
-        Some("   Nothing stored for this window yet; not all repos synced.")
+        Some("Nothing stored for this window yet: not all repos are synced")
     } else if failed {
-        Some("   Nothing stored for this window; some repos failed to sync.")
+        Some("Nothing stored for this window: some repos failed to sync")
     } else {
         None
     }

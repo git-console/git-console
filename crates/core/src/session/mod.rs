@@ -605,6 +605,8 @@ pub enum Update {
     /// A search failed; `seq` names the query.
     SearchFailed {
         seq: u64,
+        /// An `ErrorCode` name: `usage` is a query that does not parse.
+        code: &'static str,
         message: String,
     },
     /// Where the diff's `/` query matched (NEX-296), for the search sent
@@ -5643,6 +5645,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::warn!(code = e.code().as_str(), "search failed: {}", e.log_text());
                 self.send(Update::SearchFailed {
                     seq,
+                    code: e.code().as_str(),
                     message: e.to_string(),
                 })
                 .await
@@ -8904,11 +8907,24 @@ pub async fn run<P, C, F>(
                         let now = (s.clock)();
                         // The TUI's scope (NEX-325), as the feeds read.
                         let scope = s.scope.shared();
+                        let keys: Vec<String> =
+                            s.sections.iter().map(|s| s.key.clone()).collect();
+                        let sections = kept_sections(&keys);
                         // A newer search replaces one still running.
                         search_pending = Some(Box::pin(async move {
-                            let found = cache
-                                .search_at(query, crate::search::LIMIT, now, scope)
-                                .await;
+                            let found = async {
+                                // The age first: never newer than the rows.
+                                // All of my world, as a query can name a repo
+                                // outside the scope.
+                                let since = now - ms(crate::events::STAY);
+                                let world = cache.world_repos(since).await?;
+                                let age = cache.search_age(sections, world).await?;
+                                let found = cache
+                                    .search_at(query, crate::search::LIMIT, now, scope)
+                                    .await?;
+                                Ok(crate::search::Found { age, ..found })
+                            }
+                            .await;
                             Done::Searched(seq, cache.path().to_owned(), found)
                         }));
                         true
@@ -8916,6 +8932,7 @@ pub async fn run<P, C, F>(
                     None => {
                         s.send(Update::SearchFailed {
                             seq,
+                            code: ErrorCode::Auth.as_str(),
                             message: "no account yet".into(),
                         })
                         .await

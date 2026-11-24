@@ -363,17 +363,8 @@ impl List {
             })
             .collect();
         if let (Some(q), 0) = (filter, shown) {
-            lines.push(Line::styled(
-                fit(
-                    &format!(
-                        " No PR matches /{}. Esc clears the filter.",
-                        clean(q.text())
-                    ),
-                    inner,
-                    ell,
-                ),
-                t.muted,
-            ));
+            let line = super::form::no_match("PR", q.text(), "", &[], t);
+            lines.push(super::status::fit_line(line, inner, ell));
         }
         lines.resize(list_rows, Line::raw(""));
         if !foot.is_empty() {

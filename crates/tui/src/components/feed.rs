@@ -124,59 +124,80 @@ pub(crate) struct Unread<'a> {
     pub then: &'static str,
 }
 
+/// A feed with no row in its window: why, in one form (doc 73). `quiet`
+/// and its keys: nothing happened there.
+pub(crate) fn empty(
+    u: &Unread<'_>,
+    partial: Option<&str>,
+    quiet: String,
+    hints: &[super::form::Hint],
+    scope: &ngt_core::scope::Active,
+    t: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
+    use super::form;
+    let all = u.repos + u.unsynced == 0;
+    let (lines, hints) = match (unread(u), partial) {
+        (Some(lines), _) => (lines, &[][..]),
+        (None, Some(why)) => (vec![why.to_owned()], &[][..]),
+        (None, None) => (vec![quiet], hints),
+    };
+    if let Some(text) = super::empty_in_scope(&lines[0], scope, u.outside, all) {
+        let mut keys = hints.to_vec();
+        keys.push(form::SCOPE);
+        return vec![form::says(&text, &keys, t)];
+    }
+    let last = lines.len() - 1;
+    (lines.iter().enumerate())
+        .map(|(i, l)| form::says(l, if i == last { hints } else { &[] }, t))
+        .collect()
+}
+
 /// An empty feed's lines while repos are not read (NEX-337): a repo
 /// asked for that ngt does not read, and how to add it; repos that wait
 /// for their first read, and what ngt reads first. `None`: every repo
 /// was tried; the view says why the window is empty.
-pub(crate) fn unread_lines(u: &Unread<'_>, scope: &ngt_core::scope::Active) -> Option<Vec<String>> {
+fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
     use ngt_core::events::RepoAsked;
     use ngt_core::text::clean;
-    let lines = match (u.repo, u.asked) {
+    Some(match (u.repo, u.asked) {
         (Some(r), RepoAsked::NotRead) => vec![
-            format!("   ngt does not read {}.", clean(r)),
-            "   To read it, add it to [changes] repos in the config.".to_owned(),
+            format!("ngt does not read {}.", clean(r)),
+            "To read it, add it to [changes] repos in the config.".to_owned(),
         ],
         (Some(r), RepoAsked::Queued) => vec![format!(
-            "   {} is in [changes] repos: the next sync reads it.",
+            "{} is in [changes] repos: the next sync reads it.",
             clean(r)
         )],
         (Some(r), RepoAsked::NotFound) => vec![
             format!(
-                "   GitHub did not find {}, or this account cannot see it.",
+                "GitHub did not find {}, or this account cannot see it.",
                 clean(r)
             ),
-            "   Check its name in [changes] repos in the config.".to_owned(),
+            "Check its name in [changes] repos in the config.".to_owned(),
         ],
         _ if u.repos + u.unsynced == 0 => vec![
-            format!("   {}", u.nothing),
-            "   ngt reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
+            u.nothing.to_owned(),
+            "ngt reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
         ],
         _ if u.repos == 0 => vec![
             format!(
-                "   Nothing read yet: {} {}.",
+                "Nothing read yet: {} {}.",
                 plural(u.unsynced, "repo", "repos"),
                 if u.unsynced == 1 { "waits" } else { "wait" }
             ),
             format!(
-                "   ngt reads the newest events of each repo first, {}.",
+                "ngt reads the newest events of each repo first, {}.",
                 u.then
             ),
         ],
         _ if u.unsynced > 0 => vec![format!(
-            "   Nothing stored for this window yet: {} of {} repos {} to be read.",
+            "Nothing stored for this window yet: {} of {} repos {} to be read.",
             u.unsynced,
             u.repos + u.unsynced,
             if u.unsynced == 1 { "waits" } else { "wait" }
         )],
         _ => return None,
-    };
-    let all = u.repos + u.unsynced == 0;
-    Some(
-        match super::empty_in_scope(&lines[0], scope, u.outside, all) {
-            Some(line) => vec![line],
-            None => lines,
-        },
-    )
+    })
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {

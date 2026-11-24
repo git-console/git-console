@@ -1145,6 +1145,32 @@ pub(super) fn search(
         commits_total,
         outside,
         commits_outside,
+        age: Default::default(),
+    })
+}
+
+/// How old what a search reads is: `sections` and the landings of `world`,
+/// by the CI board's rule.
+pub(super) fn search_age(
+    conn: &Connection,
+    sections: &[String],
+    world: &[u64],
+) -> Result<crate::search::Age> {
+    let mut oldest = Vec::new();
+    for key in sections {
+        oldest.extend(sync_status(conn, key)?.and_then(|s| s.last_synced_at_ms));
+    }
+    let synced = oldest.len();
+    let (landed, _) = branch_state(conn, world)?;
+    let read = landed.synced.iter().flatten().count();
+    oldest.extend(landed.oldest);
+    Ok(crate::search::Age {
+        oldest_ms: oldest.into_iter().min(),
+        sections: sections.len(),
+        synced,
+        repos: world.len(),
+        unread: world.len() - read,
+        failing: landed.failing,
     })
 }
 

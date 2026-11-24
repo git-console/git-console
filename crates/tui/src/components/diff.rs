@@ -4152,7 +4152,7 @@ impl DiffView {
         let t = ctx.theme;
         let Some(d) = self.diff.as_ref().map(|d| &d.diff) else {
             return match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                Some(e) => super::form::failed(e, t),
                 None => Line::styled(
                     self.wait.label(
                         &format!("the diff of {}", self.pr.pr_ref),

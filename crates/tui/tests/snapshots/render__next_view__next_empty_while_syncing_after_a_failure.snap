@@ -7,7 +7,7 @@ expression: screen
 " 1 not known (merge, CI or review)                                              "
 " ✗ rate limited by github.com; retry in 60 s                                    "
 "                                                                                "
-"   No PR found yet: 1 of 3 searches not read yet. Rate limited: wait 1m.        "
+"   No PR found yet: 1 of 3 searches not read yet · rate limited: next sync in 1m"
 "                                                                                "
 "                                                                                "
 "                                                                                "

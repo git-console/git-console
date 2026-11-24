@@ -31,12 +31,18 @@ tests never start in them.
 | 6 | Enter opens the main thing, in ngt | CI board (decided), triage |
 | 7 | A letter means one thing in row views; a write letter is never a toggle | `W`, `i`, `x`, `m`, `s` |
 | 8 | `d` `C` `T` on every row with a PR | – (slice 5) |
-| 9 | `/` is at the bottom | list, issues, x-ray |
-| 10 | One form each for loading, stale, held, failed, empty, no match | five empty writers |
-| 11 | Every view has an age | search |
+| 9 | `/` is at the bottom | – (slice 6) |
+| 10 | One form each for loading, stale, held, failed, empty, no match | lists: – (slice 6); see below |
+| 11 | Every view has an age | – (slice 6) |
 | 12 | Writes ask; only `y` sends | – |
 | 13 | `?` and the footer come from one table | – |
 | 14 | Resize keeps the cursor on screen and leaves no hole | rule 3 |
+
+Slice 6 moved what a list says in place of its rows to `components/form.rs`.
+These still write their own lines: Triage's facts under its empty text,
+runs, compare, doctor, a log that loads or fails, the previews, the PR and
+issue views' parts, the diff's bodies, and Health. The contract does not
+check their words.
 
 Slice 0 measured it (`crates/tui/tests/support/contract.rs`, its list
 `KNOWN`): overlap broke rule 1 too, and a map with fewer groups ended

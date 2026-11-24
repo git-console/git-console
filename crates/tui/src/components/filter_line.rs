@@ -21,7 +21,7 @@ use ratatui::text::{Line, Span};
 
 use super::completion::{Completer, draw_panel};
 use super::input::{LineInput, Outcome};
-use super::text::{clean, width};
+use super::text::{clean, fit, width};
 use crate::theme::Theme;
 
 /// What a key did to the filter.
@@ -388,27 +388,49 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         spans
     }
 
-    /// `/… (12 of 347) `: the count alone, where the words do not fit.
-    pub fn count_only(&self, t: &Theme, shown: usize, total: usize) -> Vec<Span<'static>> {
-        let last_good = if self.error.is_some() {
-            "last good filter: "
-        } else {
-            ""
-        };
-        vec![Span::styled(
-            format!("/{} ({last_good}{shown} of {total}) ", t.icons.ellipsis),
-            t.key,
-        )]
-    }
-
     /// The input on one row, with the error after it, and the ghost text
     /// of a value from `values`.
     pub fn render_input(&self, frame: &mut Frame, area: Rect, t: &Theme, values: &Values) {
-        let err = self.error.as_deref().map(|e| format!("  {e}"));
-        let err_cells = err.as_deref().map_or(0, width);
+        self.render_counted(frame, area, t, values, None);
+    }
+
+    /// The input, with what passes at the right end: what the filter hides
+    /// is counted while it is typed, also by a filter that has an error.
+    fn render_counted(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        t: &Theme,
+        values: &Values,
+        passing: Option<(usize, usize)>,
+    ) {
+        let count = passing.filter(|_| !self.input.value().trim().is_empty());
+        let count = count.map(|(shown, total)| match &self.error {
+            // The rows are those of the filter before.
+            Some(_) => format!("last good filter · {shown} of {total} "),
+            None => format!("{shown} of {total} "),
+        });
+        let count_w = count.as_deref().map_or(0, |c| width(c) + 2);
+        // Both the error and what hides the rows; short of room, the count
+        // stays whole and the error is cut.
+        let typed = 2 + width(self.input.value()) + 2;
+        let room = usize::from(area.width).saturating_sub(typed.max(12));
+        let err = (self.error.as_deref())
+            .map(|e| fit(e, room.saturating_sub(count_w + 2), t.icons.ellipsis))
+            .map(|e| e.trim_end().to_owned())
+            .filter(|e| !e.is_empty() && e != t.icons.ellipsis);
+        let mut spans = Vec::new();
+        if let Some(e) = err {
+            spans.push(Span::styled(format!("  {e}"), t.alert));
+        }
+        if let Some(c) = count {
+            let sep = if spans.is_empty() { "  " } else { " · " };
+            spans.push(Span::styled(format!("{sep}{c}"), t.warn));
+        }
+        let cells: usize = spans.iter().map(Span::width).sum();
         let [field, note] = Layout::horizontal([
             Constraint::Fill(1),
-            Constraint::Length(u16::try_from(err_cells).unwrap_or(0)),
+            Constraint::Length(u16::try_from(cells).unwrap_or(0)),
         ])
         .areas(area);
         let c = self.completion(values);
@@ -418,13 +440,25 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             .map(|g| Span::styled(clean(&g), t.muted));
         self.input
             .render_with_ghost(frame, field, Span::styled(" /", t.key), Style::new(), ghost);
-        if let Some(err) = err {
-            frame.render_widget(Line::styled(err, t.alert), note);
-        }
+        frame.render_widget(Line::from(spans), note);
     }
 
-    /// The row a feed gives its filter (NEX-159): the input while typing,
-    /// else the chips and the count, and how to clear it.
+    /// `/… (12 of 347) `: the count alone, where the words do not fit.
+    fn count_only(&self, t: &Theme, shown: usize, total: usize) -> [Span<'static>; 1] {
+        let last_good = if self.error.is_some() {
+            "last good filter: "
+        } else {
+            ""
+        };
+        [Span::styled(
+            format!("/{} ({last_good}{shown} of {total}) ", t.icons.ellipsis),
+            t.key,
+        )]
+    }
+
+    /// The row a view gives its filter (NEX-159): the input while typing,
+    /// else the chips and the count, and how to clear it. The cells it
+    /// used.
     pub fn render_row(
         &self,
         frame: &mut Frame,
@@ -432,15 +466,23 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         t: &Theme,
         values: &Values,
         (shown, total): (usize, usize),
-    ) {
+    ) -> usize {
         if self.editing {
-            self.render_input(frame, area, t, values);
-            return;
+            self.render_counted(frame, area, t, values, Some((shown, total)));
+            return usize::from(area.width);
         }
         let mut spans = vec![Span::raw(" ")];
         spans.extend(self.chips(t, shown, total));
+        // Narrow: the count stays, the words go.
+        if spans.iter().map(Span::width).sum::<usize>() > usize::from(area.width) {
+            spans.truncate(1);
+            spans.extend(self.count_only(t, shown, total));
+        }
         spans.push(Span::styled("· esc clears", t.muted));
-        frame.render_widget(Line::from(spans), area);
+        let line = Line::from(spans);
+        let used = line.width();
+        frame.render_widget(line, area);
+        used
     }
 
     /// The values offered for the token at the cursor, in a popup at the

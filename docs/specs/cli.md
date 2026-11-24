@@ -335,7 +335,8 @@ PR is in neither `review:required` nor `-review:required`. There is no
 review required". `ci:unknown` and `review:unknown` find the rows ngt
 does not know. An unknown field or value is an error under the input;
 the last good result stays. Enter keeps the input open until the error
-is corrected; Esc clears the filter. The header says `/text (n of m)`. A known
+is corrected; Esc clears the filter. The row at the bottom says
+`/text (n of m)` (doc 73, rule 9), and what passes while you type. A known
 field with no value yet (`repo:`, `@`, `-is:`) is no term: every row
 passes while you choose its value. An unknown name is an error with or
 without a value (`nope:`) (NEX-179).
@@ -474,7 +475,7 @@ key; a section with no entry is newest update first, and an order name
 this build does not know reads as the default.
 
 The feeds take `/` too (NEX-159): activity, landed, `:next` and the
-`:ci` board, with the same grammar and their own fields. A row at the
+`:ci` board, with the same grammar and their own fields. The row at the
 bottom shows the filter and counts what passes of the rows read
 (`/[kind:push] (12 of 340) · esc clears`); Esc clears it, then goes
 back. The list's `ci:` and `review:` rules hold here too: a value ngt

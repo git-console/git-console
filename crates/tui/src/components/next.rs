@@ -26,6 +26,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::landed::share_title;
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
@@ -213,7 +214,7 @@ const VERBS: &[(usize, Goal)] = &[
 ];
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
-const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
+pub const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
 
 /// Cells for the reasons column, and from `WIDE` on (NEX-261).
 const REASONS_W: usize = 22;
@@ -1942,10 +1943,7 @@ impl NextView {
                 t.muted,
             )];
             if let Some(p) = &self.problem {
-                out.push(Line::styled(
-                    format!(" {} {}", t.icons.bad, clean(p)),
-                    t.alert,
-                ));
+                out.push(super::form::failed(p, t));
             }
             return out;
         };
@@ -2059,10 +2057,7 @@ impl NextView {
         let mut out = vec![super::tabs::line(t, &tabs, on, spans, cols)];
         // The header says it failed; here is why.
         if let Some(p) = &self.problem {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(p)),
-                t.alert,
-            ));
+            out.push(super::form::failed(p, t));
         }
         out
     }
@@ -2644,15 +2639,10 @@ impl Component for NextView {
             } else {
                 "PR or issue"
             };
-            let mut lines = vec![Line::styled(
-                format!(
-                    "   No {what} matches /{}{within}. Esc clears the filter.",
-                    clean(self.query.as_ref().map_or("", FilterLine::text))
-                ),
-                t.muted,
-            )];
+            let query = self.query.as_ref().map_or("", FilterLine::text);
+            let mut lines = vec![form::no_match(what, query, &within, &[], t)];
             lines.extend(self.outside_line(t));
-            frame.render_widget(Paragraph::new(lines), body);
+            form::draw(frame, body, lines);
             return;
         }
         if none {
@@ -2668,25 +2658,33 @@ impl Component for NextView {
             } else {
                 snoozed
             };
-            let text = if self.snoozed {
-                format!("   No PR is snoozed{within}. z on a row snoozes it until it changes.")
+            let line = if self.snoozed {
+                form::says(
+                    &format!("No PR is snoozed{within}"),
+                    &[("z", "on a row snoozes it until it changes")],
+                    t,
+                )
             } else if unread > 0 {
-                let next = match self.rate_held(ctx.now_ms) {
-                    Some(at) => format!(
-                        "Rate limited: wait {}.",
-                        super::pr_list::wait(ctx.now_ms, at)
-                    ),
-                    None => "r syncs them.".to_owned(),
-                };
-                format!("   No PR found yet: {unread} of {searches} searches not read yet. {next}")
+                let none = format!("No PR found yet: {unread} of {searches} searches not read yet");
+                match self.rate_held(ctx.now_ms) {
+                    Some(at) => {
+                        let held = form::held(at, ctx.now_ms);
+                        form::says(&format!("{none} · {held}"), &[], t)
+                    }
+                    None => form::says(&none, &[("r", "syncs them")], t),
+                }
             } else if snoozed > 0 {
-                format!("   Nothing waits on you{within}. {snoozed} snoozed: tab shows them.")
+                form::says(
+                    &format!("Nothing waits on you{within} · {snoozed} snoozed"),
+                    &[("tab", "shows them")],
+                    t,
+                )
             } else {
-                format!("   Nothing waits on you{within}.")
+                form::says(&format!("Nothing waits on you{within}"), &[], t)
             };
-            let mut lines = vec![Line::styled(text, t.muted)];
+            let mut lines = vec![line];
             lines.extend(self.outside_line(t));
-            frame.render_widget(Paragraph::new(lines), body);
+            form::draw(frame, body, lines);
             return;
         }
         // What the scope hides, under the rows (NEX-321).

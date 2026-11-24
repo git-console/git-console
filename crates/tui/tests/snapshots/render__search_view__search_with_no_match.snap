@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · search                                                                   "
+" ngt · search                                                      not read yet "
 " search zzz                                                                     "
-" No cached PR or landed commit matches; fewer words find more.                  "
 "                                                                                "
 "                                                                                "
+"   No cached PR or landed commit matches · fewer words find more                "
 "                                                                                "
 "                                                                                "
 "                                                                                "

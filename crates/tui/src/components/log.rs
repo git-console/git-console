@@ -823,11 +823,8 @@ impl Component for LogView {
         };
         if let (Some(q), Some(0)) = (&self.query, self.shown.as_ref().map(Vec::len)) {
             self.page.set(usize::from(body.height).max(1));
-            let text = format!(
-                "   No line matches /{}. Esc clears the filter.",
-                clean(q.text())
-            );
-            frame.render_widget(Line::styled(text, t.muted), body);
+            let line = super::form::no_match("line", q.text(), "", &[], t);
+            super::form::draw(frame, body, vec![line]);
             return;
         }
         let height = usize::from(body.height);

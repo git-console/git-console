@@ -19,11 +19,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph};
 use std::cell::Cell;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::landed::{ROOMY, share_title};
 use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
@@ -34,7 +35,7 @@ use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
-use crate::format::{age, ago};
+use crate::format::age;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
 use crate::subject::Subject;
 
@@ -900,8 +901,8 @@ impl PrListView {
     fn title_line(&self, ctx: &Ctx<'_>, width_cells: u16) -> Line<'static> {
         let t = ctx.theme;
         let cols = usize::from(width_cells);
-        let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
-        filter.extend(self.drafts_span(ctx));
+        // The filter is in the bottom row (doc 73, rule 9).
+        let mut filter: Vec<Span<'static>> = self.drafts_span(ctx).into_iter().collect();
         // NEX-255: a sync changed too many rows to tint them.
         if self.burst && self.marks_shown > 0 {
             filter.push(Span::styled(
@@ -936,13 +937,8 @@ impl PrListView {
         };
         let (mut spans, mut fit) = self.tabs(ctx, room(&filter, &note));
         if fit < Fit::Whole {
-            // Narrower still: the filter's count stays, its words go (NEX-159):
-            // hidden rows are always counted. The input shows the words.
-            filter.clear();
-            if let Some(f) = self.filter.as_ref().filter(|f| f.shown()) {
-                filter.extend(f.count_only(t, self.shown.len(), self.in_scope));
-            }
-            filter.extend(self.drafts_span(ctx));
+            // Narrower still: the hidden drafts are always counted.
+            filter = self.drafts_span(ctx).into_iter().collect();
             (spans, fit) = self.tabs(ctx, room(&filter, &note));
         }
         if fit == Fit::Cut {
@@ -969,15 +965,6 @@ impl PrListView {
                 ctx.theme.warn,
             )
         })
-    }
-
-    /// `/[repo:x] fix (12 of 347)` while a filter is set: its field terms
-    /// as chips (NEX-159).
-    fn filter_spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
-        match &self.filter {
-            Some(f) if f.shown() => f.chips(ctx.theme, self.shown.len(), self.in_scope),
-            _ => Vec::new(),
-        }
     }
 
     /// The scope's name while it hides rows (NEX-321).
@@ -1095,39 +1082,16 @@ impl PrListView {
     /// The rows stay (cooldeck's STALE banner).
     fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
-        let i = &t.icons;
-        let now = ctx.now_ms;
-        let on = |style: Style| t.surface.patch(style);
         if let Some((message, hint)) = &self.blocked {
-            let mut text = format!(" {} {}", i.bad, clean(message));
+            let mut text = clean(message);
             if let Some(h) = hint {
                 text.push_str(&format!(" · {}", clean(h)));
             }
-            return Some(
-                Line::from(Span::styled(format!("{text} "), on(t.alert))).style(t.surface),
-            );
+            return Some(form::banner(&text, t));
         }
-        let s = self.sync()?;
-        let err = s.last_error.as_ref()?;
         // Why first: a narrow banner cuts at the right end, and the
         // header already says how old the data is.
-        let mut why = format!(
-            " {} sync failed {}: {}",
-            i.error,
-            ago(now, s.last_attempt_at_ms),
-            clean(&err.message)
-        );
-        if let Some(at) = s.next_allowed_at_ms.filter(|at| *at > now) {
-            why.push_str(&format!(" · next try in {}", wait(now, at)));
-        }
-        let mut spans = vec![Span::styled(why, on(t.warn))];
-        if let Some(at) = s.last_synced_at_ms {
-            spans.push(Span::styled(
-                format!(" · showing data from {} ", ago(now, at)),
-                on(t.body),
-            ));
-        }
-        Some(Line::from(spans).style(t.surface))
+        form::sync_banner(self.sync()?, ctx.now_ms, t)
     }
 
     /// The row under the list (as before NEX-157): what makes it
@@ -1145,9 +1109,10 @@ impl PrListView {
         };
         let warn = |text: String| Span::styled(text, t.warn);
         // The next try, when a backoff or the host's rate limit holds it.
+        // With no rows the text over it says it.
         let next = s
             .next_allowed_at_ms
-            .filter(|at| *at > now && s.last_error.is_none());
+            .filter(|at| *at > now && s.last_error.is_none() && !self.prs().is_empty());
         let n = self.prs().len();
         let mut spans: Vec<Span<'static>> = Vec::new();
         if let Some(h) = &s.hidden {
@@ -1180,10 +1145,7 @@ impl PrListView {
         // A wait with no failure of its own: a rate limit on another
         // section holds every section (NEX-128). Say why `r` waits.
         if let Some(at) = next {
-            spans.push(warn(format!(
-                " · rate limited: next sync in {}",
-                wait(now, at)
-            )));
+            spans.push(warn(format!(" · {}", form::held(at, now))));
         }
         // Rows the last sync did not see (NEX-91).
         let synced = s.last_synced_at_ms;
@@ -1201,65 +1163,22 @@ impl PrListView {
         Line::from(spans)
     }
 
-    /// Text for a list with no rows. Never claims "nothing waiting" without
-    /// a successful sync.
+    /// A list with no rows.
     fn empty_text(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
-        let now = ctx.now_ms;
-        let host = &self.host;
-        let lines: Vec<String> = match (self.sync(), &self.blocked) {
-            (None, Some((message, hint))) => vec![
-                format!("Could not load the list: {message}"),
-                hint.clone().unwrap_or_default(),
-            ],
-            (None, None) => vec![format!("Fetching from {host}{}", ctx.theme.icons.ellipsis)],
-            (Some(s), _) => match (s.last_synced_at_ms, &s.last_error) {
-                (None, Some(err)) => vec![
-                    format!("Could not load the list: {}", err.message),
-                    "Press r to retry.".into(),
-                ],
-                (None, None) => vec![format!("Fetching from {host}{}", ctx.theme.icons.ellipsis)],
-                (Some(at), Some(_)) => vec![
-                    format!(
-                        "No pull requests matched at the last successful check, {}.",
-                        ago(now, at)
-                    ),
-                    "The latest check failed; see below. Press r to retry.".into(),
-                ],
-                (Some(_), None) if s.hidden.is_some() => {
-                    let h = s.hidden.as_ref().expect("guarded");
-                    vec![
-                        format!(
-                            "No pull requests you can see: {} {} hidden from this token.",
-                            h.count,
-                            if h.count == 1 { "is" } else { "are" }
-                        ),
-                        format!("Why: {}.", h.why),
-                        h.hint.clone(),
-                    ]
-                }
-                (Some(at), None) if self.blocked.is_some() || self.is_stale(now) => vec![
-                    format!(
-                        "No pull requests matched at the last successful check, {}.",
-                        ago(now, at)
-                    ),
-                    "This may be out of date. Press r to sync now.".into(),
-                ],
-                (Some(at), None) => vec![
-                    format!("No pull requests in \u{201c}{}\u{201d}.", self.title()),
-                    format!("Last checked {} on {host}.", ago(now, at)),
-                    "Press r to sync now.".into(),
-                ],
-            },
-        };
-        let mut out = vec![Line::raw("")];
-        out.extend(
-            lines
-                .into_iter()
-                .filter(|l| !l.is_empty())
-                // Messages can hold host text (NEX-52).
-                .map(|l| Line::raw(format!("   {}", clean(&l)))),
-        );
-        out
+        let reading = self.syncing || self.connecting;
+        if self.view.is_none() && self.blocked.is_none() && !reading {
+            return vec![form::loading("the stored PRs", ctx.theme)];
+        }
+        form::NoRows {
+            what: "PR",
+            name: self.title(),
+            sync: self.sync(),
+            blocked: self.blocked.as_ref(),
+            reading,
+            stale: self.is_stale(ctx.now_ms),
+            host: &self.host,
+        }
+        .lines(ctx.now_ms, ctx.theme)
     }
 }
 
@@ -1904,40 +1823,48 @@ impl Component for PrListView {
         // The banner and the row under the list take a line only when
         // they have something to say (NEX-254).
         let banner = self.banner(ctx);
-        let editing = self.filter.as_ref().is_some_and(FilterLine::editing);
+        let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
-        let has_status = editing || status_line.width() > 0 || ctx.account.is_some();
-        let [title, banner_area, body, status] = Layout::vertical([
+        let has_status = status_line.width() > 0 || (filter.is_none() && ctx.account.is_some());
+        // A narrow header leaves the account out; it goes at the right end
+        // of the last row, if that leaves room (NEX-55).
+        let account = |frame: &mut Frame, row: Rect, used: usize| {
+            let Some(account) = ctx.account else { return };
+            let label = format!("{} ", clean(account));
+            let w = width(&label);
+            if used + 2 + w <= usize::from(row.width) {
+                let at = Rect {
+                    x: row.x + row.width - w as u16,
+                    width: w as u16,
+                    ..row
+                };
+                frame.render_widget(Line::styled(label, t.muted), at);
+            }
+        };
+        let [title, banner_area, body, status, filter_row] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(u16::from(banner.is_some())),
             Constraint::Fill(1),
             Constraint::Length(u16::from(has_status)),
+            Constraint::Length(u16::from(filter.is_some())),
         ])
         .areas(area);
         frame.render_widget(self.title_line(ctx, title.width), title);
         if let Some(line) = banner {
             frame.render_widget(line, banner_area);
         }
-        match &self.filter {
-            Some(f) if f.editing() => f.render_input(frame, status, t, &self.values),
-            _ => {
-                let line = status_line;
-                // A narrow header leaves the account out; it goes at the
-                // right end here, if the status leaves room (NEX-55).
-                let used = line.width();
-                frame.render_widget(line, status);
-                if let Some(account) = ctx.account {
-                    let label = format!("{} ", clean(account));
-                    let w = width(&label);
-                    if used + 2 + w <= usize::from(status.width) {
-                        let at = Rect {
-                            x: status.x + status.width - w as u16,
-                            width: w as u16,
-                            ..status
-                        };
-                        frame.render_widget(Line::styled(label, ctx.theme.muted), at);
-                    }
-                }
+        // `/` at the bottom, as in every view (doc 73, rule 9): what it
+        // hides is always counted.
+        if let Some(f) = filter {
+            let passing = (self.shown.len(), self.in_scope);
+            let used = f.render_row(frame, filter_row, t, &self.values, passing);
+            account(frame, filter_row, used);
+        }
+        if has_status {
+            let used = status_line.width();
+            frame.render_widget(status_line, status);
+            if filter.is_none() {
+                account(frame, status, used);
             }
         }
 
@@ -1947,17 +1874,16 @@ impl Component for PrListView {
                 .as_ref()
                 .map(FilterLine::text)
                 .filter(|q| !q.trim().is_empty());
-            let mut lines = vec![Line::raw("")];
             // NEX-321: name the scope, and count what it hides.
             let within = self
                 .scope_label()
                 .map(|l| format!(" in scope {l}"))
                 .unwrap_or_default();
-            match query {
-                Some(q) => lines.push(Line::raw(format!("   No PRs match /{}{within}", clean(q)))),
-                None if within.is_empty() => lines.push(Line::raw("   No PRs to show.")),
-                None => lines.push(Line::raw(format!("   No PR{within}."))),
-            }
+            let mut lines = vec![match query {
+                Some(q) => form::no_match("PR", q, &within, &[("f", "picks values that match")], t),
+                None if within.is_empty() => form::says("No PR to show", &[], t),
+                None => form::says(&format!("No PR{within}"), &[], t),
+            }];
             if let Some(line) = self.outside_line(ctx) {
                 let mut spans = vec![Span::raw("  ")];
                 spans.extend(line.spans);
@@ -1965,34 +1891,16 @@ impl Component for PrListView {
             }
             // NEX-159: say what the switch hides, and how to show it.
             if self.drafts_hidden > 0 {
-                lines.push(Line::styled(
-                    format!(
-                        "   {} hidden: ctrl-d shows drafts.",
-                        count(self.drafts_hidden, "draft")
-                    ),
-                    t.muted,
-                ));
+                let hidden = format!("{} hidden", count(self.drafts_hidden, "draft"));
+                lines.push(form::says(&hidden, &[("ctrl-d", "shows drafts")], t));
             }
-            // The keys that help, as keys (NEX-254).
-            if query.is_some() {
-                lines.push(Line::from(vec![
-                    Span::raw("   "),
-                    Span::styled("esc", t.key),
-                    Span::styled(" clears the filter · ", t.muted),
-                    Span::styled("f", t.key),
-                    Span::styled(" picks values that match", t.muted),
-                ]));
-            }
-            frame.render_widget(Paragraph::new(lines), body);
+            form::draw(frame, body, lines);
             self.draw_popup(frame, area, ctx);
             return;
         }
 
         if self.prs().is_empty() {
-            frame.render_widget(
-                Paragraph::new(self.empty_text(ctx)).wrap(Wrap { trim: false }),
-                body,
-            );
+            form::draw(frame, body, self.empty_text(ctx));
             self.draw_popup(frame, area, ctx);
             return;
         }

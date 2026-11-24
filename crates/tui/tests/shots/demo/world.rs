@@ -2159,6 +2159,14 @@ pub(super) fn found() -> ngt_core::search::Found {
         hits,
         commits_total: commits.len(),
         commits,
+        age: ngt_core::search::Age {
+            oldest_ms: Some(NOW - 2 * MIN),
+            sections: 5,
+            synced: 5,
+            repos: 2,
+            unread: 0,
+            failing: 0,
+        },
         ..Default::default()
     }
 }

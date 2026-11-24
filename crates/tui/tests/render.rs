@@ -627,7 +627,7 @@ fn a_list_without_rows_offers_no_row_keys() {
     type_text(&mut h, "no-such-title");
     h.press(KeyCode::Enter);
     assert!(
-        h.screen(80, 24).contains("No PRs match"),
+        h.screen(80, 24).contains("No PR matches"),
         "{}",
         h.screen(80, 24)
     );
@@ -777,7 +777,7 @@ fn an_empty_list_after_a_failed_sync_never_claims_nothing_is_waiting() {
     let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
     assert!(!screen.contains("are waiting"), "{screen}");
     assert!(
-        screen.contains("matched at the last successful check, 47m ago"),
+        screen.contains("as of 47m ago · the last sync failed"),
         "{screen}"
     );
 }
@@ -951,7 +951,7 @@ fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
         .screen(80, 12);
     assert!(!old.contains("are waiting"), "{old}");
     assert!(
-        old.contains("matched at the last successful check, 10m ago"),
+        old.contains("as of 10m ago · this may be out of date"),
         "{old}"
     );
 
@@ -969,6 +969,70 @@ fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
     assert!(!blocked.contains("are waiting"), "{blocked}");
 }
 
+/// Review of #708: a list with no rows says "Reading" only while a read
+/// runs, and a rate limit once, with no key that it holds.
+#[test]
+fn a_list_with_no_rows_says_what_is_so() {
+    let list = |sync: Option<SyncStatus>| SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync,
+        prs: vec![],
+    };
+    let mut h = Harness::new(IconSet::Unicode).with(list(None));
+    let screen = h.screen(100, 12);
+    assert!(screen.contains("Not read yet · r syncs now"), "{screen}");
+    h.app.update(&Update::Syncing(true));
+    let screen = h.screen(100, 12);
+    assert!(screen.contains("Reading from github.com"), "{screen}");
+    assert!(!screen.contains("Not read yet"), "{screen}");
+    // A rate limit of another section, with and without a good sync; and
+    // one that this section's sync met.
+    for (at, err, words) in [
+        (None, None, "Not read yet · rate limited: next sync in 5m"),
+        (
+            Some(NOW - MIN),
+            None,
+            "as of 1m ago · rate limited: next sync in 5m",
+        ),
+        (None, Some("rate limited by github.com"), "next try in 5m"),
+    ] {
+        let mut sync = synced(MIN, err);
+        sync.last_synced_at_ms = at;
+        sync.next_allowed_at_ms = Some(NOW + 5 * MIN);
+        let screen = Harness::new(IconSet::Unicode)
+            .with(list(Some(sync)))
+            .screen(120, 12);
+        assert!(screen.contains(words), "{screen}");
+        assert_eq!(screen.matches("rate limited").count(), 1, "{screen}");
+        for key in ["r syncs", "r retries"] {
+            // The footer's own `r sync` is no offer of the text.
+            assert!(
+                !screen.contains(key) || screen.contains("· r sync ·"),
+                "{screen}"
+            );
+        }
+        assert!(!screen.contains("r syncs now"), "{screen}");
+        assert!(!screen.contains("r retries"), "{screen}");
+    }
+}
+
+/// Review of #708: a narrow line breaks between its keys, never between a
+/// key and what it does.
+#[test]
+fn a_narrow_form_keeps_a_key_with_its_words() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "no-such-title-in-it");
+    for w in 60..100 {
+        let screen = h.screen(w, 12);
+        assert!(screen.contains("esc clears the filter"), "{w}\n{screen}");
+        assert!(
+            screen.contains("f picks values that match"),
+            "{w}\n{screen}"
+        );
+    }
+}
+
 /// Review finding 1: after an account switch, no row or view of the old
 /// account stays on screen, and the header names both.
 #[test]
@@ -981,13 +1045,14 @@ fn a_new_account_clears_the_old_accounts_views() {
         previous: Some("torben@github.com".into()),
     });
     assert_eq!(h.app.depth(), 1, "the old account's PR view closes");
+    h.app.update(&Update::Syncing(true));
     let screen = h.screen(100, 12);
     assert!(!screen.contains("#4807"), "{screen}");
     assert!(
         screen.contains("other@ghe.example.com (was torben@github.com)"),
         "{screen}"
     );
-    assert!(screen.contains("Fetching from ghe.example.com"), "{screen}");
+    assert!(screen.contains("Reading from ghe.example.com"), "{screen}");
 }
 
 /// Opening a PR the session cannot find says so instead of loading forever.
@@ -3718,11 +3783,11 @@ fn the_filter_narrows_as_you_type() {
     // Same order as the full list.
     let order: Vec<u64> = all.iter().copied().filter(|n| shown.contains(n)).collect();
     assert_eq!(shown, order);
-    assert!(screen.contains("/api (2 of 7)"), "{screen}");
+    assert!(screen.contains("2 of 7 "), "{screen}");
     // `q` is text here, not quit.
     type_text(&mut h, " q");
     assert!(!h.app.should_quit());
-    assert!(h.screen(200, 20).contains("No PRs match /api q"));
+    assert!(h.screen(200, 20).contains("No PR matches /api q"));
 }
 
 /// NEX-41: the selection follows the PR, not the row: kept while it still
@@ -3855,7 +3920,7 @@ fn ctrl_d_hides_drafts_and_counts_them() {
     type_text(&mut h, "router|gateway");
     let screen = h.screen(200, 20);
     assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
-    assert!(screen.contains("(2 of 7)"), "{screen}");
+    assert!(screen.contains(" 2 of 7 "), "{screen}");
     assert!(screen.contains("drafts hidden (1)"), "{screen}");
     // While the filter has the keys, Ctrl-D deletes the next character.
     h.press(KeyCode::Home);
@@ -3873,9 +3938,9 @@ fn ctrl_d_hides_drafts_and_counts_them() {
         h.press(KeyCode::Backspace);
     }
     let screen = h.screen(200, 20);
-    assert!(screen.contains("No PRs match /router"), "{screen}");
+    assert!(screen.contains("No PR matches /router"), "{screen}");
     assert!(
-        screen.contains("1 draft hidden: ctrl-d shows drafts."),
+        screen.contains("1 draft hidden · ctrl-d shows drafts"),
         "{screen}"
     );
     h.press(KeyCode::Enter);
@@ -4578,10 +4643,10 @@ fn hidden_prs_are_said_with_what_to_do() {
         .with(view(vec![]))
         .screen(120, 12);
     assert!(
-        empty.contains("No pull requests you can see: 2 are hidden from this token."),
+        empty.contains("No PR that you can see: 2 are hidden from this token"),
         "{empty}"
     );
-    assert!(!empty.contains("No pull requests in"), "{empty}");
+    assert!(!empty.contains("No PR in"), "{empty}");
 }
 
 /// NEX-104: a failed waiting-workflow read is said on the status line: a
@@ -5455,8 +5520,10 @@ fn input_row(screen: &str) -> String {
             .lines()
             .rev()
             .find(|l| l.starts_with("\" /") || l.starts_with("\" :"))
-            .map(|l| l.trim_matches('"').trim_end().to_owned())
+            // Without what passes, at the right end of a filter's line.
+            .map(|l| l.trim_matches('"').split("  ").next().unwrap_or_default())
             .unwrap_or_default()
+            .to_owned()
     })
 }
 
@@ -16630,7 +16697,7 @@ mod landed_view {
         let screen = h.screen(120, 34);
         assert!(
             screen.contains(
-                "No commit matches /repo:org/web-app here. esc clears the filter · 1 shows all"
+                "No landing matches /repo:org/web-app · esc clears the filter · 1 shows all"
             ),
             "{screen}"
         );
@@ -18970,7 +19037,7 @@ mod ci_view {
         type_text(&mut h, "X");
         let screen = h.screen(120, 30);
         assert!(
-            screen.contains("No check matches /lintX. Esc clears the filter."),
+            screen.contains("No check matches /lintX · esc clears the filter"),
             "{screen}"
         );
         // Esc puts back the filter being refined, a second Esc clears it.
@@ -19248,7 +19315,7 @@ mod ci_view {
         type_text(&mut h, "Goroutine");
         let none = h.screen(80, 24);
         assert!(
-            none.contains("No line matches /Goroutine. Esc clears the filter."),
+            none.contains("No line matches /Goroutine · esc clears the filter"),
             "{none}"
         );
         assert!(!none.contains("goroutine 0"), "{none}");
@@ -20025,6 +20092,23 @@ mod ci_board {
 
     /// Nothing red: each part says so; my PRs not read yet say how they
     /// will be.
+    /// Review of #708: a first sync that failed read no PR: never "none
+    /// failing".
+    #[test]
+    fn a_failed_first_sync_is_not_none_failing() {
+        let mut b = board();
+        b.mine.clear();
+        let mut sync = synced(MIN, Some("timed out"));
+        sync.last_synced_at_ms = None;
+        b.mine_sync = Some(sync);
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let screen = h.screen(120, 35);
+        assert!(!screen.contains("none failing"), "{screen}");
+        assert!(screen.contains("my PRs not read yet"), "{screen}");
+        assert!(screen.contains("sync failed"), "{screen}");
+    }
+
     #[test]
     fn ci_board_with_nothing_failing() {
         let mut h = asked(IconSet::Unicode);
@@ -20489,6 +20573,14 @@ mod search_view {
     pub(super) fn found() -> Found {
         let q = queue();
         Found {
+            age: ngt_core::search::Age {
+                oldest_ms: Some(NOW - 3 * MIN),
+                sections: 5,
+                synced: 5,
+                repos: 2,
+                unread: 0,
+                failing: 0,
+            },
             hits: vec![
                 Hit {
                     pr: q[0].clone(),
@@ -20909,14 +21001,15 @@ mod search_view {
         assert_ne!(foo[0].0, bar[0].0, "one number per query in the App");
         answered(&mut h, foo[0].0, found());
         h.app.update(&Update::SearchFailed {
+            code: "cache",
             seq: foo[0].0,
             message: "the cache is busy".into(),
         });
         let screen = h.screen(80, 24);
-        assert!(screen.contains("Searching"), "{screen}");
+        assert!(screen.contains("Reading the matches"), "{screen}");
         assert!(!screen.contains("busy"), "{screen}");
         answered(&mut h, bar[0].0, found());
-        assert!(!h.screen(80, 24).contains("Searching"));
+        assert!(!h.screen(80, 24).contains("Reading the matches"));
     }
 
     /// Each change of the input asks again with the next number; an
@@ -20986,6 +21079,75 @@ mod search_view {
         h.press(KeyCode::Esc);
         let screen = h.screen(80, 24);
         assert!(!screen.contains("search "), "back on the list: {screen}");
+    }
+
+    /// Review of #708: the header's age is of the oldest of what was read,
+    /// with how many sections were; the landings not read, and a landed
+    /// sync that failed, are said beside the counts.
+    #[test]
+    fn the_age_says_what_was_not_read() {
+        let mut h = shown(IconSet::Unicode);
+        let mut f = found();
+        f.age.oldest_ms = Some(NOW - 2 * MIN);
+        (f.age.sections, f.age.synced) = (4, 2);
+        (f.age.repos, f.age.unread, f.age.failing) = (9, 3, 1);
+        h.press(KeyCode::Char('x'));
+        let seq = searches(&mut h)[0].0;
+        answered(&mut h, seq, f.clone());
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("synced 2m ago · 2 of 4 searches"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("· landings of 3 repos not read · 1 repo failed to sync"),
+            "{screen}"
+        );
+        // With no match, and with nothing read at all.
+        let none = Found {
+            age: ngt_core::search::Age {
+                oldest_ms: None,
+                synced: 0,
+                ..f.age
+            },
+            ..Default::default()
+        };
+        h.press(KeyCode::Char('x'));
+        let seq = searches(&mut h)[0].0;
+        answered(&mut h, seq, none);
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("not read yet · 0 of 4 searches"),
+            "{screen}"
+        );
+        assert!(screen.contains(" landings of 3 repos not read"), "{screen}");
+        assert!(!screen.contains("\" · landings"), "{screen}");
+        assert!(screen.contains("No cached PR or landed commit matches"));
+        // Another query: the old answer is not its answer.
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(120, 24);
+        assert!(!screen.contains("No cached PR"), "{screen}");
+    }
+
+    /// Review of #708: a query on the way to one that parses is no failed
+    /// read: the view says why, the header does not say failed.
+    #[test]
+    fn a_query_that_does_not_parse_is_no_failed_read() {
+        let mut h = shown(IconSet::Unicode);
+        for (code, failed) in [("usage", false), ("cache", true)] {
+            h.press(KeyCode::Char('x'));
+            let seq = searches(&mut h)[0].0;
+            h.app.update(&Update::SearchFailed {
+                seq,
+                code,
+                message: "`since:7` is not a window".into(),
+            });
+            let screen = h.screen(120, 24);
+            assert!(screen.contains("is not a window"), "{screen}");
+            let top = screen.lines().next().unwrap();
+            assert_eq!(top.contains("failed"), failed, "{code}: {top}");
+            assert!(top.contains("3m ago"), "{top}");
+        }
     }
 
     /// The terms are drawn in the match style (underlined, so they show
@@ -22784,7 +22946,7 @@ mod next_view {
         );
         let screen = h.screen(80, 24);
         assert!(!screen.contains("r syncs"), "{screen}");
-        assert!(screen.contains("Rate limited: wait 1m."), "{screen}");
+        assert!(screen.contains("rate limited: next sync in 1m"), "{screen}");
         insta::assert_snapshot!(screen);
     }
 
@@ -27057,7 +27219,7 @@ mod change_areas {
         type_text(&mut h, " zzz");
         assert!(
             h.screen(100, 30)
-                .contains("No PR matches /is:draft zzz. Esc clears the filter.")
+                .contains("No PR matches /is:draft zzz · esc clears the filter")
         );
         // An unknown field says so, and the last good filter stays.
         for _ in 0.." zzz".len() {
@@ -28368,7 +28530,7 @@ mod xray_view {
         type_text(&mut h, "Lock");
         assert!(
             h.screen(120, 30)
-                .contains("Nothing in the tree matches /Lock. Esc clears the filter."),
+                .contains("No row matches /Lock · esc clears the filter"),
         );
     }
 
@@ -34391,9 +34553,10 @@ mod list_slice {
         type_text(&mut h, "author:mkoenig");
         h.press(KeyCode::Enter);
         let buf = draw(&h, 120, 24);
-        let chip = at(&buf, 1, " author:mkoenig ");
-        assert_eq!(buf[(chip, 1)].bg, t.surface.bg.unwrap());
-        assert_eq!(buf[(at(&buf, 1, "1 of 7"), 1)].fg, t.warn.fg.unwrap());
+        // The bottom row, over the footer (doc 73, rule 9).
+        let chip = at(&buf, 22, " author:mkoenig ");
+        assert_eq!(buf[(chip, 22)].bg, t.surface.bg.unwrap());
+        assert_eq!(buf[(at(&buf, 22, "1 of 7"), 22)].fg, t.warn.fg.unwrap());
 
         let mut plain = Harness::new(IconSet::Unicode).with(normal());
         plain.press(KeyCode::Char('/'));
@@ -34401,6 +34564,47 @@ mod list_slice {
         plain.press(KeyCode::Enter);
         let screen = plain.screen(120, 24);
         assert!(screen.contains("/[author:mkoenig] (1 of 7)"), "{screen}");
+    }
+
+    /// Review of #708: a text that does not parse keeps the rows of the
+    /// filter before, and the row says both: why, and what hides rows. Short
+    /// of room the count stays.
+    #[test]
+    fn a_bad_filter_says_its_error_and_what_hides_the_rows() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "gateway is:zz");
+        let row = |h: &Harness, w: u16| {
+            let screen = h.screen(w, 24);
+            screen.lines().nth(22).unwrap_or_default().to_owned()
+        };
+        let wide = row(&h, 120);
+        assert!(wide.contains("last good filter · 2 of 7"), "{wide}");
+        assert!(wide.contains("unknown `is:zz`"), "why: {wide}");
+        for w in [44, 60, 80] {
+            let narrow = row(&h, w);
+            assert!(
+                narrow.contains("last good filter · 2 of 7"),
+                "{w}: {narrow}"
+            );
+        }
+    }
+
+    /// A filter too long for the row loses its words, never its count.
+    #[test]
+    fn a_long_filter_keeps_its_count() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, &"router|".repeat(20));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.lines().nth(22).unwrap().contains(" of 7 "),
+            "{screen}"
+        );
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 24);
+        let row = screen.lines().nth(22).unwrap();
+        assert!(row.contains("/⋯ (") && row.contains(" of 7)"), "{screen}");
     }
 
     /// With colour but without the terminal's tones (`faint` and `muted`
@@ -39931,7 +40135,7 @@ mod scope {
         type_text(&mut h, "api");
         let screen = h.screen(200, 24);
         assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
-        assert!(screen.contains("(2 of 5)"), "{screen}");
+        assert!(screen.contains(" 2 of 5 "), "{screen}");
     }
 
     /// An explicit ask for a repo outside the scope wins, and the top
@@ -39980,7 +40184,7 @@ mod scope {
     fn an_empty_scope_says_what_it_hides() {
         let h = scoped(oss());
         let screen = h.screen(80, 24);
-        assert!(screen.contains("No PR in scope oss."), "{screen}");
+        assert!(screen.contains("No PR in scope oss"), "{screen}");
         assert!(
             screen.contains("7 PRs outside scope oss · S changes the scope"),
             "{screen}"
@@ -40021,7 +40225,7 @@ mod scope {
             commands_of(&mut h).contains(&Command::Scope(Some(Saved::Named("oss".into())))),
             "saved"
         );
-        assert!(h.screen(80, 24).contains("No PR in scope oss."));
+        assert!(h.screen(80, 24).contains("No PR in scope oss"));
         // A typed scope.
         h.press(KeyCode::Char('S'));
         type_text(&mut h, "repo:org/billing");
@@ -40378,7 +40582,7 @@ mod scope {
         search_view::answered(&mut h, asked[0].0, f);
         let screen = h.screen(200, 30);
         assert!(
-            screen.contains("No cached PR or landed commit in scope work matches."),
+            screen.contains("No cached PR or landed commit in scope work matches"),
             "{screen}"
         );
         assert!(
@@ -40959,7 +41163,7 @@ mod tab_counts {
             line.contains("[1 Needs my review 6]  2 My PRs 2 "),
             "{line}"
         );
-        assert!(line.contains("(0 of 6)"), "{line}");
+        assert!(h.screen(200, 24).contains("(0 of 6)"));
         h.app.update(&Update::Scope(Active::Off));
         let line = tabs(&h, 200);
         assert!(line.contains("2 My PRs 3 "), "{line}");
@@ -41012,7 +41216,7 @@ mod tab_counts {
 
     /// Review of #576: nine sections, each with 123 PRs, at 80 columns
     /// and around it, under a `/` filter. A count is never cut (`123`
-    /// never reads `12`); the filter's count chip (NEX-159) and the order
+    /// never reads `12`); the filter's count (NEX-159) and the order
     /// stay on screen; the tabs never pass the width they get.
     #[test]
     fn nine_sections_keep_each_count_whole_and_the_filter_chip() {
@@ -41042,7 +41246,7 @@ mod tab_counts {
         h.press(KeyCode::Enter);
         for cols in 60..=100 {
             let line = tabs(&h, cols);
-            assert!(line.contains("(0 of 7)"), "{cols}: {line}");
+            assert!(h.screen(cols, 24).contains("(0 of 7)"), "{cols}");
             assert!(line.contains("sort: updated"), "{cols}: {line}");
             assert_eq!(
                 line.matches("12").count(),
@@ -42452,6 +42656,22 @@ mod issues_view {
         insta::assert_snapshot!(screen);
     }
 
+    /// Review of #708: an empty tab that a rate limit holds says it once,
+    /// and offers no sync.
+    #[test]
+    fn an_empty_tab_held_offers_no_sync() {
+        let mut held = sync(MIN, None);
+        held.next_allowed_at_ms = Some(NOW + 5 * MIN);
+        let h = open_with(Theme::new(IconSet::Unicode, false), Vec::new(), held);
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("as of 1m ago · rate limited: next sync in 5m"),
+            "{screen}"
+        );
+        assert_eq!(screen.matches("rate limited").count(), 1, "{screen}");
+        assert!(!screen.contains("r syncs now"), "{screen}");
+    }
+
     /// `I` and `:issues` open the view, which asks for its first tab; `r`
     /// syncs it; `o` opens the issue in the browser (Enter opens the
     /// issue view, NEX-423: `issue_view::enter_in_the_issues_view_opens_the_issue`);
@@ -43511,7 +43731,7 @@ mod triage_view {
             s.complete = Some(false);
         }
         let screen = open_with(Harness::new(IconSet::Unicode), q).screen(120, 16);
-        assert!(screen.contains("Nothing waits on you."), "{screen}");
+        assert!(screen.contains("Nothing waits on you"), "{screen}");
         assert!(
             screen.contains("1 repo read in part: the newest 100 open issues each"),
             "{screen}"
@@ -43531,7 +43751,7 @@ mod triage_view {
         }
         let screen = open_with(Harness::new(IconSet::Unicode), q).screen(100, 16);
         assert!(
-            screen.contains("No repo here that you can triage."),
+            screen.contains("No repo here that you can triage"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);

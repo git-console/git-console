@@ -579,10 +579,7 @@ impl PathView {
             ));
         }
         if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(e, t));
         }
         out
     }

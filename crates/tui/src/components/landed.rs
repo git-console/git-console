@@ -24,6 +24,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::form;
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, mains, partial_empty,
@@ -1109,7 +1110,7 @@ impl LandedView {
         let t = ctx.theme;
         let Some(f) = &self.feed else {
             let line = match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                Some(e) => super::form::failed(e, t),
                 None => Line::styled(
                     self.wait.label("what landed", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
@@ -3248,34 +3249,25 @@ impl Component for LandedView {
                 nothing: "Nothing read yet.",
                 then: "then what landed",
             };
-            if let Some(lines) = super::feed::unread_lines(&unread, &self.scope) {
-                let lines: Vec<Line> = lines
-                    .into_iter()
-                    .map(|l| Line::styled(l, ctx.theme.muted))
-                    .collect();
-                frame.render_widget(Paragraph::new(lines), body);
-                return;
-            }
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
                 feed.failing > 0 || feed.problem.is_some(),
             );
             // When the last landing was, and the next step (NEX-340).
-            let mut quiet = "   Nothing landed in this window".to_owned();
+            let mut hints: Vec<form::Hint> = Vec::new();
+            let mut quiet = "Nothing landed in this window".to_owned();
             if feed.filter.since == Since::LastLooked {
                 // The next step from `--since last` (NEX-380, as activity).
-                quiet = "   Nothing new since you looked · :landed shows the last 24 hours".into();
+                quiet = "Nothing new since you looked".into();
+                hints.push((":landed", "shows the last 24 hours"));
             } else if let Some(at) = feed.last_landed_ms {
                 quiet.push_str(&format!(" · last landing {}", ago(ctx.now_ms, at)));
             }
             if self.available(OLDER) {
-                quiet.push_str(" · m reads older landings");
+                hints.push(("m", "reads older landings"));
             }
-            let text = partial.unwrap_or(quiet.as_str());
-            let all = feed.repos + feed.unsynced == 0;
-            let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
-                .unwrap_or_else(|| text.to_owned());
-            frame.render_widget(Line::styled(text, ctx.theme.muted), body);
+            let lines = super::feed::empty(&unread, partial, quiet, &hints, &self.scope, ctx.theme);
+            form::draw(frame, body, lines);
             return;
         }
         // The quick filters over the rows (NEX-262).
@@ -3289,25 +3281,18 @@ impl Component for LandedView {
         if self.rows.is_empty() {
             let t = ctx.theme;
             let query = self.query.as_ref().map_or("", FilterLine::text);
-            let mut line = vec![Span::raw("   ")];
-            if query.trim().is_empty() {
-                line.push(Span::styled(
-                    format!("No landing in {} among the rows read. ", TABS[self.tab].0),
-                    t.muted,
-                ));
+            let all: &[form::Hint] = if self.tab == 0 {
+                &[]
             } else {
-                line.push(Span::styled(
-                    format!("No commit matches /{} here. ", clean(query)),
-                    t.muted,
-                ));
-                line.push(Span::styled("esc", t.key));
-                line.push(Span::styled(" clears the filter · ", t.muted));
-            }
-            if self.tab != 0 {
-                line.push(Span::styled("1", t.key));
-                line.push(Span::styled(" shows all", t.muted));
-            }
-            frame.render_widget(Line::from(line), body);
+                &[("1", "shows all")]
+            };
+            let line = if query.trim().is_empty() {
+                let text = format!("No landing in {} among the rows read", TABS[self.tab].0);
+                form::says(&text, all, t)
+            } else {
+                form::no_match("landing", query, "", all, t)
+            };
+            form::draw(frame, body, vec![line]);
             return;
         }
         let t = ctx.theme;

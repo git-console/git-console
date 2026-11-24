@@ -255,6 +255,8 @@ pub struct SearchView {
     shown: String,
     found: Option<Arc<Found>>,
     error: Option<String>,
+    /// The error is the query's: it does not parse.
+    usage: bool,
     /// The chosen hit and the scroll (NEX-441).
     list: Rows<Chosen>,
     /// The time of the last frame: a landed view opens far enough back.
@@ -305,6 +307,7 @@ impl SearchView {
             shown: String::new(),
             found: None,
             error: None,
+            usage: false,
             list: Rows::default(),
             now_ms: Cell::new(0),
             tz,
@@ -552,13 +555,13 @@ impl SearchView {
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         if let Some(e) = &self.error {
-            return Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert);
+            return super::form::failed(e, t);
         }
         let waiting = self.sent.get() > 0 && self.shown != self.input.value().trim();
         let Some(found) = &self.found else {
             return Line::styled(
                 if waiting {
-                    format!(" Searching{}", t.icons.ellipsis)
+                    super::status::reading("the matches", t.icons.ellipsis)
                 } else {
                     " Type to search cached PRs, their comments and landed commits.".into()
                 },
@@ -583,20 +586,8 @@ impl SearchView {
         .into_iter()
         .flatten()
         .collect();
-        let count = match (self.hidden(found), parts.is_empty()) {
-            // Every match is outside the scope (NEX-325): never "no
-            // match"; the line under it counts them.
-            (Some((_, label)), true) => {
-                format!("No cached PR or landed commit in scope {label} matches.")
-            }
-            // Why, and what helps (NEX-259): the cache holds only what
-            // ngt has read.
-            (None, true) => {
-                "No cached PR or landed commit matches; fewer words find more.".to_owned()
-            }
-            (_, false) => parts.join(" · "),
-        };
-        let mut spans = vec![Span::raw(format!(" {count}"))];
+        // None: the form under it says so.
+        let mut spans = vec![Span::raw(format!(" {}", parts.join(" · ")))];
         if !parts.is_empty() {
             spans.push(Span::styled(" · from the cache".to_owned(), t.muted));
         }
@@ -606,7 +597,47 @@ impl SearchView {
                 t.muted,
             ));
         }
+        // The landings it could not read, or not again.
+        let age = found.age;
+        let repos = |n: usize| super::status::count(n as u64, "repo", "repos");
+        if age.unread > 0 {
+            spans.push(Span::styled(
+                format!(" · landings of {} not read", repos(age.unread)),
+                t.warn,
+            ));
+        }
+        if age.failing > 0 {
+            spans.push(Span::styled(
+                format!(" · {} failed to sync", repos(age.failing)),
+                t.warn,
+            ));
+        }
+        if let Some(first) = spans.first_mut()
+            && parts.is_empty()
+        {
+            first.content = "".into();
+            if let Some(next) = spans.get_mut(1) {
+                next.content = next.content.replacen(" · ", " ", 1).into();
+            }
+        }
         Line::from(spans)
+    }
+
+    /// No match: why, and what helps (NEX-259): the cache holds only what
+    /// ngt has read. Matches that are all outside the scope are never "no
+    /// match" (NEX-325); the line under it counts them.
+    fn none(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        // The answer to the text in the input only.
+        let found = self
+            .found
+            .as_deref()
+            .filter(|f| f.total + f.commits_total == 0)
+            .filter(|_| self.shown == self.input.value().trim())?;
+        let text = match self.hidden(found) {
+            Some((_, label)) => format!("No cached PR or landed commit in scope {label} matches"),
+            None => "No cached PR or landed commit matches · fewer words find more".to_owned(),
+        };
+        Some(super::form::says(&text, &[], ctx.theme))
     }
 
     /// What the scope hides of the matches (NEX-325): `2 PRs, 1 landed
@@ -770,6 +801,38 @@ impl Component for SearchView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("search"))
+    }
+
+    /// The oldest of what the search read (doc 73, rule 11): a PR in no
+    /// section says its own read. Nothing is read with no query.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        // A query on the way to one that parses is no failed read.
+        let failed = (self.error.as_ref())
+            .filter(|_| !self.usage)
+            .map(|_| super::status::READ_FAILED);
+        let found = match (&self.found, failed) {
+            (None, None) => return Line::default(),
+            (found, _) => found.as_deref(),
+        };
+        let age = found.map(|f| f.age).unwrap_or_default();
+        let mut line = super::status::Fresh {
+            at_ms: age.oldest_ms,
+            reading: false,
+            connecting: false,
+            failed,
+            // Its sections sync as `:next`'s do, or when shown.
+            stale_after_ms: super::next::STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: None,
+            no_age_short: None,
+        }
+        .line(ctx);
+        // The age is of those read once; the others hold no PR here.
+        if age.synced < age.sections {
+            let part = format!(" · {} of {} searches", age.synced, age.sections);
+            line.push_span(Span::styled(part, ctx.theme.muted));
+        }
+        line
     }
 
     fn take_message(&mut self) -> Option<super::status::Message> {
@@ -1011,8 +1074,9 @@ impl Component for SearchView {
                 });
                 self.go(at);
             }
-            Update::SearchFailed { seq, message } if *seq == self.sent.get() => {
+            Update::SearchFailed { seq, code, message } if *seq == self.sent.get() => {
                 self.error = Some(message.clone());
+                self.usage = *code == "usage";
             }
             Update::Scope(scope) => self.scope = scope.clone(),
             _ => {}
@@ -1096,7 +1160,10 @@ impl Component for SearchView {
             })
             .take(height)
             .collect();
-        frame.render_widget(Paragraph::new(lines), body);
+        match self.none(ctx).filter(|_| self.error.is_none()) {
+            Some(line) => super::form::draw(frame, body, vec![line]),
+            None => frame.render_widget(Paragraph::new(lines), body),
+        }
         // Each hit's ref links to its page (NEX-136).
         let rows = window.filter_map(|i| self.item(i));
         for (item, y) in rows.zip((body.y..body.bottom()).step_by(HIT_LINES)) {

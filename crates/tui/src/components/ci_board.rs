@@ -176,6 +176,12 @@ const SCROLL_PREVIEW: usize = 12;
 const PREVIEW: usize = 13;
 const XRAY: usize = 14;
 
+/// My PRs were read once: a first sync that failed read none.
+fn mine_read(b: &CiBoard) -> bool {
+    let sync = b.mine_sync.as_ref();
+    sync.is_some_and(|s| s.last_synced_at_ms.is_some())
+}
+
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
 
@@ -1069,22 +1075,27 @@ impl CiBoardView {
                     Part::Queue => None,
                 };
                 let text = match part {
-                    Part::Mine if b.mine_sync.is_none() => {
-                        "not read yet: r reads your open PRs with the searches of :next"
+                    Part::Mine if !mine_read(b) => (
+                        "not read yet",
+                        Some(("r", "reads your open PRs with the searches of :next")),
+                    ),
+                    Part::Mine => ("none failing, running or waiting", None),
+                    Part::Branches if b.branches == 0 && hidden.is_some() => {
+                        ("none in the scope", None)
                     }
-                    Part::Mine => "none failing, running or waiting",
-                    Part::Branches if b.branches == 0 && hidden.is_some() => "none in the scope",
-                    Part::Branches if b.branches == 0 => {
-                        "none read yet: r reads the repos of your sections and of :next"
-                    }
-                    Part::Branches => "none red",
-                    Part::Queue => "none known to be in a merge queue",
+                    Part::Branches if b.branches == 0 => (
+                        "not read yet",
+                        Some(("r", "reads the repos of your sections and of :next")),
+                    ),
+                    Part::Branches => ("none red", None),
+                    Part::Queue => ("none known to be in a merge queue", None),
                 };
+                let (text, hint) = text;
                 let text = match hidden {
-                    Some(h) => format!("   {text} · {h}"),
-                    None => format!("   {text}"),
+                    Some(h) => format!("{text} · {h}"),
+                    None => text.to_owned(),
                 };
-                vec![Line::styled(text, t.muted)]
+                vec![super::form::says(&text, hint.as_slice(), t)]
             }
             Row::Hidden(_, n) => vec![Line::styled(
                 format!(
@@ -1327,7 +1338,7 @@ impl CiBoardView {
         let t = ctx.theme;
         let Some(b) = &self.board else {
             return vec![match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                Some(e) => super::form::failed(e, t),
                 None => Line::styled(
                     self.wait.label("the board", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
@@ -1348,7 +1359,7 @@ impl CiBoardView {
         if b.mine_unknown > 0 {
             mine.push_str(&format!(", {} not known", b.mine_unknown));
         }
-        if b.mine_sync.is_none() {
+        if !mine_read(b) {
             mine = "my PRs not read yet".into();
         }
         let mut branches = if b.branches == 0 {
@@ -1402,12 +1413,15 @@ impl CiBoardView {
             ));
         }
         let mut out = vec![Line::from(spans)];
-        // The header says it failed; here is why.
+        // The header says it failed; here is why, and how long a rate
+        // limit holds the next sync.
         if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(e, t));
+        } else if let Some(s) = &b.mine_sync {
+            let held = s.next_allowed_at_ms.filter(|at| *at > ctx.now_ms);
+            let why = super::form::sync_failed(s, ctx.now_ms, t);
+            let why = why.or(held.map(|at| format!(" {}", super::form::held(at, ctx.now_ms))));
+            out.extend(why.map(|why| Line::styled(why, t.warn)));
         }
         out
     }
@@ -1438,7 +1452,7 @@ impl Component for CiBoardView {
             b.branches as u64,
             b.branches_unknown as u64,
         );
-        let mine = if b.mine_sync.is_none() {
+        let mine = if !mine_read(b) {
             NOT_KNOWN.to_owned()
         } else {
             let failing = b

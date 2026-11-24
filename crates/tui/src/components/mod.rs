@@ -18,6 +18,7 @@ mod drift;
 pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
+pub(crate) mod form;
 pub(crate) mod goto;
 pub mod input;
 pub mod issue;
@@ -173,9 +174,9 @@ pub(crate) fn outside_scope(
     ))
 }
 
-/// An empty feed's line when the scope hides `n` repos (NEX-321): what
-/// the view would say, then that, and how to change it. `all`: the scope
-/// hides every repo. `None` when it hides none.
+/// An empty feed's words when the scope hides `n` repos (NEX-321): what
+/// the view would say, then that; its key is `form::SCOPE`. `all`: the
+/// scope hides every repo. `None` when it hides none.
 pub(crate) fn empty_in_scope(
     text: &str,
     scope: &ngt_core::scope::Active,
@@ -184,18 +185,12 @@ pub(crate) fn empty_in_scope(
 ) -> Option<String> {
     let s = scope.scope().filter(|_| n > 0)?;
     let label = ngt_core::text::clean(s.label());
-    let repos = if n == 1 {
-        "1 repo".to_owned()
-    } else {
-        format!("{n} repos")
-    };
+    let repos = status::count(n, "repo", "repos");
     Some(if all {
-        format!(
-            "   No repo of yours is in scope {label} ({repos} outside it) · S changes the scope"
-        )
+        format!("No repo of yours is in scope {label} ({repos} outside it)")
     } else {
         format!(
-            "{} · {repos} outside scope {label} · S changes the scope",
+            "{} · {repos} outside scope {label}",
             text.trim_end_matches('.')
         )
     })

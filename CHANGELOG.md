@@ -1458,6 +1458,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `/` is in the bottom row of the PR list and the issues view too, as in
+  every other view, and each `/` says what passes while you type
+  (NEX-441).
+- One form for a view with no rows (NEX-441): what is so, then the keys
+  that help, in one line. The words changed in the PR list, issues,
+  Triage, the feeds, `:next`, the CI board, overlap, search and the log.
+- Search says how old the oldest of what it read is, and what of it was
+  never read (NEX-441).
 - A sync that changes both a PR's title and its body writes the search
   indexes once for the body, not twice (NEX-309): 13% less work per
   changed PR with 4 KB bodies, 21% with 30 KB bodies. The data does not
@@ -2207,6 +2215,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Triage's header no longer says `synced` after a failed read (NEX-441).
+- The CI board says why a sync failed and how long a rate limit holds the
+  next one (NEX-441). A failed sync showed no reason.
 - Landed opened at a commit that its rows do not hold (from search, the
   CI board or go to) says so and selects no other commit (NEX-441).
 - A PR opened from its issue, or from any view but its checks, opens on

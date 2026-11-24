@@ -329,6 +329,27 @@ pub struct Found {
     pub outside: usize,
     /// Landed commits that matched in repos the scope hides.
     pub commits_outside: usize,
+    /// How old what it read is. Set by the session, which knows the
+    /// sections and my world, from before the search reads.
+    pub age: Age,
+}
+
+/// How old what a search reads is (doc 73, rule 11): the PRs of the
+/// sections and the landed commits of my world. A PR in no section says
+/// its own read on its row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Age {
+    /// The oldest last good sync of all that was ever read; `None`: nothing
+    /// was. Never newer than the oldest data.
+    pub oldest_ms: Option<i64>,
+    /// The sections, `:next`'s searches too, and those synced once.
+    pub sections: usize,
+    pub synced: usize,
+    /// My world's repos, those whose landings were never read, and those
+    /// whose last landed sync failed.
+    pub repos: usize,
+    pub unread: usize,
+    pub failing: usize,
 }
 
 /// Where the terms show in a PR: the title when one is in it, else the

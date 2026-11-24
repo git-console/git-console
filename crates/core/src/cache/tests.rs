@@ -1254,6 +1254,61 @@ async fn sections_are_independent() {
     assert!(keys(&cache, "b").await.is_empty());
 }
 
+/// NEX-441: search's age is the oldest of what it reads, the landed syncs
+/// included: never newer than the oldest data. What was never read is
+/// counted, and has no age of its own.
+#[tokio::test]
+async fn search_age_is_the_oldest_of_what_was_read() {
+    let dir = Dir::new("search-age");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    for (key, at) in [("a", 300), ("b", 200)] {
+        cache
+            .record_section_fetch(fetch(key, at, true, vec![pr(1, 1, "x", 30)]))
+            .await
+            .unwrap();
+    }
+    let of = async |keys: &[&str], world: &[u64]| {
+        let keys = keys.iter().map(|k| (*k).to_owned()).collect();
+        cache.search_age(keys, world.to_vec()).await.unwrap()
+    };
+    let age = of(&["a", "never", "b"], &[]).await;
+    assert_eq!(age.oldest_ms, Some(200));
+    assert_eq!((age.sections, age.synced), (3, 2));
+    assert_eq!((age.repos, age.unread, age.failing), (0, 0, 0));
+    assert_eq!(of(&["never"], &[]).await.oldest_ms, None);
+    // The landings of repo 1, read before the sections.
+    let landed = crate::landed::RepoLanded {
+        repo_db_id: 1,
+        branch: Some("main".into()),
+        commits: vec![],
+        events: vec![],
+        runs: vec![],
+        rollups: Default::default(),
+        sizes: vec![],
+        closes: Default::default(),
+        run_facts: Default::default(),
+        push: None,
+        queue: None,
+        runs_full: false,
+        chain: None,
+        releases: None,
+        frontier: crate::landed::Frontier::Keep,
+        chain_below: None,
+    };
+    cache.record_landed(landed, 100, 100).await.unwrap();
+    let age = of(&["a", "b"], &[1, 2]).await;
+    assert_eq!(age.oldest_ms, Some(100), "the landed sync is older");
+    assert_eq!((age.repos, age.unread, age.failing), (2, 1, 0));
+    // Its next sync fails: the last good one counts, and it is said.
+    cache
+        .record_landed_failure(1, 400, "boom".into())
+        .await
+        .unwrap();
+    let age = of(&["a", "b"], &[1, 2]).await;
+    assert_eq!(age.oldest_ms, Some(100));
+    assert_eq!((age.unread, age.failing), (1, 1));
+}
+
 /// NEX-405: each section's size for its tab, in the order asked: its
 /// status and its rows per repo among the first `limit` the list reads,
 /// newest first. A section never synced has no status and no rows.

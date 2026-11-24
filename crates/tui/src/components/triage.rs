@@ -24,7 +24,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph};
 
 use super::Ctx;
 use super::input::{LineInput, Outcome as InputOutcome};
@@ -2234,40 +2234,25 @@ impl TriageTab {
             .collect()
     }
 
+    /// The last read of the cache failed.
+    pub fn failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
     /// The banner: the tab's sync failed, or a repo's read did.
     pub fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
-        let on = |style: Style| t.surface.patch(style);
         if let Some(why) = &self.failed {
-            return Some(
-                Line::from(Span::styled(
-                    format!(" {} cannot read the cache: {} ", t.icons.bad, clean(why)),
-                    on(t.alert),
-                ))
-                .style(t.surface),
-            );
+            return Some(super::form::banner(
+                &format!("cannot read the cache: {}", clean(why)),
+                t,
+            ));
         }
-        let now = ctx.now_ms;
-        if let Some(s) = self.sync()
-            && let Some(err) = &s.last_error
-        {
-            let mut spans = vec![Span::styled(
-                format!(
-                    " {} sync failed {}: {}",
-                    t.icons.error,
-                    ago(now, s.last_attempt_at_ms),
-                    clean(&err.message)
-                ),
-                on(t.warn),
-            )];
-            if let Some(at) = s.last_synced_at_ms {
-                spans.push(Span::styled(
-                    format!(" \u{b7} showing data from {} ", ago(now, at)),
-                    on(t.body),
-                ));
-            }
-            return Some(Line::from(spans).style(t.surface));
+        let failed = (self.sync()).and_then(|s| super::form::sync_banner(s, ctx.now_ms, t));
+        if failed.is_some() {
+            return failed;
         }
+        let on = |style: Style| t.surface.patch(style);
         let failed = self.failed_repos();
         if failed.is_empty() {
             return None;
@@ -2290,25 +2275,16 @@ impl TriageTab {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
         let Some(q) = self.queue.as_deref() else {
-            let ell = t.icons.ellipsis;
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::raw(""),
-                    Line::raw(format!(
-                        "   {}",
-                        super::status::reading("the triage queue", ell)
-                    )),
-                ]),
+            super::form::draw(
+                frame,
                 area,
+                vec![super::form::loading("the triage queue", t)],
             );
             self.render_dialog(frame, ctx);
             return;
         };
         if self.rows.is_empty() {
-            frame.render_widget(
-                Paragraph::new(self.empty_text(q, ctx)).wrap(Wrap { trim: false }),
-                area,
-            );
+            super::form::draw(frame, area, self.empty_text(q, ctx));
             self.render_dialog(frame, ctx);
             return;
         }
@@ -2442,20 +2418,17 @@ impl TriageTab {
     fn empty_text(&self, q: &Queue, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
-        let ell = t.icons.ellipsis;
         let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
-        let mut out = vec![Line::raw("")];
+        let mut out = Vec::new();
         let line = |s: String, style: Style| Line::styled(format!("   {s}"), style);
+        let says = |s: &str, hints: &[super::form::Hint]| super::form::says(s, hints, t);
         if q.triaged() == 0 {
             match synced {
                 None if q.unknown_repos > 0 || q.repos.is_empty() => {
-                    out.push(line(
-                        format!("Reading which repos you can triage{ell}"),
-                        t.body,
-                    ));
+                    out.push(super::form::loading("which repos you can triage", t));
                 }
                 _ => {
-                    out.push(line("No repo here that you can triage.".into(), t.body));
+                    out.push(says("No repo here that you can triage", &[]));
                     let looked = q.repos.len();
                     out.push(line(
                         format!(
@@ -2477,7 +2450,7 @@ impl TriageTab {
             }
             return out;
         }
-        out.push(line("Nothing waits on you.".into(), t.body));
+        out.push(says("Nothing waits on you", &[]));
         let mut facts = vec![count(q.triaged() as u64, "repo", "repos")];
         facts.push(format!("{} waiting on a reporter", q.on_reporter.len()));
         if q.on_reporter_unknown > 0 {
@@ -2538,9 +2511,9 @@ impl TriageTab {
             ));
         }
         out.push(Line::raw(""));
-        out.push(line(
-            "Next: Assigned (1), or :next for reviews.".into(),
-            t.muted,
+        out.push(says(
+            "Next",
+            &[("1", "shows Assigned"), (":next", "shows your reviews")],
         ));
         out
     }

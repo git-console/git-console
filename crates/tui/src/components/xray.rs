@@ -1505,7 +1505,7 @@ impl XrayView {
         let t = ctx.theme;
         let values = ngt_core::complete::Values::default();
         if q.editing() {
-            q.render_input(frame, area, t, &values);
+            q.render_row(frame, area, t, &values, self.passing);
             return;
         }
         let mut spans = vec![Span::raw(" ")];
@@ -1732,10 +1732,7 @@ impl XrayView {
             }
         }
         for e in [&self.error, &self.detail_error].into_iter().flatten() {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(e, t));
         }
         out
     }
@@ -2739,16 +2736,8 @@ impl Component for XrayView {
         self.page.set(height.saturating_sub(1).max(1));
         if height > 0 && self.rows.is_empty() && self.filtering() {
             let text = self.query.as_ref().map_or("", |q| q.text());
-            frame.render_widget(
-                Line::styled(
-                    format!(
-                        "   Nothing in the tree matches /{}. Esc clears the filter.",
-                        clean(text)
-                    ),
-                    t.muted,
-                ),
-                body,
-            );
+            let line = super::form::no_match("row", text, "", &[], t);
+            super::form::draw(frame, body, vec![line]);
         }
         if height == 0 || self.rows.is_empty() {
             return;

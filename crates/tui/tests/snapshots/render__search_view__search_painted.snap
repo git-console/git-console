@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 100, 18)"
 ---
- ngt · search
+ ngt · search                                                                         synced 3m ago
 ccccc
  search token refresh
  42 PRs, the best 4 shown · 2 landed commits · from the cache
