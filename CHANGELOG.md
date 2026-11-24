@@ -2190,6 +2190,26 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The Triage tab no longer shows a closed issue as open for ever (#645).
+  After a read cut at the newest 100 open issues, ngt reads the state of
+  the rows it did not return (at most 200 a repo, 1 point per 100). A
+  closed, deleted or moved issue leaves; a row ngt could not read again
+  says `open? not read again`, and one updated since says so: both with
+  no wait. A closed or gone state also shows in the issue view, the tabs,
+  `similar` and `issue list`, `show` and `status` (`state_unknown`,
+  `state_read_at_ms`). A decision on an issue that left stays on screen. `ngt issue triage` and MCP `triage_queue` add `state`,
+  `state_unknown`, `state_read_at_ms` and `facts_current` to each row,
+  and `not_read` and `waiting_on_reporter_unknown` to `meta`; `waiting`
+  leaves out rows whose state is not known.
+- A triage read that missed an issue no longer counts as complete
+  (#645): the number of issues it gave must be GitHub's count, which
+  must not change between pages.
+- A repo with more labels than ngt read is no longer said to have no
+  intake or "needs info" label (#645): ngt looks the known names up, and
+  else says the label is not known (`intake_label` and
+  `needs_info_label` are `"unknown"`, with a reason).
+- A parent or a duplicate that an organization keeps from the token is
+  no longer stored as "none" (#645): it is not known.
 - CI of list rows is known sooner on a first sync (NEX-310). ngt reads
   the workflows that wait for approval while the search still runs, and
   each answer shows at once. On cli/cli (59 PRs) the first rows settle

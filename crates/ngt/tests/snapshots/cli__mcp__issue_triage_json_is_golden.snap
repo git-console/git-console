@@ -20,6 +20,7 @@ expression: q
       "comments_reporter": 0,
       "comments_total": 0,
       "created_at_ms": "[time]",
+      "facts_current": true,
       "first_member_reply_at_ms": null,
       "id": "issue:gh:699532645:23275",
       "labels": [],
@@ -37,6 +38,9 @@ expression: q
       ],
       "similar": [],
       "staged": null,
+      "state": "open",
+      "state_read_at_ms": "[time]",
+      "state_unknown": null,
       "suggestions": [],
       "tags": [
         "1 link"
@@ -62,6 +66,7 @@ expression: q
       "comments_reporter": 0,
       "comments_total": 5,
       "created_at_ms": "[time]",
+      "facts_current": true,
       "first_member_reply_at_ms": "[time]",
       "id": "issue:gh:699532645:15996",
       "labels": [
@@ -81,6 +86,9 @@ expression: q
       ],
       "similar": [],
       "staged": null,
+      "state": "open",
+      "state_read_at_ms": "[time]",
+      "state_unknown": null,
       "suggestions": [],
       "tags": [
         "1 link"
@@ -101,7 +109,9 @@ expression: q
     "account": "speed@github.com",
     "alert_days": 7,
     "command": "issue triage",
+    "decisions_not_shown": 0,
     "error": null,
+    "not_read": 0,
     "read_at_ms": "[time]",
     "repo": null,
     "repos": [
@@ -109,10 +119,13 @@ expression: q
         "complete": true,
         "error": null,
         "intake_label": null,
+        "intake_label_unknown": null,
         "needs_info_label": null,
+        "needs_info_label_unknown": null,
         "permission": "write",
         "repo": "astral-sh/uv",
         "synced_at_ms": "[time]",
+        "total": 4,
         "triaged": true
       }
     ],
@@ -143,6 +156,7 @@ expression: q
     ],
     "waiting": 2,
     "waiting_on_reporter": 0,
+    "waiting_on_reporter_unknown": 0,
     "warn_days": 3,
     "window_days": 30
   }

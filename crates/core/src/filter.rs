@@ -895,10 +895,10 @@ impl Fields for crate::cache::StoredIssue {
         match field {
             "author-kind" => kind_is(value, r.author_kind),
             "is" => {
-                let standing = Standing::of(r);
+                let standing = self.standing();
                 Some(match value {
                     "open" => standing == Standing::Open,
-                    "closed" => standing != Standing::Open,
+                    "closed" => !matches!(standing, Standing::Open | Standing::NotKnown),
                     // A close whose reason GitHub did not give is none
                     // of the three, and not known.
                     "done" | "not-planned" | "duplicate" if standing == Standing::Closed => {
@@ -923,9 +923,7 @@ impl Fields for crate::cache::StoredIssue {
                 // Not planned or a duplicate: the PR that links it did not
                 // ship the issue, as the row's tag says (second review of
                 // NEX-422).
-                Ship::In { .. } | Ship::NotReleased
-                    if !self.ship.tagged(crate::issues::Standing::of(&self.record)) =>
-                {
+                Ship::In { .. } | Ship::NotReleased if !self.ship.tagged(self.standing()) => {
                     Some(false)
                 }
                 Ship::In { .. } => Some(value == "released"),

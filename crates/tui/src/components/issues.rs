@@ -1266,7 +1266,7 @@ pub(super) fn standing_glyph(s: Standing, t: &Theme) -> (&'static str, Style) {
         Standing::Done => (i.ok, t.good),
         Standing::NotPlanned => (i.none, t.muted),
         Standing::Duplicate => (i.duplicate, t.muted),
-        Standing::Closed => (i.unknown, t.muted),
+        Standing::Closed | Standing::NotKnown => (i.unknown, t.muted),
     }
 }
 
@@ -1316,7 +1316,7 @@ pub(super) fn ship_repo(i: &StoredIssue, owners: bool) -> Option<String> {
 /// for a repo's owner.
 fn tags(i: &StoredIssue, owners: bool, t: &Theme) -> Vec<(String, Style)> {
     let mut out = Vec::new();
-    let standing = Standing::of(&i.record);
+    let standing = i.standing();
     if i.ship.tagged(standing) {
         match &i.ship {
             Ship::In {
@@ -1402,7 +1402,7 @@ pub(super) fn fields_fact(
 fn row(i: &StoredIssue, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
-    let (s, s_style) = standing_glyph(Standing::of(&i.record), t);
+    let (s, s_style) = standing_glyph(i.standing(), t);
     let (f, f_style) = fix_cell(i, t);
     let mut spans = vec![
         Span::raw(" "),
@@ -1529,7 +1529,7 @@ fn pane_facts(
     let mut parts = vec![
         format!("{}#{}", clean(&r.repo.full_name), r.number),
         reporter,
-        Standing::of(r).words().to_owned(),
+        issue.standing().words().to_owned(),
     ];
     if let Some(Some(kind)) = &r.issue_type {
         parts.push(clean(kind));
@@ -1771,7 +1771,7 @@ pub(super) fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line
 pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'static>>> {
     let repo = ship_repo(issue, true);
     let in_repo = repo.as_ref().map_or(String::new(), |r| format!(" in {r}"));
-    let standing = Standing::of(&issue.record);
+    let standing = issue.standing();
     if !issue.ship.tagged(standing) {
         let what = match &issue.ship {
             Ship::In {
@@ -2489,6 +2489,7 @@ mod tests {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read: None,
         }
     }
 

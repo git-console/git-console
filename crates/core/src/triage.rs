@@ -33,6 +33,10 @@ pub const ALERT_DAYS: u32 = 7;
 pub const WINDOW_DAYS: u32 = 30;
 /// Issues one repo's read stores at most, newest update first.
 pub const REPO_LIMIT: usize = 100;
+/// Rows a cut read did not return whose state one sync reads at most,
+/// per repo, and how many one request reads (#645): 1 point per request.
+pub const UNSEEN_MAX: usize = 200;
+pub const STATES_BATCH: usize = 100;
 /// Comments read per issue (who and when), and comments read with their
 /// text (the newest).
 pub const SAID: u64 = 10;
@@ -226,7 +230,9 @@ pub struct TriageRepo {
     /// GitHub's `issueCreationPolicy` (`ALL`, `COLLABORATORS_ONLY`);
     /// `None`: the host has none (GitHub Enterprise Server).
     pub creation_policy: Option<String>,
-    /// The repo's first 100 labels, and GitHub's count.
+    /// The repo's first 100 labels, then each name of `INTAKE_LABELS` and
+    /// `NEEDS_INFO_LABELS` GitHub found past them (its lookup by name
+    /// minds the case), and GitHub's count of all.
     pub labels: Vec<String>,
     pub labels_total: u64,
     /// The repo's issue types; `None`: the host has none.
@@ -237,6 +243,11 @@ impl TriageRepo {
     /// The viewer can triage here, and the repo takes issues.
     pub fn triaged(&self) -> bool {
         self.has_issues && !self.archived && self.permission.as_deref().is_some_and(can_triage)
+    }
+
+    /// Every label was read: a name that is not in `labels` is not one.
+    pub fn labels_whole(&self) -> bool {
+        self.labels.len() as u64 >= self.labels_total
     }
 }
 
@@ -344,19 +355,54 @@ pub struct TriageIssue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRead {
     pub issues: Vec<TriageIssue>,
-    /// Every open issue was read: only then may every row the read did
-    /// not return be pruned.
+    /// Every open issue was read: only then does a row the read did not
+    /// return leave. After any other read its state is read (#645).
     pub complete: bool,
-    /// The read was cut at the limit: every open issue updated after this
-    /// time (the oldest update the read reached, UTC ms) was read. A
-    /// stored row updated after it that the read did not return is not
-    /// open any more, and may be pruned.
-    pub covers_after_ms: Option<i64>,
-    /// Every open issue with this label was read: a stored row with it
-    /// that the read did not return may be pruned.
-    pub intake_read: Option<String>,
     /// The host's count of open issues.
     pub total: u64,
+}
+
+/// What the host says now of one issue of a repo (#645).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateNow {
+    /// Open, with the host's `updatedAt`.
+    Open {
+        updated_at_ms: i64,
+    },
+    Closed {
+        updated_at_ms: i64,
+    },
+    /// Not in this repo any more: deleted, moved, or made a discussion.
+    Gone,
+}
+
+/// What ngt knows of a row since its repo's last good read (#645).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    /// The read returned it, or its state was read after it: open, and not
+    /// updated since its facts.
+    Current,
+    /// Its state was read: open, and updated since its facts were read.
+    /// Who spoke last is not known.
+    Changed,
+    /// The read was cut before it and its state was not read: open or
+    /// closed is not known.
+    NotRead,
+    /// A decision's row only: the issue closed, moved or was deleted since
+    /// the user decided (review of #655).
+    Left,
+}
+
+impl Known {
+    /// What the row says of it; `None`: nothing to say.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Self::Current => None,
+            Self::Changed => Some("updated since ngt read it"),
+            Self::NotRead => Some("open? not read again"),
+            Self::Left => Some("not open on GitHub now"),
+        }
+    }
 }
 
 /// What ngt asks a repo's issues for.
@@ -511,8 +557,15 @@ pub struct Judged {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     pub maintainers: Vec<String>,
+    /// The repo's intake and "needs info" labels; `None`: none, or not
+    /// known.
     pub intake: Option<String>,
     pub needs_info: Option<String>,
+    /// More labels than were read, and no label found among those read:
+    /// the repo may have one (#645). An issue's own labels say whether it
+    /// carries one.
+    pub intake_unknown: bool,
+    pub needs_info_unknown: bool,
     /// The viewer's login: the viewer counts as a member of a repo it can
     /// triage.
     pub viewer: Option<String>,
@@ -524,14 +577,19 @@ impl Rules {
     /// found among the repo's labels.
     pub fn of(config: &TriageConfig, repo: &TriageRepo, viewer: Option<&str>) -> Self {
         let own = config.rules(&repo.repo.full_name);
+        let intake = own
+            .and_then(|r| r.intake_label.clone())
+            .or_else(|| find_label(&repo.labels, INTAKE_LABELS).map(str::to_owned));
+        let needs_info = own
+            .and_then(|r| r.needs_info_label.clone())
+            .or_else(|| find_label(&repo.labels, NEEDS_INFO_LABELS).map(str::to_owned));
+        let cut = !repo.labels_whole();
         Self {
             maintainers: own.map(|r| r.maintainers.clone()).unwrap_or_default(),
-            intake: own
-                .and_then(|r| r.intake_label.clone())
-                .or_else(|| find_label(&repo.labels, INTAKE_LABELS).map(str::to_owned)),
-            needs_info: own
-                .and_then(|r| r.needs_info_label.clone())
-                .or_else(|| find_label(&repo.labels, NEEDS_INFO_LABELS).map(str::to_owned)),
+            intake_unknown: cut && intake.is_none(),
+            needs_info_unknown: cut && needs_info.is_none(),
+            intake,
+            needs_info,
             viewer: viewer.map(str::to_owned),
             window_ms: config.window_ms(),
         }
@@ -556,8 +614,40 @@ impl Rules {
                 .any(|m| m.eq_ignore_ascii_case(login))
     }
 
-    fn has(&self, issue: &IssueRecord, label: Option<&str>) -> bool {
-        label.is_some_and(|l| issue.labels.iter().any(|x| x.name.eq_ignore_ascii_case(l)))
+    /// The issue's label that is the repo's intake label; a known name
+    /// when the repo's is not known.
+    pub fn intake_on<'a>(&self, issue: &'a IssueRecord) -> Option<&'a str> {
+        label_on(
+            issue,
+            self.intake.as_deref(),
+            self.intake_unknown,
+            INTAKE_LABELS,
+        )
+    }
+
+    fn needs_info_on<'a>(&self, issue: &'a IssueRecord) -> Option<&'a str> {
+        label_on(
+            issue,
+            self.needs_info.as_deref(),
+            self.needs_info_unknown,
+            NEEDS_INFO_LABELS,
+        )
+    }
+}
+
+/// The issue's label that is `own`, or when the repo's is not known, the
+/// first one with a name of `names`.
+pub fn label_on<'a>(
+    issue: &'a IssueRecord,
+    own: Option<&str>,
+    unknown: bool,
+    names: &[&str],
+) -> Option<&'a str> {
+    let mut labels = issue.labels.iter().map(|l| l.name.as_str());
+    match own {
+        Some(own) => labels.find(|l| l.eq_ignore_ascii_case(own)),
+        None if unknown => labels.find(|l| names.contains(&plain(l).as_str())),
+        None => None,
     }
 }
 
@@ -664,13 +754,14 @@ pub fn judge(
         .map(|a| a.at_ms)
         .min();
     let last_word = words.iter().rev().find(|(w, ..)| *w != Who::Bot);
-    let needs_info = rules.has(issue, rules.needs_info.as_deref())
+    let needs_info = rules.needs_info_on(issue).is_some()
         || asked_ms.is_some_and(|a| {
             last_member
                 .as_ref()
                 .is_some_and(|(_, t)| a.saturating_add(ASKED_SLACK_MS) >= *t)
         });
-    let intake = rules.has(issue, rules.intake.as_deref());
+    let intake_label = rules.intake_on(issue);
+    let intake = intake_label.is_some();
     let mut rules_held = Vec::new();
     let replied = needs_info
         && last_member.is_some()
@@ -728,7 +819,7 @@ pub fn judge(
                     a.kind == "labeled"
                         && a.label
                             .as_deref()
-                            .zip(rules.intake.as_deref())
+                            .zip(intake_label)
                             .is_some_and(|(l, i)| l.eq_ignore_ascii_case(i))
                 })
                 .map(|a| a.at_ms)
@@ -1199,8 +1290,12 @@ pub struct RepoState {
     pub sync: Option<crate::cache::SyncStatus>,
     /// Issues stored for it (all, not only those that wait).
     pub stored: usize,
+    /// Its intake and "needs info" labels. With `..._unknown`, `None` is
+    /// not known (more labels than read, or not read yet), never none.
     pub intake: Option<String>,
     pub needs_info: Option<String>,
+    pub intake_unknown: bool,
+    pub needs_info_unknown: bool,
     pub labels: Vec<String>,
     pub labels_total: u64,
     pub issue_types: Option<Vec<String>>,
@@ -1218,6 +1313,20 @@ pub struct Row {
     pub similar: Vec<Similar>,
     pub staged: Option<Staged>,
     pub facts_at_ms: i64,
+    /// Whether its state and facts hold since the repo's last good read.
+    pub known: Known,
+    /// When ngt last read that it is open.
+    pub open_at_ms: i64,
+}
+
+impl Row {
+    /// WAIT counts from then; `None`: nothing waits, or it is not known
+    /// (`known` is not `Current`).
+    pub fn wait_from_ms(&self) -> Option<i64> {
+        self.judged
+            .wait_from_ms
+            .filter(|_| self.known == Known::Current)
+    }
 }
 
 /// A stored issue like another: the hint for `=`, never "duplicate".
@@ -1238,6 +1347,12 @@ pub struct Queue {
     pub lanes: Vec<(Lane, Vec<Row>)>,
     /// Waiting on the reporter: each row's issue and since when.
     pub on_reporter: Vec<(IssueId, i64)>,
+    /// Issues that waited on the reporter when they were read and whose
+    /// facts are not known now (`Known`).
+    pub on_reporter_unknown: usize,
+    /// Decisions staged or claimed by a send whose issue the cache does
+    /// not hold: they have no row.
+    pub decisions_not_shown: usize,
     /// Snoozed rows: issue and until when.
     pub snoozed: Vec<(IssueId, i64)>,
     pub repos: Vec<RepoState>,
@@ -1255,13 +1370,21 @@ pub struct Queue {
 }
 
 impl Queue {
-    /// Rows that wait on us (not staged, not sent).
+    /// Rows that wait on us (not staged, not sent). Not those whose state
+    /// is not known: `not_read`.
     pub fn waiting(&self) -> usize {
         self.lanes
             .iter()
             .filter(|(l, _)| !matches!(l, Lane::Staged | Lane::Sending))
-            .map(|(_, r)| r.len())
-            .sum()
+            .flat_map(|(_, r)| r)
+            .filter(|r| r.known != Known::NotRead)
+            .count()
+    }
+
+    /// Rows in any lane whose state is not known: the last read of their
+    /// repo did not reach them (#645).
+    pub fn not_read(&self) -> usize {
+        self.rows().filter(|r| r.known == Known::NotRead).count()
     }
 
     pub fn staged(&self) -> usize {
@@ -1283,10 +1406,12 @@ impl Queue {
 }
 
 /// The rows in their lanes, then the folded ones: waiting on the
-/// reporter (since when) and snoozed (until when).
+/// reporter (since when), how many of those are not known now, and
+/// snoozed (until when).
 pub type Laned = (
     Vec<(Lane, Vec<Row>)>,
     Vec<(IssueId, i64)>,
+    usize,
     Vec<(IssueId, i64)>,
 );
 
@@ -1296,6 +1421,7 @@ pub type Laned = (
 pub fn lanes(rows: Vec<Row>, snoozes: &[Snooze], now_ms: i64) -> Laned {
     let mut by: BTreeMap<Lane, Vec<Row>> = BTreeMap::new();
     let mut on_reporter = Vec::new();
+    let mut on_reporter_unknown = 0;
     let mut snoozed = Vec::new();
     for row in rows {
         if let Some(s) = &row.staged {
@@ -1321,7 +1447,11 @@ pub fn lanes(rows: Vec<Row>, snoozes: &[Snooze], now_ms: i64) -> Laned {
             Some(lane) => by.entry(lane).or_default().push(row),
             None => {
                 if let Some(at) = row.judged.on_reporter_ms {
-                    on_reporter.push((row.issue.id.clone(), at));
+                    if row.known == Known::Current {
+                        on_reporter.push((row.issue.id.clone(), at));
+                    } else {
+                        on_reporter_unknown += 1;
+                    }
                 }
             }
         }
@@ -1333,13 +1463,14 @@ pub fn lanes(rows: Vec<Row>, snoozes: &[Snooze], now_ms: i64) -> Laned {
             }
             Lane::Suggests => rows.sort_by_key(|r| {
                 (
+                    r.known == Known::NotRead,
                     std::cmp::Reverse(r.issue.record.updated_at_ms),
                     r.issue.record.number,
                 )
             }),
             _ => rows.sort_by_key(|r| {
                 (
-                    r.judged.wait_from_ms.unwrap_or(i64::MAX),
+                    r.wait_from_ms().unwrap_or(i64::MAX),
                     r.issue.record.repo.full_name.to_lowercase(),
                     r.issue.record.number,
                 )
@@ -1352,7 +1483,7 @@ pub fn lanes(rows: Vec<Row>, snoozes: &[Snooze], now_ms: i64) -> Laned {
         .iter()
         .filter_map(|l| by.remove(l).map(|r| (*l, r)))
         .collect();
-    (lanes, on_reporter, snoozed)
+    (lanes, on_reporter, on_reporter_unknown, snoozed)
 }
 
 /// The tab key of the Triage tab's whole sync: its `sync_state` row
@@ -1550,6 +1681,7 @@ pub async fn sync<P: crate::provider::Provider>(
         let began = clock();
         match provider.triage_issues(&ask).await {
             Ok(read) => {
+                let cut = !read.complete;
                 let r = cache
                     .record_triage_read(repo.repo.db_id, began, clock(), read)
                     .await
@@ -1557,8 +1689,37 @@ pub async fn sync<P: crate::provider::Provider>(
                 result.inserted += r.inserted;
                 result.updated += r.updated;
                 result.members_removed += r.members_removed;
+                let room = asked.by_user
+                    || provider
+                        .graphql_budget()
+                        .is_none_or(|b| b.allows_background(clock()));
+                let mut unread = None;
+                if cut && !r.outdated && room {
+                    let (left, error) =
+                        read_unseen(provider, cache, config, &repo, began, clock).await;
+                    result.members_removed += left;
+                    unread = error;
+                }
+                // The rows stay, and say they were not read again; the
+                // repo says why. Stored before the rows show.
+                if let Some(error) = &unread {
+                    tracing::warn!(
+                        code = error.code().as_str(),
+                        "the states of a triage repo's rows were not read: {}",
+                        error.log_text()
+                    );
+                    cache
+                        .record_issue_tab_failure(key, began, error, None)
+                        .await
+                        .map_err(stored)?;
+                }
+                // Once, after the state read: before it, the rows the read
+                // did not return would show as not read for a moment.
                 if let Some(rows) = showing {
                     let _ = rows.pages.send((cache.path().to_owned(), rows.tab));
+                }
+                if let Some(error) = unread.filter(|e| e.stops_all()) {
+                    return Err(failed(cache, clock, started, error, failures, &fail).await);
                 }
             }
             Err(error) => {
@@ -1597,6 +1758,56 @@ pub async fn sync<P: crate::provider::Provider>(
         .await
         .map_err(|e| fail(e, failures))?;
     Ok(Synced::Stored(result))
+}
+
+/// After a cut read of `repo` that started at `began`: read the state of
+/// the rows the queue shows that it did not return, those not read for
+/// the longest time first, at most `UNSEEN_MAX` (#645). A closed or gone
+/// issue leaves; an open one says when. Each batch is stored as it comes;
+/// a failed one changes nothing and stops no other, unless every request
+/// would fail. Returns how many left, and the first failure.
+async fn read_unseen<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    config: &TriageConfig,
+    repo: &TriageRepo,
+    began: i64,
+    clock: crate::session::Clock,
+) -> (usize, Option<crate::Error>) {
+    let unseen = cache
+        .triage_unseen(crate::cache::QueueAsk {
+            repos: vec![repo.repo.db_id],
+            unknown: 0,
+            config: config.clone(),
+            viewer: Some(cache.login().to_owned()),
+            now_ms: clock(),
+        })
+        .await;
+    let unseen = match unseen {
+        Ok(ids) => ids,
+        Err(e) => return (0, Some(e)),
+    };
+    let mut left = 0;
+    let mut failed = None;
+    for ids in unseen.chunks(STATES_BATCH) {
+        let read_ms = clock();
+        let stored = match provider.issue_states(repo.repo.db_id, ids).await {
+            Ok(states) => {
+                cache
+                    .record_triage_states(repo.repo.db_id, began, read_ms, states)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        match stored {
+            Ok(n) => left += n,
+            Err(e) if e.stops_all() => return (left, Some(e)),
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    (left, failed)
 }
 
 /// A failed sync of the whole tab: a rate limit holds the account; the

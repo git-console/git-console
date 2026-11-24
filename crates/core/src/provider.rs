@@ -400,13 +400,26 @@ pub trait Provider {
     }
 
     /// One repo's open issues for the Triage tab, with who spoke and
-    /// when (NEX-424): those updated since `ask.since_ms`, then those
-    /// with its intake label.
+    /// when (NEX-424): newest update first, and when that read is cut,
+    /// those with its intake label.
     fn triage_issues(
         &self,
         _ask: &crate::triage::RepoAsk,
     ) -> impl Future<Output = Result<crate::triage::RepoRead>> + Send {
         async { Err(Error::NotImplemented("triage")) }
+    }
+
+    /// What the host says now of these issues (node IDs, at most 100) of
+    /// repo `repo_db_id` (#645): after a triage read that was cut, for
+    /// the rows it did not return. An issue the host gave no answer for
+    /// is left out, and so is one an organization keeps from the token:
+    /// it is not known.
+    fn issue_states(
+        &self,
+        _repo_db_id: u64,
+        _node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, crate::triage::StateNow)>>> + Send {
+        async { Err(Error::NotImplemented("issue states")) }
     }
 
     /// One issue by the host's node ID, with its body, newest comments
@@ -1006,6 +1019,14 @@ impl<P: Provider> Provider for Guarded<P> {
         ask: &crate::triage::RepoAsk,
     ) -> impl Future<Output = Result<crate::triage::RepoRead>> + Send {
         self.inner.triage_issues(ask)
+    }
+
+    fn issue_states(
+        &self,
+        repo_db_id: u64,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, crate::triage::StateNow)>>> + Send {
+        self.inner.issue_states(repo_db_id, node_ids)
     }
 
     fn saved_replies(&self) -> impl Future<Output = Result<Vec<(String, String)>>> + Send {

@@ -5159,6 +5159,7 @@ mod golden {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read: None,
         }
     }
 

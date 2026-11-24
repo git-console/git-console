@@ -308,12 +308,12 @@ fn fixed_issue(
         ];
     };
     let r = &issue.record;
-    let (glyph, style) = match Standing::of(r) {
+    let (glyph, style) = match issue.standing() {
         Standing::Open => (t.icons.expected, t.body),
         Standing::Done => (t.icons.ok, t.good),
         Standing::NotPlanned => (t.icons.none, t.muted),
         Standing::Duplicate => (t.icons.duplicate, t.muted),
-        Standing::Closed => (t.icons.unknown, t.muted),
+        Standing::Closed | Standing::NotKnown => (t.icons.unknown, t.muted),
     };
     let mut more = Vec::new();
     if let Some(Some(kind)) = &r.issue_type {

@@ -5233,8 +5233,16 @@
               ]
             },
             "state": {
-              "description": "`open` or `closed`.",
+              "description": "`open`, `closed` or `unknown`; `state_unknown` says why.",
               "type": "string"
+            },
+            "state_read_at_ms": {
+              "description": "When a read of the state alone found it `closed` or `unknown`\n(`state_reason` is then `unknown`, and `closed_at_ms` `null`);\n`null`: the state is of the record's own read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "state_reason": {
               "description": "GitHub's reason, lower case: `completed`, `not_planned`,\n`duplicate` (closed) or `reopened` (open). `null`: GitHub gave\nnone. `unknown`: a reason ngt does not know, or one that does not\nfit the state; `state_reason_unknown` says why.",
@@ -5244,7 +5252,14 @@
               ]
             },
             "state_reason_unknown": {
-              "description": "Why `state_reason` is `unknown`: `not_known_value`.",
+              "description": "Why `state_reason` is `unknown`: `not_known_value`, or `not_read`\n(`state_read_at_ms` is set).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state_unknown": {
+              "description": "Why `state` is `unknown`, from a later read than the rest of the\nrecord: `gone` (the host has no such issue in this repo: deleted,\nmoved, or made a discussion) or `not_listed` (a whole read of the\nrepo's open issues did not return it).",
               "type": [
                 "string",
                 "null"
@@ -5271,6 +5286,8 @@
             "title",
             "url",
             "state",
+            "state_unknown",
+            "state_read_at_ms",
             "state_reason",
             "state_reason_unknown",
             "author",
@@ -5716,7 +5733,16 @@
               "type": "string"
             },
             "state": {
+              "description": "`open`, `closed` or `unknown`; `state_unknown` says why.",
               "type": "string"
+            },
+            "state_read_at_ms": {
+              "description": "When a read of the state alone found it `closed` or `unknown`\n(`state_reason` is then `unknown`, and `closed_at_ms` `null`);\n`null`: the state is of the record's own read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "state_reason": {
               "type": [
@@ -5725,6 +5751,13 @@
               ]
             },
             "state_reason_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state_unknown": {
+              "description": "Why `state` is `unknown`, from a later read than the rest of the\nrecord: `gone` (the host has no such issue in this repo: deleted,\nmoved, or made a discussion) or `not_listed` (a whole read of the\nrepo's open issues did not return it).",
               "type": [
                 "string",
                 "null"
@@ -5751,6 +5784,8 @@
             "title",
             "url",
             "state",
+            "state_unknown",
+            "state_read_at_ms",
             "state_reason",
             "state_reason_unknown",
             "author",
@@ -6239,8 +6274,16 @@
               ]
             },
             "state": {
-              "description": "`open` or `closed`.",
+              "description": "`open`, `closed` or `unknown`; `state_unknown` says why.",
               "type": "string"
+            },
+            "state_read_at_ms": {
+              "description": "When a read of the state alone found it `closed` or `unknown`\n(`state_reason` is then `unknown`, and `closed_at_ms` `null`);\n`null`: the state is of the record's own read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "state_reason": {
               "description": "As in `issue list`.",
@@ -6250,6 +6293,13 @@
               ]
             },
             "state_reason_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state_unknown": {
+              "description": "Why `state` is `unknown`, from a later read than the rest of the\nrecord: `gone` (the host has no such issue in this repo: deleted,\nmoved, or made a discussion) or `not_listed` (a whole read of the\nrepo's open issues did not return it).",
               "type": [
                 "string",
                 "null"
@@ -6276,6 +6326,8 @@
             "title",
             "url",
             "state",
+            "state_unknown",
+            "state_read_at_ms",
             "state_reason",
             "state_reason_unknown",
             "closed_at_ms",
@@ -6545,6 +6597,20 @@
           ],
           "type": "object"
         },
+        "OrUnknown": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "TriageMeta": {
           "properties": {
             "account": {
@@ -6558,12 +6624,24 @@
             "command": {
               "type": "string"
             },
+            "decisions_not_shown": {
+              "description": "Decisions made in the TUI whose issue the cache does not hold: they\nhave no row. One can have gone out: check the issues on GitHub.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "error": {
               "description": "The error code of the tab's last failed sync.",
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "not_read": {
+              "description": "Rows whose `state` is `unknown`: their repo's last read was cut\nbefore them, and ngt did not read their state.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
             "read_at_ms": {
               "format": "int64",
@@ -6624,13 +6702,19 @@
               "type": "array"
             },
             "waiting": {
-              "description": "Rows that wait on a member (every lane but `staged`).",
+              "description": "Rows that wait on a member (every lane but `staged` and\n`sending`), without those whose `state` is `unknown`.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
             },
             "waiting_on_reporter": {
               "description": "Issues that wait on their reporter (a member asked last).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "waiting_on_reporter_unknown": {
+              "description": "Issues that waited on their reporter when they were read, and\nwhose state or last word is not known now.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -6657,9 +6741,12 @@
             "repos",
             "repos_unknown",
             "waiting",
+            "not_read",
             "staged",
             "waiting_on_reporter",
+            "waiting_on_reporter_unknown",
             "snoozed",
+            "decisions_not_shown",
             "warn_days",
             "alert_days",
             "window_days",
@@ -6679,20 +6766,28 @@
               ]
             },
             "error": {
-              "description": "The error code of its last failed read: its rows are from the\nlast good one.",
+              "description": "The error code of its last failed read, of its issues or of the\nstate of the rows that read did not return: rows not read are from\nan earlier read.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "intake_label": {
-              "description": "The intake and \"needs info\" labels ngt uses; `null`: none.",
+              "$ref": "#/$defs/OrUnknown",
+              "description": "The intake and \"needs info\" labels ngt uses; `null`: none;\n`unknown`: not known, and the next field says why."
+            },
+            "intake_label_unknown": {
+              "description": "Why `intake_label` is `unknown`: `not_read` (the repo was not read\nyet) or `more_than_read` (the repo has more labels than ngt read,\nand none of those read is one).",
               "type": [
                 "string",
                 "null"
               ]
             },
             "needs_info_label": {
+              "$ref": "#/$defs/OrUnknown"
+            },
+            "needs_info_label_unknown": {
+              "description": "Why `needs_info_label` is `unknown`, as `intake_label_unknown`.",
               "type": [
                 "string",
                 "null"
@@ -6713,6 +6808,15 @@
                 "null"
               ]
             },
+            "total": {
+              "description": "GitHub's count of open issues at the last good read; `null`: never\nread. With `complete` `false` and at most 100, the issues changed\nwhile ngt read them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "triaged": {
               "description": "The viewer can triage here and issues are on: its issues are in\nthe queue.",
               "type": "boolean"
@@ -6725,8 +6829,11 @@
             "synced_at_ms",
             "complete",
             "error",
+            "total",
             "intake_label",
-            "needs_info_label"
+            "intake_label_unknown",
+            "needs_info_label",
+            "needs_info_label_unknown"
           ],
           "type": "object"
         },
@@ -6781,6 +6888,10 @@
             "created_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "facts_current": {
+              "description": "Whether the row's facts (rules, who spoke, the wait) are those of\nthe issue's last update. `false`: GitHub says it is open and was\nupdated since `read_at_ms`, or `state` is `unknown`.",
+              "type": "boolean"
             },
             "first_member_reply_at_ms": {
               "format": "int64",
@@ -6868,6 +6979,22 @@
                 "null"
               ]
             },
+            "state": {
+              "description": "`open`, or `unknown`: the repo's last read was cut before this row\nand ngt did not read its state again; it may be closed. Only a row\nwith a decision can be `closed`.",
+              "type": "string"
+            },
+            "state_read_at_ms": {
+              "description": "When ngt last read that the issue is open.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "state_unknown": {
+              "description": "Why `state` is `unknown`: `not_read_again`, or of a row with a\ndecision `gone` or `not_listed` (as in `issue list`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "suggestions": {
               "description": "GitHub's pending suggestions, in words; `null`: the host has none\n(GitHub Enterprise Server).",
               "items": {
@@ -6899,11 +7026,11 @@
               "type": "string"
             },
             "wait_level": {
-              "description": "`none`, `ok`, `warn` (from `warn_days`) or `alert` (from\n`alert_days`).",
+              "description": "`none`, `ok`, `warn` (from `warn_days`), `alert` (from\n`alert_days`) or `unknown` (`facts_current` is `false`).",
               "type": "string"
             },
             "waiting_since_ms": {
-              "description": "WAIT starts here: the first word no member answered; `null`:\nnothing waits (an intake label after an answer, a suggestion).",
+              "description": "WAIT starts here: the first word no member answered; `null`:\nnothing waits (an intake label after an answer, a suggestion), or\nnot known (`wait_level` is `unknown`).",
               "format": "int64",
               "type": [
                 "integer",
@@ -6918,6 +7045,10 @@
             "title",
             "url",
             "lane",
+            "state",
+            "state_unknown",
+            "state_read_at_ms",
+            "facts_current",
             "rules",
             "waiting_since_ms",
             "wait_level",
@@ -6964,6 +7095,13 @@
             "confidentiality"
           ],
           "type": "object"
+        },
+        "UnknownWord": {
+          "description": "The word `unknown`: ngt could not tell. Never a guess.",
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",

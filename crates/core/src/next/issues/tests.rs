@@ -61,6 +61,7 @@ fn issue(number: u64, updated: i64) -> StoredIssue {
         moved_to: None,
         ship: Ship::NoFix,
         ship_at: None,
+        state_read: None,
     }
 }
 

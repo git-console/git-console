@@ -2703,9 +2703,7 @@ only when the stored field of its own direction is 0.
     - A repo's open issues are stored as an issue tab with the key
       `triage:<repo_db_id>` (rule 74): the issues and their membership
       in one transaction with the repo's sync state; a complete read
-      prunes; a partial one (at the 100-issue limit) prunes only the
-      rows it covers (updated after the oldest update it reached, or
-      with the intake label when every labelled issue was read); a
+      prunes; a partial one prunes nothing (rule 87); a
       failed one stores the error and keeps every row. The tab's whole sync has
       its own row, `issues:triage`.
     - `issue_triage_facts`: one issue's who-spoke facts from the same
@@ -3051,6 +3049,45 @@ The queue is bounded to two sections per verified account per session.
 A running read is cancelled on account change, focus loss, or a visit to
 its target.
 No CLI or MCP command starts this optional work.
+
+87. The state of triage rows a cut read did not return (schema step 87,
+    #645, `docs/specs/issues.md` "Built (NEX-424)").
+    - `issue_state_reads`: what a read of an issue's state alone said,
+      after a triage read that did not return it. `sync_ms`: when that
+      read of the repo started; `read_ms`: when the state was read;
+      `open` and `closed` hold the issue's `updatedAt`
+      (`host_updated_ms`); `gone`: the host has no such issue in this
+      repo; `left`: a whole read of the repo's open issues did not return
+      it. `Cache::record_triage_states` writes it, and removes the
+      membership of a closed or gone issue, in one transaction, only
+      while that read is the repo's last good one and only for a member
+      it did not return. A whole read writes `left` before it prunes.
+    - It holds for an open row only, until a newer read of the issue:
+      `closed` by the host's times (a later `updatedAt`; of the same
+      update, the later read), `gone` and `left` by ngt's. Then
+      `read_issues` gives the row closed with no reason, no time and no
+      closer, or leaves it open with `StoredIssue::state_read`, and
+      `StoredIssue::standing` says not known. It is never written into
+      `issues`: a row is one read's facts.
+    - What a triage row says (`triage::Known`) is computed when it is
+      read. A member the repo's last good read returned (`last_seen_ms`
+      at or after its `last_synced_at_ms`) or whose `open` state read is
+      from that read (`sync_ms`) is known to be open; any other is not
+      known. Its facts are current only when `issue_triage_facts.
+      updated_ms` is not before the newest update known: the issue row's,
+      and the state read's.
+    - `issue_triage_facts.updated_ms`: the `updatedAt` the facts' read
+      saw. NULL: not known, so not current. The step fills it from the
+      issue row only where both are of one read (`fetched_at_ms`). A read
+      of the issue alone moves the issue row, never this one.
+    - A read that is not whole prunes nothing (rule 78 said that it
+      prunes the rows it covers: review of #655). The daily prune keeps
+      an issue with a decision staged or claimed by a send.
+    - `triage_repos.labels_json` can hold more than 100 names: the known
+      intake and "needs info" names GitHub found past the first 100.
+    - `issues.parent_json` and `duplicate_of_json`: a read that an
+      access error kept from them writes NULL (not known) after a newer
+      update, and keeps the stored value on the same one.
 
 ## Tests the implementation must have
 

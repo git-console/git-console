@@ -655,11 +655,62 @@ the evidence:
   sharkdp/hexyl had 22 open issues, 1 updated in 30 days, 6 with no
   comment at all). When that read is cut, a second walk reads the
   newest 100 open issues with the intake label (cli/cli had 168 open
-  `needs-triage` issues, 2026-11-17). A cut read drops only the rows it
-  covers: a row stored as updated after the oldest update the read
-  reached (it closed, moved or was deleted), and a row with the intake
-  label when every labelled issue was read; every other row stays, and
-  the empty state and `repos[].complete` say the repo was read in part.
+  `needs-triage` issues, 2026-11-17). A walk is whole only when it gave
+  as many issues as GitHub counts and the count did not change between
+  its pages (#645): the order is newest update first, so an issue updated
+  during the walk moves past the cursor and is in no page, also with the
+  same count. A read that is not whole removes no row by itself (review
+  of #655): the state read below decides. The empty state and
+  `repos[].complete` say that the repo was read in part; with at most 100
+  open issues (`repos[].total`) they say that its issues changed during
+  the read, never that older ones are not known.
+- **Rows a cut read did not return** (#645). Such a row can be closed
+  now. After a read that is not whole, the sync reads the state of the
+  rows the queue shows that the read did not return, by node ID: `state`,
+  `updatedAt` and the repo (`Provider::issue_states`). A closed issue,
+  one GitHub has no node for, and one that answers from another repo (it
+  moved) leave. An open one with the update its facts are from is
+  current. An open one that GitHub updated since says `updated since ngt
+  read it`: who spoke last is not known; so does any row whose newest
+  update the cache holds is later than its facts' (a detail or a tab read
+  of the issue). Any other row (past the bound, a failed read, kept from
+  the token by an organization, a part of the answer ngt cannot read)
+  says `open? not read again`. Neither shows a wait (`?`) or counts one:
+  they come last in their lane (in GITHUB SUGGESTS the rows not read
+  again), the tab's count leaves out the rows not read again, and its
+  note counts them (`3 not read again`). WAITING ON REPORTER counts its
+  unknown ones apart. The preview says `open or closed not known` and
+  when it was last read open. The rows show once, after the state read.
+  A failed state read changes no row, stops no other batch, and is stored
+  as the repo's error: the banner and `repos[].error` say why.
+  Bound and cost: at most 200 rows per repo and sync
+  (`triage::UNSEEN_MAX`), 100 per request, 1 point and about 1 s each
+  (cli/cli, 1,083 open issues, 2026-11-24; a dry run of 100 IDs: cost 1).
+  The rows not read for the longest time come first. A cut repo cost 4
+  to 8 requests and 8 to 16 points per sync before (2 points per page of
+  25); now at most 2 requests and 2 points more. A whole read costs the
+  same as before.
+  Known limits. With N rows past the walk that the queue shows, every one
+  is read within ceil(N/200) syncs, so a closed one leaves by then; with
+  more than 200, the rest always say `not read again`: such a repo is
+  never whole. A row updated since its facts keeps its old facts until a
+  walk returns it again. Rows that wait on nobody are not shown, so no
+  state read asks for them: they stay members until a whole read, and
+  their number has no bound yet (#645, the next PR bounds it).
+- **A state read holds everywhere** (review of #655). What a state read
+  (or a whole read that did not return the issue) said is stored beside
+  the row (`issue_state_reads`) until a newer read of the issue. The
+  issue view, the tabs, `:next`, `similar`, `issue list`, `show` and
+  `status` say "closed" (why, when and by whom is not known) or "open or
+  closed not known", with that read's time, never "open". A similar
+  issue that its repo's last triage read did not reach is not "open"
+  either. A moved or deleted issue and one a whole read did not return
+  are "not known": ngt does not guess which.
+- **A decision stays on screen when its issue leaves** (review of #655):
+  a staged one, and one that may have gone out, keeps its row in its
+  lane, with `not open on GitHub now`. The daily prune keeps its issue.
+  One whose issue the cache does not hold (after a rebuild) is counted
+  (`1 decision not shown: check GitHub`, `decisions_not_shown`).
   Per issue: the newest 10 comments (who, association, kind, when), the
   text of the newest 3, the newest 20 events that can be triage, and
   the pending suggestions. 25 issues with these facts were 157 to 229
@@ -670,6 +721,15 @@ the evidence:
   repo reads up to 4 pages where the window read 1. The repos' facts
   (permission, issues on, labels, types, `issueCreationPolicy`) are one
   `nodes` read per 50 repos. A repo's read fails or succeeds alone.
+- **Labels past the first 100** (#645). The repos' read takes the first
+  100 labels by name, and looks every name ngt knows up by itself
+  (`label(name:)`): 0 points more, and 0.5 to 1.5 s more for 50 repos
+  (2026-11-24). It finds microsoft/vscode's `triage-needed` among 747.
+  The lookup minds the case, so a repo with more labels than read and no
+  known name found has no *known* intake or "needs info" label: ngt
+  never says it has none. An issue that carries a known name still waits
+  by rule 4 (or counts as asked, rule 2), and `a` removes that label.
+  Name the label in the config to make it known.
 - **Who is who, for events.** Timeline events carry no
   `authorAssociation`. GitHub lets only people who can triage set a
   label, an assignee, a type or a milestone, so an event by a person

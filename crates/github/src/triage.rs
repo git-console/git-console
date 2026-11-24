@@ -171,6 +171,9 @@ struct RepoNode {
     /// Missing: the host has none.
     #[serde(default, deserialize_with = "crate::search::present")]
     issue_types: Option<Option<TypeNodes>>,
+    /// `known<n>`: the labels found by name.
+    #[serde(flatten)]
+    known: std::collections::BTreeMap<String, Option<NameOnly>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -261,6 +264,12 @@ async fn batch(
 fn repo_of(host: &Host, n: RepoNode) -> Result<ngt_core::triage::TriageRepo> {
     let bad = |what: &str| bad(host, what);
     let labels = n.labels.ok_or_else(|| bad("labels"))?;
+    let mut names: Vec<String> = labels.nodes.into_iter().flatten().map(|l| l.name).collect();
+    for l in n.known.into_values().flatten() {
+        if !names.contains(&l.name) {
+            names.push(l.name);
+        }
+    }
     Ok(ngt_core::triage::TriageRepo {
         repo: ngt_core::cache::RepoRecord {
             db_id: n.database_id.ok_or_else(|| bad("repo ID"))?,
@@ -273,7 +282,7 @@ fn repo_of(host: &Host, n: RepoNode) -> Result<ngt_core::triage::TriageRepo> {
         archived: n.is_archived.ok_or_else(|| bad("archived flag"))?,
         creation_policy: n.issue_creation_policy,
         labels_total: labels.total_count,
-        labels: labels.nodes.into_iter().flatten().map(|l| l.name).collect(),
+        labels: names,
         issue_types: n.issue_types.map(|t| {
             t.map(|t| {
                 t.nodes
@@ -513,22 +522,10 @@ fn page_of(host: &Host, page: IssuePage) -> Result<Vec<TriageIssue>> {
         .flatten()
         .map(|mut n| {
             let facts = facts(host, &mut n)?;
-            let issue = crate::issues::to_record(host, n.row, false)?;
+            let issue = crate::issues::to_record(host, n.row, crate::issues::Denied::default())?;
             Ok(TriageIssue { issue, facts })
         })
         .collect()
-}
-
-/// How a walk ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ended {
-    /// It read every match.
-    Whole,
-    /// It stopped at the limit: every match newer than the oldest it
-    /// read was read.
-    Cut,
-    /// A page repeated: the walk is not one stable read.
-    Unstable,
 }
 
 /// Read one walk of a repo's open issues, newest update first: all, or
@@ -536,8 +533,12 @@ enum Ended {
 /// stored, so an issue is stored once; whether a page repeats is judged
 /// against this walk's own issues only (review of #610: a page of issues
 /// the other walk read is no repeat). Stops when it read `ask.limit`
-/// issues of its own. How it ended, the oldest update it read, and the
-/// host's count.
+/// issues of its own. Whether it read every match, and the host's count.
+/// Not every one: it stopped at the limit, a page repeated, the host's
+/// count changed between pages, or it is not the number of issues the
+/// pages gave. A walk that is not whole says nothing of the issues it did
+/// not return: one updated while it ran moves past the cursor, with the
+/// same count (review of #655).
 async fn walk(
     client: &crate::Client,
     document: &str,
@@ -545,16 +546,17 @@ async fn walk(
     label: Option<&str>,
     seen: &mut std::collections::HashSet<String>,
     out: &mut Vec<TriageIssue>,
-) -> Result<(Ended, Option<i64>, u64)> {
+) -> Result<(bool, u64)> {
     let host = client.host().clone();
     let mut after: Option<String> = None;
     let mut own = std::collections::HashSet::new();
-    let mut oldest: Option<i64> = None;
     // Every page but the last adds an issue of this walk's own, so a
     // stable walk needs at most this many pages; more means the host does
     // not move on (review of #610).
     let most_pages = ask.limit / PAGE_SIZE as usize + 2;
     let mut pages = 0;
+    let mut first_total: Option<u64> = None;
+    let mut moved = false;
     loop {
         pages += 1;
         let answer = client
@@ -576,6 +578,10 @@ async fn walk(
         }
         let page = node.issues.ok_or_else(|| bad(&host, "issues"))?;
         let total = page.total_count;
+        // The order is newest update first: an issue closed, opened or
+        // updated while the walk runs changes what its pages hold, and one
+        // can be in none of them (#645). The count shows it.
+        moved |= *first_total.get_or_insert(total) != total;
         let next = page
             .page_info
             .has_next_page
@@ -595,8 +601,6 @@ async fn walk(
                 break;
             }
             own.insert(issue.issue.node_id.clone());
-            let at = issue.issue.updated_at_ms;
-            oldest = Some(oldest.map_or(at, |o| o.min(at)));
             if seen.insert(issue.issue.node_id.clone()) {
                 out.push(issue);
             }
@@ -605,13 +609,13 @@ async fn walk(
         // across the page boundary, or the host repeats itself): the walk
         // is not one stable read. It stops, incomplete, so it never loops.
         if repeat || stuck {
-            return Ok((Ended::Unstable, oldest, total));
+            return Ok((false, total));
         }
         if cut || (own.len() >= ask.limit && next.is_some()) {
-            return Ok((Ended::Cut, oldest, total));
+            return Ok((false, total));
         }
         match next {
-            None => return Ok((Ended::Whole, oldest, total)),
+            None => return Ok((!moved && own.len() as u64 == total, total)),
             Some(None) => {
                 return Err(Error::Host {
                     host: host.to_string(),
@@ -629,27 +633,12 @@ async fn walk(
 pub async fn issues(client: &crate::Client, document: &str, ask: &RepoAsk) -> Result<RepoRead> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let (all, oldest, total) = walk(client, document, ask, None, &mut seen, &mut out).await?;
-    if all == Ended::Whole {
-        return Ok(RepoRead {
-            complete: true,
-            covers_after_ms: None,
-            intake_read: None,
-            total: total.max(out.len() as u64),
-            issues: out,
-        });
+    let (complete, total) = walk(client, document, ask, None, &mut seen, &mut out).await?;
+    if let Some(label) = ask.intake.as_deref().filter(|_| !complete) {
+        walk(client, document, ask, Some(label), &mut seen, &mut out).await?;
     }
-    let intake = match &ask.intake {
-        Some(label) => {
-            let (ended, ..) = walk(client, document, ask, Some(label), &mut seen, &mut out).await?;
-            (ended == Ended::Whole).then(|| label.clone())
-        }
-        None => None,
-    };
     Ok(RepoRead {
-        complete: false,
-        covers_after_ms: (all == Ended::Cut).then_some(oldest).flatten(),
-        intake_read: intake,
+        complete,
         total: total.max(out.len() as u64),
         issues: out,
     })
@@ -715,5 +704,52 @@ mod tests {
                 .is_some_and(|t| t.contains(&"Bug".to_owned()))
         );
         assert!(repos[1].is_none());
+    }
+
+    /// Live answer for microsoft/vscode (2026-11-24, public): 747 labels,
+    /// the first 100 read, and the two known names GitHub found past them
+    /// (#645).
+    #[test]
+    fn a_known_label_past_the_first_100_is_found() {
+        let text = include_str!("../tests/fixtures/triage_repos_vscode.json");
+        let mut answer: serde_json::Value = serde_json::from_str(text).unwrap();
+        let repo = |answer: &serde_json::Value| {
+            let data: ReposData = serde_json::from_value(answer["data"].clone()).unwrap();
+            repo_of(&host(), data.nodes.into_iter().next().unwrap().unwrap()).unwrap()
+        };
+        let found = repo(&answer);
+        assert_eq!((found.labels_total, found.labels.len()), (747, 102));
+        assert!(!found.labels_whole());
+        let rules = |r: &ngt_core::triage::TriageRepo| {
+            ngt_core::triage::Rules::of(&ngt_core::triage::TriageConfig::default(), r, None)
+        };
+        let r = rules(&found);
+        assert_eq!(r.intake.as_deref(), Some("triage-needed"));
+        assert_eq!(r.needs_info.as_deref(), Some("info-needed"));
+        assert!(!r.intake_unknown && !r.needs_info_unknown);
+        // None found, and more labels than read: not known, never "none".
+        for (k, v) in answer["data"]["nodes"][0].as_object_mut().unwrap() {
+            if k.starts_with("known") {
+                *v = serde_json::Value::Null;
+            }
+        }
+        let r = rules(&repo(&answer));
+        assert_eq!((r.intake, r.needs_info), (None, None));
+        assert!(r.intake_unknown && r.needs_info_unknown);
+    }
+
+    /// The query looks up every label name core knows, as core spells it.
+    #[test]
+    fn the_query_looks_up_every_known_label() {
+        let asked: Vec<&str> = REPOS
+            .match_indices("label(name: \"")
+            .map(|(at, lead)| REPOS[at + lead.len()..].split('"').next().unwrap())
+            .collect();
+        let known: Vec<&str> = ngt_core::triage::INTAKE_LABELS
+            .iter()
+            .chain(ngt_core::triage::NEEDS_INFO_LABELS)
+            .copied()
+            .collect();
+        assert_eq!(asked, known);
     }
 }

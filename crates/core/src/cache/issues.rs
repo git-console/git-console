@@ -206,18 +206,22 @@ fn upsert_issue(
 /// when it wrote. A read that did not ask for the issue fields
 /// (`fields: None`: a GitHub Enterprise Server whose version ngt cannot
 /// read now) keeps the stored ones (#614): it says nothing about them.
+/// So does a read that could not see the parent or the duplicate (#645),
+/// when it is of the same update: after a newer one, what they are now is
+/// not known.
 fn row_sql() -> String {
     let cols = ROW_COLUMNS.join(", ");
     let values = (1..=ROW_COLUMNS.len() + 2)
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let new_of = |c: &str| {
-        if c == "fields_json" {
-            format!("coalesce(excluded.{c}, issues.{c})")
-        } else {
-            format!("excluded.{c}")
-        }
+    let new_of = |c: &str| match c {
+        "fields_json" => format!("coalesce(excluded.{c}, issues.{c})"),
+        "parent_json" | "duplicate_of_json" => format!(
+            "CASE WHEN excluded.{c} IS NULL AND excluded.updated_at_ms = issues.updated_at_ms
+                      THEN issues.{c} ELSE excluded.{c} END"
+        ),
+        _ => format!("excluded.{c}"),
     };
     let set = ROW_COLUMNS
         .iter()
@@ -392,22 +396,21 @@ pub(super) fn record_tab(
     fetch: &TabFetch,
 ) -> Result<FetchResult> {
     record_tab_with(conn, host, fetch, &mut |_, _, _, _| Ok(()), &mut |_, _| {
-        Ok(0)
+        Ok(())
     })
 }
 
 /// `record_tab`, and `each` is called in the same transaction for every
 /// issue of the read: its place in the read, its row's key, and whether
 /// this read's facts are the row's now (not older than the stored ones).
-/// `cut` is called for a read that is not complete and not outdated,
-/// with the keys of the rows it read: it drops the members the read
-/// covers without returning them, and says how many.
+/// `leaving` is called for a complete read that is not outdated, with the
+/// keys of the rows it read, before the other members leave.
 pub(super) fn record_tab_with(
     conn: &mut Connection,
     host: &Host,
     fetch: &TabFetch,
     each: &mut dyn FnMut(&Connection, usize, i64, bool) -> Result<()>,
-    cut: &mut dyn FnMut(&Connection, &[i64]) -> Result<usize>,
+    leaving: &mut dyn FnMut(&Connection, &[i64]) -> Result<()>,
 ) -> Result<FetchResult> {
     let started = fetch.started_ms;
     let scope = tab_scope(&fetch.tab_key);
@@ -448,6 +451,7 @@ pub(super) fn record_tab_with(
             add_member(&tx, &fetch.tab_key, *pk, started)?;
         }
         if search.complete {
+            leaving(&tx, &seen)?;
             let seen_json = serde_json::to_string(&seen).expect("integers serialize");
             result.members_removed = tx
                 .execute(
@@ -457,8 +461,6 @@ pub(super) fn record_tab_with(
                     params![fetch.tab_key, seen_json],
                 )
                 .map_err(|e| Error::cache("remove issue tab members", e))?;
-        } else {
-            result.members_removed = cut(&tx, &seen)?;
         }
         tx.execute(
             "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
@@ -806,6 +808,65 @@ pub struct StoredIssue {
     /// The place in `record.fixes` of the PR whose merge decides `ship`
     /// (`issues::ship_placed`); `None`: no PR does.
     pub ship_at: Option<usize>,
+    /// A later read of its state alone says that it is not open (#645):
+    /// `record` is from before it, with its state as this read says.
+    pub state_read: Option<StateRead>,
+}
+
+/// What a read of an issue's state alone said, when it is newer than the
+/// issue's row (#645).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateRead {
+    pub at_ms: i64,
+    pub said: SaidNow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaidNow {
+    /// Closed: why, when and by whom was not read.
+    Closed,
+    /// The host has no such issue in this repo: deleted, moved, or made a
+    /// discussion.
+    Gone,
+    /// A whole read of the repo's open issues did not return it: closed or
+    /// gone.
+    Left,
+}
+
+impl StoredIssue {
+    /// How the issue stands, with what a later state read says.
+    pub fn standing(&self) -> crate::issues::Standing {
+        match self.state_read.map(|s| s.said) {
+            Some(SaidNow::Gone | SaidNow::Left) => crate::issues::Standing::NotKnown,
+            _ => crate::issues::Standing::of(&self.record),
+        }
+    }
+}
+
+/// The stored state read (`issue_state_reads`: its state, when it was
+/// read, the host's `updatedAt`) when it is newer than an open row of
+/// update `updated` read at `fetched`. The host's times decide, as for a
+/// row; without one, ngt's.
+pub(super) fn state_read(
+    state: Option<&str>,
+    read_ms: Option<i64>,
+    host_updated: Option<i64>,
+    open: bool,
+    updated: i64,
+    fetched: i64,
+) -> Option<StateRead> {
+    let at_ms = read_ms?;
+    let newer = match host_updated {
+        Some(h) => h > updated || (h == updated && at_ms >= fetched),
+        None => at_ms > fetched,
+    };
+    let said = match state? {
+        "closed" => SaidNow::Closed,
+        "gone" => SaidNow::Gone,
+        "left" => SaidNow::Left,
+        _ => return None,
+    };
+    (open && newer).then_some(StateRead { at_ms, said })
 }
 
 /// An issue tab as stored: its sync and its issues, newest update first.
@@ -838,8 +899,10 @@ const SELECT_ISSUE: &str = "SELECT i.pk, i.repo_db_id, r.node_id, r.full_name, r
     i.assignees_total, i.comments_total, i.thumbs_up, i.sub_total, i.sub_completed,
     i.blocked_by_open, i.blocked_by_total, i.blocking_open, i.blocking_total, i.parent_json,
     i.duplicate_of_json, i.closer_json, i.created_at_ms, i.updated_at_ms, i.host_updated_at,
-    i.closed_at_ms, i.fetched_at_ms, i.fixes_total, i.fixes_at_ms, i.moved_to
-  FROM issues i JOIN repos r ON r.repo_db_id = i.repo_db_id";
+    i.closed_at_ms, i.fetched_at_ms, i.fixes_total, i.fixes_at_ms, i.moved_to,
+    s.state, s.read_ms, s.host_updated_ms
+  FROM issues i JOIN repos r ON r.repo_db_id = i.repo_db_id
+  LEFT JOIN issue_state_reads s ON s.issue_pk = i.pk";
 
 fn corrupt(what: &str) -> Error {
     Error::Internal(format!("the cache holds an unreadable {what}"))
@@ -917,7 +980,11 @@ pub(super) fn read_issues(
     let mut releases = Releases::default();
     for issue in &mut out {
         let mut failed = None;
-        let state = issue.record.state;
+        // Not known to be open: no "merged, but the issue is open".
+        let state = match issue.state_read {
+            Some(_) => IssueState::Closed,
+            None => issue.record.state,
+        };
         (issue.ship, issue.ship_at) = crate::issues::ship_placed(
             issue.record.fixes.as_ref(),
             state,
@@ -1157,7 +1224,16 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
     let moved_to = text(next())
         .map(|t| t.parse::<IssueId>().map_err(|_| corrupt("moved issue ID")))
         .transpose()?;
-    let record = IssueRecord {
+    let (said, said_ms, said_updated) = (text(next()), int(next()), int(next()));
+    let state_read = state_read(
+        said.as_deref(),
+        said_ms,
+        said_updated,
+        state == IssueState::Open,
+        updated_at_ms,
+        fetched_at_ms,
+    );
+    let mut record = IssueRecord {
         repo: RepoRecord {
             db_id: repo_db_id,
             node_id: repo_node,
@@ -1207,6 +1283,13 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
         }),
         closer,
     };
+    if state_read.is_some_and(|s| s.said == SaidNow::Closed) {
+        // Closed; why, when, by whom and as what was not read.
+        record.state = IssueState::Closed;
+        (record.state_reason, record.state_reason_known) = (None, false);
+        (record.closed_at_ms, record.closer) = (None, None);
+        record.duplicate_of = record.duplicate_of.filter(Option::is_some);
+    }
     Ok((
         pk,
         StoredIssue {
@@ -1217,6 +1300,7 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
             moved_to,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read,
         },
     ))
 }

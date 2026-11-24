@@ -3871,7 +3871,12 @@ fn prune_in(
         + tx.execute(
             "DELETE FROM issues
              WHERE pk NOT IN (SELECT issue_pk FROM issue_members)
-               AND max(fetched_at_ms, coalesce(last_opened_ms, 0)) < ?1",
+               AND max(fetched_at_ms, coalesce(last_opened_ms, 0)) < ?1
+               -- A decision not sent, or that may have gone out, keeps its
+               -- row: the Triage tab shows it (review of #655).
+               AND NOT EXISTS (SELECT 1 FROM issue_triage d
+                               WHERE d.kind IN ('staged', 'sending')
+                                 AND d.issue_id GLOB '*:' || repo_db_id || ':' || number)",
             [cutoff],
         )
         .map_err(|e| Error::cache("prune issues", e))?;

@@ -5579,6 +5579,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
             _ => Ship::NotMerged,
         },
         ship_at: None,
+        state_read: None,
     }
 }
 
@@ -5781,10 +5782,12 @@ fn a_full_triage_queue_repaints_within_budget() {
                 tags,
                 similar: Vec::new(),
                 facts_at_ms: queue::NOW,
+                known: ngt_core::triage::Known::Current,
+                open_at_ms: queue::NOW,
             }
         })
         .collect();
-    let (lanes, on_reporter, snoozed) = ngt_core::triage::lanes(rows, &[], queue::NOW);
+    let (lanes, on_reporter, _, snoozed) = ngt_core::triage::lanes(rows, &[], queue::NOW);
     let repos: Vec<RepoState> = (1..=23)
         .map(|r| RepoState {
             full_name: format!("org/repo-{r}"),
@@ -5797,6 +5800,8 @@ fn a_full_triage_queue_repaints_within_budget() {
             stored: 100,
             intake: None,
             needs_info: None,
+            intake_unknown: true,
+            needs_info_unknown: true,
             labels: (0..100).map(|l| format!("area: part {l}")).collect(),
             labels_total: 140,
             issue_types: Some(vec!["Bug".into(), "Feature".into()]),
@@ -5805,6 +5810,8 @@ fn a_full_triage_queue_repaints_within_budget() {
     let q = ngt_core::triage::Queue {
         lanes,
         on_reporter,
+        on_reporter_unknown: 0,
+        decisions_not_shown: 0,
         snoozed,
         repos,
         unknown_repos: 0,

@@ -690,7 +690,7 @@ impl IssueView {
         let r = &issue.record;
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
-            Standing::of(r).words().to_owned(),
+            issue.standing().words().to_owned(),
         ];
         if let Some(Some(kind)) = &r.issue_type {
             parts.push(clean(kind));
@@ -817,7 +817,7 @@ impl IssueView {
     fn state_line(&self, issue: &StoredIssue, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let r = &issue.record;
-        let standing = Standing::of(r);
+        let standing = issue.standing();
         let (g, style) = standing_glyph(standing, t);
         let mut words = standing.words().to_owned();
         if r.state == IssueState::Closed {
@@ -861,7 +861,13 @@ impl IssueView {
             Span::styled(g, style),
             Span::raw(format!(" {words}{assigned}")),
             Span::styled(
-                format!(" (as of {})", ago(ctx.now_ms, issue.fetched_at_ms)),
+                format!(
+                    " (as of {})",
+                    ago(
+                        ctx.now_ms,
+                        issue.state_read.map_or(issue.fetched_at_ms, |s| s.at_ms)
+                    )
+                ),
                 t.muted,
             ),
         ])
@@ -1004,7 +1010,7 @@ impl IssueView {
             ])];
         };
         let r = &issue.record;
-        let open = r.state == IssueState::Open;
+        let open = issue.standing() == Standing::Open;
         let released = j.stage(Kind::Released);
         let merged = j.stage(Kind::Merged).state == State::Done;
         // Merged, and the release waits: the track runs on to now.
@@ -1209,7 +1215,7 @@ impl IssueView {
                 .filter_map(|s| s.at_ms.filter(|t| *t <= at).map(|t| (t, s.kind)))
                 .max()
                 .map(|(t, from)| issue_journey::Wait { from, ms: at - t });
-            parts.push(stage(Standing::of(r).words().to_owned(), wait, before));
+            parts.push(stage(issue.standing().words().to_owned(), wait, before));
         } else if open {
             parts.push(vec![Span::styled(
                 format!("open {}", wait_span(ctx.now_ms - start)),
@@ -1273,8 +1279,16 @@ impl IssueView {
     fn parent_line(&self, issue: &StoredIssue, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
         let r = &issue.record;
-        let Some(Some(link)) = &r.parent else {
-            return None;
+        let link = match &r.parent {
+            Some(Some(link)) => link,
+            Some(None) => return None,
+            // The token could not see it (#645): never "no parent".
+            None => {
+                return Some(Line::from(vec![
+                    label("Parent", t),
+                    Span::styled(super::status::NOT_KNOWN, t.muted),
+                ]));
+            }
         };
         let mut spans = vec![label("Parent", t), Span::raw(issue_ref(link, r))];
         if let Some(p) = self.page.as_ref().and_then(|p| p.parent.as_ref()) {
@@ -1348,7 +1362,7 @@ impl IssueView {
             let mut spans = vec![lead];
             match row {
                 Some(i) => {
-                    let (s, s_style) = standing_glyph(Standing::of(&i.record), t);
+                    let (s, s_style) = standing_glyph(i.standing(), t);
                     let (f, f_style) = fix_cell(i, t);
                     spans.push(Span::styled(s, s_style));
                     spans.push(Span::raw(" "));
@@ -2106,7 +2120,7 @@ impl Component for IssueView {
             _ => NOT_KNOWN.to_owned(),
         };
         // The row's ship tag, in its words.
-        if i.ship.tagged(Standing::of(&i.record)) {
+        if i.ship.tagged(i.standing()) {
             match &i.ship {
                 Ship::In { release, .. } => fix.push_str(&format!(", in {}", clean(release))),
                 Ship::NotReleased => fix.push_str(", not released"),
@@ -2115,7 +2129,7 @@ impl Component for IssueView {
             }
         }
         vec![
-            Fact::new("state", Standing::of(&i.record).words()),
+            Fact::new("state", i.standing().words()),
             Fact::new("fix", fix),
             Fact::new("updated", ago(ctx.now_ms, i.record.updated_at_ms)),
         ]
@@ -2409,7 +2423,7 @@ impl IssuePicker {
             .enumerate()
             .map(|(row, c)| {
                 let (g, style) = match &c.row {
-                    Some(r) => standing_glyph(Standing::of(&r.record), t),
+                    Some(r) => standing_glyph(r.standing(), t),
                     None => (t.icons.unknown, t.muted),
                 };
                 let line = Line::from(vec![

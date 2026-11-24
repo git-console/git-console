@@ -5945,6 +5945,36 @@ mod pr_states {
         mock.assert_async().await;
     }
 
+    /// A rate limit after a gone node in one answer is a rate limit
+    /// (review of #655): the batch is not read in halves, and the caller
+    /// holds the account. The same of issues' states, and after a denial.
+    #[tokio::test]
+    async fn a_rate_limit_behind_another_error_is_one() {
+        let limit = json!({ "type": "RATE_LIMITED", "message": "API rate limit exceeded" });
+        let gone = json!({ "type": "NOT_FOUND", "path": ["nodes", 0],
+            "message": "Could not resolve to a node with the global id of 'A'" });
+        let sso = json!({ "type": "FORBIDDEN", "path": ["nodes", 0],
+            "extensions": { "saml_failure": true },
+            "message": "Resource protected by organization SAML enforcement." });
+        for first in [gone, sso] {
+            let (server, gh) = setup().await;
+            let errors = [first, limit.clone()];
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(json!({
+                        "data": { "nodes": [null, null] }, "errors": errors }));
+                })
+                .await;
+            let ids = ["A".to_owned(), "B".to_owned()];
+            let pr = gh.pr_states(&ids).await.unwrap_err();
+            let issue = gh.issue_states(7, &ids).await.unwrap_err();
+            assert_eq!(pr.code(), ErrorCode::RateLimited);
+            assert_eq!(issue.code(), ErrorCode::RateLimited);
+            assert_eq!(mock.calls_async().await, 2, "one request each");
+        }
+    }
+
     /// NEX-140: a hidden PR before a gone one in one batch. The batch is
     /// read in halves: the gone PR is `None`, the hidden one left out.
     #[tokio::test]
@@ -12601,12 +12631,18 @@ mod triage_walk {
         n
     }
 
-    fn page(nodes: Vec<Value>, next: Option<&str>) -> Value {
+    /// A page of a walk whose matches the host counts as `total`.
+    fn page_of(total: usize, nodes: Vec<Value>, next: Option<&str>) -> Value {
         json!({ "node": { "__typename": "Repository", "issues": {
-            "totalCount": nodes.len(),
+            "totalCount": total,
             "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
             "nodes": nodes
         } } })
+    }
+
+    /// The only page of a walk, or one whose count does not matter.
+    fn page(nodes: Vec<Value>, next: Option<&str>) -> Value {
+        page_of(nodes.len(), nodes, next)
     }
 
     /// A fake whose walk of every open issue gives `all` and whose walk
@@ -12655,9 +12691,6 @@ mod triage_walk {
         read.issues.iter().map(|i| i.issue.number).collect()
     }
 
-    /// The oldest update of the fixture's page: 2658's.
-    const OLDEST_MS: i64 = 1_794_915_102_000;
-
     /// A walk that reads every open issue is complete: no intake walk.
     #[tokio::test]
     async fn every_open_issue_read_is_complete() {
@@ -12676,7 +12709,7 @@ mod triage_walk {
     }
 
     /// The intake walk's page holds only issues the first walk read: it
-    /// read every labelled issue, so the tab may prune labelled rows.
+    /// ends, and the read keeps each issue once.
     #[tokio::test]
     async fn an_intake_page_the_first_walk_read_is_whole() {
         let (server, gh) = setup().await;
@@ -12689,8 +12722,6 @@ mod triage_walk {
         .await;
         let read = gh.triage_issues(&ask()).await.unwrap();
         assert!(!read.complete, "cut at the limit");
-        assert_eq!(read.covers_after_ms, Some(OLDEST_MS));
-        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
         assert_eq!(numbers(&read), [6349, 15996, 23275, 2658]);
     }
 
@@ -12706,7 +12737,6 @@ mod triage_walk {
         )
         .await;
         let read = gh.triage_issues(&ask()).await.unwrap();
-        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
         assert_eq!(read.issues.len(), 4);
     }
 
@@ -12723,15 +12753,62 @@ mod triage_walk {
             vec![
                 (
                     Value::Null,
-                    page(vec![n[1].clone(), n[3].clone()], Some("i2")),
+                    page_of(3, vec![n[1].clone(), n[3].clone()], Some("i2")),
                 ),
-                (json!("i2"), page(vec![old()], None)),
+                (json!("i2"), page_of(3, vec![old()], None)),
             ],
         )
         .await;
         let read = gh.triage_issues(&ask()).await.unwrap();
-        assert_eq!(read.intake_read.as_deref(), Some("needs-triage"));
         assert_eq!(numbers(&read), [6349, 15996, 23275, 2658, 1]);
+    }
+
+    /// A walk that gave fewer issues than the host counts missed one (an
+    /// update moved it past the cursor, or a `null` row): it is not whole,
+    /// and covers nothing (#645).
+    #[tokio::test]
+    async fn a_walk_that_missed_an_issue_is_not_complete() {
+        let n = nodes();
+        let mut null = n[..2].to_vec();
+        null.push(Value::Null);
+        for first in [
+            page_of(3, n[..2].to_vec(), None),
+            page_of(3, null.clone(), None),
+        ] {
+            let (server, gh) = setup().await;
+            fake(
+                &server,
+                vec![(Value::Null, first)],
+                vec![(Value::Null, page(Vec::new(), None))],
+            )
+            .await;
+            let read = gh.triage_issues(&ask()).await.unwrap();
+            assert!(!read.complete);
+            assert_eq!(read.total, 3);
+            assert_eq!(numbers(&read), [6349, 15996]);
+        }
+    }
+
+    /// The host's count changed between two pages (an issue closed or
+    /// opened meanwhile): an issue can be in neither page. The walk is
+    /// not whole, and a cut one covers nothing (#645).
+    #[tokio::test]
+    async fn a_count_that_changes_between_pages_is_no_stable_read() {
+        let n = nodes();
+        for (second, next) in [(n[2..3].to_vec(), None), (n[2..].to_vec(), Some("r3"))] {
+            let (server, gh) = setup().await;
+            fake(
+                &server,
+                vec![
+                    (Value::Null, page_of(4, n[..2].to_vec(), Some("r2"))),
+                    (json!("r2"), page_of(3, second, next)),
+                ],
+                vec![(Value::Null, page(Vec::new(), None))],
+            )
+            .await;
+            let read = gh.triage_issues(&ask()).await.unwrap();
+            assert!(!read.complete);
+        }
     }
 
     /// A walk whose next page repeats its own page is no stable read: it
@@ -12754,7 +12831,6 @@ mod triage_walk {
             .expect("the walk stops")
             .unwrap();
         assert!(!read.complete);
-        assert_eq!(read.covers_after_ms, None);
         assert_eq!(read.issues.len(), 2);
     }
 
@@ -12779,8 +12855,558 @@ mod triage_walk {
             .expect("the walk stops")
             .unwrap();
         assert!(!read.complete);
-        assert_eq!(read.covers_after_ms, None);
         assert_eq!(read.issues.len(), 2);
+    }
+}
+
+/// The Triage tab's sync of a repo with more open issues than one read
+/// takes (#645): the real client, the sync and the cache against a fake
+/// GitHub. The issues are copies of a live read of astral-sh/uv
+/// (`triage_issues_uv.json`).
+mod triage_states {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner, QueueAsk};
+    use ngt_core::triage::{Known, Queue, TriageConfig, TriageRepo};
+    use ngt_proto::{AccountId, Host};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const UV: u64 = 699_532_645;
+
+    static CLOCK: AtomicI64 = AtomicI64::new(1_795_500_000_000);
+
+    /// Each call is 1 s later: a read starts after the one before.
+    fn clock() -> i64 {
+        CLOCK.fetch_add(1_000, Ordering::SeqCst)
+    }
+
+    /// Open issue `number`, never answered, updated `number` minutes into
+    /// 2026-11-01 (so a higher number is a newer update).
+    fn node(number: u64) -> Value {
+        let page: Value =
+            serde_json::from_str(include_str!("fixtures/triage_issues_uv.json")).unwrap();
+        let mut n = page["data"]["node"]["issues"]["nodes"][2].clone();
+        n["id"] = json!(format!("I_{number}"));
+        n["number"] = json!(number);
+        n["updatedAt"] = json!(updated(number));
+        n
+    }
+
+    fn updated(number: u64) -> String {
+        format!("2026-11-01T{:02}:{:02}:00Z", number / 60, number % 60)
+    }
+
+    fn state(state: &str, updated: &str) -> Value {
+        json!({ "__typename": "Issue", "state": state, "updatedAt": updated,
+                "repository": { "databaseId": UV } })
+    }
+
+    /// What the fake answers: the open issues of the walk, newest first;
+    /// each state asked by node ID (none: open, as stored); and, in place
+    /// of one kind of answer, a failure.
+    #[derive(Default)]
+    struct Fake {
+        open: Vec<u64>,
+        states: BTreeMap<String, Value>,
+        fail_states: Option<HttpMockResponse>,
+        /// Fails the walk's page that starts after this many issues.
+        fail_page: Option<(usize, HttpMockResponse)>,
+        /// Fails only the first state read.
+        fail_first: Option<HttpMockResponse>,
+        /// After the walk's first page, this issue is updated: it moves
+        /// past the cursor, and is in no later page.
+        updates: Option<u64>,
+        /// The state reads: how many IDs each asked.
+        asked: Vec<usize>,
+        requests: usize,
+    }
+
+    async fn serve(server: &MockServer, fake: Arc<Mutex<Fake>>) {
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let query = body["query"].as_str().unwrap_or_default();
+                    let vars = &body["variables"];
+                    let mut f = fake.lock().unwrap();
+                    f.requests += 1;
+                    let ok = |v: Value| {
+                        HttpMockResponse::builder()
+                            .status(200)
+                            .body(v.to_string())
+                            .build()
+                    };
+                    if query.contains("...TriageRepo") {
+                        let text = include_str!("fixtures/triage_repos.json");
+                        let mut d: Value = serde_json::from_str(text).unwrap();
+                        d["data"]["nodes"][0]["viewerPermission"] = json!("WRITE");
+                        let uv = d["data"]["nodes"][0].clone();
+                        return ok(json!({ "data": { "nodes": [uv] } }));
+                    }
+                    if query.contains("...IssueTriage") {
+                        let from: usize = vars["after"].as_str().map_or(0, |a| a.parse().unwrap());
+                        if let Some((at, answer)) = &f.fail_page
+                            && *at == from
+                        {
+                            return answer.clone();
+                        }
+                        let total = f.open.len();
+                        let moved = f.updates.filter(|_| from > 0);
+                        let list: Vec<u64> =
+                            f.open.iter().copied().filter(|n| Some(*n) != moved).collect();
+                        let to = (from + 25).min(list.len());
+                        let nodes: Vec<Value> = list[from..to].iter().map(|n| node(*n)).collect();
+                        return ok(json!({ "data": { "node": { "__typename": "Repository", "issues": {
+                            "totalCount": total,
+                            "pageInfo": { "hasNextPage": to < list.len(), "endCursor": to.to_string() },
+                            "nodes": nodes
+                        } } } }));
+                    }
+                    let ids: Vec<String> = serde_json::from_value(vars["ids"].clone()).unwrap();
+                    f.asked.push(ids.len());
+                    if let Some(answer) = f.fail_first.take() {
+                        return answer;
+                    }
+                    if let Some(answer) = &f.fail_states {
+                        return answer.clone();
+                    }
+                    let mut errors = Vec::new();
+                    let nodes: Vec<Value> = ids
+                        .iter()
+                        .enumerate()
+                        .map(|(i, id)| {
+                            let found = f.states.get(id).cloned().unwrap_or_else(|| {
+                                state("OPEN", &updated(id[2..].parse().unwrap()))
+                            });
+                            if found["gone"] == true {
+                                errors.push(json!({ "type": "NOT_FOUND", "path": ["nodes", i],
+                                    "message": format!("Could not resolve to a node with the global id of '{id}'.") }));
+                                return Value::Null;
+                            }
+                            if found["sso"] == true {
+                                errors.push(json!({ "type": "FORBIDDEN", "path": ["nodes", i],
+                                    "extensions": { "saml_failure": true },
+                                    "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." }));
+                                return Value::Null;
+                            }
+                            found
+                        })
+                        .collect();
+                    let mut answer = json!({ "data": { "nodes": nodes } });
+                    if !errors.is_empty() {
+                        answer["errors"] = json!(errors);
+                    }
+                    ok(answer)
+                });
+            })
+            .await;
+    }
+
+    struct Bench {
+        _server: MockServer,
+        gh: GitHub,
+        cache: Cache,
+        dir: std::path::PathBuf,
+        fake: Arc<Mutex<Fake>>,
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn config() -> TriageConfig {
+        TriageConfig {
+            repos: vec!["astral-sh/uv".into()],
+            ..TriageConfig::default()
+        }
+    }
+
+    impl Bench {
+        /// The repo read whole once: issues 1 to 60, all open.
+        async fn new(name: &str) -> Self {
+            let (server, gh) = setup().await;
+            let fake = Arc::new(Mutex::new(Fake {
+                open: (1..=60).rev().collect(),
+                ..Fake::default()
+            }));
+            serve(&server, fake.clone()).await;
+            let dir = std::env::temp_dir()
+                .join(format!("ngt-triage-states-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let cache = Cache::open(
+                &dir,
+                &Owner {
+                    account: AccountId {
+                        host: Host::github_com(),
+                        user_db_id: 1,
+                    },
+                    login: "torben".into(),
+                    scopes: "repo".into(),
+                },
+            )
+            .unwrap();
+            let repo = TriageRepo {
+                repo: ngt_core::cache::RepoRecord {
+                    db_id: UV,
+                    node_id: "R_kgDOKbIFZQ".into(),
+                    full_name: "astral-sh/uv".into(),
+                    is_private: false,
+                },
+                permission: Some("WRITE".into()),
+                has_issues: true,
+                archived: false,
+                creation_policy: None,
+                labels: Vec::new(),
+                labels_total: 0,
+                issue_types: None,
+            };
+            cache.record_triage_repos(vec![repo], 1).await.unwrap();
+            let bench = Self {
+                _server: server,
+                gh,
+                cache,
+                dir,
+                fake,
+            };
+            bench.sync().await.unwrap();
+            assert_eq!(bench.requests(), 1 + 3, "a whole read asks no state");
+            assert_eq!(bench.queue().await.waiting(), 60);
+            // 100 newer issues open: the next read is cut before 1 to 60.
+            bench.fake.lock().unwrap().open = (1..=160).rev().collect();
+            bench
+        }
+
+        async fn sync(&self) -> Result<(), ngt_core::Error> {
+            ngt_core::triage::sync(
+                &self.gh,
+                &self.cache,
+                &config(),
+                clock,
+                0,
+                ngt_core::issues::Asked::user(),
+                None,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|f| f.error)
+        }
+
+        fn requests(&self) -> usize {
+            std::mem::take(&mut self.fake.lock().unwrap().requests)
+        }
+
+        async fn queue(&self) -> Queue {
+            self.cache
+                .triage_queue(QueueAsk {
+                    repos: vec![UV],
+                    unknown: 0,
+                    config: config(),
+                    viewer: Some("torben".into()),
+                    now_ms: clock(),
+                })
+                .await
+                .unwrap()
+        }
+    }
+
+    fn known(q: &Queue, number: u64) -> Option<Known> {
+        q.rows()
+            .find(|r| r.issue.record.number == number)
+            .map(|r| r.known)
+    }
+
+    /// After a cut read, the rows it did not return are read by node ID,
+    /// in one request of 1 point for up to 100: a closed and a gone issue
+    /// leave; one updated since its facts, and one GitHub gives no answer
+    /// for, say so; the rest are open.
+    #[tokio::test]
+    async fn a_cut_read_reads_the_state_of_the_rows_it_did_not_return() {
+        let b = Bench::new("states").await;
+        {
+            let mut f = b.fake.lock().unwrap();
+            for (id, s) in [
+                ("I_1", state("CLOSED", "2026-11-20T00:00:00Z")),
+                ("I_2", json!({ "gone": true })),
+                ("I_3", state("OPEN", "2026-11-20T00:00:00Z")),
+                ("I_4", json!({ "sso": true })),
+            ] {
+                f.states.insert(id.into(), s);
+            }
+        }
+        b.sync().await.unwrap();
+        assert_eq!(b.requests(), 1 + 4 + 1, "one more request than before");
+        assert_eq!(b.fake.lock().unwrap().asked, [60]);
+        let q = b.queue().await;
+        assert_eq!(
+            [1, 2, 3, 4, 5, 160].map(|n| known(&q, n)),
+            [
+                None,
+                None,
+                Some(Known::Changed),
+                Some(Known::NotRead),
+                Some(Known::Current),
+                Some(Known::Current),
+            ]
+        );
+        assert_eq!((q.waiting(), q.not_read()), (157, 1));
+        // A row whose wait is not known comes last, with no wait.
+        let last: Vec<u64> = q
+            .rows()
+            .filter(|r| r.wait_from_ms().is_none())
+            .map(|r| r.issue.record.number)
+            .collect();
+        assert_eq!(last, [3, 4]);
+        assert_eq!(q.rows().last().unwrap().issue.record.number, 4);
+        // The next cut read reads them again, the longest not read first.
+        b.sync().await.unwrap();
+        assert_eq!(b.fake.lock().unwrap().asked, [60, 58]);
+        let q = b.queue().await;
+        assert_eq!(known(&q, 3), Some(Known::Changed));
+        assert_eq!(known(&q, 4), Some(Known::NotRead));
+    }
+
+    /// A state read that fails removes nothing: every row stays, and the
+    /// rows the cut read did not return say they were not read again.
+    #[tokio::test]
+    async fn a_failed_state_read_removes_nothing() {
+        let answer = |status: u16, body: &str| {
+            HttpMockResponse::builder()
+                .status(status)
+                .body(body.to_owned())
+                .build()
+        };
+        let limited = r#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#;
+        for (name, fail, stops) in [
+            ("403", answer(403, r#"{"message":"Forbidden"}"#), None),
+            (
+                "429",
+                answer(
+                    429,
+                    r#"{"message":"You have exceeded a secondary rate limit"}"#,
+                ),
+                Some(ErrorCode::RateLimited),
+            ),
+            (
+                "limited",
+                answer(200, limited),
+                Some(ErrorCode::RateLimited),
+            ),
+            ("timeout", answer(504, "{}"), None),
+            ("malformed", answer(200, "{\"data\":"), None),
+            ("short", answer(200, r#"{"data":{"nodes":[null]}}"#), None),
+            (
+                "no-data",
+                answer(
+                    200,
+                    r#"{"data":null,"errors":[{"type":"NOT_FOUND","path":["nodes",0],"message":"gone"}]}"#,
+                ),
+                None,
+            ),
+        ] {
+            let b = Bench::new(name).await;
+            b.fake.lock().unwrap().fail_states = Some(fail);
+            let got = b.sync().await;
+            assert_eq!(got.err().map(|e| e.code()), stops, "{name}");
+            let q = b.queue().await;
+            // The repo says why, as any failed read.
+            let sync = q.repos[0].sync.as_ref().unwrap();
+            assert!(sync.last_error.is_some(), "{name}");
+            assert!(sync.last_synced_at_ms.is_some(), "{name}");
+            assert_eq!(q.rows().count(), 160, "{name}: every row stays");
+            assert_eq!((q.waiting(), q.not_read()), (100, 60), "{name}");
+            assert!(
+                (1..=60).all(|n| known(&q, n) == Some(Known::NotRead)),
+                "{name}: never as plainly open"
+            );
+        }
+    }
+
+    /// An open issue updated during a cut walk moves past the cursor: the
+    /// count stays, and no page has it. Its row stays, and the state read
+    /// says that its facts are old (review of #655).
+    #[tokio::test]
+    async fn a_row_updated_during_a_cut_walk_stays() {
+        let b = Bench::new("moved").await;
+        b.sync().await.unwrap();
+        assert_eq!(known(&b.queue().await, 130), Some(Known::Current));
+        {
+            let mut f = b.fake.lock().unwrap();
+            f.updates = Some(130);
+            f.states
+                .insert("I_130".into(), state("OPEN", "2026-11-20T00:00:00Z"));
+        }
+        b.sync().await.unwrap();
+        let q = b.queue().await;
+        assert_eq!(known(&q, 130), Some(Known::Changed));
+        // With no state read, it is not known: never gone.
+        b.fake.lock().unwrap().fail_states = Some(
+            HttpMockResponse::builder()
+                .status(504)
+                .body("{}".to_owned())
+                .build(),
+        );
+        b.sync().await.unwrap();
+        assert_eq!(known(&b.queue().await, 130), Some(Known::NotRead));
+    }
+
+    /// One part ngt cannot read makes one issue not known; a failed batch
+    /// stops no other batch (review of #655).
+    #[tokio::test]
+    async fn one_bad_state_stops_no_other() {
+        let b = Bench::new("bad-node").await;
+        {
+            let mut f = b.fake.lock().unwrap();
+            for (id, key) in [
+                ("I_1", "repository"),
+                ("I_2", "updatedAt"),
+                ("I_3", "state"),
+            ] {
+                let mut n = state("CLOSED", "2026-11-20T00:00:00Z");
+                n[key] = Value::Null;
+                f.states.insert(id.into(), n);
+            }
+            f.states
+                .insert("I_60".into(), state("CLOSED", "2026-11-20T00:00:00Z"));
+        }
+        b.sync().await.unwrap();
+        let q = b.queue().await;
+        assert_eq!(
+            [1, 2, 3, 4, 60].map(|n| known(&q, n)),
+            [
+                Some(Known::NotRead),
+                Some(Known::NotRead),
+                Some(Known::NotRead),
+                Some(Known::Current),
+                None
+            ]
+        );
+        assert!(q.repos[0].sync.as_ref().unwrap().last_error.is_none());
+        // Two batches, the first fails.
+        let b = Bench::new("bad-batch").await;
+        for top in [160u64, 260] {
+            b.fake.lock().unwrap().open = (1..=top).rev().collect();
+            if top == 260 {
+                b.fake.lock().unwrap().fail_first = Some(
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body("{".to_owned())
+                        .build(),
+                );
+            }
+            b.sync().await.unwrap();
+        }
+        assert_eq!(b.fake.lock().unwrap().asked, [60, 100, 60]);
+        let q = b.queue().await;
+        assert_eq!(q.not_read(), 100, "the second batch was stored");
+        assert!(q.repos[0].sync.as_ref().unwrap().last_error.is_some());
+    }
+
+    /// The session shows a cut read once, after its state read: never the
+    /// rows before it, which would show as not read for a moment; also
+    /// when the state read fails (review of #655).
+    #[tokio::test]
+    async fn a_cut_read_shows_once_after_its_state_read() {
+        for (name, fails) in [
+            ("shown", None),
+            ("shown-fail", Some(504)),
+            ("shown-429", Some(429)),
+        ] {
+            let b = Bench::new(name).await;
+            b.fake.lock().unwrap().fail_states = fails.map(|status| {
+                HttpMockResponse::builder()
+                    .status(status)
+                    .body("{}".to_owned())
+                    .build()
+            });
+            let (pages, mut shown) = tokio::sync::mpsc::unbounded_channel();
+            let showing = ngt_core::issues::Showing {
+                store: Arc::default(),
+                pages,
+                screen: Arc::default(),
+                tab: 3,
+                walk: ngt_core::provider::Walk::default(),
+                first_pages: Arc::default(),
+                claimed: Arc::default(),
+            };
+            let config = config();
+            let sync = ngt_core::triage::sync(
+                &b.gh,
+                &b.cache,
+                &config,
+                clock,
+                0,
+                ngt_core::issues::Asked::user(),
+                Some(&showing),
+            );
+            // What the first event finds: the state read was asked.
+            let fake = b.fake.clone();
+            let seen = async {
+                shown.recv().await.unwrap();
+                fake.lock().unwrap().asked.len()
+            };
+            let (_, asked) = tokio::join!(sync, seen);
+            assert!(asked >= 1, "{name}: asked before it shows");
+            assert!(shown.try_recv().is_err(), "{name}: once");
+        }
+    }
+
+    /// A walk that fails at a later page stores nothing of it, and asks no
+    /// state: the rows are from the last good read.
+    #[tokio::test]
+    async fn a_walk_that_fails_changes_nothing() {
+        for (name, status, body) in [
+            ("page-403", 403, r#"{"message":"Forbidden"}"#),
+            ("page-504", 504, "{}"),
+            ("page-json", 200, "{"),
+        ] {
+            let b = Bench::new(name).await;
+            let before = b.queue().await;
+            let answer = HttpMockResponse::builder()
+                .status(status)
+                .body(body.to_owned())
+                .build();
+            b.fake.lock().unwrap().fail_page = Some((50, answer));
+            let _ = b.sync().await;
+            let after = b.queue().await;
+            assert!(b.fake.lock().unwrap().asked.is_empty(), "{name}");
+            assert_eq!((after.waiting(), after.not_read()), (60, 0), "{name}");
+            let rows = |q: &Queue| q.rows().cloned().map(|r| r.issue).collect::<Vec<_>>();
+            assert_eq!(rows(&after), rows(&before), "{name}");
+            let failed = after.repos[0].sync.as_ref().unwrap();
+            assert!(failed.last_error.is_some(), "{name}: it says why");
+        }
+    }
+
+    /// One sync reads at most `UNSEEN_MAX` states of a repo, in two
+    /// requests; the rows past it say so, and come first the next time.
+    #[tokio::test]
+    async fn the_state_read_is_bounded_and_goes_on_next_time() {
+        let b = Bench::new("bound").await;
+        // Walk the window up three times: 1 to 260 fall out of it.
+        for top in [160u64, 260, 360] {
+            b.fake.lock().unwrap().open = (1..=top).rev().collect();
+            b.sync().await.unwrap();
+        }
+        assert_eq!(b.fake.lock().unwrap().asked, [60, 100, 60, 100, 100]);
+        let q = b.queue().await;
+        assert_eq!((q.rows().count(), q.not_read()), (360, 60));
+        let unread = |q: &Queue| -> Vec<u64> {
+            let mut n: Vec<u64> = q
+                .rows()
+                .filter(|r| r.known == Known::NotRead)
+                .map(|r| r.issue.record.number)
+                .collect();
+            n.sort_unstable();
+            n
+        };
+        let first = unread(&q);
+        b.sync().await.unwrap();
+        let second = unread(&b.queue().await);
+        assert!(first.iter().all(|n| !second.contains(n)), "read next");
     }
 }
 

@@ -1,8 +1,34 @@
 # A repo's triage facts (NEX-424): whether the viewer can triage, whether
 # it takes issues, who may open them, its labels (for the intake and
-# "needs info" labels, and the label picker) and its issue types.
+# "needs info" labels, and the label picker) and its issue types. `known`:
+# the names of core's `INTAKE_LABELS` and `NEEDS_INFO_LABELS`, looked up,
+# for a repo with more labels than the first 100 (#645; 0 points more for
+# 50 repos, live 2026-11-24). The lookup minds the case, so a name it does
+# not find is not known to be none.
 fragment TriageRepo on Repository {
   databaseId id nameWithOwner isPrivate isArchived viewerPermission hasIssuesEnabled
   labels(first: 100, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name } }
   issueTypes(first: 25) { nodes { name isEnabled } }
+  known0: label(name: "needs-triage") { name }
+  known1: label(name: "needs triage") { name }
+  known2: label(name: "triage-needed") { name }
+  known3: label(name: "triage needed") { name }
+  known4: label(name: "status: needs triage") { name }
+  known5: label(name: "status/needs-triage") { name }
+  known6: label(name: "needs: triage") { name }
+  known7: label(name: "untriaged") { name }
+  known8: label(name: "needs-info") { name }
+  known9: label(name: "needs info") { name }
+  known10: label(name: "needs-information") { name }
+  known11: label(name: "needs information") { name }
+  known12: label(name: "triage/needs-information") { name }
+  known13: label(name: "info-needed") { name }
+  known14: label(name: "more-info-needed") { name }
+  known15: label(name: "needs more info") { name }
+  known16: label(name: "needs-more-info") { name }
+  known17: label(name: "s-needs-info") { name }
+  known18: label(name: "needs:response") { name }
+  known19: label(name: "waiting-for-info") { name }
+  known20: label(name: "status: needs info") { name }
+  known21: label(name: "awaiting response") { name }
 }

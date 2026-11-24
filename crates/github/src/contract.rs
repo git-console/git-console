@@ -613,6 +613,28 @@ fn cases() -> Vec<Case> {
                 json!({ "ids": ["PR_kwDODKw3uc8AAAABEKVfxA", "PR_kwDODKw3uc4AAAAAAAAAAA"] }),
             ),
         },
+        // #645: a repo with 747 labels, and the known names past 100.
+        Case {
+            fixtures: &["triage_repos_vscode.json"],
+            replay: Replay::Graphql(
+                crate::triage::REPOS.into(),
+                json!({ "ids": ["MDEwOlJlcG9zaXRvcnk0MTg4MTkwMA=="] }),
+            ),
+        },
+        // #645: an open issue, one that does not exist, a closed one, and
+        // one that moved from microsoft/vscode, asked by its old repo's ID.
+        Case {
+            fixtures: &["issue_states_cli.json"],
+            replay: Replay::Graphql(
+                crate::states::ISSUES.into(),
+                json!({ "ids": [
+                    "I_kwDODKw3uc8AAAABh2_q0g",
+                    "I_kwDODKw3uc4AAAAB",
+                    "I_kwDODKw3uc8AAAABh6kXxg",
+                    "I_kwDOAn8RLM7JnR-V",
+                ] }),
+            ),
+        },
         // NEX-160: the list's fields of PRs that are MERGEABLE,
         // CONFLICTING and UNKNOWN (GitHub still checking).
         Case {

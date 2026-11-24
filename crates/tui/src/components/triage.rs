@@ -16,8 +16,8 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::session::{Command, Update};
 use ngt_core::triage::{
-    Batch, CloseWhy, Lane, Minimize, Outcome, Queue, Reply, RepoState, Row, Sent, Staged, Who,
-    Write,
+    Batch, CloseWhy, Known, Lane, Minimize, Outcome, Queue, Reply, RepoState, Row, Sent, Staged,
+    Who, Write,
 };
 use ngt_proto::IssueId;
 use ratatui::Frame;
@@ -723,11 +723,12 @@ impl TriageTab {
                 ));
             }
         }
-        if !q.on_reporter.is_empty() || !q.snoozed.is_empty() {
+        let on_reporter = !q.on_reporter.is_empty() || q.on_reporter_unknown > 0;
+        if on_reporter || !q.snoozed.is_empty() {
             if !self.slots.is_empty() {
                 self.slots.push(Slot::Blank);
             }
-            if !q.on_reporter.is_empty() {
+            if on_reporter {
                 self.slots.push(Slot::OnReporter);
             }
             if !q.snoozed.is_empty() {
@@ -1118,9 +1119,17 @@ impl TriageTab {
             .selected()
             .and_then(|r| self.repo_of(r))
             .and_then(|r| r.needs_info.clone());
+        let info_unknown = self
+            .selected()
+            .and_then(|r| self.repo_of(r))
+            .is_none_or(|r| r.needs_info_unknown);
         let title = match kind {
             Kind::Info => match &info_label {
                 Some(l) => format!("Needs info on {} · adds {}", self.about(&targets), clean(l)),
+                None if info_unknown => format!(
+                    "Needs info on {} · the repo's \u{201c}needs info\u{201d} label is not known",
+                    self.about(&targets)
+                ),
                 None => format!(
                     "Needs info on {} · the repo has no \u{201c}needs info\u{201d} label",
                     self.about(&targets)
@@ -1343,9 +1352,13 @@ fn writes(d: &Decision, row: &Row, repo: Option<&RepoState>) -> Result<Vec<Write
             if !add.is_empty() {
                 out.push(Write::AddLabels { names: add });
             }
-            if let Some(intake) = repo.and_then(|r| r.intake.as_deref())
-                && has(intake)
-            {
+            // By the issue's own labels when the repo's is not known.
+            if let Some(intake) = ngt_core::triage::label_on(
+                i,
+                repo.and_then(|r| r.intake.as_deref()),
+                repo.is_some_and(|r| r.intake_unknown),
+                ngt_core::triage::INTAKE_LABELS,
+            ) {
                 out.push(Write::RemoveLabels {
                     names: vec![intake.to_owned()],
                 });
@@ -1397,9 +1410,12 @@ fn writes(d: &Decision, row: &Row, repo: Option<&RepoState>) -> Result<Vec<Write
                 });
             }
             if out.is_empty() {
-                return Err(
-                    "the repo has no \u{201c}needs info\u{201d} label: choose a reply".into(),
-                );
+                return Err(if repo.is_none_or(|r| r.needs_info_unknown) {
+                    "the repo's \u{201c}needs info\u{201d} label is not known: choose a reply"
+                        .into()
+                } else {
+                    "the repo has no \u{201c}needs info\u{201d} label: choose a reply".into()
+                });
             }
             out
         }
@@ -2096,7 +2112,11 @@ fn fact(label: &str, value: Vec<Span<'static>>, cols: usize, t: &Theme) -> Vec<L
 
 /// WAIT's text and tone: warn from `warn_ms`, alert from `alert_ms`.
 fn wait_cell(row: &Row, q: &Queue, now: i64, t: &Theme) -> (String, Style) {
-    match row.judged.wait_from_ms {
+    // Not known whether it still waits (#645): never a wait that grows.
+    if row.known != Known::Current {
+        return (t.icons.unknown.to_owned(), t.warn);
+    }
+    match row.wait_from_ms() {
         Some(from) => {
             let waited = now - from;
             let tone = if waited >= q.alert_ms {
@@ -2134,14 +2154,14 @@ fn why_text(row: &Row) -> (String, bool) {
                 true,
             );
         }
-        return (format!("\u{2192} {}", words.join(" \u{b7} ")), true);
+        let known = row
+            .known
+            .words()
+            .map_or(String::new(), |w| format!("{w} \u{b7} "));
+        return (format!("{known}\u{2192} {}", words.join(" \u{b7} ")), true);
     }
-    let mut parts: Vec<String> = row
-        .judged
-        .rules
-        .iter()
-        .map(|r| r.words().to_owned())
-        .collect();
+    let mut parts: Vec<String> = row.known.words().map(str::to_owned).into_iter().collect();
+    parts.extend(row.judged.rules.iter().map(|r| r.words().to_owned()));
     parts.extend(row.tags.iter().map(ngt_core::triage::Tag::words));
     (parts.join(" \u{b7} "), false)
 }
@@ -2159,10 +2179,21 @@ impl TriageTab {
         } else {
             format!("{} \u{b7} ", count(repos as u64, "repo", "repos"))
         };
-        match q.staged() {
+        let note = match q.staged() {
             0 if !self.marks.is_empty() => format!("{lead}{} marked", self.marks.len()),
             0 => format!("{lead}oldest wait first"),
             n => format!("{lead}{n} staged, w sends"),
+        };
+        let note = match q.not_read() {
+            0 => note,
+            n => format!("{note} \u{b7} {n} not read again"),
+        };
+        match q.decisions_not_shown {
+            0 => note,
+            n => format!(
+                "{note} \u{b7} {}: check GitHub",
+                count(n as u64, "decision not shown", "decisions not shown")
+            ),
         }
     }
 
@@ -2222,7 +2253,7 @@ impl TriageTab {
         Some(
             Line::from(Span::styled(
                 format!(
-                    " {} read failed: {} \u{b7} their rows are from the last good read ",
+                    " {} read failed: {} \u{b7} rows not read are from an earlier read ",
                     t.icons.error,
                     failed.join(", ")
                 ),
@@ -2331,9 +2362,13 @@ impl TriageTab {
             }
             Slot::OnReporter => {
                 let longest = q.on_reporter.first().map(|(_, at)| age(now, *at));
+                let unknown = match q.on_reporter_unknown {
+                    0 => String::new(),
+                    n => format!(" \u{b7} {n} not known"),
+                };
                 Line::styled(
                     format!(
-                        "  {} WAITING ON REPORTER {}{}",
+                        "  {} WAITING ON REPORTER {}{}{unknown}",
                         t.icons.folded,
                         q.on_reporter.len(),
                         longest.map_or(String::new(), |a| format!(" \u{b7} longest {a}"))
@@ -2413,6 +2448,9 @@ impl TriageTab {
         out.push(line("Nothing waits on you.".into(), t.body));
         let mut facts = vec![count(q.triaged() as u64, "repo", "repos")];
         facts.push(format!("{} waiting on a reporter", q.on_reporter.len()));
+        if q.on_reporter_unknown > 0 {
+            facts.push(format!("{} not known", q.on_reporter_unknown));
+        }
         facts.push(format!("{} snoozed", q.snoozed.len()));
         facts.push(match synced {
             Some(at) => format!("synced {}", ago(now, at)),
@@ -2431,11 +2469,32 @@ impl TriageTab {
         }
         // A read cut at the limit (review of #610): older issues are not
         // known, so "nothing waits" holds only for what was read.
-        let cut = q
-            .repos
-            .iter()
-            .filter(|r| r.triaged && r.sync.as_ref().and_then(|s| s.complete) == Some(false))
-            .count();
+        let part = |small: bool| {
+            q.repos
+                .iter()
+                .filter(|r| r.triaged)
+                .filter_map(|r| r.sync.as_ref())
+                .filter(|s| s.complete == Some(false))
+                .filter(|s| {
+                    s.total
+                        .is_some_and(|t| t <= ngt_core::triage::REPO_LIMIT as u64)
+                        == small
+                })
+                .count()
+        };
+        // A small repo has no older issues: its issues changed while ngt
+        // read them (#645).
+        let moved = part(true);
+        if moved > 0 {
+            out.push(line(
+                format!(
+                    "{} read in part: the issues changed during the read; sync again",
+                    count(moved as u64, "repo", "repos"),
+                ),
+                t.warn,
+            ));
+        }
+        let cut = part(false);
         if cut > 0 {
             out.push(line(
                 format!(
@@ -2465,7 +2524,11 @@ impl TriageTab {
         let reporter = clean(r.author_login.as_deref().unwrap_or("ghost"));
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
-            "open".to_owned(),
+            match row.known {
+                Known::NotRead => format!("{} open or closed not known", t.icons.unknown),
+                Known::Left => row.issue.standing().words().to_owned(),
+                Known::Current | Known::Changed => "open".to_owned(),
+            },
             reporter.clone(),
         ];
         if row.tags.contains(&ngt_core::triage::Tag::FirstTime) {
@@ -2474,6 +2537,18 @@ impl TriageTab {
         parts.push(ago(now, r.created_at_ms));
         lines.extend(padded(&Line::styled(parts.join(" \u{b7} "), t.muted), cols));
         lines.push(Line::raw(""));
+        if row.known != Known::Current {
+            let words = match row.known {
+                Known::NotRead => format!(
+                    "Not read again: last read open {}. Open it with o to see.",
+                    ago(now, row.open_at_ms)
+                ),
+                Known::Left => "It closed, moved or was deleted since you decided.".into(),
+                _ => "GitHub updated it since ngt read it: who spoke last is not known.".into(),
+            };
+            lines.extend(padded(&Line::styled(words, t.warn), cols));
+            lines.push(Line::raw(""));
+        }
         lines.push(section_head("WHO SPOKE", "", cols, t));
         let member = match (&j.first_reply, j.member_known) {
             (_, false) => vec![Span::styled(
@@ -2502,7 +2577,7 @@ impl TriageTab {
                 ))],
                 _ => {
                     let mut s = vec![Span::styled("no reply yet", t.notable)];
-                    if let Some(from) = j.wait_from_ms {
+                    if let Some(from) = row.wait_from_ms() {
                         s.push(Span::raw(format!(" \u{b7} waits {}", age(now, from))));
                     }
                     s
@@ -3210,7 +3285,7 @@ fn row_line(
     let (why, staged) = why_text(row);
     let style = if staged {
         t.accent
-    } else if !row.judged.member_known {
+    } else if !row.judged.member_known || row.known != Known::Current {
         t.warn
     } else {
         t.muted

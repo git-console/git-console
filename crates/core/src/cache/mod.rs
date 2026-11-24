@@ -23,6 +23,7 @@ pub use issues::{
     ClosedIssue, IssuePage, IssuePreview, IssueTabSize, IssueTabView, RelatedRows, StoredIssue,
     StoredIssueDetail, StoredRelated,
 };
+pub use issues::{SaidNow, StateRead};
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
@@ -416,6 +417,29 @@ impl Cache {
     pub async fn triage_queue(&self, ask: QueueAsk) -> Result<crate::triage::Queue> {
         let host = self.account.host.clone();
         self.read(move |conn| triage::queue(conn, &host, &ask))
+            .await
+    }
+
+    /// The node IDs of the queue's rows whose state the last read of
+    /// their repo did not give (`triage::unseen`, #645).
+    pub async fn triage_unseen(&self, ask: QueueAsk) -> Result<Vec<String>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| triage::unseen(conn, &host, &ask))
+            .await
+    }
+
+    /// Store what the host says now of issues of one repo, read at
+    /// `read_ms` after its read that started at `began_ms`
+    /// (`triage::record_states`, #645): a closed or gone one leaves the
+    /// tab. Returns how many left.
+    pub async fn record_triage_states(
+        &self,
+        repo_db_id: u64,
+        began_ms: i64,
+        read_ms: i64,
+        states: Vec<(String, crate::triage::StateNow)>,
+    ) -> Result<usize> {
+        self.call(move |conn| triage::record_states(conn, repo_db_id, began_ms, read_ms, &states))
             .await
     }
 

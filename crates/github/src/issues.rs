@@ -578,20 +578,23 @@ fn bad(host: &Host, what: &str) -> Error {
 
 /// The issues of one search page. A row that is not an issue fails the
 /// read: the tab's query found pull requests, and a tab that skipped them
-/// would never count as complete. `denied`: the paths of the page's access errors; an issue whose close
-/// event has one has a closer that is not known.
+/// would never count as complete. `denied`: the paths of the page's
+/// access errors, for what they make not known of a row (`Denied`).
 pub fn to_records(
     host: &Host,
     search: Search,
     denied: &[Vec<serde_json::Value>],
 ) -> Result<Vec<IssueRecord>> {
-    let closer_hidden = |index: usize| {
-        denied.iter().any(|path| {
-            matches!(path.as_slice(), [s, nodes, i, event, ..]
+    let under = |index: usize| {
+        Denied::under(denied, |path| match path {
+            [s, nodes, i, rest @ ..]
                 if s.as_str() == Some("search")
                     && nodes.as_str() == Some("nodes")
-                    && i.as_u64() == Some(index as u64)
-                    && event.as_str() == Some("closeEvent"))
+                    && i.as_u64() == Some(index as u64) =>
+            {
+                Some(rest)
+            }
+            _ => None,
         })
     };
     search
@@ -608,14 +611,42 @@ pub fn to_records(
                         .into(),
                 });
             }
-            to_record(host, n, closer_hidden(i))
+            to_record(host, n, under(i))
         })
         .collect()
 }
 
-/// One issue's row from an answer. `closer_hidden`: an access error on
-/// its close event, so a `null` closer is not known.
-pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecord> {
+/// What an access error keeps of one issue: a `null` there is not known,
+/// never none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Denied {
+    pub closer: bool,
+    pub parent: bool,
+    pub duplicate_of: bool,
+}
+
+impl Denied {
+    /// From the paths of the answer's access errors. `rest`: the path
+    /// below the issue's node; `None`: another node's.
+    fn under<'a>(
+        paths: &'a [Vec<serde_json::Value>],
+        rest: impl Fn(&'a [serde_json::Value]) -> Option<&'a [serde_json::Value]>,
+    ) -> Self {
+        let mut out = Self::default();
+        for path in paths {
+            match rest(path).and_then(|r| r.first()?.as_str()) {
+                Some("closeEvent") => out.closer = true,
+                Some("parent") => out.parent = true,
+                Some("duplicateOf") => out.duplicate_of = true,
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// One issue's row from an answer.
+pub fn to_record(host: &Host, n: Node, denied: Denied) -> Result<IssueRecord> {
     let bad = |what: &str| bad(host, what);
     let repo = n.repository.ok_or_else(|| bad("repository"))?;
     let state = match n.state.as_deref() {
@@ -646,22 +677,23 @@ pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecor
         .collect();
     // An assignee the token cannot see is left out of the list, never
     // out of the count.
-    let link = |l: Option<Option<LinkNode>>| -> Result<Option<Option<IssueLink>>> {
-        l.map(|l| {
-            l.map(|l| {
-                Ok(IssueLink {
-                    repo_db_id: l
-                        .repository
-                        .database_id
-                        .filter(|v| *v > 0)
-                        .ok_or_else(|| bad("linked issue's repository"))?,
-                    full_name: l.repository.name_with_owner,
-                    number: l.number,
+    let link = |l: Option<Option<LinkNode>>, kept: bool| -> Result<Option<Option<IssueLink>>> {
+        l.filter(|l| l.is_some() || !kept)
+            .map(|l| {
+                l.map(|l| {
+                    Ok(IssueLink {
+                        repo_db_id: l
+                            .repository
+                            .database_id
+                            .filter(|v| *v > 0)
+                            .ok_or_else(|| bad("linked issue's repository"))?,
+                        full_name: l.repository.name_with_owner,
+                        number: l.number,
+                    })
                 })
+                .transpose()
             })
             .transpose()
-        })
-        .transpose()
     };
     // A reason new to ngt, or one that does not fit the state, is not
     // known, never a guess. Its text stays out of the log.
@@ -694,7 +726,7 @@ pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecor
         IssueState::Open => None,
         IssueState::Closed => n
             .close_event
-            .map(|e| closer(host, e, closer_hidden))
+            .map(|e| closer(host, e, denied.closer))
             .transpose()?,
     };
     Ok(IssueRecord {
@@ -752,8 +784,8 @@ pub fn to_record(host: &Host, n: Node, closer_hidden: bool) -> Result<IssueRecor
                 blocking_open: d.blocking,
                 blocking_total: d.total_blocking,
             }),
-        parent: link(n.parent)?,
-        duplicate_of: link(n.duplicate_of)?,
+        parent: link(n.parent, denied.parent)?,
+        duplicate_of: link(n.duplicate_of, denied.duplicate_of)?,
         created_at_ms: time(n.created_at.as_deref(), "creation time")?,
         updated_at_ms: time(Some(&updated_raw), "update time")?,
         host_updated_at: updated_raw,
@@ -1047,7 +1079,7 @@ pub fn to_detail(host: &Host, mut n: Node) -> Result<(IssueDetailRecord, Older)>
         .filter_map(|t| t.from_repository?.database_id.filter(|v| *v > 0))
         .collect();
     // A detail read fails on any access error (`Client::graphql`).
-    let issue = to_record(host, n, false)?;
+    let issue = to_record(host, n, Denied::default())?;
     let own = format!("{}#{}", issue.repo.full_name, issue.number);
     let timeline = timeline(host, t, &own)?;
     let older = info
@@ -1292,8 +1324,7 @@ pub async fn related(
 }
 
 /// The links of an issue from `RELATED`'s answer. `denied`: the paths of
-/// its access errors; a row whose close event has one has a closer that
-/// is not known, as in a search page.
+/// its access errors, as in a search page.
 pub fn to_related(
     host: &Host,
     n: RelatedNode,
@@ -1305,21 +1336,17 @@ pub fn to_related(
             what: "issue".into(),
         });
     }
-    let closer_hidden = |field: &str, index: Option<usize>| {
-        denied.iter().any(|path| {
-            let path: Vec<serde_json::Value> = path.iter().skip(1).cloned().collect();
-            match (path.as_slice(), index) {
-                ([f, nodes, i, event, ..], Some(index)) => {
-                    f.as_str() == Some(field)
-                        && nodes.as_str() == Some("nodes")
-                        && i.as_u64() == Some(index as u64)
-                        && event.as_str() == Some("closeEvent")
-                }
-                ([f, event, ..], None) => {
-                    f.as_str() == Some(field) && event.as_str() == Some("closeEvent")
-                }
-                _ => false,
+    let under = |field: &str, index: Option<usize>| {
+        Denied::under(denied, |path| match (path, index) {
+            ([_, f, nodes, i, rest @ ..], Some(index))
+                if f.as_str() == Some(field)
+                    && nodes.as_str() == Some("nodes")
+                    && i.as_u64() == Some(index as u64) =>
+            {
+                Some(rest)
             }
+            ([_, f, rest @ ..], None) if f.as_str() == Some(field) => Some(rest),
+            _ => None,
         })
     };
     let list = |field: &str, l: RelatedList| -> Result<Related> {
@@ -1329,7 +1356,7 @@ pub fn to_related(
             if node.typename != "Issue" {
                 return Err(bad(host, "related issue"));
             }
-            issues.push(to_record(host, node, closer_hidden(field, Some(i)))?);
+            issues.push(to_record(host, node, under(field, Some(i)))?);
         }
         Ok(Related {
             total: l.total_count.max(issues.len() as u64),
@@ -1344,9 +1371,7 @@ pub fn to_related(
     let parent = match n.parent {
         None => return Err(bad(host, "parent")),
         Some(None) => None,
-        Some(Some(p)) if p.typename == "Issue" => {
-            Some(to_record(host, p, closer_hidden("parent", None))?)
-        }
+        Some(Some(p)) if p.typename == "Issue" => Some(to_record(host, p, under("parent", None))?),
         Some(Some(_)) => return Err(bad(host, "parent")),
     };
     Ok(IssueRelated {
@@ -1508,6 +1533,72 @@ mod tests {
                 oid: "e26c375d44cdec8039b1ee11e6eac84f0574a623".into()
             }
         );
+    }
+
+    /// An access error on the parent or the duplicate (an organization
+    /// keeps it from the token) makes it not known, never none (#645):
+    /// for a search row and for a row of an issue's links.
+    #[test]
+    fn a_denied_parent_or_duplicate_is_not_known() {
+        let answer: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/issue_search_cli_parent.json"
+        ))
+        .unwrap();
+        let data = || -> SearchData { serde_json::from_value(answer["data"].clone()).unwrap() };
+        let host = Host::github_com();
+        let plain = to_records(&host, data().search, &[]).unwrap();
+        let at = plain
+            .iter()
+            .position(|i| i.parent == Some(None) && i.duplicate_of == Some(None))
+            .unwrap();
+        let path = |field: &str| serde_json::json!(["search", "nodes", at, field]);
+        let denied: Vec<Vec<serde_json::Value>> = ["parent", "duplicateOf"]
+            .map(|f| path(f).as_array().unwrap().clone())
+            .to_vec();
+        for (n, (field, want)) in [
+            ("parent", (None, Some(None))),
+            ("duplicateOf", (Some(None), None)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = to_records(&host, data().search, &denied[n..=n]).unwrap();
+            assert_eq!(
+                (got[at].parent.clone(), got[at].duplicate_of.clone()),
+                want,
+                "{field}"
+            );
+            let same = |i: usize| got[i].parent == plain[i].parent;
+            assert!((0..got.len()).filter(|i| *i != at).all(same));
+        }
+        // The same of the links read: a sub-issue, and the parent's own.
+        let node = answer["data"]["search"]["nodes"][at].clone();
+        let related = serde_json::json!({
+            "__typename": "Issue",
+            "subIssues": { "totalCount": 1, "nodes": [node] },
+            "parent": node,
+        });
+        let read = |denied: &[Vec<serde_json::Value>]| {
+            let n: RelatedNode = serde_json::from_value(related.clone()).unwrap();
+            to_related(&host, n, denied).unwrap()
+        };
+        let free = read(&[]);
+        assert_eq!(free.sub_issues.issues[0].parent, Some(None));
+        let list = |v: serde_json::Value| v.as_array().unwrap().clone();
+        let got = read(&[
+            list(serde_json::json!([
+                "node",
+                "subIssues",
+                "nodes",
+                0,
+                "parent"
+            ])),
+            list(serde_json::json!(["node", "parent", "duplicateOf"])),
+        ]);
+        assert_eq!(got.sub_issues.issues[0].parent, None);
+        assert_eq!(got.sub_issues.issues[0].duplicate_of, Some(None));
+        assert_eq!(got.parent.as_ref().unwrap().duplicate_of, None);
+        assert_eq!(got.parent.as_ref().unwrap().parent, Some(None));
     }
 
     /// A reopened issue is open with its reason, and keeps no closer: its

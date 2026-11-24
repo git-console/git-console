@@ -94,6 +94,8 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("triage_repos", "fetched_at_ms"),
     ("issue_triage_facts", "fetched_at_ms"),
     ("issue_triage_asked", "asked_at_ms"),
+    // States read after a cut triage read (schema step 87, #645).
+    ("issue_state_reads", "read_ms"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -25,10 +25,18 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 86 (#634): no `isRequired` of a check. Run it first in
+/// Undoes step 87 (#645): no state checks of triage rows. Run it first in
+/// a test that sets `user_version` to 86. The other `UNDO_` texts undo
+/// it too, as for `UNDO_85`.
+const UNDO_87: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
+";
+
+/// Undoes steps 87 and 86 (#645, #634): no `isRequired` of a check. Run it first in
 /// a test that sets `user_version` to 85. The other `UNDO_` texts undo
 /// it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ";
 
@@ -38,6 +46,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ";
@@ -46,6 +55,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -56,6 +66,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -68,6 +79,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -81,6 +93,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -94,6 +107,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -109,6 +123,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -125,6 +140,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -145,6 +161,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -191,6 +208,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -245,6 +263,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
@@ -21938,8 +21957,6 @@ mod triage {
             total: issues.len() as u64,
             issues,
             complete,
-            covers_after_ms: None,
-            intake_read: None,
         }
     }
 
@@ -22048,13 +22065,13 @@ mod triage {
         assert_eq!(q.rows().next().unwrap().facts.said.len(), 1);
     }
 
-    /// A read cut at the limit (review of #610) drops the rows it covers
-    /// but did not return: one stored as updated after the oldest update
-    /// the read reached (it closed on GitHub), and one with the intake
-    /// label when every labelled issue was read. An older row stays: the
-    /// cut read does not reach it.
+    /// A read that is not whole removes nothing by itself (review of
+    /// #655): a row it did not return, newer than the oldest one it did or
+    /// with the intake label, can be open (an update during the walk moved
+    /// it past the cursor). It is not known until its state is read.
     #[tokio::test]
-    async fn a_cut_read_drops_only_the_rows_it_covers() {
+    async fn a_cut_read_removes_nothing_by_itself() {
+        use crate::triage::Known;
         let dir = Dir::new("triage-cut");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         cache
@@ -22078,47 +22095,504 @@ mod triage {
             at(2, NOW - 2 * DAY, None),
             at(3, NOW - 9 * DAY, None),
             at(4, NOW - 9 * DAY, Some("Needs-Triage")),
-            at(5, NOW - 9 * DAY, None),
         ];
         cache
             .record_triage_read(7, NOW - 5, NOW - 4, read(first, true))
             .await
             .unwrap();
-        let mut cut = read(
+        let cut = read(
             vec![at(1, NOW - DAY, None), at(5, NOW - 3 * DAY, None)],
             false,
         );
-        cut.covers_after_ms = Some(NOW - 3 * DAY);
-        // #2 closed: its stored update is after the cut. #3 is older than
-        // the cut: not known. #4 had the intake label, and every labelled
-        // issue was read.
-        cut.intake_read = Some("needs-triage".into());
         let r = cache
-            .record_triage_read(7, NOW - 3, NOW - 2, cut.clone())
-            .await
-            .unwrap();
-        assert_eq!(r.members_removed, 2);
-        let q = cache.triage_queue(ask(vec![7])).await.unwrap();
-        let mut left: Vec<u64> = q.rows().map(|r| r.issue.record.number).collect();
-        left.sort_unstable();
-        assert_eq!(left, [1, 3, 5]);
-        // A cut read that covers nothing drops nothing.
-        cut.covers_after_ms = None;
-        cut.intake_read = None;
-        let r = cache
-            .record_triage_read(7, NOW - 1, NOW, cut)
+            .record_triage_read(7, NOW - 3, NOW - 2, cut)
             .await
             .unwrap();
         assert_eq!(r.members_removed, 0);
+        let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+        let mut known: Vec<(u64, bool)> = q
+            .rows()
+            .map(|r| (r.issue.record.number, r.known == Known::Current))
+            .collect();
+        known.sort_unstable();
         assert_eq!(
+            known,
+            [(1, true), (2, false), (3, false), (4, false), (5, true)]
+        );
+    }
+
+    /// A closed or gone state, and a whole read that does not return an
+    /// issue, hold everywhere the cache answers for the issue, not only in
+    /// the queue (review of #655): its row, the issue page, the similar
+    /// titles. A newer read of the issue ends it; an older one does not.
+    #[tokio::test]
+    async fn a_closed_state_holds_wherever_the_issue_shows() {
+        use crate::cache::SaidNow;
+        use crate::issues::Standing;
+        use crate::triage::StateNow;
+        let title = |n: u64| format!("Invoice sync fails with code {n}");
+        let one = |n: u64| open(7, n, &title(n));
+        let updated = one(1).issue.updated_at_ms;
+        for (name, state, standing, words) in [
+            (
+                "closed",
+                Some(StateNow::Closed {
+                    updated_at_ms: updated + 5,
+                }),
+                Standing::Closed,
+                "closed",
+            ),
+            (
+                "gone",
+                Some(StateNow::Gone),
+                Standing::NotKnown,
+                "open or closed not known",
+            ),
+            ("left", None, Standing::NotKnown, "open or closed not known"),
+            ("not-read", None, Standing::Open, "open or closed not known"),
+        ] {
+            let dir = Dir::new(&format!("triage-state-{name}"));
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
             cache
-                .triage_queue(ask(vec![7]))
+                .record_triage_repos(vec![repo(7, "WRITE")], NOW - 10)
+                .await
+                .unwrap();
+            cache
+                .record_triage_read(7, NOW - 9, NOW - 9, read(vec![one(1), one(2)], true))
+                .await
+                .unwrap();
+            let standing_of = |n: u64| {
+                let cache = cache.clone();
+                async move {
+                    let i = cache.issue(super::issues::id(7, n)).await.unwrap().unwrap();
+                    (i.standing(), i.state_read, i.record)
+                }
+            };
+            let similar = || {
+                let cache = cache.clone();
+                async move {
+                    let found = cache
+                        .similar_issues(super::issues::id(7, 2), title(2))
+                        .await
+                        .unwrap();
+                    found[0].standing
+                }
+            };
+            assert_eq!(standing_of(1).await.0, Standing::Open, "{name}");
+            assert_eq!(similar().await, "open", "{name}");
+            cache
+                .record_triage_read(7, NOW - 5, NOW - 5, read(vec![one(2)], name == "left"))
+                .await
+                .unwrap();
+            if let Some(state) = state {
+                cache
+                    .record_triage_states(
+                        7,
+                        NOW - 5,
+                        NOW - 4,
+                        vec![(super::issues::issue(7, 1, NOW).node_id, state)],
+                    )
+                    .await
+                    .unwrap();
+            }
+            let (got, read_, record) = standing_of(1).await;
+            assert_eq!(got, standing, "{name}");
+            assert_eq!(similar().await, words, "{name}");
+            let page = cache
+                .issue_page(super::issues::id(7, 1), TriageConfig::default())
                 .await
                 .unwrap()
-                .rows()
-                .count(),
-            3
+                .unwrap();
+            assert_eq!(page.issue.standing(), standing, "{name}");
+            if name == "closed" {
+                let s = read_.unwrap();
+                assert_eq!((s.said, s.at_ms), (SaidNow::Closed, NOW - 4));
+                assert_eq!(record.state, IssueState::Closed);
+                // Why, when and by whom is not known, never "no reason".
+                assert!(!record.state_reason_known);
+                assert_eq!((record.closed_at_ms, record.closer), (None, None));
+            }
+            // An older read of the issue ends nothing; a newer one does.
+            let detail = |updated: i64| {
+                let mut issue = one(1).issue;
+                issue.updated_at_ms = updated;
+                crate::issues::IssueDetailRecord {
+                    issue,
+                    comments_total: 0,
+                    comments: vec![],
+                    older: false,
+                    timeline: crate::issues::Timeline::default(),
+                    transferred_from: vec![],
+                }
+            };
+            cache
+                .record_issue_detail(NOW - 8, detail(updated), None)
+                .await
+                .unwrap();
+            assert_eq!(standing_of(1).await.0, standing, "{name}: an older read");
+            cache
+                .record_issue_detail(NOW - 1, detail(updated + 9), None)
+                .await
+                .unwrap();
+            assert_eq!(standing_of(1).await.0, Standing::Open, "{name}: reopened");
+            assert_eq!(similar().await, "open", "{name}: reopened");
+        }
+    }
+
+    /// The facts are current only for the issue's newest update the cache
+    /// holds (review of #655): a later read of the issue alone makes them
+    /// old, for a row the read returned and for one its state read.
+    #[tokio::test]
+    async fn facts_of_an_older_update_are_not_current() {
+        use crate::triage::{Known, StateNow};
+        let dir = Dir::new("triage-facts-old");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW - 10)
+            .await
+            .unwrap();
+        let all = || vec![open(7, 1, "a"), open(7, 2, "b"), open(7, 3, "c")];
+        cache
+            .record_triage_read(7, NOW - 9, NOW - 9, read(all(), true))
+            .await
+            .unwrap();
+        let updated = open(7, 1, "a").issue.updated_at_ms;
+        let newer = |n: u64| {
+            let mut issue = open(7, n, "x").issue;
+            issue.updated_at_ms = updated + 1;
+            issue
+        };
+        let known = || async {
+            let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+            let mut k: Vec<(u64, Known)> =
+                q.rows().map(|r| (r.issue.record.number, r.known)).collect();
+            k.sort_by_key(|(n, _)| *n);
+            k.into_iter().map(|(_, k)| k).collect::<Vec<_>>()
+        };
+        assert_eq!(known().await, [Known::Current; 3]);
+        // A detail read of #1, a tab read of #2: both after the facts.
+        cache
+            .record_issue_detail(
+                NOW - 8,
+                crate::issues::IssueDetailRecord {
+                    issue: newer(1),
+                    comments_total: 0,
+                    comments: vec![],
+                    older: false,
+                    timeline: crate::issues::Timeline::default(),
+                    transferred_from: vec![],
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let tab = crate::issues::TabFetch {
+            tab_key: "is:issue".into(),
+            started_ms: NOW - 8,
+            finished_ms: NOW - 8,
+            search: crate::issues::IssueSearch {
+                issues: vec![newer(2)],
+                complete: true,
+                total: 1,
+                hidden: None,
+                read_all: true,
+            },
+        };
+        cache.record_issue_tab(tab).await.unwrap();
+        assert_eq!(
+            known().await,
+            [Known::Changed, Known::Changed, Known::Current]
         );
+        // After a cut read: the host's state is of that newer update.
+        cache
+            .record_triage_read(7, NOW - 5, NOW - 5, read(vec![open(7, 3, "c")], false))
+            .await
+            .unwrap();
+        let state = |n: u64| {
+            (
+                super::issues::issue(7, n, NOW).node_id,
+                StateNow::Open {
+                    updated_at_ms: updated + 1,
+                },
+            )
+        };
+        cache
+            .record_triage_states(7, NOW - 5, NOW - 4, vec![state(1), state(2)])
+            .await
+            .unwrap();
+        assert_eq!(
+            known().await,
+            [Known::Changed, Known::Changed, Known::Current]
+        );
+    }
+
+    /// A decision a send claimed stays on screen when its issue leaves
+    /// (review of #655): it is the only sign that a write may have gone
+    /// out. After a state read and after a whole read, past the daily
+    /// prune, and with the issue not in the cache it is counted. A staged
+    /// one too.
+    #[tokio::test]
+    async fn a_decision_on_an_issue_that_left_stays_on_screen() {
+        use crate::triage::{Known, StateNow};
+        for whole in [false, true] {
+            let dir = Dir::new(&format!("triage-left-{whole}"));
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            let id = |n| IssueId {
+                host: Host::github_com(),
+                repo_db_id: 7,
+                number: n,
+            };
+            cache
+                .record_triage_repos(vec![repo(7, "WRITE")], NOW - 10)
+                .await
+                .unwrap();
+            let all = vec![open(7, 1, "a"), open(7, 2, "b"), open(7, 3, "c")];
+            cache
+                .record_triage_read(7, NOW - 9, NOW - 9, read(all, true))
+                .await
+                .unwrap();
+            for n in [1, 2] {
+                cache
+                    .stage_triage(id(n), "t".into(), vec![Write::Lock], NOW)
+                    .await
+                    .unwrap();
+            }
+            let one = cache.triage_staged().await.unwrap()[0].clone();
+            assert!(cache.claim_triage(id(1), one.seq, NOW).await.unwrap());
+            cache
+                .record_triage_read(7, NOW - 5, NOW - 5, read(vec![open(7, 3, "c")], whole))
+                .await
+                .unwrap();
+            if !whole {
+                let states = [1, 2]
+                    .map(|n| {
+                        let node = super::issues::issue(7, n, NOW).node_id;
+                        (node, StateNow::Closed { updated_at_ms: NOW })
+                    })
+                    .to_vec();
+                cache
+                    .record_triage_states(7, NOW - 5, NOW - 4, states)
+                    .await
+                    .unwrap();
+            }
+            let shown = || async {
+                let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+                let known: Vec<Known> = q
+                    .rows()
+                    .filter(|r| r.staged.is_some())
+                    .map(|r| r.known)
+                    .collect();
+                (
+                    numbers(&q, Lane::Sending),
+                    numbers(&q, Lane::Staged),
+                    known,
+                    q.decisions_not_shown,
+                )
+            };
+            let want = (vec![1], vec![2], vec![Known::Left; 2], 0);
+            assert_eq!(shown().await, want, "whole {whole}");
+            cache.prune(NOW + 40 * DAY, vec![]).await.unwrap();
+            assert_eq!(shown().await, want, "whole {whole}: past the prune");
+            // No state read asks for them again.
+            assert!(cache.triage_unseen(ask(vec![7])).await.unwrap().is_empty());
+            // The issue is not in the cache (a rebuild): counted.
+            cache
+                .call(|c| {
+                    c.execute("DELETE FROM issues WHERE number = 1", [])
+                        .map_err(|e| Error::cache("drop an issue", e))
+                })
+                .await
+                .unwrap();
+            assert_eq!(shown().await, (vec![], vec![2], vec![Known::Left], 1));
+        }
+    }
+
+    /// A state is stored only for the read it followed, and only for a row
+    /// that read did not return (#645): a later read, another repo's
+    /// issue and a returned row keep what is stored.
+    #[tokio::test]
+    async fn a_state_changes_only_the_rows_its_read_did_not_return() {
+        use crate::triage::{Known, StateNow};
+        let dir = Dir::new("triage-states");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE"), repo(8, "WRITE")], NOW - 10)
+            .await
+            .unwrap();
+        let two = || vec![open(7, 1, "one"), open(7, 2, "two")];
+        cache
+            .record_triage_read(7, NOW - 9, NOW - 9, read(two(), true))
+            .await
+            .unwrap();
+        cache
+            .record_triage_read(8, NOW - 9, NOW - 9, read(vec![open(8, 3, "x")], true))
+            .await
+            .unwrap();
+        cache
+            .record_triage_read(7, NOW - 5, NOW - 5, read(vec![open(7, 1, "one")], false))
+            .await
+            .unwrap();
+        let node = |repo: u64, n: u64| super::issues::issue(repo, n, NOW).node_id;
+        let closed = |id: String| vec![(id, StateNow::Closed { updated_at_ms: NOW })];
+        let shown = || async {
+            let q = cache.triage_queue(ask(vec![7, 8])).await.unwrap();
+            let mut n: Vec<(u64, Known)> =
+                q.rows().map(|r| (r.issue.record.number, r.known)).collect();
+            n.sort_by_key(|(n, _)| *n);
+            n
+        };
+        let before = [
+            (1, Known::Current),
+            (2, Known::NotRead),
+            (3, Known::Current),
+        ];
+        assert_eq!(shown().await, before);
+        for (began, id) in [
+            (NOW - 9, node(7, 2)), // an older read's state
+            (NOW - 1, node(7, 2)), // a read that is not stored
+            (NOW - 5, node(7, 1)), // the read returned it
+            (NOW - 5, node(8, 3)), // another repo's
+            (NOW - 5, "I_other".into()),
+        ] {
+            let left = cache
+                .record_triage_states(7, began, began, closed(id))
+                .await
+                .unwrap();
+            assert_eq!(left, 0);
+        }
+        assert_eq!(shown().await, before);
+        // Open and unchanged; then the facts' update is older than GitHub's.
+        let updated = open(7, 2, "two").issue.updated_at_ms;
+        for (at, known) in [(updated, Known::Current), (updated + 1, Known::Changed)] {
+            let now = vec![(node(7, 2), StateNow::Open { updated_at_ms: at })];
+            cache
+                .record_triage_states(7, NOW - 5, NOW - 5, now)
+                .await
+                .unwrap();
+            assert_eq!(shown().await[1], (2, known));
+        }
+        // A read of the issue alone makes its row newer, not its facts.
+        let mut newer = super::issues::issue(7, 2, updated + 1);
+        newer.state = IssueState::Open;
+        (newer.state_reason, newer.closer, newer.closed_at_ms) = (None, None, None);
+        let detail = crate::issues::IssueDetailRecord {
+            issue: newer,
+            comments_total: 0,
+            comments: vec![],
+            older: false,
+            timeline: crate::issues::Timeline::default(),
+            transferred_from: vec![],
+        };
+        cache
+            .record_issue_detail(NOW - 4, detail, None)
+            .await
+            .unwrap();
+        assert_eq!(shown().await[1], (2, Known::Changed));
+        let left = cache
+            .record_triage_states(7, NOW - 5, NOW - 5, closed(node(7, 2)))
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+        assert_eq!(shown().await.len(), 2);
+    }
+
+    /// Issue #645: a repo with more labels than read and no known one
+    /// among them has no known intake label: an issue that carries a known
+    /// name still waits by rule 4, and no repo is said to have none.
+    #[tokio::test]
+    async fn a_cut_label_list_never_says_no_intake_label() {
+        let dir = Dir::new("triage-labels-cut");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut cut = repo(7, "WRITE");
+        cut.labels = vec!["bug".into()];
+        cut.labels_total = 120;
+        let mut whole = repo(8, "WRITE");
+        whole.labels = vec!["bug".into()];
+        whole.labels_total = 1;
+        cache
+            .record_triage_repos(vec![cut, whole], NOW - 10)
+            .await
+            .unwrap();
+        for id in [7, 8] {
+            let mut i = open(id, id, "an issue");
+            // A member answered: only the label keeps it in the queue.
+            i.facts.said[0].association = "MEMBER".into();
+            i.facts.said[0].kind = AuthorKind::User;
+            i.issue.labels = vec![Label {
+                name: "Needs-Triage".into(),
+                color: "ededed".into(),
+            }];
+            i.issue.labels_total = 1;
+            cache
+                .record_triage_read(id, NOW - 5, NOW - 5, read(vec![i], true))
+                .await
+                .unwrap();
+        }
+        let q = cache.triage_queue(ask(vec![7, 8])).await.unwrap();
+        let of = |id: u64| q.repos.iter().find(|r| r.repo_db_id == id).unwrap();
+        assert_eq!(
+            (of(7).intake.as_deref(), of(7).intake_unknown),
+            (None, true)
+        );
+        assert_eq!(
+            (of(8).intake.as_deref(), of(8).intake_unknown),
+            (None, false)
+        );
+        assert!(of(7).needs_info_unknown && !of(8).needs_info_unknown);
+        assert_eq!(numbers(&q, Lane::New), [7]);
+    }
+
+    /// Issue #645: a read that could not see the parent or the duplicate
+    /// keeps the stored ones while the issue's update is the same; after a
+    /// newer update they are not known. A read that says "none" replaces
+    /// them.
+    #[tokio::test]
+    async fn a_denied_parent_keeps_the_stored_one() {
+        use crate::issues::IssueLink;
+        let dir = Dir::new("issue-parent-denied");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let link = IssueLink {
+            repo_db_id: 7,
+            full_name: "org/repo7".into(),
+            number: 9,
+        };
+        let known = Some(Some(link));
+        let mut started = NOW;
+        let mut store = |parent: Option<Option<IssueLink>>, updated: i64| {
+            let mut i = open(7, 1, "a").issue;
+            i.updated_at_ms = updated;
+            (i.parent, i.duplicate_of) = (parent.clone(), parent);
+            started += 1;
+            let (cache, at) = (cache.clone(), started);
+            async move {
+                let fetch = crate::issues::TabFetch {
+                    tab_key: "t".into(),
+                    started_ms: at,
+                    finished_ms: at,
+                    search: crate::issues::IssueSearch {
+                        issues: vec![i.clone()],
+                        complete: true,
+                        total: 1,
+                        hidden: None,
+                        read_all: true,
+                    },
+                };
+                cache.record_issue_tab(fetch).await.unwrap();
+                let r = cache
+                    .issue(super::issues::id(7, 1))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .record;
+                (r.parent, r.duplicate_of)
+            }
+        };
+        let both = |v: Option<Option<IssueLink>>| (v.clone(), v);
+        assert_eq!(store(known.clone(), NOW).await, both(known.clone()));
+        assert_eq!(store(None, NOW).await, both(known.clone()), "kept");
+        assert_eq!(store(Some(None), NOW).await, both(Some(None)), "none");
+        assert_eq!(store(known.clone(), NOW).await, both(known));
+        assert_eq!(store(None, NOW + 1).await, both(None), "not known");
     }
 
     /// A send claims a decision before its first write (review of #610):
@@ -22402,10 +22876,11 @@ mod triage {
         )
         .unwrap();
         for bad in [
-            "INSERT INTO issue_triage_facts VALUES (1, 1, '[{},{}]', 1, '[]', '[]', 0, NULL, '{}', 0)",
-            "INSERT INTO issue_triage_facts VALUES (1, 1, '{}', 0, '[]', '[]', 0, NULL, '{}', 0)",
-            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[[1,2]]', '[]', 0, NULL, '{}', 0)",
-            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[]', '[]', 0, '{}', '{}', 0)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '[{},{}]', 1, '[]', '[]', 0, NULL, '{}', 0, 1)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '{}', 0, '[]', '[]', 0, NULL, '{}', 0, 1)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[[1,2]]', '[]', 0, NULL, '{}', 0, 1)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[]', '[]', 0, '{}', '{}', 0, 1)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[]', '[]', 0, NULL, '{}', 0, 0)",
             "INSERT INTO triage_repos VALUES (7, 1, '', 1, 0, NULL, '[]', 0, NULL)",
             "INSERT INTO triage_repos VALUES (7, 1, 'READ', 1, 0, NULL, '[\"a\"]', 0, NULL)",
             "INSERT INTO issue_triage_asked VALUES ('pr:gh:7:1', 1)",
@@ -22413,9 +22888,66 @@ mod triage {
             assert!(conn.execute_batch(bad).is_err(), "{bad}");
         }
         conn.execute_batch(
-            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[]', '[]', 0, NULL, '{}', 0)",
+            "INSERT INTO issue_triage_facts VALUES (1, 1, '[]', 0, '[]', '[]', 0, NULL, '{}', 0, 1)",
         )
         .unwrap();
+    }
+
+    /// Step 87 upgrades a cache in place (#645): the rows and their facts
+    /// stay. Facts take the update of the read that stored their row; the
+    /// facts of a row that was read again since have none, and are not
+    /// current until the next read (review of #655).
+    #[tokio::test]
+    async fn step_87_upgrades_in_place() {
+        use crate::triage::Known;
+        let dir = Dir::new("triage-upgrade-87");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_triage_repos(vec![repo(7, "WRITE")], NOW)
+                .await
+                .unwrap();
+            let two = vec![open(7, 1, "a"), open(7, 2, "b")];
+            cache
+                .record_triage_read(7, NOW, NOW, read(two, true))
+                .await
+                .unwrap();
+            let detail = crate::issues::IssueDetailRecord {
+                issue: open(7, 2, "b").issue,
+                comments_total: 0,
+                comments: vec![],
+                older: false,
+                timeline: crate::issues::Timeline::default(),
+                transferred_from: vec![],
+            };
+            cache
+                .record_issue_detail(NOW + 5, detail, None)
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_87).unwrap();
+        conn.execute_batch("PRAGMA user_version = 86;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+        let mut known: Vec<(u64, Known)> =
+            q.rows().map(|r| (r.issue.record.number, r.known)).collect();
+        known.sort_by_key(|(n, _)| *n);
+        assert_eq!(known, [(1, Known::Current), (2, Known::Changed)]);
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        for bad in [
+            "INSERT INTO issue_state_reads VALUES (2, 0, 1, 'open', 1)",
+            "INSERT INTO issue_state_reads VALUES (2, 1, 1, 'open', NULL)",
+            "INSERT INTO issue_state_reads VALUES (2, 1, 1, 'gone', 1)",
+            "INSERT INTO issue_state_reads VALUES (2, 1, 1, 'shut', NULL)",
+        ] {
+            assert!(conn.execute_batch(bad).is_err(), "{bad}");
+        }
     }
 
     /// Step 78 upgrades a cache in place: the rows stay, the tables come.

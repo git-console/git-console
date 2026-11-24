@@ -90,6 +90,8 @@ fn rules() -> Rules {
         maintainers: vec!["maya".into()],
         intake: Some("needs-triage".into()),
         needs_info: Some("needs-info".into()),
+        intake_unknown: false,
+        needs_info_unknown: false,
         viewer: Some("me".into()),
         window_ms: 30 * DAY_MS,
     }
@@ -330,6 +332,7 @@ fn snoozes_and_lanes() {
                 moved_to: None,
                 ship: crate::issues::Ship::NotMerged,
                 ship_at: None,
+                state_read: None,
             },
             facts: f,
             judged,
@@ -348,6 +351,8 @@ fn snoozes_and_lanes() {
                 sending: false,
             }),
             facts_at_ms: 0,
+            known: Known::Current,
+            open_at_ms: 0,
         }
     };
     let rows = vec![
@@ -363,7 +368,7 @@ fn snoozes_and_lanes() {
         until_ms: NOW + DAY_MS,
         activity: activity(&snoozed_one.issue.record, &snoozed_one.facts),
     };
-    let (lanes, _, snoozed) = lanes(rows.clone(), std::slice::from_ref(&snooze), NOW);
+    let (lanes, _, _, snoozed) = lanes(rows.clone(), std::slice::from_ref(&snooze), NOW);
     let numbers = |l: &[(Lane, Vec<Row>)], lane: Lane| -> Vec<u64> {
         l.iter()
             .find(|(x, _)| *x == lane)
@@ -383,7 +388,7 @@ fn snoozes_and_lanes() {
 }
 
 fn lanes_of(rows: Vec<Row>, snooze: &Snooze) -> usize {
-    lanes(rows, std::slice::from_ref(snooze), NOW).2.len()
+    lanes(rows, std::slice::from_ref(snooze), NOW).3.len()
 }
 
 /// A decision's writes go in a fixed order: the comment first, so the
@@ -532,6 +537,7 @@ fn a_staged_write_to_another_repo_takes_its_label() {
                 moved_to: None,
                 ship: crate::issues::Ship::NotMerged,
                 ship_at: None,
+                state_read: None,
             },
             facts: f,
             judged,
@@ -550,6 +556,8 @@ fn a_staged_write_to_another_repo_takes_its_label() {
                 sending: false,
             }),
             facts_at_ms: 0,
+            known: Known::Current,
+            open_at_ms: 0,
         };
         let q = Queue {
             lanes: vec![(Lane::Staged, vec![row])],
@@ -585,5 +593,131 @@ fn a_staged_write_to_another_repo_takes_its_label() {
         let r = records(writes.clone());
         assert_eq!(r[1]["trust"], label(c), "{writes:?}");
         assert_eq!(r[0]["trust"], label(c), "{writes:?}");
+    }
+}
+
+/// #645: the records of a row that was not read again, and of one updated
+/// since its read: no wait, the state as known, and the counts apart. A
+/// repo's label that is not known is `unknown` with why, never `null`.
+#[test]
+fn records_say_what_was_not_read_again() {
+    let row = |number: u64, known: Known| {
+        let mut i = issue(&[]);
+        i.number = number;
+        let f = facts(Vec::new(), Vec::new());
+        let judged = judge(&i, &f, &rules(), None, NOW);
+        assert!(judged.wait_from_ms.is_some());
+        Row {
+            issue: crate::cache::StoredIssue {
+                id: i.id(&ngt_proto::Host::github_com()),
+                record: i,
+                fetched_at_ms: 0,
+                fixes_at_ms: None,
+                moved_to: None,
+                ship: crate::issues::Ship::NotMerged,
+                ship_at: None,
+                state_read: None,
+            },
+            facts: f,
+            judged,
+            tags: Vec::new(),
+            similar: Vec::new(),
+            staged: None,
+            facts_at_ms: 1,
+            known,
+            open_at_ms: 5,
+        }
+    };
+    let repo = |labels_total: u64, intake: Option<&str>, unknown: bool| RepoState {
+        full_name: "o/r".into(),
+        repo_db_id: 7,
+        private: false,
+        permission: None,
+        triaged: true,
+        creation_policy: None,
+        sync: None,
+        stored: 3,
+        intake: intake.map(str::to_owned),
+        needs_info: None,
+        intake_unknown: unknown,
+        needs_info_unknown: unknown,
+        labels: Vec::new(),
+        labels_total,
+        issue_types: None,
+    };
+    let rows = vec![
+        row(1, Known::Current),
+        row(2, Known::Changed),
+        row(3, Known::NotRead),
+    ];
+    // GITHUB SUGGESTS is newest first; a row not read again is last there
+    // too, also the newest (review of #655).
+    let mut suggested = rows.clone();
+    for r in &mut suggested {
+        r.judged.lane = Some(Lane::Suggests);
+        r.issue.record.updated_at_ms += r.issue.record.number as i64;
+    }
+    let (by, _, _, _) = super::lanes(suggested, &[], NOW);
+    let order: Vec<u64> = by[0].1.iter().map(|r| r.issue.record.number).collect();
+    assert_eq!((by[0].0, order), (Lane::Suggests, vec![2, 1, 3]));
+    let (lanes, _, _, _) = lanes(rows, &[], NOW);
+    let q = Queue {
+        lanes,
+        on_reporter_unknown: 4,
+        decisions_not_shown: 2,
+        repos: vec![
+            repo(120, None, true),
+            repo(0, None, true),
+            repo(120, Some("triage"), false),
+            repo(2, None, false),
+        ],
+        ..Queue::default()
+    };
+    let r = crate::issue_records::triage_records(
+        "me",
+        &q,
+        None,
+        None,
+        NOW,
+        (
+            &ngt_proto::Host::github_com(),
+            &crate::records::Visibility::default(),
+        ),
+        &TriageConfig::default(),
+    );
+    let m = &r[0];
+    assert_eq!(m["decisions_not_shown"], 2);
+    assert_eq!(m["repos"][0]["total"], serde_json::Value::Null);
+    assert_eq!(
+        (
+            &m["waiting"],
+            &m["not_read"],
+            &m["waiting_on_reporter_unknown"]
+        ),
+        (&2.into(), &1.into(), &4.into())
+    );
+    let label = |i: usize| {
+        (
+            m["repos"][i]["intake_label"].clone(),
+            m["repos"][i]["intake_label_unknown"].clone(),
+        )
+    };
+    let null = serde_json::Value::Null;
+    assert_eq!(label(0), ("unknown".into(), "more_than_read".into()));
+    assert_eq!(label(1), ("unknown".into(), "not_read".into()));
+    assert_eq!(label(2), ("triage".into(), null.clone()));
+    assert_eq!(label(3), (null.clone(), null.clone()));
+    for (i, state, why, current) in [
+        (1, "open", null.clone(), true),
+        (2, "open", null.clone(), false),
+        (3, "unknown", "not_read_again".into(), false),
+    ] {
+        let x = &r[i];
+        assert_eq!(x["number"], i, "rows not known come last");
+        assert_eq!((&x["state"], &x["state_unknown"]), (&state.into(), &why));
+        assert_eq!(x["facts_current"], current);
+        assert_eq!(x["state_read_at_ms"], 5);
+        assert_eq!(x["waiting_since_ms"].is_null(), !current);
+        assert_eq!(x["wait_level"] == "unknown", !current);
     }
 }

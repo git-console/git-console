@@ -2497,6 +2497,32 @@ ALTER TABLE check_history ADD COLUMN app_id INTEGER
 ALTER TABLE pr_checks ADD COLUMN is_required INTEGER
   CHECK (is_required IS NULL OR is_required IN (0, 1));
 "#,
+    // Step 87 (#645): what a read of an issue's state alone said, after a
+    // triage read that did not return it. `sync_ms`: when that read of
+    // the repo started; `read_ms`: when the state was read. `open` and
+    // `closed` with the host's `updatedAt`; `gone`: the host has no such
+    // issue in this repo; `left`: a whole read of the repo's open issues
+    // did not return it. It holds until a newer read of the issue.
+    // `issue_triage_facts.updated_ms`: the `updatedAt` the facts' read
+    // saw, so a later one says the facts are old. NULL: not known (stored
+    // before this step, and the row was read again since).
+    r#"
+ALTER TABLE issue_triage_facts ADD COLUMN updated_ms INTEGER
+  CHECK (updated_ms IS NULL OR updated_ms > 0);
+UPDATE issue_triage_facts SET updated_ms =
+  (SELECT i.updated_at_ms FROM issues i
+   WHERE i.pk = issue_pk AND i.fetched_at_ms = issue_triage_facts.fetched_at_ms
+     AND i.updated_at_ms > 0);
+
+CREATE TABLE issue_state_reads (
+  issue_pk        INTEGER PRIMARY KEY REFERENCES issues (pk) ON DELETE CASCADE,
+  sync_ms         INTEGER NOT NULL CHECK (sync_ms > 0),
+  read_ms         INTEGER NOT NULL CHECK (read_ms > 0),
+  state           TEXT NOT NULL CHECK (state IN ('open', 'closed', 'gone', 'left')),
+  host_updated_ms INTEGER CHECK (host_updated_ms > 0),
+  CHECK ((state IN ('open', 'closed')) = (host_updated_ms IS NOT NULL))
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

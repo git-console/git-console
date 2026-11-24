@@ -174,6 +174,8 @@ pub struct Answer<T> {
     /// Host paths of explicit access errors. A caller can identify missing
     /// rows without treating the number of errors as a row count.
     pub denied_paths: Vec<Vec<serde_json::Value>>,
+    /// `graphql_nodes` only: the places of the IDs GitHub has no node for.
+    pub gone: Vec<usize>,
 }
 
 /// The REST API version the answers' shapes are read for (NEX-63). The
@@ -294,6 +296,16 @@ impl Client {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<Answer<T>> {
+        self.read(query, variables, Asked::Query).await
+    }
+
+    /// A read, retried as any query.
+    async fn read<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+        asked: Asked,
+    ) -> Result<Answer<T>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut attempt = 0;
         loop {
@@ -305,9 +317,8 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other.and_then(|(headers, bytes)| {
-                        decode(&self.host, &headers, &bytes, Asked::Query)
-                    });
+                    return other
+                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, asked));
                 }
             }
         }
@@ -322,23 +333,19 @@ impl Client {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<Answer<T>> {
-        let body = serde_json::json!({ "query": query, "variables": variables });
-        let mut attempt = 0;
-        loop {
-            match self.send_once(&body).await {
-                Err(e) if retryable(&e) && attempt < self.pacing.retries => {
-                    let wait = self.pacing.backoff_base * 2u32.pow(attempt);
-                    tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
-                    tokio::time::sleep(wait).await;
-                    attempt += 1;
-                }
-                other => {
-                    return other.and_then(|(headers, bytes)| {
-                        decode(&self.host, &headers, &bytes, Asked::Partial)
-                    });
-                }
-            }
-        }
+        self.read(query, variables, Asked::Partial).await
+    }
+
+    /// Like `graphql_partial`, for a batch by node ID (`nodes(ids:)`): a
+    /// node GitHub cannot find is named in `Answer::gone`, and the rest
+    /// of the batch comes with it (#645; live on cli/cli, 2026-11-24:
+    /// one gone ID of 21 gave 20 nodes and a `null`).
+    pub async fn graphql_nodes<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<Answer<T>> {
+        self.read(query, variables, Asked::Nodes).await
     }
 
     /// The whole answer, `data` and `errors`, as GitHub sent it: for the
@@ -1038,6 +1045,8 @@ enum Asked {
     Query,
     /// A query that takes the nodes organizations let through (NEX-63).
     Partial,
+    /// `Partial`, for a batch by node ID: a gone node fails only itself.
+    Nodes,
     /// A mutation: an `UNPROCESSABLE` error is a refusal (NEX-196).
     Mutation,
 }
@@ -1162,13 +1171,23 @@ fn decode<T: DeserializeOwned>(
     bytes: &[u8],
     asked: Asked,
 ) -> Result<Answer<T>> {
-    let partial = asked == Asked::Partial;
+    let partial = matches!(asked, Asked::Partial | Asked::Nodes);
     let bad = |what: String| Error::Host {
         host: host.to_string(),
         message: what,
     };
     let env: Envelope<T> =
         serde_json::from_slice(bytes).map_err(|e| bad(format!("unexpected answer: {e}")))?;
+    // A rate limit anywhere in a read's answer binds the account: never
+    // hidden behind a gone node or a denial before it (review of #655). A
+    // mutation's first error says what happened to it.
+    let limit = env
+        .errors
+        .iter()
+        .find(|e| e.kind.as_deref() == Some("RATE_LIMITED"));
+    if let Some(e) = limit.filter(|_| asked != Asked::Mutation) {
+        return Err(error_of(host, headers, e, asked));
+    }
     // Nodes an organization kept from the token (NEX-63).
     let deny = |e: &GqlError| {
         let saml = e
@@ -1179,16 +1198,33 @@ fn decode<T: DeserializeOwned>(
             == Some(true);
         crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
     };
-    let denied: Vec<crate::access::Denied> = env.errors.iter().map_while(deny).collect();
-    if !denied.is_empty() && denied.len() == env.errors.len() {
-        return match (partial, env.data) {
-            (true, Some(data)) => Ok(Answer {
+    // Of a batch by node ID, the place of a node GitHub cannot find.
+    let gone_at = |e: &GqlError| -> Option<usize> {
+        if asked != Asked::Nodes || e.kind.as_deref() != Some("NOT_FOUND") {
+            return None;
+        }
+        match e.path.as_deref() {
+            Some([nodes, i]) if nodes.as_str() == Some("nodes") => {
+                i.as_u64().and_then(|i| usize::try_from(i).ok())
+            }
+            _ => None,
+        }
+    };
+    let gone: Vec<usize> = env.errors.iter().filter_map(gone_at).collect();
+    let others = || env.errors.iter().filter(|e| gone_at(e).is_none());
+    let denied: Vec<crate::access::Denied> = others().map_while(deny).collect();
+    if (!denied.is_empty() || !gone.is_empty()) && denied.len() + gone.len() == env.errors.len() {
+        let denied_paths = others().filter_map(|e| e.path.clone()).collect();
+        return match (partial, env.data, denied.first()) {
+            (true, Some(data), _) => Ok(Answer {
                 data,
                 scopes: scopes(headers),
                 denied,
-                denied_paths: env.errors.iter().filter_map(|e| e.path.clone()).collect(),
+                denied_paths,
+                gone,
             }),
-            _ => Err(denied[0].error(host)),
+            (_, _, Some(d)) => Err(d.error(host)),
+            (_, _, None) => Err(bad("answer has no data".into())),
         };
     }
     // Other errors too: a denial first still names its cause. A partial
@@ -1198,7 +1234,7 @@ fn decode<T: DeserializeOwned>(
     if !partial && let Some(d) = denied.first() {
         return Err(d.error(host));
     }
-    if let Some(first) = env.errors.iter().find(|e| !partial || deny(e).is_none()) {
+    if let Some(first) = others().find(|e| !partial || deny(e).is_none()) {
         return Err(error_of(host, headers, first, asked));
     }
     let data = env.data.ok_or_else(|| bad("answer has no data".into()))?;
@@ -1207,6 +1243,7 @@ fn decode<T: DeserializeOwned>(
         scopes: scopes(headers),
         denied: Vec::new(),
         denied_paths: Vec::new(),
+        gone: Vec::new(),
     })
 }
 

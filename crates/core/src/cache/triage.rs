@@ -16,8 +16,8 @@ use super::FetchResult;
 use super::write::{execute_cached, to_i64, upsert_repo};
 use crate::issues::TabFetch;
 use crate::triage::{
-    Act, Can, Queue, RepoRead, RepoState, Row, Rules, Said, Similar, Snooze, Staged, Suggestion,
-    TriageConfig, TriageFacts, TriageRepo, Write,
+    Act, Can, Known, Queue, RepoRead, RepoState, Row, Rules, Said, Similar, Snooze, Staged,
+    StateNow, Suggestion, TriageConfig, TriageFacts, TriageRepo, Write,
 };
 use crate::{Error, Result};
 
@@ -106,37 +106,40 @@ pub(super) fn record_read(
         conn,
         host,
         &fetch,
-        &mut |tx, i, pk, _| record_facts(tx, pk, started, &read.issues[i].facts),
-        &mut |tx, seen| prune_covered(tx, &fetch.tab_key, seen, read),
+        &mut |tx, i, pk, _| {
+            let i = &read.issues[i];
+            record_facts(tx, pk, started, i.issue.updated_at_ms, &i.facts)
+        },
+        &mut |tx, seen| note_left(tx, &fetch.tab_key, started, seen),
     )
 }
 
-/// A cut read (review of #610) drops the rows it covers but did not
-/// return: a row stored as updated after the oldest update the read
-/// reached (an open issue would have been read: it was closed, moved or
-/// deleted), and a row stored with the intake label when every open
-/// issue with it was read. Every other row stays.
-fn prune_covered(tx: &Connection, key: &str, seen: &[i64], read: &RepoRead) -> Result<usize> {
-    if read.covers_after_ms.is_none() && read.intake_read.is_none() {
-        return Ok(0);
-    }
+/// A whole read did not return these members: they leave, and their rows
+/// are not "open" any more; closed, moved or deleted is not known (#645).
+fn note_left(tx: &Connection, key: &str, started: i64, seen: &[i64]) -> Result<()> {
     let seen_json = serde_json::to_string(seen).expect("integers serialize");
     tx.execute(
-        "DELETE FROM issue_members
-         WHERE tab_key = ?1
-           AND issue_pk NOT IN (SELECT value FROM json_each(?2))
-           AND issue_pk IN (
-             SELECT i.pk FROM issues i
-             WHERE (?3 IS NOT NULL AND i.updated_at_ms > ?3)
-                OR (?4 IS NOT NULL AND EXISTS (
-                      SELECT 1 FROM json_each(i.labels_json) l
-                      WHERE lower(json_extract(l.value, '$.name')) = lower(?4))))",
-        params![key, seen_json, read.covers_after_ms, read.intake_read],
+        "INSERT INTO issue_state_reads (issue_pk, sync_ms, read_ms, state)
+         SELECT m.issue_pk, ?2, ?2, 'left' FROM issue_members m JOIN issues i ON i.pk = m.issue_pk
+         WHERE m.tab_key = ?1 AND i.state = 'open' AND i.fetched_at_ms < ?2
+           AND m.issue_pk NOT IN (SELECT value FROM json_each(?3))
+         ON CONFLICT (issue_pk) DO UPDATE SET
+           sync_ms = excluded.sync_ms, read_ms = excluded.read_ms, state = excluded.state,
+           host_updated_ms = NULL",
+        params![key, started, seen_json],
     )
-    .map_err(|e| Error::cache("remove triage rows a cut read covers", e))
+    .map_err(|e| Error::cache("note the issues a whole read did not return", e))?;
+    Ok(())
 }
 
-fn record_facts(tx: &Connection, pk: i64, started: i64, f: &TriageFacts) -> Result<()> {
+/// Store one issue's facts, of its update `updated_ms`.
+fn record_facts(
+    tx: &Connection,
+    pk: i64,
+    started: i64,
+    updated_ms: i64,
+    f: &TriageFacts,
+) -> Result<()> {
     let recent: Vec<(&str, &str)> = f
         .recent
         .iter()
@@ -145,14 +148,14 @@ fn record_facts(tx: &Connection, pk: i64, started: i64, f: &TriageFacts) -> Resu
     execute_cached(
         tx,
         "INSERT INTO issue_triage_facts (issue_pk, fetched_at_ms, said_json, comments_total,
-           recent_json, acts_json, acts_total, suggestions_json, can_json, locked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+           recent_json, acts_json, acts_total, suggestions_json, can_json, locked, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (issue_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms, said_json = excluded.said_json,
            comments_total = excluded.comments_total, recent_json = excluded.recent_json,
            acts_json = excluded.acts_json, acts_total = excluded.acts_total,
            suggestions_json = excluded.suggestions_json, can_json = excluded.can_json,
-           locked = excluded.locked
+           locked = excluded.locked, updated_ms = excluded.updated_ms
          WHERE excluded.fetched_at_ms >= fetched_at_ms",
         params![
             pk,
@@ -165,10 +168,111 @@ fn record_facts(tx: &Connection, pk: i64, started: i64, f: &TriageFacts) -> Resu
             f.suggestions.as_ref().map(json),
             json(&f.can),
             f.locked,
+            updated_ms,
         ],
     )
     .map_err(|e| Error::cache("store an issue's triage facts", e))?;
     Ok(())
+}
+
+/// Store what the host says now of issues of one repo (#645), read at
+/// `read_ms` after the repo's read that started at `began`: a closed or
+/// gone issue leaves the tab. The fact stays beside its row
+/// (`issues::StateRead`), which a newer read of the issue ends. Nothing of a read when a newer
+/// one is stored, and nothing of an issue a read has returned since. In
+/// one transaction. Returns how many left.
+pub(super) fn record_states(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    began: i64,
+    read_ms: i64,
+    states: &[(String, StateNow)],
+) -> Result<usize> {
+    let key = repo_key(repo_db_id);
+    let repo_id = to_i64(repo_db_id, "repo ID")?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let synced: Option<i64> = tx
+        .query_row(
+            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            [super::issues::tab_scope(&key)],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the triage repo's state", e))?
+        .flatten();
+    if synced != Some(began) {
+        return Ok(0);
+    }
+    let mut left = 0;
+    for (node_id, now) in states {
+        let pk: Option<i64> = tx
+            .prepare_cached(
+                "SELECT m.issue_pk FROM issue_members m JOIN issues i ON i.pk = m.issue_pk
+                 WHERE m.tab_key = ?1 AND i.node_id = ?2 AND i.repo_db_id = ?3
+                   AND i.moved_to IS NULL AND m.last_seen_ms < ?4",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![key, node_id, repo_id, began], |r| r.get(0))
+                    .optional()
+            })
+            .map_err(|e| Error::cache("find an issue of the triage tab", e))?;
+        let Some(pk) = pk else { continue };
+        let (state, updated) = match *now {
+            StateNow::Open { updated_at_ms } => ("open", Some(updated_at_ms)),
+            StateNow::Closed { updated_at_ms } => ("closed", Some(updated_at_ms)),
+            StateNow::Gone => ("gone", None),
+        };
+        execute_cached(
+            &tx,
+            "INSERT INTO issue_state_reads (issue_pk, sync_ms, read_ms, state, host_updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (issue_pk) DO UPDATE SET
+               sync_ms = excluded.sync_ms, read_ms = excluded.read_ms, state = excluded.state,
+               host_updated_ms = excluded.host_updated_ms",
+            params![pk, began, read_ms, state, updated],
+        )
+        .map_err(|e| Error::cache("store an issue's state", e))?;
+        if state != "open" {
+            left += execute_cached(
+                &tx,
+                "DELETE FROM issue_members WHERE tab_key = ?1 AND issue_pk = ?2",
+                params![key, pk],
+            )
+            .map_err(|e| Error::cache("remove a triage row", e))?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(left)
+}
+
+/// What ngt knows of one member of a triage repo, and when it last read
+/// that it is open. `synced`: the repo's last good read.
+fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64) {
+    let synced = synced.unwrap_or(i64::MIN);
+    // The facts are of the issue's newest update the cache holds: a later
+    // read of the issue alone moves its row, never its facts. Facts with
+    // no update time of their own (before schema step 87) are not known
+    // to be.
+    let current = |updated: i64| m.facts_updated_ms.is_some_and(|f| f >= updated);
+    let of = |updated: i64| {
+        if current(updated) {
+            Known::Current
+        } else {
+            Known::Changed
+        }
+    };
+    if m.last_seen_ms >= synced {
+        return (of(issue_updated), m.last_seen_ms);
+    }
+    match m.open {
+        Some(o) if o.sync_ms >= synced => (of(issue_updated.max(o.updated_ms)), o.read_ms),
+        open => (
+            Known::NotRead,
+            open.map_or(m.last_seen_ms, |o| o.read_ms.max(m.last_seen_ms)),
+        ),
+    }
 }
 
 /// The stored triage facts of repos `ids`, with each repo's tab sync.
@@ -270,6 +374,8 @@ fn repo_states(
                 stored: usize::try_from(stored).unwrap_or(0),
                 intake: rules.as_ref().and_then(|r| r.intake.clone()),
                 needs_info: rules.as_ref().and_then(|r| r.needs_info.clone()),
+                intake_unknown: rules.as_ref().is_none_or(|r| r.intake_unknown),
+                needs_info_unknown: rules.as_ref().is_none_or(|r| r.needs_info_unknown),
                 labels: read.as_ref().map(|r| r.labels.clone()).unwrap_or_default(),
                 labels_total: read.as_ref().map_or(0, |r| r.labels_total),
                 issue_types: read.as_ref().and_then(|r| r.issue_types.clone()),
@@ -280,50 +386,110 @@ fn repo_states(
     Ok(out)
 }
 
-/// The stored triage facts of the issues of tab `key`, by issue number.
-fn facts_of(conn: &Connection, key: &str) -> Result<HashMap<u64, (TriageFacts, i64)>> {
+/// One member of a triage repo's tab: its facts, and how it was last
+/// read.
+struct Member {
+    facts: TriageFacts,
+    facts_at_ms: i64,
+    /// The issue's `updatedAt` as the facts' read saw it; `None`: stored
+    /// before schema step 87.
+    facts_updated_ms: Option<i64>,
+    last_seen_ms: i64,
+    /// The last state read, when it found it open.
+    open: Option<OpenRead>,
+}
+
+/// A state read that found an issue open: when its repo's read started,
+/// when it was read, and the host's `updatedAt`.
+#[derive(Clone, Copy)]
+struct OpenRead {
+    sync_ms: i64,
+    read_ms: i64,
+    updated_ms: i64,
+}
+
+/// The members of tab `key` that have triage facts, by issue number.
+fn facts_of(conn: &Connection, key: &str) -> Result<HashMap<u64, Member>> {
+    members(
+        conn,
+        "JOIN issue_members m ON m.issue_pk = i.pk WHERE m.tab_key = ?1",
+        [key],
+    )
+}
+
+/// Issue `id`'s triage facts, also when it is in no tab any more.
+fn facts_of_issue(conn: &Connection, id: &IssueId) -> Result<Option<TriageFacts>> {
+    let found = members(
+        conn,
+        "JOIN (SELECT 0 AS last_seen_ms) m WHERE i.repo_db_id = ?1 AND i.number = ?2",
+        params![
+            to_i64(id.repo_db_id, "repo ID")?,
+            to_i64(id.number, "issue number")?
+        ],
+    )?;
+    Ok(found.into_values().next().map(|m| m.facts))
+}
+
+/// The issues with triage facts that `tail` (a join of `m` and a WHERE)
+/// keeps, by issue number.
+fn members(
+    conn: &Connection,
+    tail: &str,
+    values: impl rusqlite::Params,
+) -> Result<HashMap<u64, Member>> {
     let mut stmt = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT i.number, f.fetched_at_ms, f.said_json, f.comments_total, f.recent_json,
-                    f.acts_json, f.acts_total, f.suggestions_json, f.can_json, f.locked
-             FROM issue_members m
-             JOIN issues i ON i.pk = m.issue_pk
+                    f.acts_json, f.acts_total, f.suggestions_json, f.can_json, f.locked,
+                    f.updated_ms, m.last_seen_ms, s.sync_ms, s.read_ms, s.host_updated_ms
+             FROM issues i
              JOIN issue_triage_facts f ON f.issue_pk = i.pk
-             WHERE m.tab_key = ?1",
-        )
+             LEFT JOIN issue_state_reads s ON s.issue_pk = i.pk AND s.state = 'open'
+             {tail}"
+        ))
         .map_err(|e| Error::cache("read triage facts", e))?;
     type Raw = (
-        i64,
-        i64,
-        String,
-        i64,
-        String,
-        String,
-        i64,
-        Option<String>,
-        String,
-        bool,
+        (
+            i64,
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            Option<String>,
+            String,
+            bool,
+        ),
+        (Option<i64>, i64, Option<i64>, Option<i64>, Option<i64>),
     );
     let rows: Vec<Raw> = stmt
-        .query_map([key], |r| {
+        .query_map(values, |r| {
             Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-                r.get(8)?,
-                r.get(9)?,
+                (
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ),
+                (r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?),
             ))
         })
         .and_then(Iterator::collect)
         .map_err(|e| Error::cache("read triage facts", e))?;
     let count = |n: i64, what: &str| u64::try_from(n).map_err(|_| corrupt(what));
     let mut out = HashMap::with_capacity(rows.len());
-    for (number, at, said, total, recent, acts, acts_total, suggestions, can, locked) in rows {
+    for (
+        (number, at, said, total, recent, acts, acts_total, suggestions, can, locked),
+        (facts_updated_ms, last_seen_ms, sync_ms, read_ms, updated_ms),
+    ) in rows
+    {
         let recent: Vec<(String, String)> = parse(&recent, "triage comment texts")?;
         let facts = TriageFacts {
             said: parse::<Vec<Said>>(&said, "triage comments")?,
@@ -338,7 +504,23 @@ fn facts_of(conn: &Connection, key: &str) -> Result<HashMap<u64, (TriageFacts, i
             can: parse::<Can>(&can, "triage permissions")?,
             locked,
         };
-        out.insert(count(number, "issue number")?, (facts, at));
+        out.insert(
+            count(number, "issue number")?,
+            Member {
+                facts,
+                facts_at_ms: at,
+                facts_updated_ms,
+                last_seen_ms,
+                open: match (sync_ms, read_ms, updated_ms) {
+                    (Some(sync_ms), Some(read_ms), Some(updated_ms)) => Some(OpenRead {
+                        sync_ms,
+                        read_ms,
+                        updated_ms,
+                    }),
+                    _ => None,
+                },
+            },
+        );
     }
     Ok(out)
 }
@@ -434,29 +616,39 @@ pub struct QueueAsk {
     pub now_ms: i64,
 }
 
-/// The Triage tab as stored: each triaged repo's open issues judged by
-/// the queue rule (`triage::judge`), in lanes.
-pub(super) fn queue(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Queue> {
+/// The rows of each triaged repo of `ask` as stored, judged by the queue
+/// rule (`triage::judge`), and the repos, with the newest good read.
+struct Judged {
+    rows: Vec<Row>,
+    repos: Vec<RepoState>,
+    /// Repos not read yet.
+    unread: usize,
+    synced_at_ms: Option<i64>,
+}
+
+fn judged(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Judged> {
     let staged = staged(conn, host)?;
     let sending = sending(conn, host)?;
-    let snoozes = snoozes(conn)?;
     let asked = asks(conn)?;
     let states = repo_states(conn, &ask.repos, &ask.config)?;
-    let mut rows = Vec::new();
-    let mut synced: Option<i64> = None;
-    let mut repos = Vec::with_capacity(states.len());
-    let unread = states.iter().filter(|(_, read)| read.is_none()).count();
+    let mut out = Judged {
+        rows: Vec::new(),
+        unread: states.iter().filter(|(_, read)| read.is_none()).count(),
+        repos: Vec::with_capacity(states.len()),
+        synced_at_ms: None,
+    };
     for (state, read) in states {
-        if let Some(at) = state.sync.as_ref().and_then(|s| s.last_synced_at_ms) {
-            synced = Some(synced.map_or(at, |s| s.max(at)));
+        let synced = state.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+        if let Some(at) = synced {
+            out.synced_at_ms = Some(out.synced_at_ms.map_or(at, |s| s.max(at)));
         }
         let (Some(read), true) = (read, state.triaged) else {
-            repos.push(state);
+            out.repos.push(state);
             continue;
         };
         let rules = Rules::of(&ask.config, &read, ask.viewer.as_deref());
         let key = repo_key(state.repo_db_id);
-        let mut facts = facts_of(conn, &key)?;
+        let mut members = facts_of(conn, &key)?;
         let issues = super::issues::read_issues(
             conn,
             host,
@@ -467,9 +659,11 @@ pub(super) fn queue(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Qu
             true,
         )?;
         for issue in issues {
-            let Some((f, at)) = facts.remove(&issue.record.number) else {
+            let Some(m) = members.remove(&issue.record.number) else {
                 continue;
             };
+            let (known, open_at_ms) = known_of(&m, synced, issue.record.updated_at_ms);
+            let f = m.facts;
             let id = issue.id.to_string();
             let judged = crate::triage::judge(
                 &issue.record,
@@ -486,20 +680,134 @@ pub(super) fn queue(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Qu
                 .chain(&sending)
                 .find(|s| s.issue == issue.id)
                 .cloned();
-            rows.push(Row {
+            out.rows.push(Row {
                 issue,
                 facts: f,
                 judged,
                 tags,
                 similar: Vec::new(),
                 staged,
-                facts_at_ms: at,
+                facts_at_ms: m.facts_at_ms,
+                known,
+                open_at_ms,
             });
         }
-        repos.push(state);
+        out.repos.push(state);
     }
-    let (lanes, on_reporter, snoozed) = crate::triage::lanes(rows, &snoozes, ask.now_ms);
-    let mut lanes = lanes;
+    Ok(out)
+}
+
+/// The rows of the decisions (staged, or claimed by a send) that no row
+/// of `rows` shows: their issue left the queue (it closed, moved or was
+/// deleted), or its repo is not looked at. They stay on screen: a claimed
+/// one is the only sign that a write may have gone out (review of #655).
+/// And how many the cache holds no issue for.
+fn decided(
+    conn: &Connection,
+    host: &Host,
+    ask: &QueueAsk,
+    rows: &[Row],
+) -> Result<(Vec<Row>, usize)> {
+    let mut out = Vec::new();
+    let mut not_shown = 0;
+    let decisions = staged(conn, host)?.into_iter().chain(sending(conn, host)?);
+    for d in decisions {
+        if rows.iter().chain(&out).any(|r: &Row| r.issue.id == d.issue) {
+            continue;
+        }
+        let issue = super::issues::read_issues(
+            conn,
+            host,
+            "WHERE i.repo_db_id = ?1 AND i.number = ?2",
+            params![
+                to_i64(d.issue.repo_db_id, "repo ID")?,
+                to_i64(d.issue.number, "issue number")?
+            ],
+            true,
+        )?
+        .pop();
+        let Some(issue) = issue else {
+            not_shown += 1;
+            continue;
+        };
+        let facts = match facts_of_issue(conn, &issue.id)? {
+            Some(f) => f,
+            // No facts read: more comments and events than read.
+            None => TriageFacts {
+                said: Vec::new(),
+                comments_total: issue.record.comments_total.unwrap_or(0).max(1),
+                recent: Vec::new(),
+                acts: Vec::new(),
+                acts_total: 1,
+                suggestions: None,
+                can: Can::default(),
+                locked: false,
+            },
+        };
+        let known = if issue.standing() == crate::issues::Standing::Open && issue.moved_to.is_none()
+        {
+            Known::NotRead
+        } else {
+            Known::Left
+        };
+        out.push(Row {
+            judged: crate::triage::judge(
+                &issue.record,
+                &facts,
+                &Rules::default(),
+                None,
+                ask.now_ms,
+            ),
+            tags: crate::triage::tags(&issue.record, &facts),
+            similar: Vec::new(),
+            staged: Some(d),
+            facts_at_ms: issue.fetched_at_ms,
+            known,
+            open_at_ms: issue.fetched_at_ms,
+            issue,
+            facts,
+        });
+    }
+    Ok((out, not_shown))
+}
+
+/// The node IDs of the rows the queue shows whose state the last read of
+/// their repo did not give (#645): the longest not read first, at most
+/// `UNSEEN_MAX`. Rows that wait on nobody are not shown, so they cost no
+/// read.
+pub(super) fn unseen(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Vec<String>> {
+    let mut rows: Vec<Row> = judged(conn, host, ask)?
+        .rows
+        .into_iter()
+        .filter(|r| {
+            r.known == Known::NotRead
+                && (r.staged.is_some()
+                    || r.judged.lane.is_some()
+                    || r.judged.on_reporter_ms.is_some())
+        })
+        .collect();
+    rows.sort_by_key(|r| (r.open_at_ms, r.issue.record.number));
+    Ok(rows
+        .into_iter()
+        .take(crate::triage::UNSEEN_MAX)
+        .map(|r| r.issue.record.node_id)
+        .collect())
+}
+
+/// The Triage tab as stored: each triaged repo's open issues judged by
+/// the queue rule, in lanes.
+pub(super) fn queue(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Queue> {
+    let snoozes = snoozes(conn)?;
+    let Judged {
+        mut rows,
+        repos,
+        unread,
+        synced_at_ms,
+    } = judged(conn, host, ask)?;
+    let (decided, decisions_not_shown) = decided(conn, host, ask, &rows)?;
+    rows.extend(decided);
+    let (mut lanes, on_reporter, on_reporter_unknown, snoozed) =
+        crate::triage::lanes(rows, &snoozes, ask.now_ms);
     // A similar title of the same repo, for the rows that wait: a hint
     // in WHY, never "duplicate".
     for (_, rows) in &mut lanes {
@@ -515,10 +823,12 @@ pub(super) fn queue(conn: &Connection, host: &Host, ask: &QueueAsk) -> Result<Qu
     Ok(Queue {
         lanes,
         on_reporter,
+        on_reporter_unknown,
+        decisions_not_shown,
         snoozed,
         unknown_repos: ask.unknown + unread,
         repos,
-        synced_at_ms: synced,
+        synced_at_ms,
         sync: super::read::sync_status_of(conn, &super::issues::tab_scope(crate::triage::TAB_KEY))?,
         warn_ms: ask.config.warn_ms(),
         alert_ms: ask.config.alert_ms(),
@@ -572,15 +882,34 @@ pub(super) fn similar(
     );
     let mut stmt = conn
         .prepare_cached(
-            "SELECT i.number, i.title, i.state, i.state_reason, i.updated_at_ms, r.full_name
+            "SELECT i.number, i.title, i.state, i.state_reason, i.updated_at_ms, r.full_name,
+                    i.fetched_at_ms, s.state, s.read_ms, s.host_updated_ms,
+                    max(i.fetched_at_ms, coalesce(m.last_seen_ms, 0),
+                        CASE WHEN s.state = 'open' THEN s.sync_ms ELSE 0 END)
+                      >= coalesce((SELECT y.last_synced_at_ms FROM sync_state y
+                                   WHERE y.scope = 'issues:triage:' || i.repo_db_id), 0)
              FROM issue_fts f JOIN issues i ON i.pk = f.rowid
              JOIN repos r ON r.repo_db_id = i.repo_db_id
+             LEFT JOIN issue_state_reads s ON s.issue_pk = i.pk
+             LEFT JOIN issue_members m
+               ON m.issue_pk = i.pk AND m.tab_key = 'triage:' || i.repo_db_id
              WHERE issue_fts MATCH ?1 AND i.repo_db_id = ?2 AND i.number <> ?3
                AND i.moved_to IS NULL
              ORDER BY bm25(issue_fts) LIMIT 20",
         )
         .map_err(|e| Error::cache("find similar issues", e))?;
-    let rows: Vec<(i64, String, String, Option<String>, i64, String)> = stmt
+    struct Found {
+        number: i64,
+        title: String,
+        state: String,
+        reason: Option<String>,
+        updated: i64,
+        full_name: String,
+        fetched: i64,
+        said: (Option<String>, Option<i64>, Option<i64>),
+        seen: bool,
+    }
+    let rows: Vec<Found> = stmt
         .query_map(
             params![
                 query,
@@ -588,43 +917,60 @@ pub(super) fn similar(
                 to_i64(id.number, "issue number")?
             ],
             |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
+                Ok(Found {
+                    number: r.get(0)?,
+                    title: r.get(1)?,
+                    state: r.get(2)?,
+                    reason: r.get(3)?,
+                    updated: r.get(4)?,
+                    full_name: r.get(5)?,
+                    fetched: r.get(6)?,
+                    said: (r.get(7)?, r.get(8)?, r.get(9)?),
+                    seen: r.get(10)?,
+                })
             },
         )
         .and_then(Iterator::collect)
         .map_err(|e| Error::cache("find similar issues", e))?;
     let mut out = Vec::new();
-    for (number, other, state, reason, updated, full_name) in rows {
-        let theirs = words(&other);
+    for f in rows {
+        let theirs = words(&f.title);
         let shared = mine.iter().filter(|w| theirs.contains(w)).count();
         if shared < need {
             continue;
         }
-        let number = u64::try_from(number).map_err(|_| corrupt("issue number"))?;
+        let number = u64::try_from(f.number).map_err(|_| corrupt("issue number"))?;
+        let (said, read, host_updated) = &f.said;
+        let said = super::issues::state_read(
+            said.as_deref(),
+            *read,
+            *host_updated,
+            f.state == "open",
+            f.updated,
+            f.fetched,
+        );
         out.push(Similar {
             id: IssueId {
                 host: host.clone(),
                 repo_db_id: id.repo_db_id,
                 number,
             },
-            full_name,
+            full_name: f.full_name,
             number,
-            title: other,
-            standing: match (state.as_str(), reason.as_deref()) {
-                ("open", _) => "open",
-                (_, Some("COMPLETED")) => "closed · done",
-                (_, Some("NOT_PLANNED")) => "closed · not planned",
-                (_, Some("DUPLICATE")) => "closed · duplicate",
+            title: f.title,
+            standing: match (f.state.as_str(), f.reason.as_deref(), said) {
+                (_, _, Some(s)) if s.said == super::issues::SaidNow::Closed => "closed",
+                // Closed, moved, deleted, or a row the repo's last read
+                // did not reach: never "open".
+                (_, _, Some(_)) => "open or closed not known",
+                ("open", _, None) if !f.seen => "open or closed not known",
+                ("open", _, None) => "open",
+                (_, Some("COMPLETED"), _) => "closed \u{b7} done",
+                (_, Some("NOT_PLANNED"), _) => "closed \u{b7} not planned",
+                (_, Some("DUPLICATE"), _) => "closed \u{b7} duplicate",
                 _ => "closed",
             },
-            updated_at_ms: updated,
+            updated_at_ms: f.updated,
         });
         if out.len() == crate::triage::SIMILAR {
             break;

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::cache::{Cache, StoredIssue, StoredIssueDetail};
 use crate::grammar::IssueTarget;
-use crate::issues::{ClosedBy, Fix, FixPr, IssueRecord, Ship, Standing, Tab};
+use crate::issues::{ClosedBy, Fix, FixPr, IssueRecord, Ship, Tab};
 use crate::provider::Provider;
 use crate::records::{self as r, Confidentiality, OrUnknown, Trust, Visibility, value};
 use crate::text::clean;
@@ -114,7 +114,7 @@ pub fn triage_records(
     config: &crate::triage::TriageConfig,
 ) -> Vec<Value> {
     use crate::records::TriageRecord as T;
-    use crate::triage::{FirstReply, Lane, Rule};
+    use crate::triage::{FirstReply, Known, Lane, Rule};
     let lane_word = |l: Lane| match l {
         Lane::ReporterReplied => "reporter_replied",
         Lane::New => "new",
@@ -148,7 +148,12 @@ pub fn triage_records(
                 FirstReply::No => ("no", None),
                 FirstReply::NotKnown => ("unknown", None),
             };
-            let wait_level = match j.wait_from_ms.map(|f| now_ms - f) {
+            let waits_from = row.wait_from_ms();
+            let facts_current = row.known == Known::Current;
+            let unread = row.known == Known::NotRead;
+            let (state, state_unknown, _) = state_of(&row.issue);
+            let wait_level = match waits_from.map(|f| now_ms - f) {
+                _ if !facts_current => "unknown",
                 None => "none",
                 Some(w) if w >= q.alert_ms => "alert",
                 Some(w) if w >= q.warn_ms => "warn",
@@ -162,7 +167,15 @@ pub fn triage_records(
                 url: url(host, &i.repo.full_name, i.number),
                 lane: lane_word(*lane),
                 rules: j.rules.iter().map(|r| rule_word(*r)).collect(),
-                waiting_since_ms: j.wait_from_ms,
+                state: if unread { "unknown" } else { state },
+                state_unknown: if unread {
+                    Some("not_read_again")
+                } else {
+                    state_unknown
+                },
+                state_read_at_ms: row.open_at_ms,
+                facts_current,
+                waiting_since_ms: waits_from,
                 wait_level,
                 reporter: i.author_login.as_deref().map(clean),
                 reporter_kind: kind_word(i.author_kind),
@@ -201,6 +214,19 @@ pub fn triage_records(
             }
         })
         .collect();
+    let label = |name: Option<&str>, unknown: bool| match name {
+        None if unknown => OrUnknown::UNKNOWN,
+        name => OrUnknown::Known(name.map(clean)),
+    };
+    let label_unknown = |s: &crate::triage::RepoState, unknown: bool| {
+        // Labels are counted only once the repo's facts were read.
+        let why = if s.labels_total > 0 {
+            "more_than_read"
+        } else {
+            "not_read"
+        };
+        unknown.then_some(why)
+    };
     let repos = q
         .repos
         .iter()
@@ -219,8 +245,11 @@ pub fn triage_records(
                 .as_ref()
                 .and_then(|x| x.last_error.as_ref())
                 .map(|e| e.code.clone()),
-            intake_label: s.intake.as_deref().map(clean),
-            needs_info_label: s.needs_info.as_deref().map(clean),
+            total: s.sync.as_ref().and_then(|x| x.total),
+            intake_label: label(s.intake.as_deref(), s.intake_unknown),
+            intake_label_unknown: label_unknown(s, s.intake_unknown),
+            needs_info_label: label(s.needs_info.as_deref(), s.needs_info_unknown),
+            needs_info_label_unknown: label_unknown(s, s.needs_info_unknown),
         })
         .collect();
     let days = |d: Option<u32>, default: u32| d.unwrap_or(default);
@@ -239,9 +268,12 @@ pub fn triage_records(
         repos,
         repos_unknown: q.unknown_repos,
         waiting: q.waiting(),
+        not_read: q.not_read(),
         staged: q.staged(),
         waiting_on_reporter: q.on_reporter.len(),
+        waiting_on_reporter_unknown: q.on_reporter_unknown,
         snoozed: q.snoozed.len(),
+        decisions_not_shown: q.decisions_not_shown,
         warn_days: days(config.warn_days, crate::triage::WARN_DAYS),
         alert_days: days(config.alert_days, crate::triage::ALERT_DAYS),
         window_days: days(config.window_days, crate::triage::WINDOW_DAYS),
@@ -351,8 +383,24 @@ fn state_word(s: IssueState) -> &'static str {
     }
 }
 
+/// The issue's state, why it is `unknown`, and when a read of the state
+/// alone said so (#645).
+fn state_of(stored: &StoredIssue) -> (&'static str, Option<&'static str>, Option<i64>) {
+    use crate::cache::SaidNow;
+    let (state, why) = match stored.state_read.map(|s| s.said) {
+        Some(SaidNow::Gone) => ("unknown", Some("gone")),
+        Some(SaidNow::Left) => ("unknown", Some("not_listed")),
+        Some(SaidNow::Closed) | None => (state_word(stored.record.state), None),
+    };
+    (state, why, stored.state_read.map(|s| s.at_ms))
+}
+
 /// GitHub's reason in lower case, or `unknown` with why.
-fn state_reason(record: &IssueRecord) -> (Option<String>, Option<&'static str>) {
+fn state_reason(stored: &StoredIssue) -> (Option<String>, Option<&'static str>) {
+    let record = &stored.record;
+    if stored.state_read.is_some() {
+        return (Some("unknown".into()), Some("not_read"));
+    }
     match (record.state_reason, record.state_reason_known) {
         (_, false) => (Some("unknown".into()), Some("not_known_value")),
         (Some(reason), true) => (Some(reason.as_str().to_ascii_lowercase()), None),
@@ -401,9 +449,8 @@ fn fix_with_pr(record: &IssueRecord) -> (&'static str, Option<&'static str>, Opt
 /// issue closed as not planned or as a duplicate gets no ship claim, as
 /// the view shows no tag for it (`Ship::tagged`).
 pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
-    let i = &stored.record;
     let pr = ship_pr(stored);
-    let claimed = stored.ship.tagged(Standing::of(i));
+    let claimed = stored.ship.tagged(stored.standing());
     let (ship, unknown, release, prerelease) = match &stored.ship {
         Ship::NoFix => ("no_fix", None, None, None),
         Ship::NotMerged => ("not_merged", None, None, None),
@@ -441,7 +488,8 @@ fn ship_pr(stored: &StoredIssue) -> Option<&FixPr> {
 
 fn row(stored: &StoredIssue, host: &Host, vis: &Visibility) -> r::IssueRow {
     let i = &stored.record;
-    let (reason, reason_unknown) = state_reason(i);
+    let (reason, reason_unknown) = state_reason(stored);
+    let (state, state_unknown, state_read_at_ms) = state_of(stored);
     let (fix, fix_unknown, fix_pr) = fix_with_pr(i);
     // `fix_pr` and `ship_pr` can be PRs of other repos.
     let named = fix_pr.into_iter().chain(ship_pr(stored));
@@ -456,7 +504,9 @@ fn row(stored: &StoredIssue, host: &Host, vis: &Visibility) -> r::IssueRow {
         number: i.number,
         title: clean(&i.title),
         url: url(host, &i.repo.full_name, i.number),
-        state: state_word(i.state),
+        state,
+        state_unknown,
+        state_read_at_ms,
         state_reason: reason,
         state_reason_unknown: reason_unknown,
         author: i.author_login.as_deref().map(clean),
@@ -665,7 +715,8 @@ pub fn issue_status_records(
 ) -> Vec<Value> {
     use crate::records::IssueStatusRecord as S;
     let i = &stored.record;
-    let (reason, reason_unknown) = state_reason(i);
+    let (reason, reason_unknown) = state_reason(stored);
+    let (state, state_unknown, state_read_at_ms) = state_of(stored);
     let (fix, fix_unknown, fix_pr) = fix_of(i);
     let link = |l: &crate::issues::IssueLink| format!("{}#{}", clean(&l.full_name), l.number);
     let (closed_by, closed_by_unknown, by_pr, by_commit, actor) = match (i.state, &i.closer) {
@@ -721,7 +772,9 @@ pub fn issue_status_records(
         number: i.number,
         title: clean(&i.title),
         url: url(host, &i.repo.full_name, i.number),
-        state: state_word(i.state),
+        state,
+        state_unknown,
+        state_read_at_ms,
         state_reason: reason,
         state_reason_unknown: reason_unknown,
         closed_at_ms: i.closed_at_ms,
@@ -786,7 +839,8 @@ pub fn issue_show_records(
     let i = &stored.record;
     // The issue, its body and comments name no item of another repo.
     let trust = own_trust(i);
-    let (reason, reason_unknown) = state_reason(i);
+    let (reason, reason_unknown) = state_reason(stored);
+    let (state, state_unknown, state_read_at_ms) = state_of(stored);
     let comments_total = detail
         .map(|d| d.comments_total)
         .or(i.comments_total)
@@ -816,7 +870,9 @@ pub fn issue_show_records(
         number: i.number,
         title: clean(&i.title),
         url: url(host, &i.repo.full_name, i.number),
-        state: state_word(i.state),
+        state,
+        state_unknown,
+        state_read_at_ms,
         state_reason: reason,
         state_reason_unknown: reason_unknown,
         author: i.author_login.as_deref().map(clean),
@@ -1136,7 +1192,52 @@ mod tests {
             moved_to: None,
             ship: Ship::NotReleased,
             ship_at: Some(0),
+            state_read: None,
         }
+    }
+
+    /// `issue list`, `issue status` and `issue show` say what a later read
+    /// of the state alone said: closed with no reason known, or unknown
+    /// with why; and no ship claim "merged, but open" (review of #655).
+    #[test]
+    fn records_say_what_a_later_state_read_said() {
+        use crate::cache::{SaidNow, StateRead};
+        for (said, state, why) in [
+            (SaidNow::Closed, "closed", None),
+            (SaidNow::Gone, "unknown", Some("gone")),
+            (SaidNow::Left, "unknown", Some("not_listed")),
+        ] {
+            let mut s = stored(issue(IssueState::Open, None, None));
+            if said == SaidNow::Closed {
+                s.record.state = IssueState::Closed;
+                s.record.state_reason_known = false;
+            }
+            s.state_read = Some(StateRead { at_ms: 9, said });
+            let host = Host::github_com();
+            let view = crate::cache::IssueTabView {
+                sync: None,
+                issues: vec![s.clone()],
+            };
+            let tab = crate::issues::Tab::defaults().remove(0);
+            let vis = Visibility::default();
+            for r in [
+                issue_list_records("me", &tab, None, &view, None, 10, (&host, &vis)),
+                issue_status_records("me", &s, 10, &host, &vis),
+                issue_show_records("me", &s, None, (1000, false), 10, &host),
+            ] {
+                let i = &r[1];
+                assert_eq!(i["state"], state, "{i}");
+                assert_eq!(i["state_unknown"].as_str(), why, "{i}");
+                assert_eq!(i["state_read_at_ms"], 9, "{i}");
+                assert_eq!(i["state_reason"], "unknown", "{i}");
+                assert_eq!(i["state_reason_unknown"], "not_read", "{i}");
+            }
+        }
+        // Else the state is of the row's own read.
+        let s = stored(issue(IssueState::Open, None, None));
+        let r = issue_status_records("me", &s, 10, &Host::github_com(), &Visibility::default());
+        assert_eq!(r[1]["state"], "open");
+        assert!(r[1]["state_unknown"].is_null() && r[1]["state_read_at_ms"].is_null());
     }
 
     fn in_repo(pr: FixPr, db_id: u64, full_name: &str) -> FixPr {

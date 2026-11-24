@@ -1257,6 +1257,9 @@ pub enum Standing {
     Duplicate,
     /// Closed, and GitHub gave no reason ngt knows.
     Closed,
+    /// Open or closed is not known (`StoredIssue::standing`, #645): a
+    /// later read says it is not among the repo's open issues.
+    NotKnown,
 }
 
 impl Standing {
@@ -1278,6 +1281,7 @@ impl Standing {
             Self::NotPlanned => "closed as not planned",
             Self::Duplicate => "closed as a duplicate",
             Self::Closed => "closed",
+            Self::NotKnown => "open or closed not known",
         }
     }
 }
@@ -1625,6 +1629,7 @@ mod tests {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read: None,
         };
         let old = vec![
             stored(1, 10, None),

@@ -1518,7 +1518,7 @@ impl NextView {
         let t = ctx.theme;
         let ell = t.icons.ellipsis;
         let r = &row.issue.record;
-        let (s, s_style) = super::issues::standing_glyph(ngt_core::issues::Standing::of(r), t);
+        let (s, s_style) = super::issues::standing_glyph(row.issue.standing(), t);
         let (f, f_style) = super::issues::fix_cell(&row.issue, t);
         let cursor = if chosen { t.icons.cursor } else { " " };
         let mut spans = vec![
@@ -1570,7 +1570,7 @@ impl NextView {
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
             super::issues::who(r.author_login.as_deref(), r.author_kind),
-            ngt_core::issues::Standing::of(r).words().to_owned(),
+            row.issue.standing().words().to_owned(),
         ];
         if let Some(Some(kind)) = &r.issue_type {
             parts.push(clean(kind));

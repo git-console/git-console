@@ -159,6 +159,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (Server, "triage_repos", NO_STACKS.triage_repos.into()),
         (All, "pr_rollups", crate::links::ROLLUPS.into()),
         (All, "states", crate::states::STATES.into()),
+        (All, "issue_states", crate::states::ISSUES.into()),
         (All, "file_lists", crate::file_lists::QUERY.into()),
         (All, "commits", crate::commits::QUERY.into()),
         (All, "viewed", crate::viewed::QUERY.into()),
@@ -328,6 +329,7 @@ mod tests {
         ("issues.rs", "COMMENTS_PAGE", "issue_comments_page"),
         ("links.rs", "ROLLUPS", "pr_rollups"),
         ("states.rs", "STATES", "states"),
+        ("states.rs", "ISSUES", "issue_states"),
         ("file_lists.rs", "QUERY", "file_lists"),
         ("commits.rs", "QUERY", "commits"),
         ("viewed.rs", "QUERY", "viewed"),
@@ -380,11 +382,17 @@ mod tests {
         ),
     ];
 
-    /// The first argument of each `.graphql`, `.graphql_partial` and
-    /// `.mutate` call in `text`.
+    /// The first argument of each `.graphql`, `.graphql_partial`,
+    /// `.graphql_nodes` and `.mutate` call in `text`.
     fn first_arguments(text: &str) -> Vec<String> {
         let mut out = Vec::new();
-        for method in [".graphql", ".graphql_partial", ".mutate", ".mutate_each"] {
+        for method in [
+            ".graphql",
+            ".graphql_partial",
+            ".graphql_nodes",
+            ".mutate",
+            ".mutate_each",
+        ] {
             for (at, _) in text.match_indices(method) {
                 let rest = &text[at + method.len()..];
                 // `.graphql_partial` also matches `.graphql`: skip it there.

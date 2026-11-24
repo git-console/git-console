@@ -961,6 +961,14 @@ impl Provider for GitHub {
         triage::issues(&self.client, document, ask).await
     }
 
+    async fn issue_states(
+        &self,
+        repo_db_id: u64,
+        node_ids: &[String],
+    ) -> Result<Vec<(String, ngt_core::triage::StateNow)>> {
+        states::issues_of(&self.client, repo_db_id, node_ids).await
+    }
+
     async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {
         let document = self.issue_queries().await?.detail;
         issues::detail(&self.client, document, node_id).await

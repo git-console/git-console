@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ngt_proto::{CiState, IssueId, IssueState, PrState, ReviewDecision};
+use ngt_proto::{CiState, IssueId, PrState, ReviewDecision};
 
 pub use super::asks::{AskState, Asked};
 use super::asks::{Word, ask_state};
@@ -166,7 +166,7 @@ impl IssueInputs {
 
 /// Open and in place: a moved issue is in no lane.
 fn live(i: &StoredIssue) -> bool {
-    i.record.state == IssueState::Open && i.moved_to.is_none()
+    i.standing() == crate::issues::Standing::Open && i.moved_to.is_none()
 }
 
 /// The detail holds the newest comments: it was read at or after the

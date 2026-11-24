@@ -3,6 +3,7 @@
 
 use ngt_core::Result;
 use ngt_core::issue_records as ir;
+use ngt_core::triage::Known;
 use serde_json::Value;
 
 use crate::feeds::{Source, records_out};
@@ -160,6 +161,40 @@ pub async fn list(
     Ok(lines.join("\n"))
 }
 
+/// One row of `issue triage` for people. A row whose state or last word
+/// is not known says so first, with no wait (#645).
+fn triage_line(r: &Value, now_ms: i64) -> String {
+    let wait = match r["waiting_since_ms"].as_i64() {
+        Some(at) => ngt_core::time::ago(now_ms, at).replace(" ago", ""),
+        None if r["wait_level"] == "unknown" => "?".into(),
+        None => "-".into(),
+    };
+    let known = if r["state"] == "unknown" {
+        Known::NotRead
+    } else if r["facts_current"] == false {
+        Known::Changed
+    } else {
+        Known::Current
+    };
+    let known = known.words().map(Value::from);
+    let why: Vec<String> = known
+        .iter()
+        .chain(r["rules"].as_array().into_iter().flatten())
+        .chain(r["tags"].as_array().into_iter().flatten())
+        .filter_map(|v| {
+            v.as_str()
+                .map(|s| ngt_core::text::clean(&s.replace('_', " ")))
+        })
+        .collect();
+    format!(
+        "  {wait:>4}  {}#{}  {}  ({})",
+        text(r, "repo"),
+        r["number"],
+        text(r, "title"),
+        why.join(" · ")
+    )
+}
+
 /// `ngt issue triage`: the triage queue as stored (NEX-424).
 pub async fn triage(
     args: &ngt_core::grammar::IssueTriageArgs,
@@ -213,26 +248,7 @@ pub async fn triage(
             lines.push(format!("{}:", this.replace('_', " ").to_uppercase()));
             lane = this;
         }
-        let wait = r["waiting_since_ms"].as_i64().map_or("-".to_owned(), |at| {
-            ngt_core::time::ago(src.now_ms, at).replace(" ago", "")
-        });
-        let why: Vec<String> = r["rules"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(r["tags"].as_array().into_iter().flatten())
-            .filter_map(|v| {
-                v.as_str()
-                    .map(|s| ngt_core::text::clean(&s.replace('_', " ")))
-            })
-            .collect();
-        lines.push(format!(
-            "  {wait:>4}  {}#{}  {}  ({})",
-            text(r, "repo"),
-            r["number"],
-            text(r, "title"),
-            why.join(" · ")
-        ));
+        lines.push(triage_line(r, src.now_ms));
     }
     if records.len() == 2 {
         lines.push(if triaged == 0 {
@@ -242,12 +258,27 @@ pub async fn triage(
         } else {
             "nothing waits on you".into()
         });
-        // A read cut at the limit: older issues are not known.
-        let cut = meta["repos"].as_array().map_or(0, |r| {
-            r.iter()
-                .filter(|x| x["triaged"] == true && x["complete"] == false)
-                .count()
-        });
+        // A read cut at the limit: older issues are not known. A small repo
+        // has none: its issues changed while ngt read them.
+        let part = |small: bool| {
+            meta["repos"].as_array().map_or(0, |r| {
+                r.iter()
+                    .filter(|x| x["triaged"] == true && x["complete"] == false)
+                    .filter(|x| {
+                        x["total"]
+                            .as_u64()
+                            .is_some_and(|t| t <= ngt_core::triage::REPO_LIMIT as u64)
+                            == small
+                    })
+                    .count()
+            })
+        };
+        let (moved, cut) = (part(true), part(false));
+        if triaged > 0 && moved > 0 {
+            lines.push(format!(
+                "{moved} repo(s) read in part: the issues changed during the read; sync again"
+            ));
+        }
         if triaged > 0 && cut > 0 {
             lines.push(format!(
                 "{cut} repo(s) read in part: the newest {} open issues each; older ones are not \
@@ -438,6 +469,38 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #645: a row that was not read again, and one updated since its
+    /// read, never print a wait, and say why first.
+    #[test]
+    fn a_triage_row_not_read_again_says_so() {
+        let row = |state: &str, current: bool, since: Option<i64>, level: &str| {
+            serde_json::json!({ "repo": "o/r", "number": 7, "title": "t", "rules": ["new"],
+                "tags": ["1 link"], "state": state, "facts_current": current,
+                "waiting_since_ms": since, "wait_level": level })
+        };
+        let day = 86_400_000;
+        for (r, line) in [
+            (
+                row("open", true, Some(day), "ok"),
+                "    2d  o/r#7  t  (new · 1 link)",
+            ),
+            (
+                row("open", true, None, "none"),
+                "     -  o/r#7  t  (new · 1 link)",
+            ),
+            (
+                row("open", false, None, "unknown"),
+                "     ?  o/r#7  t  (updated since ngt read it · new · 1 link)",
+            ),
+            (
+                row("unknown", false, None, "unknown"),
+                "     ?  o/r#7  t  (open? not read again · new · 1 link)",
+            ),
+        ] {
+            assert_eq!(triage_line(&r, 3 * day), line);
+        }
+    }
 
     /// NEX-425: people read a ship in the issues view's words: the
     /// preview's in `issue status`, the row's tag in `issue list` (none

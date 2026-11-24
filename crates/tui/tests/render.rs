@@ -41582,6 +41582,7 @@ mod issues_view {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read: None,
         }
     }
 
@@ -42330,8 +42331,8 @@ mod triage_view {
     use ngt_core::cache::{RepoRecord, StoredIssue};
     use ngt_core::issues::Actor;
     use ngt_core::triage::{
-        Act, Batch, BatchIssue, Can, CloseWhy, Outcome, Queue, RepoState, Row, Rules, Said, Sent,
-        SentIssue, Similar, Snooze, Staged, Suggestion, TriageFacts, Write,
+        Act, Batch, BatchIssue, Can, CloseWhy, Known, Outcome, Queue, RepoState, Row, Rules, Said,
+        Sent, SentIssue, Similar, Snooze, Staged, Suggestion, TriageFacts, Write,
     };
     use ngt_proto::{AuthorKind, IssueId};
     use std::sync::Arc;
@@ -42351,6 +42352,8 @@ mod triage_view {
             stored: 10,
             intake: None,
             needs_info: Some("needs-info".into()),
+            intake_unknown: false,
+            needs_info_unknown: false,
             labels: vec![
                 "bug".into(),
                 "enhancement".into(),
@@ -42468,6 +42471,8 @@ mod triage_view {
             maintainers: Vec::new(),
             intake: None,
             needs_info: Some("needs-info".into()),
+            intake_unknown: false,
+            needs_info_unknown: false,
             viewer: Some("torben".into()),
             window_ms: 30 * DAY,
         };
@@ -42510,6 +42515,8 @@ mod triage_view {
             tags,
             similar,
             facts_at_ms: NOW - MIN,
+            known: Known::Current,
+            open_at_ms: NOW - MIN,
         }
     }
 
@@ -42606,17 +42613,27 @@ mod triage_view {
     /// The queue: the mockup's rows, `staged` (by number) decided in
     /// that order, three waiting on their reporter and two snoozed.
     fn queue(staged: &[(u64, Vec<Write>)]) -> Queue {
+        queue_known(staged, &[])
+    }
+
+    /// `queue`, and what ngt knows of some rows (by number).
+    fn queue_known(staged: &[(u64, Vec<Write>)], known: &[(u64, Known)]) -> Queue {
         let rows: Vec<Row> = specs()
             .into_iter()
             .map(|s| {
                 let n = s.number;
                 let at = staged.iter().position(|(x, _)| *x == n);
                 let writes = at.map(|i| staged[i].1.clone());
-                row(s, writes, at.map_or(0, |i| i as i64 + 1))
+                let mut r = row(s, writes, at.map_or(0, |i| i as i64 + 1));
+                if let Some((_, k)) = known.iter().find(|(x, _)| *x == n) {
+                    r.known = *k;
+                    r.open_at_ms = NOW - 6 * DAY;
+                }
+                r
             })
             .collect();
         let snoozes: Vec<Snooze> = Vec::new();
-        let (lanes, _, _) = ngt_core::triage::lanes(rows, &snoozes, NOW);
+        let (lanes, _, _, _) = ngt_core::triage::lanes(rows, &snoozes, NOW);
         let id = |n| IssueId {
             host: Host::github_com(),
             repo_db_id: 1,
@@ -42629,6 +42646,8 @@ mod triage_view {
                 (id(2), NOW - 4 * DAY),
                 (id(3), NOW - DAY),
             ],
+            on_reporter_unknown: 0,
+            decisions_not_shown: 0,
             snoozed: vec![(id(4), NOW + DAY), (id(5), NOW + 3 * DAY)],
             repos: REPOS.iter().map(|r| repo_state(r)).collect(),
             unknown_repos: 0,
@@ -42692,6 +42711,138 @@ mod triage_view {
     #[test]
     fn triage_ascii_80x24() {
         insta::assert_snapshot!(open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Rows whose state was not read again (#645): their wait is not
+    /// known, WHY says so first, they come last in their lane, and the
+    /// tab does not count them; so does a staged one. A row updated since
+    /// its read says that; the preview says both.
+    fn not_read() -> Harness {
+        let mut q = queue_known(
+            &staged_two(),
+            &[
+                (4831, Known::NotRead),
+                (2221, Known::Changed),
+                (4834, Known::NotRead),
+            ],
+        );
+        q.on_reporter_unknown = 2;
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    #[test]
+    fn triage_not_read_again_80x24() {
+        let h = not_read();
+        insta::assert_snapshot!(h.screen(80, 24));
+        let h = open_with(
+            Harness::new(IconSet::Ascii),
+            queue_known(&[], &[(4831, Known::NotRead), (2221, Known::Changed)]),
+        );
+        insta::assert_snapshot!("triage_not_read_again_ascii_80x24", h.screen(80, 24));
+    }
+
+    #[test]
+    fn triage_not_read_again_200x50() {
+        let h = not_read();
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    /// The pane of a row not read again, and of one updated since.
+    #[test]
+    fn triage_not_read_again_pane() {
+        for (n, known, says) in [
+            (4831, Known::NotRead, "open or closed not known"),
+            (2221, Known::Changed, "who spoke last is not known"),
+        ] {
+            let mut h = open_with(
+                Harness::new(IconSet::Unicode),
+                queue_known(&[], &[(n, known)]),
+            );
+            for _ in 0..10 {
+                if h.screen(200, 50).contains(says) {
+                    break;
+                }
+                h.press(KeyCode::Char('j'));
+            }
+            let screen = h.screen(200, 50);
+            assert!(screen.contains(says), "{screen}");
+            assert!(!screen.contains("\u{b7} waits "), "{screen}");
+        }
+    }
+
+    /// A decision whose issue left GitHub's open issues says so, and one
+    /// with no row is counted (review of #655).
+    #[test]
+    fn a_decision_on_an_issue_that_left_says_so() {
+        let mut q = queue_known(&staged_two(), &[(1219, Known::Left), (4834, Known::Left)]);
+        q.decisions_not_shown = 1;
+        for (_, rows) in &mut q.lanes {
+            for r in rows.iter_mut().filter(|r| r.known == Known::Left) {
+                r.issue.state_read = Some(ngt_core::cache::StateRead {
+                    at_ms: NOW - MIN,
+                    said: ngt_core::cache::SaidNow::Gone,
+                });
+            }
+        }
+        let mut h = open_with(Harness::new(IconSet::Unicode), q);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("1 decision not shown: check GitHub"),
+            "{screen}"
+        );
+        assert!(screen.contains("not open on GitHub now"), "{screen}");
+        for _ in 0..10 {
+            if h.screen(200, 50).contains("since you decided") {
+                break;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("open or closed not known"), "{screen}");
+        assert!(screen.contains("since you decided"), "{screen}");
+    }
+
+    /// A small repo read in part has no older issues: the words say that
+    /// its issues changed during the read (review of #655).
+    #[test]
+    fn a_small_repo_read_in_part_says_why() {
+        for (total, says, never) in [
+            (
+                22,
+                "the issues changed during the read",
+                "older ones are not known",
+            ),
+            (1083, "older ones are not known", "changed during the read"),
+        ] {
+            let mut q = queue(&[]);
+            (q.lanes, q.on_reporter, q.snoozed) = (Vec::new(), Vec::new(), Vec::new());
+            for r in &mut q.repos {
+                let s = r.sync.as_mut().unwrap();
+                (s.complete, s.total) = (Some(false), Some(total));
+            }
+            let screen = open_with(Harness::new(IconSet::Unicode), q).screen(120, 30);
+            assert!(screen.contains(says) && !screen.contains(never), "{screen}");
+        }
+    }
+
+    /// `i` in a repo whose label list was cut says its "needs info" label
+    /// is not known, never that the repo has none (#645).
+    #[test]
+    fn a_needs_info_label_not_known_is_said() {
+        let mut q = queue(&[]);
+        for r in &mut q.repos {
+            r.needs_info = None;
+            r.needs_info_unknown = true;
+        }
+        let mut h = open_with(Harness::new(IconSet::Unicode), q);
+        h.press(KeyCode::Char('i'));
+        h.app.update(&Update::TriageReplies {
+            replies: Arc::new(Vec::new()),
+            error: None,
+        });
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("label is not known"), "{screen}");
+        assert!(!screen.contains("has no"), "{screen}");
     }
 
     /// The mockup's frame: lanes, the preview with WHO SPOKE.
@@ -43137,7 +43288,7 @@ mod triage_view {
             }
         }
         let id = left.expect("1219 is staged");
-        let (lanes, _, _) = ngt_core::triage::lanes(rows, &[], NOW);
+        let (lanes, _, _, _) = ngt_core::triage::lanes(rows, &[], NOW);
         q.lanes = lanes;
         let mut h = open_with(Harness::new(IconSet::Unicode), q);
         h.drawn(120, 30);
@@ -43776,6 +43927,48 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             "{screen}"
         );
         insta::assert_snapshot!(screen);
+    }
+
+    /// A later read of the state alone: closed with no reason, or not
+    /// known, with that read's age (review of #655).
+    #[test]
+    fn a_state_read_later_than_the_issue_is_shown() {
+        use ngt_core::cache::{SaidNow, StateRead};
+        for (said, words) in [
+            (SaidNow::Closed, "closed"),
+            (SaidNow::Left, "open or closed not known"),
+        ] {
+            let mut p = sessions();
+            p.issue.state_read = Some(StateRead {
+                at_ms: NOW - 3 * MIN,
+                said,
+            });
+            if said == SaidNow::Closed {
+                p.issue.record.state = IssueState::Closed;
+                p.issue.record.state_reason_known = false;
+                p.issue.record.closer = None;
+            }
+            let screen = opened(IconSet::Unicode, p).screen(120, 60);
+            let state = line_of(&screen, "State ");
+            assert!(state.contains(words), "{screen}");
+            assert!(state.contains("as of 3m ago"), "{screen}");
+            assert!(!state.contains(" open ·"), "{screen}");
+        }
+    }
+
+    /// #645: a parent the token could not see is not known; an issue with
+    /// none has no such line.
+    #[test]
+    fn a_denied_parent_is_not_known() {
+        for (parent, shown) in [(None, true), (Some(None), false)] {
+            let mut p = sessions();
+            p.issue.record.parent = parent;
+            let screen = opened(IconSet::Unicode, p).screen(120, 60);
+            assert_eq!(screen.contains("Parent"), shown, "{screen}");
+            if shown {
+                assert!(line_of(&screen, "Parent").contains("not known"), "{screen}");
+            }
+        }
     }
 
     /// A transferred issue: its old row says where it lives now.

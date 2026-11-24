@@ -242,7 +242,7 @@ fn triaged(
 pub fn of(input: &Input<'_>) -> Journey {
     let issue = input.issue;
     let r = &issue.record;
-    let standing = Standing::of(r);
+    let standing = issue.standing();
 
     // The first member reply, as the preview's Reply.
     let mut reply_by = None;
@@ -454,6 +454,7 @@ mod tests {
             moved_to: None,
             ship: Ship::NoFix,
             ship_at: None,
+            state_read: None,
         }
     }
 

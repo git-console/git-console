@@ -3393,14 +3393,24 @@ pub struct TriageMeta {
     /// Config repos ngt has not found or read yet: their issues are not
     /// known.
     pub repos_unknown: usize,
-    /// Rows that wait on a member (every lane but `staged`).
+    /// Rows that wait on a member (every lane but `staged` and
+    /// `sending`), without those whose `state` is `unknown`.
     pub waiting: usize,
+    /// Rows whose `state` is `unknown`: their repo's last read was cut
+    /// before them, and ngt did not read their state.
+    pub not_read: usize,
     /// Rows with a decision staged in the TUI, not sent yet.
     pub staged: usize,
     /// Issues that wait on their reporter (a member asked last).
     pub waiting_on_reporter: usize,
+    /// Issues that waited on their reporter when they were read, and
+    /// whose state or last word is not known now.
+    pub waiting_on_reporter_unknown: usize,
     /// Issues snoozed in the TUI until a time or new activity.
     pub snoozed: usize,
+    /// Decisions made in the TUI whose issue the cache does not hold: they
+    /// have no row. One can have gone out: check the issues on GitHub.
+    pub decisions_not_shown: usize,
     pub warn_days: u32,
     pub alert_days: u32,
     pub window_days: u32,
@@ -3425,12 +3435,24 @@ pub struct TriageRepoMeta {
     /// issues are not known, and "nothing waits" holds only for those
     /// read.
     pub complete: Option<bool>,
-    /// The error code of its last failed read: its rows are from the
-    /// last good one.
+    /// The error code of its last failed read, of its issues or of the
+    /// state of the rows that read did not return: rows not read are from
+    /// an earlier read.
     pub error: Option<String>,
-    /// The intake and "needs info" labels ngt uses; `null`: none.
-    pub intake_label: Option<String>,
-    pub needs_info_label: Option<String>,
+    /// GitHub's count of open issues at the last good read; `null`: never
+    /// read. With `complete` `false` and at most 100, the issues changed
+    /// while ngt read them.
+    pub total: Option<u64>,
+    /// The intake and "needs info" labels ngt uses; `null`: none;
+    /// `unknown`: not known, and the next field says why.
+    pub intake_label: OrUnknown<Option<String>>,
+    /// Why `intake_label` is `unknown`: `not_read` (the repo was not read
+    /// yet) or `more_than_read` (the repo has more labels than ngt read,
+    /// and none of those read is one).
+    pub intake_label_unknown: Option<&'static str>,
+    pub needs_info_label: OrUnknown<Option<String>>,
+    /// Why `needs_info_label` is `unknown`, as `intake_label_unknown`.
+    pub needs_info_label_unknown: Option<&'static str>,
 }
 
 /// One issue of the queue.
@@ -3448,15 +3470,29 @@ pub struct TriageRow {
     /// gone out: read the issue on GitHub. ngt never sends it again by
     /// itself.
     pub lane: &'static str,
+    /// `open`, or `unknown`: the repo's last read was cut before this row
+    /// and ngt did not read its state again; it may be closed. Only a row
+    /// with a decision can be `closed`.
+    pub state: &'static str,
+    /// Why `state` is `unknown`: `not_read_again`, or of a row with a
+    /// decision `gone` or `not_listed` (as in `issue list`).
+    pub state_unknown: Option<&'static str>,
+    /// When ngt last read that the issue is open.
+    pub state_read_at_ms: i64,
+    /// Whether the row's facts (rules, who spoke, the wait) are those of
+    /// the issue's last update. `false`: GitHub says it is open and was
+    /// updated since `read_at_ms`, or `state` is `unknown`.
+    pub facts_current: bool,
     /// The rules that hold: `new`, `reporter_replied`, `question`,
     /// `intake`, `reopened`, `member_unknown` (the read does not reach
     /// back to the last member action).
     pub rules: Vec<&'static str>,
     /// WAIT starts here: the first word no member answered; `null`:
-    /// nothing waits (an intake label after an answer, a suggestion).
+    /// nothing waits (an intake label after an answer, a suggestion), or
+    /// not known (`wait_level` is `unknown`).
     pub waiting_since_ms: Option<i64>,
-    /// `none`, `ok`, `warn` (from `warn_days`) or `alert` (from
-    /// `alert_days`).
+    /// `none`, `ok`, `warn` (from `warn_days`), `alert` (from
+    /// `alert_days`) or `unknown` (`facts_current` is `false`).
     pub wait_level: &'static str,
     pub reporter: Option<String>,
     /// `user`, `bot` or `unknown`.
@@ -3549,14 +3585,24 @@ pub struct IssueRow {
     pub number: u64,
     pub title: String,
     pub url: String,
-    /// `open` or `closed`.
+    /// `open`, `closed` or `unknown`; `state_unknown` says why.
     pub state: &'static str,
+    /// Why `state` is `unknown`, from a later read than the rest of the
+    /// record: `gone` (the host has no such issue in this repo: deleted,
+    /// moved, or made a discussion) or `not_listed` (a whole read of the
+    /// repo's open issues did not return it).
+    pub state_unknown: Option<&'static str>,
+    /// When a read of the state alone found it `closed` or `unknown`
+    /// (`state_reason` is then `unknown`, and `closed_at_ms` `null`);
+    /// `null`: the state is of the record's own read.
+    pub state_read_at_ms: Option<i64>,
     /// GitHub's reason, lower case: `completed`, `not_planned`,
     /// `duplicate` (closed) or `reopened` (open). `null`: GitHub gave
     /// none. `unknown`: a reason ngt does not know, or one that does not
     /// fit the state; `state_reason_unknown` says why.
     pub state_reason: Option<String>,
-    /// Why `state_reason` is `unknown`: `not_known_value`.
+    /// Why `state_reason` is `unknown`: `not_known_value`, or `not_read`
+    /// (`state_read_at_ms` is set).
     pub state_reason_unknown: Option<&'static str>,
     pub author: Option<String>,
     /// As in `pr show` (NEX-237): `user`, `bot` or `unknown`.
@@ -3640,8 +3686,17 @@ pub struct IssueStatus {
     pub number: u64,
     pub title: String,
     pub url: String,
-    /// `open` or `closed`.
+    /// `open`, `closed` or `unknown`; `state_unknown` says why.
     pub state: &'static str,
+    /// Why `state` is `unknown`, from a later read than the rest of the
+    /// record: `gone` (the host has no such issue in this repo: deleted,
+    /// moved, or made a discussion) or `not_listed` (a whole read of the
+    /// repo's open issues did not return it).
+    pub state_unknown: Option<&'static str>,
+    /// When a read of the state alone found it `closed` or `unknown`
+    /// (`state_reason` is then `unknown`, and `closed_at_ms` `null`);
+    /// `null`: the state is of the record's own read.
+    pub state_read_at_ms: Option<i64>,
     /// As in `issue list`.
     pub state_reason: Option<String>,
     pub state_reason_unknown: Option<&'static str>,
@@ -3800,7 +3855,17 @@ pub struct IssueShowIssue {
     pub number: u64,
     pub title: String,
     pub url: String,
+    /// `open`, `closed` or `unknown`; `state_unknown` says why.
     pub state: &'static str,
+    /// Why `state` is `unknown`, from a later read than the rest of the
+    /// record: `gone` (the host has no such issue in this repo: deleted,
+    /// moved, or made a discussion) or `not_listed` (a whole read of the
+    /// repo's open issues did not return it).
+    pub state_unknown: Option<&'static str>,
+    /// When a read of the state alone found it `closed` or `unknown`
+    /// (`state_reason` is then `unknown`, and `closed_at_ms` `null`);
+    /// `null`: the state is of the record's own read.
+    pub state_read_at_ms: Option<i64>,
     pub state_reason: Option<String>,
     pub state_reason_unknown: Option<&'static str>,
     pub author: Option<String>,
