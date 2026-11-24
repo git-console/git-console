@@ -65,6 +65,7 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("pull_requests", "detail_fetched_at_ms"),
     ("pull_requests", "last_opened_ms"),
     ("pull_requests", "waiting_at_ms"),
+    ("pull_requests", "state_read_ms"),
     ("section_members", "last_seen_ms"),
     ("sync_state", "last_attempt_at_ms"),
     ("sync_state", "last_synced_at_ms"),

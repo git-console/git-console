@@ -1950,7 +1950,7 @@ pub(super) fn links_read(
              CROSS JOIN pull_requests p
                ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
              JOIN issue_links l ON l.pr_pk = p.pk
-             WHERE l.updated_ms = p.updated_at_ms",
+             WHERE l.updated_ms = p.updated_at_ms AND p.state_fetched IS NULL",
         )
         .and_then(|mut s| {
             s.query_map([&keys], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -2036,14 +2036,16 @@ pub(super) fn closes_by_pr(conn: &Connection, keys: &[(u64, u64)]) -> Result<Clo
         })
         .map_err(|e| Error::cache("read the issues merged PRs close", e))?;
     // The stored closing links of these PRs, for their last update
-    // (step 54).
+    // (step 54). When the fetch said open (#661), the row's `updatedAt` is
+    // from before the merge: its links can be older than the PR.
     let links: Vec<(i64, i64, String)> = conn
         .prepare_cached(
             "SELECT p.repo_db_id, p.number, l.links_json FROM json_each(?1) j
              CROSS JOIN pull_requests p
                ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
              JOIN issue_links l ON l.pr_pk = p.pk
-             WHERE l.updated_ms = p.updated_at_ms AND p.state = 'merged'",
+             WHERE l.updated_ms = p.updated_at_ms AND p.state = 'merged'
+               AND p.state_fetched IS NULL",
         )
         .and_then(|mut s| {
             s.query_map([&keys], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

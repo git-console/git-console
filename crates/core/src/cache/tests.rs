@@ -25,17 +25,35 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 87 (#645): no state checks of triage rows. Run it first in
-/// a test that sets `user_version` to 86. The other `UNDO_` texts undo
-/// it too, as for `UNDO_85`.
+/// Undoes step 88 (#661): no state read alone. Run it first in a test
+/// that sets `user_version` to 87. The other `UNDO_` texts undo it too,
+/// as for `UNDO_85`.
+const UNDO_88: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
+";
+
+/// Undoes steps 88 and 87 (#661, #645): no state checks of triage rows.
+/// Run it first in a test that sets `user_version` to 86. The other
+/// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ";
 
-/// Undoes steps 87 and 86 (#645, #634): no `isRequired` of a check. Run it first in
-/// a test that sets `user_version` to 85. The other `UNDO_` texts undo
-/// it too, as for `UNDO_85`.
+/// Undoes steps 88, 87 and 86 (#661, #645, #634): no `isRequired` of a
+/// check. Run it first in a test that sets `user_version` to 85. The other
+/// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ";
@@ -46,6 +64,10 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -55,6 +77,10 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -66,6 +92,10 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -79,6 +109,10 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -93,6 +127,10 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -107,6 +145,10 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -123,6 +165,10 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -140,6 +186,10 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -161,6 +211,10 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -208,6 +262,10 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -263,6 +321,10 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP INDEX pr_state_due;
+ALTER TABLE pull_requests DROP COLUMN state_fetched;
+ALTER TABLE pull_requests DROP COLUMN state_next_ms;
+ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
 ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
@@ -1441,11 +1503,25 @@ async fn dropped_members_follow_the_newest_fetch() {
     };
     // #2 closed: it leaves. #1 was seen, so naming it changes nothing.
     let left = cache
-        .drop_members("s".into(), vec![node(1), node(2)], 20)
+        .drop_members(
+            "s".into(),
+            vec![node(1), node(2)],
+            20,
+            vec![
+                (node(1), PrState::Open),
+                (node(2), PrState::Closed),
+                (node(3), PrState::Open),
+            ],
+            vec![(node(3), 1_000)],
+            21,
+        )
         .await
         .unwrap();
     assert_eq!(left, 1);
     assert_eq!(numbers(&cache).await, [1, 3]);
+    // The state it read is stored (#661), with nothing else.
+    let two = summary(&cache, 1, 2).await;
+    assert_eq!((two.state, two.fetched_at_ms), (PrState::Closed, 10));
 
     // A newer fetch (at 30) succeeded: the check of the fetch at 20 is
     // too old to remove anything.
@@ -1454,7 +1530,7 @@ async fn dropped_members_follow_the_newest_fetch() {
         .await
         .unwrap();
     let left = cache
-        .drop_members("s".into(), vec![node(3)], 20)
+        .drop_members("s".into(), vec![node(3)], 20, Vec::new(), Vec::new(), 31)
         .await
         .unwrap();
     assert_eq!(left, 0);
@@ -7565,6 +7641,482 @@ mod since_my_review {
     }
 }
 
+/// #661: the states of PRs that left their sections.
+mod left_states {
+    use super::*;
+    use crate::time::CLOCK_STEP_MS;
+
+    /// 400 days: after every retention.
+    const T: i64 = 400 * 24 * 60 * 60 * 1000;
+    const MIN: i64 = 60_000;
+
+    fn node(number: u64) -> String {
+        pr(1, number, "", 0).node_id
+    }
+
+    async fn store(cache: &Cache, at: i64, prs: Vec<PrRecord>) {
+        cache
+            .record_section_fetch(fetch("s", at, true, prs))
+            .await
+            .unwrap();
+    }
+
+    /// Store `state` of PR #1 as read alone at `at`.
+    async fn read(cache: &Cache, at: i64, state: PrState) -> usize {
+        cache
+            .record_left_states(vec![(node(1), at + 15 * MIN)], vec![(node(1), state)], at)
+            .await
+            .unwrap()
+    }
+
+    async fn state(cache: &Cache) -> PrState {
+        summary(cache, 1, 1).await.state
+    }
+
+    fn with(updated: i64, state: PrState, title: &str) -> PrRecord {
+        PrRecord {
+            state,
+            ..pr(1, 1, title, updated)
+        }
+    }
+
+    /// PR #1 stored open at T and out of its section since T + 1 min.
+    async fn left(name: &str) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        store(&cache, T, vec![with(10, PrState::Open, "a")]).await;
+        store(&cache, T + MIN, vec![]).await;
+        (dir, cache)
+    }
+
+    /// The read moves the state and its time only. Search finds the PR as
+    /// merged; its other facts keep their age; it is asked for no more.
+    #[tokio::test]
+    async fn a_state_read_alone_moves_only_the_state() {
+        let (_dir, cache) = left("left-state").await;
+        let before = summary(&cache, 1, 1).await;
+        let due = cache.left_states_due(T + 2 * MIN, 10).await.unwrap();
+        assert_eq!(due, [node(1)]);
+        assert_eq!(read(&cache, T + 2 * MIN, PrState::Merged).await, 1);
+        let want = PrSummary {
+            state: PrState::Merged,
+            ..before
+        };
+        assert_eq!(summary(&cache, 1, 1).await, want);
+        for (words, found) in [("is:merged a", 1), ("is:open a", 0)] {
+            let hits = cache.search(words.into(), 10).await.unwrap();
+            assert_eq!(hits.hits.len(), found, "{words}");
+        }
+        let later = cache.left_states_due(T + 60 * MIN, 10).await.unwrap();
+        assert!(later.is_empty());
+        // The same read again changes no state.
+        assert_eq!(read(&cache, T + 3 * MIN, PrState::Merged).await, 0);
+    }
+
+    /// A fetch that started before the read keeps the state and stores
+    /// its other facts, also with a newer `updatedAt`. Merged is final at
+    /// the host: a later fetch that says open is a lag.
+    #[tokio::test]
+    async fn an_older_fetch_never_turns_a_merged_pr_back() {
+        let (_dir, cache) = left("left-merged").await;
+        read(&cache, T + 3 * MIN, PrState::Merged).await;
+        for at in [T + 2 * MIN, T + 4 * MIN] {
+            store(&cache, at, vec![with(at, PrState::Open, "b")]).await;
+            let now = summary(&cache, 1, 1).await;
+            assert_eq!((now.state, now.title.as_str()), (PrState::Merged, "b"));
+        }
+        // A read alone never opens it either.
+        assert_eq!(read(&cache, T + 5 * MIN, PrState::Open).await, 0);
+        assert_eq!(state(&cache).await, PrState::Merged);
+    }
+
+    /// Closed is not final: an older fetch keeps it, a newer fetch or a
+    /// newer read opens it again.
+    #[tokio::test]
+    async fn a_reopened_pr_reads_open() {
+        let (_dir, cache) = left("left-reopened").await;
+        read(&cache, T + 3 * MIN, PrState::Closed).await;
+        store(&cache, T + 2 * MIN, vec![with(20, PrState::Open, "b")]).await;
+        assert_eq!(state(&cache).await, PrState::Closed);
+        store(&cache, T + 4 * MIN, vec![with(30, PrState::Open, "c")]).await;
+        assert_eq!(state(&cache).await, PrState::Open);
+        read(&cache, T + 5 * MIN, PrState::Closed).await;
+        assert_eq!(read(&cache, T + 6 * MIN, PrState::Open).await, 1);
+        assert_eq!(state(&cache).await, PrState::Open);
+    }
+
+    /// M1: a closed PR can be opened again, so it is asked for too: a day
+    /// after its fetch, or after the last read.
+    #[tokio::test]
+    async fn a_closed_pr_is_due_again_after_a_day() {
+        let (_dir, cache) = left("left-closed-due").await;
+        let day = 24 * 60 * MIN;
+        let at = T + 2 * MIN;
+        cache
+            .record_left_states(
+                vec![(node(1), at + day)],
+                vec![(node(1), PrState::Closed)],
+                at,
+            )
+            .await
+            .unwrap();
+        let due = |at: i64| {
+            let cache = cache.clone();
+            async move { cache.left_states_due(at, 10).await.unwrap() }
+        };
+        assert!(due(at + day - 1).await.is_empty());
+        assert_eq!(due(at + day).await, [node(1)]);
+        assert_eq!(read(&cache, at + day, PrState::Open).await, 1);
+        // One that a fetch stored as closed, never asked: a day after it.
+        store(
+            &cache,
+            at,
+            vec![PrRecord {
+                state: PrState::Closed,
+                ..pr(1, 2, "b", 5)
+            }],
+        )
+        .await;
+        store(&cache, at + MIN, vec![]).await;
+        assert!(!due(at + day - 1).await.contains(&node(2)));
+        assert!(due(at + day).await.contains(&node(2)));
+    }
+
+    /// M2: what the fetch had said is stored, not guessed from the times.
+    /// A read that says what the fetch said changes nothing of it; a
+    /// fetch of the merged PR that started before the read says so.
+    #[tokio::test]
+    async fn a_state_the_fetch_knew_is_not_a_state_read_alone() {
+        let (_dir, cache) = left("left-knew").await;
+        let fetched = || async {
+            cache
+                .call(|c| {
+                    c.query_row(
+                        "SELECT state, state_fetched FROM pull_requests WHERE number = 1",
+                        [],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                    )
+                    .map_err(|e| Error::cache("read", e))
+                })
+                .await
+                .unwrap()
+        };
+        let said = |state: &str, was: Option<&str>| (state.to_owned(), was.map(str::to_owned));
+        let links = || async {
+            cache
+                .call(|c| {
+                    let closes = super::super::issues::closes_by_pr(c, &[(1, 1)])?;
+                    let read = super::super::issues::links_read(c, &[(1, 1)])?;
+                    Ok((closes.len(), read.len()))
+                })
+                .await
+                .unwrap()
+        };
+        let link = |updated: i64| {
+            let links = crate::provider::IssueLinks {
+                node_id: node(1),
+                links: crate::links::Links {
+                    issues: vec![crate::links::Issue {
+                        repo: "o/r".into(),
+                        number: 7,
+                        prs: vec![],
+                        more: false,
+                    }],
+                    more_issues: false,
+                },
+            };
+            cache.record_links(T, vec![(links, updated)])
+        };
+        // The fetch said open, the read merged.
+        read(&cache, T + 5 * MIN, PrState::Merged).await;
+        assert_eq!(fetched().await, said("merged", Some("open")));
+        link(10).await.unwrap();
+        assert_eq!(links().await, (0, 0));
+        // A detail read of the merged PR that started just before.
+        store(&cache, T + 4 * MIN, vec![with(20, PrState::Merged, "a")]).await;
+        assert_eq!(fetched().await, said("merged", None));
+        link(20).await.unwrap();
+        assert_eq!(links().await, (1, 1));
+        // The members an incomplete walk did not see: the fetch knew. Also
+        // with a read time from before a backward clock step.
+        for at in [T + 9 * MIN, T - 2 * CLOCK_STEP_MS] {
+            read(&cache, at, PrState::Merged).await;
+            assert_eq!(fetched().await, said("merged", None));
+            assert_eq!(links().await, (1, 1));
+        }
+    }
+
+    /// LOW: a close from before a reopen is not the end of a second close.
+    #[tokio::test]
+    async fn an_earlier_close_is_not_the_end_of_a_later_one() {
+        let (_dir, cache) = left("left-second-close").await;
+        let mut d = detail(vec![], vec![]);
+        d.pr = with(20, PrState::Closed, "a");
+        d.life = Some(crate::life::Life {
+            merged_at_ms: None,
+            closed_at_ms: Some(T),
+            reviews: vec![],
+            reviews_total: 0,
+            journey: None,
+        });
+        cache.record_pr_detail(T + 2 * MIN, d).await.unwrap();
+        let closed_at = || async {
+            let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+            view.detail.unwrap().life.unwrap().closed_at_ms
+        };
+        assert_eq!(closed_at().await, Some(T));
+        store(&cache, T + 3 * MIN, vec![with(30, PrState::Open, "a")]).await;
+        store(&cache, T + 4 * MIN, vec![]).await;
+        read(&cache, T + 5 * MIN, PrState::Closed).await;
+        assert_eq!(closed_at().await, None);
+        let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        let life = view.detail.as_ref().unwrap().life.as_ref();
+        assert!(crate::journey::before_end(view.summary.state, life));
+        let end: Option<i64> = cache
+            .call(|c| {
+                c.execute(
+                    "UPDATE pull_requests SET head_ref = 'fix', detail_fetched_at_ms = 1",
+                    [],
+                )
+                .unwrap();
+                c.execute(
+                    "INSERT INTO landed_sync (repo_db_id, branch, last_attempt_ms)
+                     VALUES (1, 'main', 1)",
+                    [],
+                )
+                .unwrap();
+                c.query_row(read::BRANCH_PRS_SQL, ["[[1,\"fix\"]]"], |r| r.get(6))
+                    .map_err(|e| Error::cache("read", e))
+            })
+            .await
+            .unwrap();
+        assert_eq!(end, None, "a push can be after the first close");
+    }
+
+    /// A stored state time far ahead is from before a backward clock
+    /// step: the fetch, which runs now, is the newer news.
+    #[tokio::test]
+    async fn a_fetch_after_a_clock_step_moves_the_state() {
+        let (_dir, cache) = left("left-step").await;
+        let ahead = T + 3 * CLOCK_STEP_MS;
+        read(&cache, ahead, PrState::Closed).await;
+        store(&cache, T + 2 * MIN, vec![with(20, PrState::Open, "b")]).await;
+        assert_eq!(state(&cache).await, PrState::Open);
+    }
+
+    /// One claim, one batch: the rows are read in the transaction that
+    /// takes the claim, so a second process finds none of them.
+    #[tokio::test]
+    async fn the_claim_and_its_rows_are_one_step() {
+        let (_dir, cache) = left("left-claim").await;
+        let now = T + 2 * MIN;
+        let claim = |at: i64| cache.claim_left_states(at, at + MIN, 10);
+        assert_eq!(claim(now).await.unwrap(), [node(1)]);
+        assert!(claim(now).await.unwrap().is_empty(), "held");
+        let next = vec![(node(1), now + 15 * MIN)];
+        cache.record_left_states(next, vec![], now).await.unwrap();
+        cache
+            .release_scope("states".into(), now + MIN)
+            .await
+            .unwrap();
+        // The other process decided to read before the answer came.
+        assert!(claim(now).await.unwrap().is_empty(), "just asked");
+        // With no row due, the claim stays free.
+        let free = cache.claim_scope("states".into(), now, now + MIN, false);
+        assert!(free.await.unwrap());
+    }
+
+    /// A read alone never replaces a newer fetch or a newer read. A
+    /// stored time far ahead is from before a backward clock step.
+    #[tokio::test]
+    async fn a_state_read_never_replaces_newer_news() {
+        let (_dir, cache) = left("left-newer").await;
+        store(&cache, T + 5 * MIN, vec![with(20, PrState::Open, "b")]).await;
+        assert_eq!(read(&cache, T + 4 * MIN, PrState::Closed).await, 0);
+        assert_eq!(state(&cache).await, PrState::Open);
+        read(&cache, T + 7 * MIN, PrState::Open).await;
+        assert_eq!(read(&cache, T + 6 * MIN, PrState::Closed).await, 0);
+        assert_eq!(state(&cache).await, PrState::Open);
+        let stepped = T - CLOCK_STEP_MS;
+        assert_eq!(read(&cache, stepped, PrState::Closed).await, 1);
+        assert_eq!(state(&cache).await, PrState::Closed);
+    }
+
+    /// Only an open PR that no section holds, fetched within the
+    /// retention and not asked for before its next time. PRs never asked
+    /// for come first, the last fetched first; then the longest due. A
+    /// next time far ahead is from before a backward clock step.
+    #[tokio::test]
+    async fn the_longest_due_prs_outside_every_section_are_asked_first() {
+        let dir = Dir::new("left-due");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let day = 24 * 60 * MIN;
+        let old = T - 40 * day;
+        store(&cache, old, vec![pr(1, 8, "old", 1)]).await;
+        store(&cache, T, vec![pr(1, 1, "a", 1), pr(1, 2, "b", 1)]).await;
+        let mut closed = pr(1, 4, "d", 1);
+        closed.state = PrState::Closed;
+        let all = vec![pr(1, 3, "c", 1), closed, pr(1, 5, "e", 1)];
+        store(&cache, T + MIN, all).await;
+        store(&cache, T + 2 * MIN, vec![pr(1, 5, "e", 1)]).await;
+        let due = |at: i64, limit: usize| {
+            let cache = cache.clone();
+            async move { cache.left_states_due(at, limit).await.unwrap() }
+        };
+        let now = T + 3 * MIN;
+        assert_eq!(due(now, 1).await, [node(3)]);
+        let first = due(now, 10).await;
+        assert_eq!(first[0], node(3));
+        assert_eq!(first.len(), 3, "#1, #2 and #3: {first:?}");
+        let asked = vec![(node(1), now + 20 * MIN), (node(2), now + 10 * MIN)];
+        cache.record_left_states(asked, vec![], now).await.unwrap();
+        // No answer changed no state, and no read time.
+        assert_eq!(state(&cache).await, PrState::Open);
+        assert_eq!(due(now, 10).await, [node(3)]);
+        assert_eq!(due(now + 10 * MIN, 10).await, [node(3), node(2)]);
+        let all = [node(3), node(2), node(1)];
+        assert_eq!(due(now + 20 * MIN, 10).await, all);
+        assert_eq!(due(now - 3 * day, 10).await, all, "the clock stepped back");
+    }
+
+    /// A busy cache: the pass reads its own index, not every PR.
+    #[tokio::test]
+    async fn the_due_read_uses_its_index() {
+        let (_dir, cache) = left("left-plan").await;
+        let plan: Vec<String> = cache
+            .read(|conn| {
+                let mut s = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::LEFT_STATES_SQL))
+                    .unwrap();
+                let rows = s.query_map([1, 1, 1, 1, 1], |r| r.get(3)).unwrap();
+                Ok(rows.map(Result::unwrap).collect())
+            })
+            .await
+            .unwrap();
+        assert!(plan[0].contains("USING INDEX pr_state_due"), "{plan:?}");
+        assert!(!plan.iter().any(|p| p.contains("TEMP B-TREE")), "{plan:?}");
+    }
+
+    /// The database refuses a time that is none.
+    #[tokio::test]
+    async fn a_time_that_is_none_is_refused() {
+        let (_dir, cache) = left("left-check").await;
+        let refused = cache
+            .record_left_states(vec![], vec![(node(1), PrState::Merged)], 0)
+            .await;
+        assert!(refused.is_err(), "read time");
+        let refused = cache
+            .record_left_states(vec![(node(1), 0)], vec![], T)
+            .await;
+        assert!(refused.is_err(), "next time");
+        assert_eq!(state(&cache).await, PrState::Open);
+    }
+
+    /// `get_pr` shows the landing of a PR that merged after its last
+    /// fetch, and says what the older detail cannot know.
+    #[tokio::test]
+    async fn the_landing_of_a_pr_that_left_shows() {
+        use crate::journey::{Kind, State, Why};
+        use crate::landed::PrLink;
+        let (_dir, cache) = left("left-landing").await;
+        let mut d = detail(vec![], vec![]);
+        d.life = Some(crate::life::Life {
+            merged_at_ms: None,
+            closed_at_ms: None,
+            reviews: vec![],
+            reviews_total: 0,
+            journey: Some(crate::life::JourneyFacts {
+                draft: false,
+                items: vec![],
+                items_total: 0,
+                approvals: vec![],
+                approvals_total: 0,
+                merged_by: None,
+            }),
+        });
+        cache.record_pr_detail(T + MIN, d).await.unwrap();
+        let commit = (9, T + MIN, "Land it", PrLink::Pr(1));
+        search_more::landed(&cache, &[commit], T + 2 * MIN).await;
+        let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        assert!(view.landing.is_none(), "open");
+        read(&cache, T + 3 * MIN, PrState::Merged).await;
+        let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        let landing = view.landing.as_ref().expect("a merged PR");
+        assert_eq!(landing.commits[0].oid, format!("{:040}", 9));
+        // The detail is from before the merge: no review then is not "no
+        // review".
+        let j = crate::journey::of_view(&view, T + 4 * MIN);
+        for kind in [
+            Kind::FirstReview,
+            Kind::Approved,
+            Kind::Queued,
+            Kind::Merged,
+        ] {
+            let got = j.stage(kind).state;
+            assert_eq!(got, State::Unknown(Why::NotRead), "{kind:?}");
+        }
+        assert_eq!((j.queue_entries, j.drafts), (None, None));
+        assert_eq!(view.detail.unwrap().fetched_at_ms, T + MIN);
+    }
+
+    /// The closing links read before the merge are not for the PR's last
+    /// update: Landed names no issue from them, and a release's list is
+    /// not whole.
+    #[tokio::test]
+    async fn links_from_before_the_merge_are_not_the_last_ones() {
+        let (_dir, cache) = left("left-links").await;
+        let links = crate::provider::IssueLinks {
+            node_id: node(1),
+            links: crate::links::Links {
+                issues: vec![crate::links::Issue {
+                    repo: "o/r".into(),
+                    number: 7,
+                    prs: vec![],
+                    more: false,
+                }],
+                more_issues: false,
+            },
+        };
+        cache.record_links(T, vec![(links, 10)]).await.unwrap();
+        let seen = || async {
+            cache
+                .call(|c| {
+                    let closes = super::super::issues::closes_by_pr(c, &[(1, 1)])?;
+                    let read = super::super::issues::links_read(c, &[(1, 1)])?;
+                    Ok((closes.len(), read.len()))
+                })
+                .await
+                .unwrap()
+        };
+        read(&cache, T + 3 * MIN, PrState::Merged).await;
+        assert_eq!(seen().await, (0, 0));
+        // A fetch of the merged PR with the same update: they are its own.
+        let merged = with(10, PrState::Merged, "a");
+        store(&cache, T + 4 * MIN, vec![merged]).await;
+        assert_eq!(seen().await, (1, 1));
+    }
+
+    /// A cache from before step 88 keeps its rows; the PRs that left
+    /// their sections are due.
+    #[tokio::test]
+    async fn a_cache_from_before_gets_its_states_read() {
+        let (dir, cache) = left("left-upgrade").await;
+        let before = summary(&cache, 1, 1).await;
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_88).unwrap();
+        conn.execute_batch("PRAGMA user_version = 87;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(summary(&cache, 1, 1).await, before);
+        let due = cache.left_states_due(T + 2 * MIN, 10).await.unwrap();
+        assert_eq!(due, [node(1)]);
+        assert_eq!(read(&cache, T + 2 * MIN, PrState::Merged).await, 1);
+    }
+}
+
 /// NEX-261: the issues a `:next` row closes, read after a sync.
 mod issue_links {
     use super::*;
@@ -12806,6 +13358,42 @@ mod flow_rows {
         drop(dir);
     }
 
+    /// Re-check of #661: links stored while a PR was open are not the
+    /// merged PR's. A state read alone does not move `updated_at_ms`, so
+    /// only `state_fetched` tells, and the landed sync reads the links.
+    #[tokio::test]
+    async fn links_stored_before_a_state_read_are_read_again() {
+        use crate::links::Links;
+        use crate::provider::IssueLinks;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("landed-pr-closes-left", vec![ev(10, "push", main, 'a')]).await;
+        let links = IssueLinks {
+            node_id: pr(1, 5, "", 0).node_id,
+            links: Links {
+                issues: vec![],
+                more_issues: false,
+            },
+        };
+        cache.record_links(T, vec![(links, 10)]).await.unwrap();
+        let read = landed(
+            vec![commit(10, 'a', 0, PrLink::Pr(5), Some("Five"))],
+            &[10],
+            vec![],
+        );
+        cache.record_landed(read, T, T).await.unwrap();
+        let due = || async {
+            let work = cache.landed_work(1, T - 86_400_000, T).await.unwrap();
+            work.closes_due
+        };
+        assert!(due().await.is_empty(), "the stored links are the PR's");
+        let node = pr(1, 5, "", 0).node_id;
+        cache
+            .record_left_states(vec![], vec![(node, PrState::Merged)], T + 1)
+            .await
+            .unwrap();
+        assert_eq!(due().await, [(5, false)]);
+    }
+
     /// Review of #613: a PR GitHub has no merged PR for (gone, or not
     /// merged) gets a row that leaves the due list and keeps its release
     /// head not known, never "none". A PR whose read failed for a reason
@@ -15714,6 +16302,45 @@ mod flow_rows {
         let mut want = want;
         want.sort();
         assert_eq!(paged, want);
+
+        // #661: PR #62's state was read alone (merged), with no end time.
+        // It was still open at its `updatedAt`, after the push: the link
+        // stays. #80 was last read open before the push: none, as before.
+        for number in [62, 80] {
+            let node = pr(1, number, "", 0).node_id;
+            let state = (node.clone(), PrState::Merged);
+            let changed = cache
+                .record_left_states(vec![(node, T + D)], vec![state], T + H)
+                .await
+                .unwrap();
+            assert_eq!(changed, 1);
+        }
+        let feed = cache
+            .event_feed(
+                crate::events::Filter {
+                    limit: crate::events::FEED_LIMIT,
+                    repo: None,
+                    actor: None,
+                    kinds: vec![],
+                    since: crate::events::Since::Ago(crate::landed::REACH),
+                },
+                read::Window {
+                    since_ms: Some(T - 86_400_000),
+                    after: None,
+                    marks: Default::default(),
+                    now_ms: 0,
+                },
+                vec![1],
+            )
+            .await
+            .unwrap();
+        let mut after: Vec<_> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.clone(), r.pr))
+            .collect();
+        after.sort();
+        assert_eq!(after, want);
     }
 
     /// NEX-281 review: the branch read searches `pr_head_ref`, not every

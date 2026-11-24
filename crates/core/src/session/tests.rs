@@ -1979,13 +1979,33 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
     sync_section(&fake, &cache, &queue, &keys, clock, 0)
         .await
         .unwrap();
-    let mut asked = state.state_calls.lock().unwrap().concat();
-    asked.sort();
-    assert_eq!(asked, ["PR_2", "PR_3", "PR_4", "PR_5"], "only the unseen");
     assert_eq!(members(cache.clone(), queue.key.clone()).await, [1, 5]);
 
-    // A complete walk prunes by itself and reads no state.
-    state.state_calls.lock().unwrap().clear();
+    // Their states are stored (#661), with what the host said.
+    let stored = |n: u64| {
+        let cache = cache.clone();
+        async move {
+            let pr = cache.get_pr_summary(pr_id(n)).await.unwrap().unwrap();
+            (pr.state, pr.fetched_at_ms)
+        }
+    };
+    let at = stored(5).await.1;
+    for (n, want) in [
+        (2, PrState::Closed),
+        (3, PrState::Merged),
+        (4, PrState::Open),
+        (5, PrState::Open),
+    ] {
+        assert_eq!(stored(n).await, (want, at), "PR {n}");
+    }
+    // #4 is open as far as ngt knows, and no section holds it: the read of
+    // the PRs outside every section does not ask for it again at once.
+    let mut calls = std::mem::take(&mut *state.state_calls.lock().unwrap());
+    calls[0].sort();
+    assert_eq!(calls, [["PR_2", "PR_3", "PR_4", "PR_5"]], "asked once");
+
+    // A complete walk prunes by itself and reads no state of a member.
+    // #5 left; it was asked for less than 15 minutes ago.
     state.answers.lock().unwrap().push_back(found(vec![pr(1)]));
     sync_section(&fake, &cache, &queue, &keys, clock, 0)
         .await
@@ -2048,6 +2068,246 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
             .is_some_and(|t| t >= clock() + 299_000),
         "{held:?}"
     );
+}
+
+/// #661: PRs that left every section.
+mod left_states {
+    use super::*;
+
+    struct Setup {
+        _dir: Dir,
+        cache: Cache,
+        state: Arc<State>,
+        fake: Fake,
+        queue: Section,
+    }
+
+    /// PRs 1 and 2 are members; the next syncs list PR 1 only.
+    async fn setup(name: &str) -> Setup {
+        fresh_clock();
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr(2)], MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        Setup {
+            _dir: dir,
+            cache,
+            fake: Fake(state.clone()),
+            state,
+            queue: Section::review_queue(),
+        }
+    }
+
+    impl Setup {
+        fn answer(&self, a: Result<States>) {
+            self.state.states.lock().unwrap().push_back(a);
+        }
+
+        async fn sync(&self) -> std::result::Result<(), Failure> {
+            let keys = [self.queue.key.clone()];
+            sync_section(&self.fake, &self.cache, &self.queue, &keys, clock, 0).await
+        }
+
+        fn calls(&self) -> Vec<Vec<String>> {
+            std::mem::take(&mut *self.state.state_calls.lock().unwrap())
+        }
+
+        async fn two(&self) -> crate::cache::PrView {
+            self.cache.get_pr(pr_id(2)).await.unwrap().unwrap()
+        }
+
+        async fn state(&self) -> PrState {
+            self.two().await.summary.state
+        }
+    }
+
+    fn merged() -> Result<States> {
+        Ok(vec![("PR_2".into(), Some(PrState::Merged))])
+    }
+
+    /// The whole path: the PR merges and leaves its section; the row, the
+    /// search, the preview and `pr status` say merged, with no detail
+    /// read. The other facts keep their age, and nothing is asked again.
+    #[tokio::test(start_paused = true)]
+    async fn a_pr_that_merges_and_leaves_reads_merged() {
+        let s = setup("left-merges").await;
+        let fetched = s.two().await.summary.fetched_at_ms;
+        s.answer(merged());
+        s.sync().await.unwrap();
+        assert_eq!(s.calls(), [["PR_2"]]);
+        let view = s.two().await;
+        assert_eq!(view.summary.state, PrState::Merged);
+        assert_eq!(view.summary.fetched_at_ms, fetched);
+        assert!(view.landing.is_some(), "a merged PR has its landing read");
+        let members = s.cache.section(s.queue.key.clone(), 9).await.unwrap();
+        assert_eq!(numbers(&members), [1]);
+        let hits = s.cache.search("is:merged PR".into(), 9).await.unwrap();
+        assert_eq!(hits.hits[0].pr.id, pr_id(2));
+        let preview = s.cache.get_pr_preview(pr_id(2)).await.unwrap().unwrap();
+        assert_eq!(preview.summary.state, PrState::Merged);
+        let status =
+            crate::agent::pr_status_row(&view, clock(), &crate::records::Visibility::default());
+        assert_eq!((status.state, status.verdict), ("merged", "merged"));
+        for _ in 0..3 {
+            tokio::time::advance(20 * MIN).await;
+            s.sync().await.unwrap();
+        }
+        assert!(s.calls().is_empty(), "merged is final");
+    }
+
+    /// A PR still open is asked again after 15 minutes, not before. One
+    /// an organization hides gets no answer: it changes nothing and waits
+    /// the same time. One the host no longer returns waits a day.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_a_hidden_and_a_gone_pr_wait() {
+        let s = setup("left-waits").await;
+        let before = s.two().await;
+        for answer in [vec![("PR_2".into(), Some(PrState::Open))], vec![]] {
+            s.answer(Ok(answer));
+            s.sync().await.unwrap();
+            assert_eq!(s.calls(), [["PR_2"]]);
+            tokio::time::advance(14 * MIN).await;
+            s.sync().await.unwrap();
+            assert!(s.calls().is_empty(), "before its time");
+            tokio::time::advance(MIN).await;
+            assert_eq!(s.two().await.summary, before.summary);
+        }
+        s.answer(Ok(vec![("PR_2".into(), None)]));
+        s.sync().await.unwrap();
+        assert_eq!(s.calls(), [["PR_2"]]);
+        tokio::time::advance(23 * 60 * MIN).await;
+        s.sync().await.unwrap();
+        assert!(s.calls().is_empty(), "gone: a day");
+        tokio::time::advance(60 * MIN).await;
+        s.answer(merged());
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Merged);
+    }
+
+    /// A failed read changes nothing and does not fail the sync; it is
+    /// not repeated with each sync. A rate limit holds the account: the
+    /// next pass sends nothing. A refused token stops the sync.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_changes_nothing() {
+        let s = setup("left-fails").await;
+        let before = s.two().await;
+        s.answer(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        s.sync().await.unwrap();
+        s.sync().await.unwrap();
+        assert_eq!(s.calls().len(), 1, "the claim holds after a failure");
+        // The batch waits longer than the claim: it does not keep the
+        // rest from being asked.
+        tokio::time::advance(MIN).await;
+        seed_in(&s.cache, &s.queue, vec![pr(1), pr(3)], Duration::ZERO).await;
+        s.sync().await.unwrap();
+        assert_eq!(s.calls(), [["PR_3"]]);
+        tokio::time::advance(4 * MIN).await;
+        s.answer(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+        let failure = s.sync().await.unwrap_err();
+        assert!(failure.listed, "the list itself is stored");
+        assert!(matches!(failure.error, Error::RateLimited { .. }));
+        assert_eq!(s.calls().len(), 1);
+        tokio::time::advance(5 * MIN).await;
+        assert_eq!(read_left_states(&s.fake, &s.cache, clock).await.unwrap(), 0);
+        assert!(s.calls().is_empty(), "the hold");
+        tokio::time::advance(6 * MIN).await;
+        s.answer(Err(Error::Auth {
+            message: "bad credentials".into(),
+            remediation: "log in".into(),
+        }));
+        let failure = s.sync().await.unwrap_err();
+        assert!(failure.listed && matches!(failure.error, Error::Auth { .. }));
+        let after = s.two().await;
+        assert_eq!(after.summary, before.summary);
+        tokio::time::advance(MIN).await;
+        s.answer(merged());
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Merged);
+    }
+
+    /// Two processes share one read: the second finds the claim, then the
+    /// rows read.
+    #[tokio::test(start_paused = true)]
+    async fn two_processes_share_one_read() {
+        let s = setup("left-two").await;
+        let until = clock() + ms_of(MIN);
+        let claim = || s.cache.claim_scope("states".into(), clock(), until, false);
+        assert!(claim().await.unwrap());
+        s.sync().await.unwrap();
+        assert!(s.calls().is_empty(), "another process reads them");
+        s.cache.release_scope("states".into(), until).await.unwrap();
+        s.answer(merged());
+        s.sync().await.unwrap();
+        assert_eq!(s.calls().len(), 1);
+        assert!(claim().await.unwrap(), "given back after the read");
+    }
+
+    /// At most 100 PRs per read, and one read per claim while more wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_is_one_batch() {
+        let s = setup("left-batch").await;
+        tokio::time::advance(MIN).await;
+        let mut all: Vec<_> = (1..=151).map(pr).collect();
+        seed(&s.cache, all.clone(), Duration::ZERO).await;
+        all.truncate(1);
+        tokio::time::advance(MIN).await;
+        s.sync().await.unwrap();
+        s.sync().await.unwrap();
+        let first = s.calls();
+        assert_eq!(first.iter().map(Vec::len).collect::<Vec<_>>(), [100]);
+        tokio::time::advance(MIN).await;
+        s.sync().await.unwrap();
+        s.sync().await.unwrap();
+        let second = s.calls();
+        assert_eq!(second.iter().map(Vec::len).collect::<Vec<_>>(), [50]);
+        assert!(!second[0].iter().any(|id| first[0].contains(id)));
+    }
+
+    /// M1: the PR closes and opens again while no section holds it, with a
+    /// read in between. The row does not stay closed.
+    #[tokio::test(start_paused = true)]
+    async fn a_pr_reopened_outside_every_section_reads_open() {
+        let s = setup("left-closed-open").await;
+        s.answer(Ok(vec![("PR_2".into(), Some(PrState::Closed))]));
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Closed);
+        assert_eq!(s.calls().len(), 1);
+        tokio::time::advance(23 * 60 * MIN).await;
+        s.sync().await.unwrap();
+        assert!(s.calls().is_empty(), "a day");
+        tokio::time::advance(60 * MIN).await;
+        s.answer(Ok(vec![("PR_2".into(), Some(PrState::Open))]));
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Open);
+        // Open again: asked for as any open PR.
+        tokio::time::advance(15 * MIN).await;
+        s.calls();
+        s.sync().await.unwrap();
+        assert_eq!(s.calls(), [["PR_2"]]);
+    }
+
+    /// The PR is reopened: a section lists it again, and the row is open.
+    #[tokio::test(start_paused = true)]
+    async fn a_reopened_pr_comes_back_open() {
+        let s = setup("left-reopens").await;
+        s.answer(Ok(vec![("PR_2".into(), Some(PrState::Closed))]));
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Closed);
+        tokio::time::advance(MIN).await;
+        let mut back = pr(2);
+        back.updated_at_ms = 50;
+        let answers = &s.state.answers;
+        answers.lock().unwrap().push_back(found(vec![pr(1), back]));
+        s.sync().await.unwrap();
+        assert_eq!(s.state().await, PrState::Open);
+    }
 }
 
 /// NEX-92: `doctor --verify` reports a planted drift: the host has another
@@ -17935,18 +18195,6 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
     assert_eq!(lines[3]["outcome"], "reached");
     assert_eq!(lines[3]["polls"], 3);
 
-    // A merged PR ends a watch for a failure: exit 9.
-    let mut merged = done.clone();
-    merged.pr.state = ngt_proto::PrState::Merged;
-    state
-        .by_number
-        .lock()
-        .unwrap()
-        .extend([Ok(running.clone()), Ok(merged)]);
-    let (outcome, lines) = watch(Until::Failure).await;
-    assert_eq!(outcome.unwrap(), Outcome::PrMerged);
-    assert_eq!(lines.last().unwrap()["outcome"], "pr_merged");
-
     // Nothing changes: the timeout ends it. Reads at 0 s, 30 s, … and the
     // last one at the deadline: 25 min at 30 s is 51 reads.
     state
@@ -17983,6 +18231,18 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
         })]);
     let (outcome, _) = watch(Until::Checks).await;
     assert_eq!(outcome.unwrap_err().code(), crate::ErrorCode::RateLimited);
+
+    // A merged PR ends a watch for a failure: exit 9. Last: merged is final.
+    let mut merged = done.clone();
+    merged.pr.state = ngt_proto::PrState::Merged;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(running.clone()), Ok(merged)]);
+    let (outcome, lines) = watch(Until::Failure).await;
+    assert_eq!(outcome.unwrap(), Outcome::PrMerged);
+    assert_eq!(lines.last().unwrap()["outcome"], "pr_merged");
 }
 
 /// NEX-45: a review write from the command line. A dry run and a stale

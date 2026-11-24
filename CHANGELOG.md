@@ -2190,6 +2190,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR that merged or closed after it left your lists no longer says
+  "open" in search, the preview, `pr status` and x-ray (#661). ngt reads
+  the state of such PRs after a sync: one request (1 point) for up to 100
+  PRs, none when there are none. A closed PR is asked for once a day, as
+  it can be opened again. A journey from before the merge says "not read"
+  for what it cannot know, not "no approval", and `pr status` gives no
+  blockers, queue or merge state from before the end.
 - A tab keeps its place (NEX-441): Tab away and back shows the same
   rows with the cursor on the same one, in the PR list, issues, `:next`,
   landed and activity. After a filter or a scope change in another tab,

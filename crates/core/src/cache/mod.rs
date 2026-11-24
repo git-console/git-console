@@ -813,14 +813,59 @@ impl Cache {
     /// Take PRs that left a section for sure (closed, merged or gone) out
     /// of it (NEX-100). Only members that no fetch saw since `started_ms`,
     /// and only while no newer fetch of the section succeeded (rule 6).
-    /// Returns how many left.
+    /// `states` are the states that read gave, which started at
+    /// `read_ms`, and `asked` when each PR it asked for is due again: both
+    /// are stored in the same transaction (#661, rule 88). Returns how
+    /// many left.
     pub async fn drop_members(
         &self,
         section_key: String,
         node_ids: Vec<String>,
         started_ms: i64,
+        states: Vec<(String, ngt_proto::PrState)>,
+        asked: Vec<(String, i64)>,
+        read_ms: i64,
     ) -> Result<usize> {
-        self.call(move |conn| write::drop_members(conn, &section_key, &node_ids, started_ms))
+        self.call(move |conn| {
+            let (key, ids) = (&section_key, &node_ids);
+            write::drop_members(conn, key, ids, started_ms, &states, &asked, read_ms)
+        })
+        .await
+    }
+
+    /// Node IDs of the open and closed PRs that no section holds and
+    /// whose state is due (#661, rule 88), the longest due first, at most
+    /// `limit`.
+    pub async fn left_states_due(&self, now_ms: i64, limit: usize) -> Result<Vec<String>> {
+        self.read(move |conn| read::left_states_due(conn, now_ms, limit))
+            .await
+    }
+
+    /// `left_states_due`, with the pass claimed until `until_ms`. None:
+    /// no PR is due, or another process holds the pass.
+    pub async fn claim_left_states(
+        &self,
+        now_ms: i64,
+        until_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        self.call(move |conn| write::claim_left_states(conn, now_ms, until_ms, limit))
+            .await
+    }
+
+    /// Store the states of PRs read alone, in one read that started at
+    /// `read_ms` (#661, rule 88): the state and its read time only. A
+    /// newer fetch keeps its state, and a merged PR stays merged.
+    /// `asked`: every PR the read asked for, with when it is due again; a
+    /// PR with no answer keeps what is stored. Returns how many states
+    /// changed.
+    pub async fn record_left_states(
+        &self,
+        asked: Vec<(String, i64)>,
+        states: Vec<(String, ngt_proto::PrState)>,
+        read_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| write::record_left_states(conn, &asked, &states, read_ms))
             .await
     }
 

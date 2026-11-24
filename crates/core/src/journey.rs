@@ -299,6 +299,17 @@ const NOT_READ: (State, Option<i64>) = (State::Unknown(Why::NotRead), None);
 const CUT: (State, Option<i64>) = (State::Unknown(Why::Cut), None);
 const NONE: (State, Option<i64>) = (State::None, None);
 
+/// Whether a stored detail with `life` is from before the PR ended (#661):
+/// GitHub gives an ended PR's time with its state. A detail with no life
+/// facts (from before schema step 52) says nothing of the end.
+pub fn before_end(state: PrState, life: Option<&Life>) -> bool {
+    match state {
+        PrState::Open => false,
+        PrState::Merged => life.is_none_or(|l| l.merged_at_ms.is_none()),
+        PrState::Closed => life.is_none_or(|l| l.closed_at_ms.is_none()),
+    }
+}
+
 pub fn of(input: &Input<'_>) -> Journey {
     let life = input.life;
     let facts = life.and_then(|l| l.journey.as_ref());
@@ -306,6 +317,14 @@ pub fn of(input: &Input<'_>) -> Journey {
         PrState::Merged => life.and_then(|l| l.merged_at_ms),
         PrState::Closed => life.and_then(|l| l.closed_at_ms),
         PrState::Open => None,
+    };
+
+    // The list or a state read said merged or closed since the detail
+    // (#661). What had not happened then can have happened since.
+    let before_end = life.is_some() && before_end(input.state, life);
+    let later = |s: (State, Option<i64>)| match s.0 {
+        State::None if before_end => NOT_READ,
+        _ => s,
     };
 
     // Ready and the draft periods.
@@ -323,7 +342,10 @@ pub fn of(input: &Input<'_>) -> Journey {
                 None if complete => Some(f.draft),
                 None => None,
             };
-            if complete && let Some(opened_as_draft) = opened_as_draft {
+            if complete
+                && !before_end
+                && let Some(opened_as_draft) = opened_as_draft
+            {
                 drafts = Some(draft_periods(
                     input.created_at_ms,
                     opened_as_draft,
@@ -336,7 +358,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                 Some(false) => NONE,
                 Some(true) => match f.items.iter().find(|i| i.kind == ItemKind::Ready) {
                     Some(i) => done(Some(i.at_ms)),
-                    None if complete => NONE,
+                    None if complete => later(NONE),
                     None => CUT,
                 },
             }
@@ -354,7 +376,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                 .filter(|b| first.person_at_ms.is_none_or(|p| b < &p));
             match first.person_at_ms {
                 Some(at) => done(Some(at)),
-                None if first.complete => NONE,
+                None if first.complete => later(NONE),
                 None => CUT,
             }
         }
@@ -405,7 +427,7 @@ pub fn of(input: &Input<'_>) -> Journey {
             match person {
                 _ if lost => (State::Unknown(Why::NoTime), None),
                 Some(at) if at <= held_until => done(Some(at)),
-                None if held_until == i64::MAX => NONE,
+                None if held_until == i64::MAX => later(NONE),
                 _ => CUT,
             }
         }
@@ -417,6 +439,10 @@ pub fn of(input: &Input<'_>) -> Journey {
     let mut in_queue_since_ms = None;
     let queued = match facts {
         None => NOT_READ,
+        Some(_) if before_end => {
+            in_queue_since_ms = Some(None);
+            NOT_READ
+        }
         Some(f) if f.items_total > f.items.len() as u64 => CUT,
         Some(f) => {
             let entries: Vec<i64> = f
@@ -459,7 +485,8 @@ pub fn of(input: &Input<'_>) -> Journey {
         (PrState::Merged, None) => NOT_READ,
         (PrState::Merged, Some(l)) => match l.merged_at_ms {
             Some(at) => done(Some(at)),
-            None => (State::Unknown(Why::NoTime), None),
+            // The detail is from before the merge (`before_end`).
+            None => NOT_READ,
         },
         _ => NONE,
     };

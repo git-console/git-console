@@ -1229,7 +1229,7 @@ fn decode<T: DeserializeOwned>(
     }
     // Other errors too: a denial first still names its cause. A partial
     // read expects denials, so it judges by the other errors: a gone node
-    // lets a caller read in halves (`states`), a rate limit holds, a
+    // lets a caller read in halves (`checks`), a rate limit holds, a
     // costly batch is split (NEX-140, NEX-143).
     if !partial && let Some(d) = denied.first() {
         return Err(d.error(host));

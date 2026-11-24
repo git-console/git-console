@@ -526,6 +526,14 @@ actionable.
   `schema.rs`, the upgrade test and `cache-schema.md`. A test that sets
   `user_version` back to an older step (`unreached_events_are_mapped_
   again_after_the_upgrade`) must undo every later step too.
+- A PR's state can be newer than its row (#661, rule 88): a state read
+  alone moves `state`, never `updated_at_ms`. A reader that takes
+  `updated_at_ms` as a merged PR's last update, or an end time from the
+  detail, asks `state_fetched IS NULL` too (`closes_by_pr`, `links_read`,
+  `BRANCH_PRS_SQL`). Never compare `state_read_ms` with `fetched_at_ms`
+  for that: a fetch of a merged PR can start just before the pass.
+  A merged row never turns back: a fixture that stores a PR merged, then
+  open, needs another PR number.
 - From rule 45, `cache-schema.md` rule N documents schema step N, in
   order (NEX-417). A new step adds its rule with the same number at
   the end of the Rules list; a step that only adds to an older rule

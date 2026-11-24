@@ -24,34 +24,25 @@ struct Node {
     state: Option<String>,
 }
 
-/// The state of each PR. GitHub fails a whole batch when one node is gone
-/// (`NOT_FOUND`, HTTP 200): such a batch is read in halves, and a single
-/// PR it cannot find is `None`. A node that is not a PR is left out, and
-/// so is one an organization keeps from the token (NEX-140): GitHub
-/// answers `null` and a `FORBIDDEN` error for it, and the rest as usual.
+/// The state of each PR, in one request. A PR GitHub cannot find
+/// (`NOT_FOUND` at its place, with the rest of the batch) is `None`. A
+/// node that is not a PR is left out, and so is one an organization keeps
+/// from the token (NEX-140): GitHub answers `null` and a `FORBIDDEN`
+/// error for it, and the rest as usual.
 pub async fn states_of(
     client: &Client,
     node_ids: &[String],
 ) -> Result<Vec<(String, Option<PrState>)>> {
-    let mut out = Vec::new();
-    let mut todo = vec![node_ids];
-    while let Some(ids) = todo.pop() {
-        if ids.is_empty() {
-            continue;
-        }
-        match client
-            .graphql_partial::<Data>(STATES, serde_json::json!({ "ids": ids }))
-            .await
-        {
-            Ok(answer) => out.extend(states_from(client.host(), answer.data)?),
-            Err(Error::NotFound { .. }) if ids.len() > 1 => {
-                let (a, b) = ids.split_at(ids.len() / 2);
-                todo.extend([b, a]);
-            }
-            Err(Error::NotFound { .. }) => out.push((ids[0].clone(), None)),
-            Err(e) => return Err(e),
-        }
+    if node_ids.is_empty() {
+        return Ok(Vec::new());
     }
+    let answer = client
+        .graphql_nodes::<Data>(STATES, serde_json::json!({ "ids": node_ids }))
+        .await?;
+    let gone = answer.gone.iter().filter_map(|at| node_ids.get(*at));
+    let gone: Vec<_> = gone.map(|id| (id.clone(), None)).collect();
+    let mut out = states_from(client.host(), answer.data)?;
+    out.extend(gone);
     Ok(out)
 }
 

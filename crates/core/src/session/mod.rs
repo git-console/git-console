@@ -1632,7 +1632,9 @@ async fn sync_section_showing<P: Provider>(
             // the search, and the hidden ones stay (NEX-140). A failure
             // keeps them; they show as not seen (NEX-91).
             if !complete && (read_all || section.open_only()) {
-                match drop_unseen(provider, cache, &section.key, started_ms, read_all).await {
+                let dropped =
+                    drop_unseen(provider, cache, &section.key, started_ms, read_all, clock);
+                match dropped.await {
                     Ok(0) => {}
                     Ok(n) => tracing::info!(left = n, "unseen PRs left an incomplete section"),
                     Err(e) => {
@@ -1648,6 +1650,26 @@ async fn sync_section_showing<P: Provider>(
                                 ..fail(e)
                             });
                         }
+                    }
+                }
+            }
+            // The PRs that left every section (#661), here or in another
+            // sync. A failure keeps the rows and does not fail the sync.
+            match read_left_states(provider, cache, clock).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(changed = n, "PRs outside every section changed state"),
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read the states of PRs outside every section: {}",
+                        e.log_text()
+                    );
+                    hold_on_rate_limit(cache, &section.key, &e, clock).await;
+                    if e.stops_all() {
+                        return Err(Failure {
+                            listed: true,
+                            ..fail(e)
+                        });
                     }
                 }
             }
@@ -1726,31 +1748,120 @@ const UNSEEN_MAX: usize = 200;
 /// take out those that are closed, merged or gone. After a walk that read
 /// every page (`read_all`), take out every one the host answered for: only
 /// a PR an organization hides from the token gets no answer (NEX-140).
-/// Returns how many left.
+/// The states it read are stored too (#661). Returns how many left.
 async fn drop_unseen<P: Provider>(
     provider: &P,
     cache: &Cache,
     section_key: &str,
     started_ms: i64,
     read_all: bool,
+    clock: Clock,
 ) -> Result<usize> {
     let unseen = cache
         .unseen_members(section_key.to_owned(), started_ms, UNSEEN_MAX)
         .await?;
-    let mut gone = Vec::new();
-    for ids in unseen.chunks(100) {
-        for (id, state) in provider.pr_states(ids).await? {
+    // Each answer is stored as it comes: a later failure keeps it.
+    let mut left = 0;
+    for ids in unseen.chunks(STATES_MAX) {
+        let read_ms = clock();
+        let answers = provider.pr_states(ids).await?;
+        let asked = next_asks(ids, &answers, read_ms);
+        let (mut gone, mut states) = (Vec::new(), Vec::new());
+        for (id, state) in answers {
             if read_all || state != Some(ngt_proto::PrState::Open) {
-                gone.push(id);
+                gone.push(id.clone());
             }
+            states.extend(state.map(|s| (id, s)));
         }
+        let key = section_key.to_owned();
+        left += cache
+            .drop_members(key, gone, started_ms, states, asked, read_ms)
+            .await?;
     }
-    if gone.is_empty() {
+    Ok(left)
+}
+
+/// PRs that left their sections, one read at most (#661): 1 point.
+const STATES_MAX: usize = 100;
+/// The claim of that read: two processes never ask at once. It stays to
+/// its end after a failure and after a full read, so that neither repeats
+/// with each section's sync.
+const STATES_CLAIM_MS: i64 = 60_000;
+/// An open PR that left its sections is asked for again after this, and
+/// so is one with no answer: an organization hides it.
+const STATE_AGAIN_MS: i64 = 15 * 60_000;
+/// The same for a closed PR, which can be opened again, and for one the
+/// host no longer returns.
+pub(crate) const STATE_ENDED_MS: i64 = 24 * 60 * 60_000;
+/// The same after a read that failed: the batch must not keep the rest
+/// from being asked.
+const STATE_FAILED_MS: i64 = 5 * 60_000;
+
+/// When each PR that a state read asked for is due again.
+fn next_asks(
+    asked: &[String],
+    answers: &[(String, Option<ngt_proto::PrState>)],
+    read_ms: i64,
+) -> Vec<(String, i64)> {
+    use ngt_proto::PrState;
+    let answers: std::collections::HashMap<&str, Option<PrState>> = answers
+        .iter()
+        .map(|(id, state)| (id.as_str(), *state))
+        .collect();
+    asked
+        .iter()
+        .map(|id| {
+            let wait = match answers.get(id.as_str()) {
+                Some(Some(PrState::Open)) | None => STATE_AGAIN_MS,
+                Some(None | Some(PrState::Closed | PrState::Merged)) => STATE_ENDED_MS,
+            };
+            (id.clone(), read_ms + wait)
+        })
+        .collect()
+}
+
+/// Read the states of the PRs that no section holds any more (#661): a PR
+/// that merges leaves "My open PRs" and "Needs my review", and its row
+/// would say "open" until someone opens it. One request; the states and
+/// their read time are stored, nothing else (rule 88). No PR due: no
+/// request. A failed read changes no state.
+async fn read_left_states<P: Provider>(provider: &P, cache: &Cache, clock: Clock) -> Result<usize> {
+    // On the reader first: most syncs find no PR due and write nothing.
+    if cache.left_states_due(clock(), 1).await?.is_empty()
+        || crate::events::rate_limit_held(cache, clock)
+            .await?
+            .is_some()
+    {
         return Ok(0);
     }
-    cache
-        .drop_members(section_key.to_owned(), gone, started_ms)
-        .await
+    let read_ms = clock();
+    let until = read_ms + STATES_CLAIM_MS;
+    let due = cache.claim_left_states(read_ms, until, STATES_MAX).await?;
+    if due.is_empty() {
+        return Ok(0);
+    }
+    let answers = match provider.pr_states(&due).await {
+        Ok(answers) => answers,
+        Err(e) => {
+            // A rate limit or a refused token is not the batch's.
+            if !e.stops_all() {
+                let next = |id: String| (id, read_ms + STATE_FAILED_MS);
+                let asked = due.into_iter().map(next).collect();
+                cache.record_left_states(asked, Vec::new(), read_ms).await?;
+            }
+            return Err(e);
+        }
+    };
+    let asked = next_asks(&due, &answers, read_ms);
+    let states = answers
+        .into_iter()
+        .filter_map(|(id, state)| Some((id, state?)))
+        .collect();
+    let changed = cache.record_left_states(asked, states, read_ms).await?;
+    if due.len() < STATES_MAX {
+        cache.release_scope("states".to_owned(), until).await?;
+    }
+    Ok(changed)
 }
 
 /// File lists one sync reads at most (NEX-173): 4 queries of

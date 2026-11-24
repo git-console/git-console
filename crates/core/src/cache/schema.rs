@@ -2523,6 +2523,25 @@ CREATE TABLE issue_state_reads (
   CHECK ((state IN ('open', 'closed')) = (host_updated_ms IS NOT NULL))
 ) STRICT;
 "#,
+    // Step 88 (#661): a PR's state read alone, by node ID, after it left
+    // its sections. `state_read_ms`: the start of the last such read
+    // whose answer is stored. NULL: none; the state is the fetch's. Not
+    // `fetched_at_ms`: the other facts stay as old as they were.
+    // `state_next_ms`: not asked again before then, whatever the answer
+    // was. `state_fetched`: what the stored fetch said, while the state
+    // is another one; NULL: the fetch said `state`. The index is of the
+    // PRs the pass reads, next first: merged is final.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN state_read_ms INTEGER
+  CHECK (state_read_ms IS NULL OR state_read_ms > 0);
+ALTER TABLE pull_requests ADD COLUMN state_next_ms INTEGER
+  CHECK (state_next_ms IS NULL OR state_next_ms > 0);
+ALTER TABLE pull_requests ADD COLUMN state_fetched TEXT
+  CHECK (state_fetched IS NULL
+         OR (state_fetched IN ('open', 'closed') AND state_fetched <> state));
+CREATE INDEX pr_state_due ON pull_requests (state_next_ms, fetched_at_ms DESC)
+  WHERE state <> 'merged';
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

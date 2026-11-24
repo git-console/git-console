@@ -191,10 +191,10 @@ actionable.
   (required checks, approvals); `branchProtectionRule` is null for them.
   Merge-queue positions start at 1 (servo/servo has a live queue).
 - `nodes(ids:)` with one gone ID answers partial data plus a
-  `NOT_FOUND` error per missing path; the client makes the whole batch
-  `not_found`. Read such a batch in halves (`github/src/states.rs`), or
-  with `graphql_nodes`, which names the gone places in one request
-  (#645). A `RATE_LIMITED` error anywhere in the answer wins over it.
+  `NOT_FOUND` error per missing path. `graphql` and `graphql_partial`
+  make the whole batch `not_found`; read such a batch with
+  `graphql_nodes`, which names the gone places in one request (#645,
+  #661; `github/src/states.rs`). A `RATE_LIMITED` error anywhere in the answer wins over it.
   A walk in update order is not one snapshot: an issue updated during it
   moves past the cursor, with the same `totalCount` (review of #655).
   Never take "not returned" as "not open" from a cut walk. `nodes` answers in the order asked; an issue that moved

@@ -5843,9 +5843,10 @@ mod waiting_limits {
     }
 }
 
-/// NEX-100: PR states by node ID. GitHub fails the whole batch when one PR
-/// is gone (`NOT_FOUND` with partial data, the shape saved from cli/cli);
-/// the batch is read in halves, and the PR it cannot find is `None`.
+/// NEX-100: PR states by node ID. GitHub answers a PR that is gone with
+/// `null` and a `NOT_FOUND` that names its place (the shape saved from
+/// cli/cli, 2026-11-24): it is `None`, and the rest come in the same
+/// request (#661).
 mod pr_states {
     use super::*;
     use ngt_proto::PrState;
@@ -5859,63 +5860,69 @@ mod pr_states {
         json!({ "__typename": "PullRequest", "id": id, "state": state })
     }
 
-    fn gone(at: usize, id: &str, nodes: Vec<Value>) -> Answer {
-        let body = json!({
-            "data": { "nodes": nodes },
-            "errors": [ { "type": "NOT_FOUND", "path": ["nodes", at],
-                          "locations": [ { "line": 1, "column": 20 } ],
-                          "message": format!("Could not resolve to a node with the global id of '{id}'") } ]
-        });
-        answer(move |then| then.status(200).json_body(body.clone()))
+    fn not_found(at: usize) -> Value {
+        json!({ "type": "NOT_FOUND", "path": ["nodes", at],
+                "locations": [ { "line": 1, "column": 20 } ],
+                "message": "Could not resolve to a node with the global id of 'X'." })
     }
 
     #[tokio::test]
-    async fn a_gone_pr_is_none_and_the_rest_are_read() {
+    async fn gone_prs_are_none_and_the_rest_are_read_in_one_request() {
         let (server, gh) = setup().await;
-        let ok = |nodes: Vec<Value>| {
-            let body = json!({ "data": { "nodes": nodes } });
-            answer(move |then| then.status(200).json_body(body.clone()))
-        };
-        let mut mocks = Vec::new();
-        for (ids, send) in [
-            (
-                vec!["A", "B", "C"],
-                gone(
-                    1,
-                    "B",
-                    vec![node("A", "MERGED"), Value::Null, node("C", "OPEN")],
-                ),
-            ),
-            (vec!["A"], ok(vec![node("A", "MERGED")])),
-            (
-                vec!["B", "C"],
-                gone(0, "B", vec![Value::Null, node("C", "OPEN")]),
-            ),
-            (vec!["B"], gone(0, "B", vec![Value::Null])),
-            (vec!["C"], ok(vec![node("C", "OPEN")])),
-        ] {
-            mocks.push(
-                server
-                    .mock_async(|when, then| {
-                        when.method("POST").json_body_includes(asked(&ids));
-                        then.and(send);
-                    })
-                    .await,
-            );
+        // 100 PRs, half of them gone.
+        let ids: Vec<String> = (0..100).map(|i| format!("PR_{i}")).collect();
+        let nodes: Vec<Value> = (0..100)
+            .map(|i| match i % 2 {
+                0 => node(&format!("PR_{i}"), "MERGED"),
+                _ => Value::Null,
+            })
+            .collect();
+        let errors: Vec<Value> = (0..100).filter(|i| i % 2 == 1).map(not_found).collect();
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(json!({ "data": { "nodes": nodes }, "errors": errors }));
+            })
+            .await;
+        let got = gh.pr_states(&ids).await.unwrap();
+        mock.assert_calls_async(1).await;
+        assert_eq!(got.len(), 100);
+        for (i, id) in ids.iter().enumerate() {
+            let want = (i % 2 == 0).then_some(PrState::Merged);
+            assert!(got.contains(&(id.clone(), want)), "{id}");
         }
-        let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
-        let mut got = gh.pr_states(&ids).await.unwrap();
-        got.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(
-            got,
-            [
-                ("A".to_owned(), Some(PrState::Merged)),
-                ("B".to_owned(), None),
-                ("C".to_owned(), Some(PrState::Open)),
-            ]
-        );
-        for mock in &mocks {
-            mock.assert_async().await;
+    }
+
+    /// Another error beside a gone PR fails the batch: no part of it is
+    /// taken for the whole. A rate limit wins, wherever it is.
+    #[tokio::test]
+    async fn an_error_beside_a_gone_pr_fails_the_batch() {
+        let limit = json!({ "type": "RATE_LIMITED", "message": "API rate limit exceeded" });
+        let down = json!({ "type": "SERVICE_UNAVAILABLE", "path": ["nodes", 0], "message": "x" });
+        // A NOT_FOUND that names no node of the batch is not a gone PR.
+        let elsewhere = json!({ "type": "NOT_FOUND", "path": ["viewer"], "message": "x" });
+        for (errors, code) in [
+            (
+                vec![not_found(1), down.clone(), limit],
+                ngt_core::ErrorCode::RateLimited,
+            ),
+            (vec![not_found(1), down], ngt_core::ErrorCode::Host),
+            (vec![not_found(1), elsewhere], ngt_core::ErrorCode::NotFound),
+        ] {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(json!({
+                        "data": { "nodes": [node("A", "MERGED"), Value::Null] },
+                        "errors": errors,
+                    }));
+                })
+                .await;
+            let ids = ["A".to_owned(), "B".to_owned()];
+            let err = gh.pr_states(&ids).await.unwrap_err();
+            assert_eq!(err.code(), code, "{err:?}");
         }
     }
 
@@ -5976,51 +5983,24 @@ mod pr_states {
         }
     }
 
-    /// NEX-140: a hidden PR before a gone one in one batch. The batch is
-    /// read in halves: the gone PR is `None`, the hidden one left out.
+    /// NEX-140: a hidden PR before a gone one in one batch, in one
+    /// request: the gone PR is `None`, the hidden one left out.
     #[tokio::test]
-    async fn a_batch_with_a_hidden_and_a_gone_pr_is_read_in_halves() {
+    async fn a_batch_with_a_hidden_and_a_gone_pr_is_read_whole() {
         let (server, gh) = setup().await;
-        let hidden = || {
-            json!({ "type": "FORBIDDEN", "path": ["nodes", 0],
-                    "extensions": { "saml_failure": true },
-                    "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." })
-        };
-        for (ids, answer) in [
-            (
-                vec!["A", "B", "C"],
-                json!({
+        let hidden = json!({ "type": "FORBIDDEN", "path": ["nodes", 0],
+            "extensions": { "saml_failure": true },
+            "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." });
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(&["A", "B", "C"]));
+                then.status(200).json_body(json!({
                     "data": { "nodes": [Value::Null, Value::Null, node("C", "OPEN")] },
-                    "errors": [ hidden(),
-                                { "type": "NOT_FOUND", "path": ["nodes", 1],
-                                  "message": "Could not resolve to a node with the global id of 'B'" } ]
-                }),
-            ),
-            (
-                vec!["A"],
-                json!({ "data": { "nodes": [Value::Null] }, "errors": [hidden()] }),
-            ),
-            (
-                vec!["B", "C"],
-                json!({
-                    "data": { "nodes": [Value::Null, node("C", "OPEN")] },
-                    "errors": [ { "type": "NOT_FOUND", "path": ["nodes", 0],
-                                  "message": "Could not resolve to a node with the global id of 'B'" } ]
-                }),
-            ),
-            (vec!["B"], gone_one("B")),
-            (
-                vec!["C"],
-                json!({ "data": { "nodes": [node("C", "OPEN")] } }),
-            ),
-        ] {
-            server
-                .mock_async(|when, then| {
-                    when.method("POST").json_body_includes(asked(&ids));
-                    then.status(200).json_body(answer);
-                })
-                .await;
-        }
+                    "errors": [hidden, not_found(1)],
+                }));
+            })
+            .await;
         let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
         let mut got = gh.pr_states(&ids).await.unwrap();
         got.sort_by(|a, b| a.0.cmp(&b.0));
@@ -6031,14 +6011,7 @@ mod pr_states {
                 ("C".to_owned(), Some(PrState::Open)),
             ]
         );
-    }
-
-    fn gone_one(id: &str) -> Value {
-        json!({
-            "data": { "nodes": [Value::Null] },
-            "errors": [ { "type": "NOT_FOUND", "path": ["nodes", 0],
-                          "message": format!("Could not resolve to a node with the global id of '{id}'") } ]
-        })
+        mock.assert_async().await;
     }
 
     /// Any other failure fails the read: nothing is guessed.

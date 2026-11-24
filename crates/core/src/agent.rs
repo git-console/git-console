@@ -1653,12 +1653,18 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
     use ngt_proto::{PrState, ReviewDecision};
     let s = &pr.summary;
     let row = s.details.as_ref();
-    let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
+    // The merge facts of a detail from before the PR ended are of an open
+    // PR (#661): not known for this one.
+    let ended =
+        crate::journey::before_end(s.state, pr.detail.as_ref().and_then(|d| d.life.as_ref()));
+    let merge_detail = pr.detail.as_ref().filter(|_| !ended);
+    let (verdict, blockers) = merge::of(s, merge_detail);
     let verdict_code = verdict_code(s.state, &verdict);
     let head = row.and_then(|r| r.head_sha.as_deref());
-    let facts = head_facts(s, pr.detail.as_ref());
+    let facts = head_facts(s, merge_detail);
     let known = |v: Option<&String>| v.map_or(OrUnknown::UNKNOWN, |v| OrUnknown::Known(clean(v)));
-    let rules = facts.and_then(|f| f.rules.as_ref());
+    // The base's rules do not change with the PR's end.
+    let rules = head_facts(s, pr.detail.as_ref()).and_then(|f| f.rules.as_ref());
     r::PrStatus {
         id: s.id.to_string(),
         repo: clean(&s.pr_ref.full_name),
@@ -1673,7 +1679,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         },
         blockers: blockers.iter().map(blocker_record).collect(),
         merge_state: known(facts.and_then(|f| f.state.as_ref())),
-        mergeable: mergeable_record(merge::mergeable(s, pr.detail.as_ref())),
+        mergeable: mergeable_record(merge::mergeable(s, pr.detail.as_ref()).filter(|_| !ended)),
         size: size_record(row),
         areas: areas_record(row),
         queue: facts.map_or(OrUnknown::UNKNOWN, |f| {
@@ -6870,6 +6876,66 @@ mod golden {
         merged.summary.state = PrState::Merged;
         merged.summary.details = summary(8, true).details;
         out.push(pr_status(&merged, 10, &vis));
+        // M4 of #661: the PR ended after its stored detail. The queue, the
+        // merge state, mergeable and the blockers were an open PR's.
+        {
+            let mut left = merged.clone();
+            let mut detail = big_detail(1);
+            detail.head_sha = left
+                .summary
+                .details
+                .as_ref()
+                .and_then(|d| d.head_sha.clone());
+            detail.checks.clear();
+            detail.checks_total = 0;
+            detail.merge = Some(crate::merge::MergeFacts {
+                state: Some("BLOCKED".into()),
+                mergeable: Some("CONFLICTING".into()),
+                ..Default::default()
+            });
+            let life = |merged_at_ms| {
+                Some(crate::life::Life {
+                    merged_at_ms,
+                    closed_at_ms: merged_at_ms,
+                    ..Default::default()
+                })
+            };
+            detail.life = life(None);
+            left.detail = Some(detail);
+            let of = |pr: &PrView| {
+                let r = pr_status(pr, 10, &vis);
+                serde_json::json!([
+                    r["verdict"],
+                    r["queue"],
+                    r["merge_state"],
+                    r["mergeable"],
+                    r["blockers"]
+                ])
+            };
+            // Open: the facts, and a blocker of them.
+            left.summary.state = PrState::Open;
+            let open = of(&left);
+            assert_eq!(open[2], "BLOCKED");
+            assert_eq!(open[4][1]["code"], "conflicts", "{open}");
+            left.detail.as_mut().unwrap().merge.as_mut().unwrap().queue = Some(QueueEntry {
+                position: 2,
+                state: "QUEUED".into(),
+                eta_secs: None,
+            });
+            assert_eq!(of(&left)[1]["position"], 2);
+            for (state, word) in [(PrState::Merged, "merged"), (PrState::Closed, "closed")] {
+                left.summary.state = state;
+                assert_eq!(
+                    of(&left),
+                    serde_json::json!([word, "unknown", "unknown", "unknown", []])
+                );
+            }
+            left.summary.state = PrState::Merged;
+            out.push(pr_status(&left, 10, &vis));
+            // A detail of the merged PR says what GitHub said of it.
+            left.detail.as_mut().unwrap().life = life(Some(9));
+            assert_eq!(of(&left)[2], "BLOCKED");
+        }
         // NEX-387: an open PR's base drift: GitHub's count with merges
         // inside, one PR that touches its files and one that may.
         {

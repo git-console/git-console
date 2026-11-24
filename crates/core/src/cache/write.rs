@@ -738,8 +738,112 @@ pub(super) fn record_scope_failure(
     Ok(())
 }
 
-/// See `Cache::drop_members`. One statement: a reader never sees half.
+/// Store PR states read alone, in one read that started at `read_ms`
+/// (#661): the state, when it was read, and what the fetch had said
+/// (`state_fetched`), nothing else. The states of a
+/// newer fetch or read stay, and a merged PR stays merged. Returns how
+/// many rows changed their state.
+fn put_states(
+    conn: &Connection,
+    states: &[(String, ngt_proto::PrState)],
+    read_ms: i64,
+) -> Result<usize> {
+    let mut changed = 0;
+    for (node_id, state) in states {
+        let was: Option<String> = conn
+            .query_row(
+                "SELECT state FROM pull_requests WHERE node_id = ?1",
+                [node_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("look up a PR state", e))?;
+        let stored = execute_cached(
+            conn,
+            "UPDATE pull_requests SET state = ?2, state_read_ms = ?3,
+               state_fetched = nullif(coalesce(state_fetched, state), ?2)
+             WHERE node_id = ?1 AND (state <> 'merged' OR ?2 = 'merged')
+               AND (fetched_at_ms <= ?3 OR fetched_at_ms > ?3 + ?4)
+               AND (coalesce(state_read_ms, 0) <= ?3 OR state_read_ms > ?3 + ?4)",
+            params![node_id, state.as_str(), read_ms, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store a PR state", e))?;
+        if stored > 0 && was.as_deref() != Some(state.as_str()) {
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// When each PR's state is due again (#661), by node ID.
+fn put_next(conn: &Connection, asked: &[(String, i64)]) -> Result<()> {
+    for (node_id, next_ms) in asked {
+        execute_cached(
+            conn,
+            "UPDATE pull_requests SET state_next_ms = ?2 WHERE node_id = ?1",
+            params![node_id, next_ms],
+        )
+        .map_err(|e| Error::cache("store when a PR state is due", e))?;
+    }
+    Ok(())
+}
+
+/// See `Cache::claim_left_states`. One transaction: the rows are of the
+/// moment the claim is taken, so two processes never ask for one row.
+pub(super) fn claim_left_states(
+    conn: &mut Connection,
+    now_ms: i64,
+    until_ms: i64,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let due = super::read::left_states_due(&tx, now_ms, limit)?;
+    if due.is_empty() || !claim_scope(&tx, "states", now_ms, until_ms, false)? {
+        return Ok(Vec::new());
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(due)
+}
+
+/// See `Cache::record_left_states`.
+pub(super) fn record_left_states(
+    conn: &mut Connection,
+    asked: &[(String, i64)],
+    states: &[(String, ngt_proto::PrState)],
+    read_ms: i64,
+) -> Result<usize> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let changed = put_states(&tx, states, read_ms)?;
+    put_next(&tx, asked)?;
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(changed)
+}
+
+/// See `Cache::drop_members`. One transaction: a reader never sees half.
 pub(super) fn drop_members(
+    conn: &mut Connection,
+    section_key: &str,
+    node_ids: &[String],
+    started_ms: i64,
+    states: &[(String, ngt_proto::PrState)],
+    asked: &[(String, i64)],
+    read_ms: i64,
+) -> Result<usize> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    put_states(&tx, states, read_ms)?;
+    put_next(&tx, asked)?;
+    let left = delete_members(&tx, section_key, node_ids, started_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(left)
+}
+
+fn delete_members(
     conn: &Connection,
     section_key: &str,
     node_ids: &[String],
@@ -1627,17 +1731,37 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         }
         execute_cached(
             tx,
+            // The state also moves by itself (#661, `state_read_ms`): a
+            // fetch that started before that read keeps it, and GitHub
+            // never opens or closes a merged PR.
             "UPDATE pull_requests SET
                node_id = ?2, title = ?3, author_login = ?4, author_kind = ?5,
-               state = ?6, is_draft = ?7, labels_json = ?8, comments_count = ?9,
+               state = CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
+                                       WHEN state_read_ms > ?13
+                                         AND state_read_ms <= ?13 + ?14 THEN state
+                                       ELSE ?6 END,
+               state_fetched = nullif(?6, CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
+                                       WHEN state_read_ms > ?13
+                                         AND state_read_ms <= ?13 + ?14 THEN state
+                                       ELSE ?6 END),
+               is_draft = ?7, labels_json = ?8, comments_count = ?9,
                created_at_ms = ?10, updated_at_ms = ?11, host_updated_at = ?12,
                fetched_at_ms = ?13
              WHERE pk = ?1
                AND (fetched_at_ms IS NOT ?13
                     OR (node_id, title, author_login, author_kind, state,
                         is_draft, labels_json, comments_count, created_at_ms,
-                        updated_at_ms, host_updated_at)
-                       IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12))",
+                        updated_at_ms, host_updated_at, state_fetched)
+                       IS NOT (?2, ?3, ?4, ?5,
+                          CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
+                               WHEN state_read_ms > ?13
+                                 AND state_read_ms <= ?13 + ?14 THEN state
+                               ELSE ?6 END,
+                          ?7, ?8, ?9, ?10, ?11, ?12,
+                          nullif(?6, CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
+                                       WHEN state_read_ms > ?13
+                                         AND state_read_ms <= ?13 + ?14 THEN state
+                                       ELSE ?6 END)))",
             params![
                 pk,
                 pr.node_id,
@@ -1652,6 +1776,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.updated_at_ms,
                 pr.host_updated_at,
                 started,
+                CLOCK_STEP_MS,
             ],
         )
         .map_err(|e| Error::cache(format!("update {}", what()), e))?;

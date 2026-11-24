@@ -743,7 +743,10 @@ only when the stored field of its own direction is 0.
    known CI when a later answer has none. Equal timestamps alone never
    skip changed facts. A new read time still advances freshness, and
    only final successful completion changes sync state and prunes members.
-5. A PR leaves a section by losing its `section_members` row. The PR row stays.
+5. A PR leaves a section by losing its `section_members` row. The PR row
+   stays. Until it is merged and while no section holds it, its state is
+   read alone (rule 88): a PR that merges leaves its sections, and the row
+   must not say "open" until someone opens it.
 6. Prune a section's members only after a complete fetch, by set difference:
    members this fetch did not see. Never by comparing clocks (NEX-25).
    A terminal search cursor alone is insufficient: visible PRs plus
@@ -757,7 +760,8 @@ only when the stored field of its own direction is 0.
    ID (at most 200, 1 point per 100). A closed, merged or gone PR cannot be
    in the section, so it leaves at once, unless a fetch saw it since or a
    newer fetch of the section succeeded. A PR still open stays until a
-   complete fetch, shown as not seen (NEX-91). A failed read changes
+   complete fetch, shown as not seen (NEX-91). The states it read are
+   stored with it, in one transaction (rule 88). A failed read changes
    nothing. After a fetch that read every page but was incomplete only
    because organizations hid PRs (item 24), the unseen members are read
    in any section, and every one the host answers for leaves: the token
@@ -3090,6 +3094,66 @@ No CLI or MCP command starts this optional work.
     - `issues.parent_json` and `duplicate_of_json`: a read that an
       access error kept from them writes NULL (not known) after a newer
       update, and keeps the stored value on the same one.
+88. The state of a PR that left its sections (schema step 88, #661). A
+    PR that merges leaves "My open PRs" and "Needs my review"; nothing
+    read its row again, and search, the preview, `pr status` and x-ray
+    said "open" while Landed said it merged.
+    - After a section's sync, the pass reads by node ID the state of the
+      rows that no section holds, that are not merged (merged is final),
+      that were fetched within the retention (30 days) and that are due:
+      at most 100 in one request (1 point), never asked first (the last
+      fetched first), then the longest due. No row due: no request.
+    - `pull_requests.state_next_ms`: not asked again before then. 15
+      minutes after "open", and after no answer (an organization hides
+      the PR). One day after "closed", since the PR can be opened again,
+      and for a PR the host no longer returns. A closed row never asked
+      is due one day after its fetch. 5 minutes after a read that failed,
+      so a batch that fails does not keep the rest from being asked; a
+      rate limit and a refused token move nothing.
+    - A gone PR costs nothing more: GitHub answers it with `null` and a
+      `NOT_FOUND` that names its place, and the rest of the batch comes
+      with it (`Client::graphql_nodes`). So a read is all or nothing. Any
+      other error in the answer fails it, and a rate limit wins.
+    - The pass claims the `sync_state` scope `states` for 60 s in the
+      transaction that reads the due rows, so two processes never ask for
+      one row, and gives it back after a read that left no more. After a
+      failure and after a full batch the claim stays to its end. A stored
+      rate limit holds the pass, and its own rate limit holds the account
+      (rule 12). A failure changes no state and does not fail the sync; a
+      rate limit or a refused token stops it.
+    - `pull_requests.state_read_ms`: the start of the last such read
+      whose answer is stored. `state_fetched`: what the stored fetch said,
+      while the state is another one; NULL: the fetch said it too. Only
+      the state and these are written, never `fetched_at_ms` or
+      `updated_at_ms`: the other facts are as old as they were, and every
+      view says their age. The read after an incomplete walk (rule 6)
+      stores its states and next times the same way, each answer as it
+      comes.
+    - A state read never replaces the state of a fetch or a read that
+      started later. A fetch that started before the state read keeps
+      the state and stores its other facts, also with a newer
+      `updatedAt`. Merged is final at the host: nothing turns a merged
+      row back. Closed is not: a later fetch or read opens it. A stored
+      time far ahead is from before a backward clock step.
+    - A hidden, missing or partial answer changes no state. Retention
+      still counts from the fetch.
+    - What reads the older facts beside the newer state says so, from
+      `state_fetched`, never from comparing times: a fetch of a merged PR
+      can start just before the pass. A detail with no merge or close
+      time is from before the PR ended (`journey::before_end`): the
+      journey says "not read" for each stage that had not happened then,
+      and gives no draft, queue or removal counts; `pr status` gives no
+      blockers, and its merge state, mergeable and queue are unknown. An
+      end time in a detail whose PR was open at the last fetch is of an
+      earlier close. `updated_at_ms` is then not the PR's last update:
+      closing links stored for it are not the merged PR's (rules 54 and
+      81), and the landed sync reads them again. The PR of a push by its branch (rule 60) counts such a PR as
+      open at its `updated_at_ms`, as the fetch said.
+    - `doctor --verify` compares only PRs whose `updatedAt` is the
+      host's: a PR that ended since its fetch is "changed since".
+    - Alerts, snoozes, change tints and `:next` read sections; the pass
+      reads only PRs outside them, and moves none of their facts.
+
 
 ## Tests the implementation must have
 
@@ -3111,6 +3175,11 @@ No CLI or MCP command starts this optional work.
   61).
 - A partial section fetch never removes members.
 - Retention keeps a PR that is in a section or was opened recently.
+- A PR that merges and leaves its section reads merged in the row, the
+  search, the preview and `pr status` after one state read; a failure, a
+  rate limit, a hidden, a gone and a reopened PR each behave (also one
+  closed and opened again outside every section), two processes share
+  the read, and no older fetch turns it back (rule 88).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

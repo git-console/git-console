@@ -2011,7 +2011,15 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
         None => Ok(None),
         Some((summary, body, pk, node_id)) => {
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
-            let detail = pr_detail(conn, pk)?;
+            let mut detail = pr_detail(conn, pk)?;
+            // The fetch said open, and the PR ended since (#661): an end
+            // in the detail is of an earlier close, before a reopen.
+            if summary.state != PrState::Open
+                && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
+                && fetched_open(conn, pk)?
+            {
+                (life.merged_at_ms, life.closed_at_ms) = (None, None);
+            }
             let landing = if summary.state == PrState::Merged {
                 let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
                 Some(pr_landing(conn, id, merge.as_deref())?)
@@ -2044,6 +2052,14 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             }))
         }
     }
+}
+
+/// Whether the stored fetch of a PR said open, while its state is another
+/// one (`state_fetched`, #661).
+fn fetched_open(conn: &Connection, pk: i64) -> Result<bool> {
+    conn.prepare_cached("SELECT state_fetched IS 'open' FROM pull_requests WHERE pk = ?1")
+        .and_then(|mut s| s.query_row([pk], |r| r.get(0)))
+        .map_err(|e| Error::cache("read what a PR's fetch said", e))
 }
 
 /// A merged PR's landed commits (NEX-51): by its number, or by the merge
@@ -2338,6 +2354,42 @@ pub(super) fn unseen_members(
         .map_err(|e| Error::cache("read unseen members", e))?;
     rows.collect::<rusqlite::Result<Vec<String>>>()
         .map_err(|e| Error::cache("read unseen member", e))
+}
+
+pub(super) const LEFT_STATES_SQL: &str = "
+SELECT p.node_id FROM pull_requests p INDEXED BY pr_state_due
+WHERE p.state <> 'merged' AND p.fetched_at_ms >= ?2
+  AND (CASE WHEN p.state = 'open' THEN coalesce(p.state_next_ms, 0)
+            ELSE coalesce(p.state_next_ms, p.fetched_at_ms + ?5) END <= ?1
+       OR p.state_next_ms > ?3)
+  AND NOT EXISTS (SELECT 1 FROM section_members m WHERE m.pr_pk = p.pk)
+ORDER BY p.state_next_ms, p.fetched_at_ms DESC
+LIMIT ?4";
+
+/// See `Cache::left_states_due`. An open PR is due at once, a closed one
+/// a day after its fetch: it can be opened again. A PR with an older fetch is not asked
+/// for: retention deletes it (rule 7). A next time further ahead than any
+/// wait is from before a backward clock step (NEX-91).
+pub(super) fn left_states_due(conn: &Connection, now_ms: i64, limit: usize) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare_cached(LEFT_STATES_SQL)
+        .map_err(|e| Error::cache("prepare the PR states due", e))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let latest = now_ms + crate::session::STATE_ENDED_MS + crate::time::CLOCK_STEP_MS;
+    let rows = stmt
+        .query_map(
+            params![
+                now_ms,
+                now_ms - super::write::RETENTION_MS,
+                latest,
+                limit,
+                crate::session::STATE_ENDED_MS
+            ],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the PR states due", e))?;
+    rows.collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|e| Error::cache("read a PR state due", e))
 }
 
 /// The repos with a PR in a section: the part of my world that renews its
@@ -3461,12 +3513,18 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
 }
 
 /// The stored PRs of each asked `[repo, branch]` that is not its repo's
-/// default branch (`link_by_branch`), with when each ended.
+/// default branch (`link_by_branch`), with when each ended. A PR whose
+/// fetch said open (`state_fetched`, #661) with no end time was still
+/// open at its `updatedAt`. The end in its detail is then of an earlier
+/// close, before a reopen.
 pub(super) const BRANCH_PRS_SQL: &str = "
-SELECT j.value ->> 0, j.value ->> 1, p.number, p.state = 'open', p.created_at_ms,
-       p.updated_at_ms,
+SELECT j.value ->> 0, j.value ->> 1, p.number,
+       coalesce(p.state_fetched, p.state) = 'open'
+         AND (p.state = 'open' OR m.merged_at_ms IS NULL),
+       p.created_at_ms, p.updated_at_ms,
        CASE WHEN p.state <> 'open'
-         THEN coalesce(m.merged_at_ms, d.life_json ->> '$.closed') END
+         THEN coalesce(m.merged_at_ms, CASE WHEN p.state_fetched IS NULL
+                                         THEN d.life_json ->> '$.closed' END) END
 FROM json_each(?1) j
 JOIN landed_sync s ON s.repo_db_id = j.value ->> 0 AND s.branch <> j.value ->> 1
 CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.head_ref = j.value ->> 1
@@ -3506,8 +3564,7 @@ impl BranchPr {
         if self.created_ms > at {
             return Fits::No;
         }
-        // The stored state changes only when a read upserts the PR: a
-        // row read open before the push can have ended since.
+        // A PR read open before the push can have ended since.
         if self.open {
             return if self.updated_ms >= at {
                 Fits::Yes
@@ -5184,7 +5241,9 @@ pub(super) fn landed_work(
     // their last update: no `landed_pr_closes` row read at or after the PR
     // row's update (any row when the cache holds no PR row; a gone PR's
     // row has no update and is never due), and no fresh `issue_links` row
-    // that holds every link. Not while a strike's wait lasts
+    // that holds every link. Links stored before a state read alone moved
+    // the row are the open PR's, not the merged one's (rule 88, #661).
+    // Not while a strike's wait lasts
     // (`events::FAILED_AGAIN`), nor after the last. Landings a placed
     // release holds come first: Landed's release heads name their issues.
     let top_base = tags
@@ -5209,6 +5268,7 @@ pub(super) fn landed_work(
                     OR (f.failures = 2 AND f.failed_at_ms <= ?6))
                AND NOT EXISTS (SELECT 1 FROM issue_links il
                                WHERE il.pr_pk = p.pk AND il.updated_ms = p.updated_at_ms
+                                 AND p.state_fetched IS NULL
                                  AND il.links_json ->> '$.more' = 0)
              GROUP BY c.pr_number
              ORDER BY released DESC, max(e.occurred_at_ms) DESC, c.pr_number DESC

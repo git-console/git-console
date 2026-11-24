@@ -339,7 +339,7 @@ pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Wait
         // A PR an organization hides from the token (SAML SSO, OAuth-app
         // rules) comes back `null`: it is left out, so its stored waiting
         // state stays, and the rest of the batch is read (NEX-143). A gone
-        // PR fails the batch; read it in halves, as `states` does.
+        // PR fails the batch; read it in halves.
         match client
             .graphql_partial::<WaitingData>(WAITING, serde_json::json!({ "ids": ids }))
             .await
