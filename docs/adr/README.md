@@ -50,3 +50,5 @@ holds the amendments.
 | [0033](0033-demo-media-pipeline.md) | A media pipeline for the demo GIFs and films | Accepted 2026-11-14 |
 | [0034](0034-issues-identity-cache-and-sync.md) | Issues: identity, cache and sync | Accepted 2026-11-16 |
 | [0035](0035-licence.md) | Licence: MIT OR Apache-2.0 | Accepted 2026-11-24 |
+| [0036](0036-follow-standing-and-events.md) | Follow: one standing, a follow file, an event log | Accepted 2026-11-24 |
+| [0037](0037-history-file.md) | A history file that outlives the cache | Accepted 2026-11-24 |
