@@ -183,12 +183,13 @@ you ask for, so an agent waits on one command. See
 | Search | ✓ PRs, comments, commits in the cache | GitHub search: PRs, issues | GitHub search | GitHub search |
 | Output for scripts and agents | ✓ JSON CLI and MCP | – | – (gh CLI: `--json`) | ✓ MCP |
 | Read-only mode | ✓ | – | – | ✓ |
-| Issues and notifications | – | ✓ | ✓ on github.com | ✓ |
+| Issues | ✓ list, triage queue, the release that holds the fix | ✓ sections | ✓ on github.com | ✓ |
+| Notifications inbox | – | ✓ | ✓ on github.com | ✓ |
 | Nothing to install | – | – | ✓ | ✓ hosted |
 
-Checked against each tool's documentation on 2026-11-14. Use gh-dash
-for one dashboard of PRs and issues; its notifications view has GitHub's
-reason filter.
+Checked against each tool's documentation on 2026-11-14 (ngt's rows on
+2026-11-24). Use gh-dash for a notifications view with GitHub's reason
+filter.
 
 [gh-dash]: https://www.gh-dash.dev/
 [pulls]: https://github.blog/changelog/2026-07-09-new-pull-requests-dashboard-is-now-generally-available/
