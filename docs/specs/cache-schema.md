@@ -859,7 +859,11 @@ only when the stored field of its own direction is 0.
     GraphQL bucket of the section search (`world_hold`). The open PR's
     reads (its detail, file list, diff, Viewed marks and commits) and a
     PR read by number send nothing while it holds, too: the stored data
-    stays, and the view says why (NEX-371). The detail read starts when
+    stays, and the view says why (NEX-371). So do a commit's files and
+    diff, a compare of two versions with its counts and whole diff, the
+    change since a head, `:xray path`, lines around a hunk, colours, job
+    logs and a run's jobs, and in the shell and MCP the `--sync` of `pr
+    status`, `xray`, `ci failures` and `agent-context` (#659). The detail read starts when
     the hold ends. A row holding
     only a claim reads as "never attempted". A schedule that cannot be
     read is not taken as "no claim, no wait": the session logs it and

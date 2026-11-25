@@ -125,6 +125,7 @@ pub async fn read<P: crate::provider::Provider>(
         Some(c) => c,
         None => {
             let provider = connected(provider)?;
+            crate::events::not_held(cache, clock).await?;
             match crate::xray::compare::read(provider, cache, id, from, to, clock).await {
                 Ok(_) => {}
                 Err(e) if head_gone(&e) => {
@@ -145,6 +146,7 @@ pub async fn read<P: crate::provider::Provider>(
         // The newer head descends from the older: GitHub's compare of the
         // two is the push alone, with its patches and counts.
         How::Pushed => {
+            crate::events::not_held(cache, clock).await?;
             let own = connected(provider)?
                 .own_change(id.repo_db_id, from, to)
                 .await?;
@@ -160,6 +162,7 @@ pub async fn read<P: crate::provider::Provider>(
                 ));
             };
             let provider = connected(provider)?;
+            crate::events::not_held(cache, clock).await?;
             let own_a = provider.own_change(id.repo_db_id, ma, from).await?;
             let own_b = provider.own_change(id.repo_db_id, mb, to).await?;
             tokio::task::spawn_blocking(move || {

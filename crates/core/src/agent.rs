@@ -883,6 +883,7 @@ pub async fn fetch_pr_status<P: crate::provider::Provider>(
     target: &crate::grammar::PrTarget,
     clock: crate::session::Clock,
 ) -> Result<()> {
+    crate::events::not_held(cache, clock).await?;
     fetch_pr(provider, cache, target, clock).await?;
     let id = find_pr(cache, target).await?.ok_or_else(not_stored)?;
     let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
@@ -3016,6 +3017,7 @@ pub async fn read_xray<P: crate::provider::Provider>(
     target: &crate::grammar::PrTarget,
     clock: crate::session::Clock,
 ) -> Result<()> {
+    crate::events::not_held(cache, clock).await?;
     let (name, number) = name_and_number(cache, target).await?;
     let pr = read_pr(provider, cache, &name, number, clock).await?;
     crate::xray::read_commits(provider, cache, &pr.summary.id, &pr.node_id, clock).await?;
@@ -3038,6 +3040,7 @@ pub async fn read_xray_path<P: crate::provider::Provider>(
     ask: &crate::xray::path::Ask,
     clock: crate::session::Clock,
 ) -> Result<crate::xray::path::Outcome> {
+    crate::events::not_held(cache, clock).await?;
     crate::xray::path::read(provider, cache, ask, clock).await
 }
 
@@ -3718,10 +3721,12 @@ pub async fn sync_compare<P: crate::provider::Provider>(
         .as_ref()
         .is_none_or(|c| c.how == How::NewBase && c.own_complete.is_none());
     if due {
+        crate::events::not_held(cache, clock).await?;
         read(provider, cache, id, a, b, clock).await?;
     }
     let (mut bytes, mut skip) = (0u64, std::collections::BTreeSet::new());
     while bytes < COUNT_BUDGET_BYTES {
+        crate::events::not_held(cache, clock).await?;
         let step = count_step(provider, cache, id, a, b, &skip).await?;
         bytes += step.bytes;
         skip.extend(step.slow);
@@ -3933,6 +3938,7 @@ pub async fn read_failures<P: crate::provider::Provider>(
     clock: crate::session::Clock,
 ) -> Result<FailuresReport> {
     use crate::failures::{self, JobRead};
+    crate::events::not_held(cache, clock).await?;
     let (full_name, number) = name_and_number(cache, target).await?;
     let pr = read_pr(provider, cache, &full_name, number, clock).await?;
     let detail = pr.detail.as_ref().ok_or_else(not_stored)?;

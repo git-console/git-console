@@ -7477,6 +7477,7 @@ impl Component for DiffView {
                     .as_ref()
                     .is_some_and(|d| d.diff.head_oid == *head_oid) =>
             {
+                self.colour_error = None;
                 for (path, lines) in files {
                     self.set_colours(path, lines);
                 }

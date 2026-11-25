@@ -572,6 +572,11 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no compare answer".into())))
     }
 
+    async fn path_facts(&self, _full_name: &str, _path: &str) -> Result<crate::xray::path::Facts> {
+        self.0.request("path_facts").await;
+        Err(Error::Internal("no path answer".into()))
+    }
+
     async fn commit_files(
         &self,
         full_name: &str,
@@ -7331,6 +7336,49 @@ mod since_review {
         assert!(pr.since_review.is_none());
     }
 
+    /// #659: the change since a head waits for a stored rate limit: its
+    /// compare, and the own changes its kind reads.
+    #[tokio::test(start_paused = true)]
+    async fn the_change_since_a_head_waits_for_a_stored_rate_limit() {
+        use crate::xray::compare::{Compare, How};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("since-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let since = || Command::SinceDiff {
+            id: pr_id(1),
+            from: REVIEWED.into(),
+            to: HEAD.into(),
+        };
+        fn says(u: &Update) -> Option<&str> {
+            match u {
+                Update::SinceDiffFailed { message, .. } => Some(message),
+                _ => None,
+            }
+        }
+        asks_nothing(&mut run, &state, &dir, since(), says).await;
+        for how in [How::Pushed, How::Rewritten] {
+            let compare = Compare {
+                a: REVIEWED.into(),
+                b: HEAD.into(),
+                base_oid: "f".repeat(40),
+                a_base: Some("0".repeat(40)),
+                b_base: Some("0".repeat(40)),
+                how,
+                files: Vec::new(),
+                complete: true,
+                own_complete: None,
+                fetched_at_ms: clock(),
+            };
+            assert!(
+                cache
+                    .record_version_compare(pr_id(1), compare)
+                    .await
+                    .unwrap()
+            );
+            asks_nothing(&mut run, &state, &dir, since(), says).await;
+        }
+    }
+
     /// NEX-299: `i` in the diff. After a plain push the compare is read
     /// in the user lane and stored, then GitHub's patches of the push; the
     /// answer says what GitHub said came after my review. The next time
@@ -7930,6 +7978,63 @@ mod diffs {
             );
         }
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
+    /// #659: colours, colours read ahead and the lines around a hunk wait
+    /// for a stored rate limit, and say why. With the file's text stored
+    /// they show all the same.
+    #[tokio::test(start_paused = true)]
+    async fn colours_and_context_wait_for_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), named_diff())
+            .await
+            .unwrap();
+        let a = || vec!["a.rs".to_owned()];
+        let colour = |paths, ahead| Command::Colour {
+            id: pr_id(1),
+            paths,
+            ahead,
+        };
+        fn says(u: &Update) -> Option<&str> {
+            match u {
+                Update::ColoursFailed { message, .. } => Some(message),
+                Update::ContextFailed { message, .. } => Some(message),
+                _ => None,
+            }
+        }
+        let context = || Command::Context {
+            id: pr_id(1),
+            path: "a.rs".into(),
+            colour: true,
+        };
+        for command in [colour(a(), vec![]), context()] {
+            asks_nothing(&mut run, &state, &dir, command, says).await;
+        }
+        // Files ahead are not on screen: nothing is sent, and no view
+        // hears of it.
+        let (asked, from) = (state.lanes.lock().unwrap().len(), run.seen.len());
+        run.send(colour(vec![], a())).await;
+        tokio::time::sleep(10 * SEC).await;
+        run.drain();
+        assert_eq!(state.lanes.lock().unwrap().len(), asked);
+        assert!(run.seen[from..].iter().all(|u| says(u).is_none()));
+        let text = crate::diff::Blob::Text("fn a() {}\nlet x = 2;\n".into());
+        cache
+            .record_blobs(clock(), vec![(OID.into(), text)])
+            .await
+            .unwrap();
+        run.send(colour(a(), vec![])).await;
+        run.until(|u| colours(u).is_some()).await;
+        run.send(context()).await;
+        run.until(|u| matches!(u, Update::Context { .. })).await;
+        assert!(state.blob_calls.lock().unwrap().is_empty());
     }
 
     /// NEX-206: a file's text for the lines around its hunks comes from
@@ -16798,6 +16903,22 @@ mod model;
 /// NEX-290: a landing's runs come from the cache; a run's jobs from the
 /// host, named by their request, in the user's lane, and never stored.
 mod landing_runs {
+    /// #659: a run's jobs wait for a stored rate limit.
+    #[tokio::test(start_paused = true)]
+    async fn a_runs_jobs_wait_for_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir, _cache) = session("run-jobs-held").await;
+        let command = Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+        };
+        asks_nothing(&mut run, &state, &dir, command, |u| match u {
+            Update::RunJobsFailed { message, .. } => Some(message),
+            _ => None,
+        })
+        .await;
+    }
+
     use super::*;
     use crate::events::{EventRecord, RepoEvents};
     use crate::landed::{Ci, EventState, Frontier, LandedCommit, PrLink, RepoLanded, WorkflowRun};
@@ -17037,6 +17158,26 @@ mod landing_runs {
 /// NEX-31: a job's log is read on request, laid out off the UI loop, and
 /// a job that still runs says so instead of failing.
 mod job_logs {
+    /// #659: a job's log waits for a stored rate limit.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_log_waits_for_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("job-log-held").await;
+        let command = Command::JobLog {
+            repo: "org/app".into(),
+            job_id: 7,
+        };
+        asks_nothing(&mut run, &state, &dir, command, |u| match u {
+            Update::JobLogFailed {
+                message,
+                not_ready: false,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .await;
+    }
+
     use super::*;
 
     #[tokio::test(start_paused = true)]
@@ -20732,6 +20873,60 @@ mod xray {
         assert_eq!(cache.xray(pr_id(1)).await.unwrap().files.len(), 2);
     }
 
+    /// #659: the files of one commit, and a commit's diff (its files, and
+    /// the PR's commits when the list is not stored), wait for a stored
+    /// rate limit. A commit's diff the cache holds shows all the same.
+    #[tokio::test(start_paused = true)]
+    async fn a_commits_files_wait_for_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("commit-files-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let failed = |u: &Update| -> Option<String> {
+            match u {
+                Update::CommitDiffFailed { message, .. } => Some(message.clone()),
+                _ => None,
+            }
+        };
+        let commit = |c: char| Command::CommitDiff {
+            id: pr_id(1),
+            oid: Some(oid(c)),
+        };
+        // The PR's commits are not stored.
+        held_elsewhere(&dir, 600_000).await;
+        let asked = state.lanes.lock().unwrap().len();
+        run.send(commit('b')).await;
+        let u = run.until(|u| failed(u).is_some()).await;
+        assert!(says_held(&failed(&u).unwrap()), "{u:?}");
+        // They are: its files are not.
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        run.send(commit('b')).await;
+        let u = run.until(|u| failed(u).is_some()).await;
+        assert!(says_held(&failed(&u).unwrap()), "{u:?}");
+        assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
+        // Stored files show.
+        let mut with = files("a.rs");
+        with.patches = true;
+        cache.record_commit_files(7, oid('a'), with).await.unwrap();
+        run.send(commit('a')).await;
+        run.until(|u| matches!(u, Update::CommitDiff { .. })).await;
+        let command = Command::CommitFiles {
+            id: pr_id(1),
+            oid: oid('b'),
+        };
+        asks_nothing(&mut run, &state, &dir, command, |u| match u {
+            Update::XrayFailed {
+                message,
+                oid: Some(_),
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .await;
+    }
+
     /// NEX-258 (commit steps): a commit's diff comes with the PR's
     /// commits and its place; its files and patches come from the host
     /// once, in the user lane, then from the cache. A failed read says
@@ -21590,6 +21785,127 @@ mod compare {
         }
     }
 
+    /// #659: a compare waits for a stored rate limit: its read, the count
+    /// of a stored compare's lines, and its whole diff, whatever its kind.
+    #[tokio::test(start_paused = true)]
+    async fn a_compare_waits_for_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        asks_nothing(&mut run, &state, &dir, ask(), |u| match u {
+            Update::CompareFailed {
+                message,
+                counting: false,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .await;
+        cache
+            .record_version_compare(pr_id(1), rewritten(2))
+            .await
+            .unwrap();
+        asks_nothing(&mut run, &state, &dir, ask(), |u| match u {
+            Update::CompareFailed {
+                message,
+                counting: true,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .await;
+        let stopped = |u: &Update| match u {
+            Update::CompareDiffFailed { message, .. } => Some(message.clone()),
+            u => whole(u).and_then(|w| w.error.clone()),
+        };
+        // A rewritten history: the blobs.
+        let asked = state.lanes.lock().unwrap().len();
+        run.send(ask_whole(2, 0)).await;
+        let u = run.until(|u| stopped(u).is_some()).await;
+        assert!(says_held(&stopped(&u).unwrap()), "{u:?}");
+        // A plain push: GitHub's compare of the two heads. After a new
+        // base: each version's own change.
+        for how in [How::Pushed, How::NewBase] {
+            tokio::time::sleep(SEC).await;
+            let mut compare = Compare {
+                how,
+                fetched_at_ms: clock(),
+                ..rewritten(2)
+            };
+            if how == How::NewBase {
+                compare.b_base = Some(o('9'));
+                for f in &mut compare.files {
+                    f.from_base = Some(false);
+                }
+            }
+            assert!(
+                cache
+                    .record_version_compare(pr_id(1), compare)
+                    .await
+                    .unwrap()
+            );
+            run.send(ask_whole(2, 0)).await;
+            let u = run.until(|u| stopped(u).is_some()).await;
+            assert!(says_held(&stopped(&u).unwrap()), "{u:?}");
+        }
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
+    }
+
+    /// #659: `xray compare --sync` asks for a limit that another ngt stored
+    /// before the compare and before each step of counting.
+    #[tokio::test(start_paused = true)]
+    async fn a_shell_compare_stops_at_a_stored_rate_limit() {
+        fresh_clock();
+        let (_run, state, dir) = open_session("sync-compare-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        held_elsewhere(&dir, 600_000).await;
+        let (a, b) = (o('a'), o('b'));
+        let asked = state.lanes.lock().unwrap().len();
+        for stored in [false, true] {
+            if stored {
+                cache
+                    .record_version_compare(pr_id(1), rewritten(2))
+                    .await
+                    .unwrap();
+            }
+            let fake = Fake(state.clone());
+            let held = crate::agent::sync_compare(&fake, &cache, &pr_id(1), (&a, &b), clock).await;
+            assert!(matches!(held, Err(Error::RateLimited { .. })), "{held:?}");
+        }
+        assert_eq!(state.lanes.lock().unwrap().len(), asked);
+    }
+
+    /// #659: a limit that another ngt stores while a whole compare reads
+    /// on stops it at the next file: its read ahead and the file's own
+    /// read ask for nothing, and the diff says why.
+    #[tokio::test(start_paused = true)]
+    async fn a_whole_compare_stops_at_a_stored_rate_limit() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(3))
+            .await
+            .unwrap();
+        let (release, held) = oneshot::channel();
+        *state.blobs_gate.lock().unwrap() = Some(held);
+        let ahead = [grown(3).unwrap(), grown(4).unwrap()].concat();
+        state.blobs_at.lock().unwrap().extend([grown(2), Ok(ahead)]);
+        run.send(ask_whole(3, 0)).await;
+        tokio::time::sleep(SEC).await;
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 1);
+        held_elsewhere(&dir, 600_000).await;
+        release.send(()).unwrap();
+        let u = run
+            .until(|u| whole(u).is_some_and(|w| w.error.is_some()))
+            .await;
+        let w = whole(&u).unwrap();
+        assert!(says_held(w.error.as_deref().unwrap()), "{:?}", w.error);
+        assert_eq!(told(w)[0], ("f0.rs".into(), Ok((1, 0))), "what was read");
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 1);
+    }
+
     /// A compare not stored is read in the user lane, then its lines are
     /// counted from blobs in the background lane, five files a step,
     /// until every file is counted.
@@ -22251,6 +22567,71 @@ mod compare {
                 Lane::Background
             ]
         );
+    }
+
+    /// #659: after a new base the texts only colour the lines: a limit
+    /// that another ngt stores leaves the next files plain, and says why.
+    /// Nothing more is asked for.
+    #[tokio::test(start_paused = true)]
+    async fn a_whole_compares_colours_stop_at_a_stored_rate_limit() {
+        use crate::diff::Blob;
+        use crate::xray::compare::{OwnChange, OwnFile};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-colour-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut c = rewritten(3);
+        c.how = How::NewBase;
+        c.b_base = Some(o('9'));
+        for f in &mut c.files {
+            f.from_base = Some(false);
+        }
+        cache.record_version_compare(pr_id(1), c).await.unwrap();
+        let own = |line: &str| OwnChange {
+            files: (0..3)
+                .map(|i| OwnFile {
+                    path: format!("f{i}.rs"),
+                    previous_path: None,
+                    status: crate::diff::FileStatus::Modified,
+                    blob: None,
+                    lines: Lines::Counted {
+                        additions: 1,
+                        deletions: 1,
+                    },
+                    patch: Some(format!("@@ -1 +1 @@\n-a\n+{line}")),
+                })
+                .collect(),
+            complete: true,
+        };
+        state
+            .owns
+            .lock()
+            .unwrap()
+            .extend([Ok(own("b")), Ok(own("c"))]);
+        let texts = |n: usize| -> Vec<Fetched> {
+            (0..n)
+                .map(|_| Fetched::Blob(Blob::Text("fn a() {}\n".into())))
+                .collect()
+        };
+        state.blobs_at.lock().unwrap().extend([
+            Ok(texts(4)),
+            Ok(texts(8)),
+            Ok(texts(4)),
+            Ok(texts(4)),
+        ]);
+        let (release, held) = oneshot::channel();
+        *state.blobs_gate.lock().unwrap() = Some(held);
+        run.send(ask_whole(3, 0)).await;
+        tokio::time::sleep(SEC).await;
+        held_elsewhere(&dir, 600_000).await;
+        release.send(()).unwrap();
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        assert_eq!(w.error, None);
+        assert_eq!(w.files[0].colour_error, None);
+        for f in &w.files[1..] {
+            assert!(says_held(f.colour_error.as_deref().unwrap()));
+        }
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 1);
     }
 
     /// NEX-365: after a new base, each file's four blobs (both merge
@@ -24589,7 +24970,17 @@ async fn pr_status_sync_stops_at_a_limit_and_retries_a_partial_read() {
         .lock()
         .unwrap()
         .extend((0..4).map(|_| detail()));
-    let _ = crate::agent::fetch_pr_status(&Fake(state.clone()), &cache, &target, clock).await;
+    // The command itself asks nothing (#659).
+    let fake = Fake(state.clone());
+    let held = crate::agent::fetch_pr_status(&fake, &cache, &target, clock).await;
+    assert!(matches!(held, Err(Error::RateLimited { .. })), "{held:?}");
+    assert_eq!(state.by_number.lock().unwrap().len(), 4, "no read");
+    // A limit stored after its first read holds the drift read.
+    crate::agent::fetch_pr(&fake, &cache, &target, clock)
+        .await
+        .unwrap();
+    let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+    let _ = crate::agent::read_drift(&fake, &cache, &pr, clock).await;
     assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 0);
     assert_eq!(asked(), 0);
     assert_eq!(status().await["drift_error"], "rate_limited");
@@ -25818,6 +26209,40 @@ async fn issue_tabs_sync_while_the_view_shows_them() {
 async fn held_elsewhere(dir: &Dir, ms: i64) {
     let other = Cache::open(&dir.0, &owner()).unwrap();
     other.hold_events(clock() + ms).await.unwrap();
+}
+
+/// #659: `command` while a stored rate limit holds: the view says why
+/// (`says`), and the host is asked for nothing.
+async fn asks_nothing(
+    run: &mut Run,
+    state: &State,
+    dir: &Dir,
+    command: Command,
+    says: impl Fn(&Update) -> Option<&str>,
+) {
+    held_elsewhere(dir, 600_000).await;
+    let asked = state.lanes.lock().unwrap().len();
+    run.send(command).await;
+    let u = run.until(|u| says(u).is_some()).await;
+    let message = says(&u).unwrap();
+    assert!(says_held(message), "{message}");
+    tokio::time::sleep(10 * SEC).await;
+    let lanes = state.lanes.lock().unwrap();
+    assert_eq!(lanes.len(), asked, "nothing is sent: {:?}", &lanes[asked..]);
+}
+
+/// #659: `:xray path` waits for a stored rate limit.
+#[tokio::test(start_paused = true)]
+async fn a_path_read_waits_for_a_stored_rate_limit() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("path-held").await;
+    let ask = crate::xray::path::Ask::new("org/app", "src", None).unwrap();
+    let command = Command::XrayPath { ask, refresh: true };
+    asks_nothing(&mut run, &state, &dir, command, |u| match u {
+        Update::XrayPathFailed { message, .. } => Some(message),
+        _ => None,
+    })
+    .await;
 }
 
 /// A read failed with the words for a rate limit of about `secs` left.

@@ -5814,6 +5814,42 @@ mod mcp {
         }
     }
 
+    /// #659: a stored rate limit stops each `--sync` that reads one PR or
+    /// one path before it asks the host for it (exit 5, with how long).
+    #[test]
+    fn a_stored_rate_limit_stops_the_reads_of_one_pr() {
+        let sb = Sandbox::new("one-pr-held");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        gh.fail_next(
+            "search",
+            429,
+            Some(("retry-after", "600")),
+            serde_json::json!({ "message": "You have exceeded a secondary rate limit." }),
+        );
+        let out = sb.run(&["next", "--sync"], &env);
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        let pr = "cli/cli#13798";
+        for args in [
+            &["pr", "status", pr, "--sync"][..],
+            &["xray", "pr", pr, "--sync"],
+            &["xray", "path", "cli/cli", "pkg", "--sync"],
+            &["ci", "failures", pr],
+            &["agent-context", pr, "--sync"],
+        ] {
+            let before = gh.requests().len();
+            let out = sb.run(args, &env);
+            assert_eq!(out.status.code(), Some(5), "{args:?}: {out:?}");
+            let error = &json_error(&out)["error"];
+            assert_eq!(error["code"], "rate_limited", "{args:?}");
+            let secs = error["retry_after_secs"].as_u64().unwrap();
+            assert!((1..=600).contains(&secs), "{args:?}: {secs}");
+            let asked = gh.requests()[before..].to_vec();
+            assert!(asked.iter().all(|k| *k == "viewer"), "{args:?}: {asked:?}");
+        }
+    }
+
     /// A gh whose token changes (#665): the first `gh auth token` prints
     /// `first`, each later one `later`. Returns the PATH to use.
     #[cfg(unix)]

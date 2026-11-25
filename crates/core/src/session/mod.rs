@@ -2870,6 +2870,7 @@ async fn colour_files<P: Provider + Send + Sync>(
             .get_pr(id.clone())
             .await?
             .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+        crate::events::not_held(cache, clock).await?;
         let read: Vec<(String, Blob)> = provider
             .blobs(&pr.summary.pr_ref.full_name, &missing)
             .await?
@@ -2949,6 +2950,7 @@ async fn context_text<P: Provider + Send + Sync>(
                 .get_pr(id.clone())
                 .await?
                 .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+            crate::events::not_held(cache, clock).await?;
             let started = clock();
             let read: Vec<(String, Blob)> = provider
                 .blobs(&pr.summary.pr_ref.full_name, std::slice::from_ref(&oid))
@@ -4893,7 +4895,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             let path = cache.path().to_owned();
             let ask = ask.clone();
             let read: Pending<'a, P> = Box::pin(crate::provider::as_user(async move {
-                let result = crate::xray::path::read(&*provider, &cache, &ask, clock).await;
+                let result = async {
+                    crate::events::not_held(&cache, clock).await?;
+                    crate::xray::path::read(&*provider, &cache, &ask, clock).await
+                }
+                .await;
                 Done::PathRead(ask, path, result)
             }));
             read
@@ -6135,6 +6141,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .ok_or_else(|| Error::NotFound {
                         what: "the PR in the cache".into(),
                     })?;
+                crate::events::not_held(&cache, clock).await?;
                 crate::xray::read_files(
                     &*provider,
                     &cache,
@@ -6306,9 +6313,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         let provider = self.provider.clone()?;
         let clock = self.clock;
         Some(Box::pin(as_user(async move {
-            let result = crate::xray::compare::read(&*provider, &cache, &id, &a, &b, clock)
-                .await
-                .map(|_| ());
+            let result = async {
+                crate::events::not_held(&cache, clock).await?;
+                crate::xray::compare::read(&*provider, &cache, &id, &a, &b, clock)
+                    .await
+                    .map(|_| ())
+            }
+            .await;
             Done::Compared(id, a, b, cache.path().to_owned(), result)
         })))
     }
@@ -6339,9 +6350,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         let provider = self.provider.clone()?;
         let skip = self.count_slow.clone();
+        let clock = self.clock;
         Some(Box::pin(async move {
-            let result =
-                crate::xray::compare::count_step(&*provider, &cache, &id, &a, &b, &skip).await;
+            let result = async {
+                crate::events::not_held(&cache, clock).await?;
+                crate::xray::compare::count_step(&*provider, &cache, &id, &a, &b, &skip).await
+            }
+            .await;
             Done::Counted(id, a, b, cache.path().to_owned(), result)
         }))
     }
@@ -6912,7 +6927,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
-    async fn coloured(&self, id: PrId, cache: PathBuf, result: Result<Coloured>) -> bool {
+    /// `ahead`: the files are not on screen, so nobody waits to hear why
+    /// they have no colour.
+    async fn coloured(
+        &self,
+        id: PrId,
+        cache: PathBuf,
+        result: Result<Coloured>,
+        ahead: bool,
+    ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true; // for an account no longer on screen
         }
@@ -6928,6 +6951,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                     "reading files for syntax colour failed: {}",
                     e.log_text()
                 );
+                if ahead {
+                    return true;
+                }
                 Update::ColoursFailed {
                     id,
                     message: e.to_string(),
@@ -8918,7 +8944,7 @@ pub async fn run<P, C, F>(
                         // A newer request replaces one still running.
                         log_for = Some((repo.clone(), job_id));
                         log_again = None;
-                        log_pending = Some(read_log(provider, repo, job_id));
+                        log_pending = Some(read_log(provider, s.shown.clone(), s.clock, repo, job_id));
                         true
                     }
                     None => {
@@ -8941,8 +8967,15 @@ pub async fn run<P, C, F>(
                     Some(provider) => {
                         // A newer request replaces one still running.
                         // The user waits for the jobs (NEX-154).
+                        let (shown, clock) = (s.shown.clone(), s.clock);
                         jobs_pending = Some(Box::pin(as_user(async move {
-                            let result = provider.run_jobs(&repo, run_id).await;
+                            let result = async {
+                                if let Some((cache, _)) = &shown {
+                                    crate::events::not_held(cache, clock).await?;
+                                }
+                                provider.run_jobs(&repo, run_id).await
+                            }
+                            .await;
                             Done::Jobs(repo, run_id, result)
                         })));
                         true
@@ -9393,7 +9426,7 @@ pub async fn run<P, C, F>(
                         // read again, for the same account only.
                         match (log_again.take(), s.provider.clone().filter(|_| same)) {
                             (Some((repo, job_id)), Some(provider)) => {
-                                log_pending = Some(read_log(provider, repo, job_id));
+                                log_pending = Some(read_log(provider, s.shown.clone(), s.clock, repo, job_id));
                                 alive
                             }
                             (Some((_, job_id)), None) => {
@@ -9887,7 +9920,7 @@ pub async fn run<P, C, F>(
                 colour_pending = None;
                 start_colours!();
                 match done {
-                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
+                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result, false).await,
                     _ => unreachable!("only colours run here"),
                 }
             },
@@ -9895,7 +9928,7 @@ pub async fn run<P, C, F>(
                 ahead_pending = None;
                 start_colours!();
                 match done {
-                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
+                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result, true).await,
                     _ => unreachable!("only colours run here"),
                 }
             },
@@ -10287,14 +10320,19 @@ fn stored_next_problems(
 }
 
 /// Read a job's log and cut it into rows, off the loop. The user waits
-/// for it (NEX-154).
+/// for it (NEX-154). A stored rate limit holds it (#659).
 fn read_log<'a, P: Provider + Send + Sync + 'a>(
     provider: Arc<P>,
+    shown: Option<(Cache, String)>,
+    clock: Clock,
     repo: String,
     job_id: u64,
 ) -> Pending<'a, P> {
     Box::pin(as_user(async move {
         let result = async {
+            if let Some((cache, _)) = &shown {
+                crate::events::not_held(cache, clock).await?;
+            }
             let log = provider.job_log(&repo, job_id).await?;
             tokio::task::spawn_blocking(move || crate::ci_log::LogRows::new(&log))
                 .await

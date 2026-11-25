@@ -2272,6 +2272,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- More reads wait for a rate limit that another ngt stored, send nothing
+  and say why (#659): a commit's files and diff, a compare of two versions
+  (its line counts and its whole diff too), the change since a head,
+  `:xray path`, the lines around a hunk, colours, a job's log and a run's
+  jobs. What the cache holds still shows. In the shell and MCP, `pr
+  status`, `xray pr`, `xray path`, `ci failures` and `agent-context` exit
+  5 (`rate_limited`) before they ask GitHub.
 - The palette lists the issues view as a place and no longer lists
   "scroll preview", which only moves (#664).
 - `ngt issue triage --repo R` and MCP `triage_queue` say when the queue

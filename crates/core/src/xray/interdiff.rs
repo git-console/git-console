@@ -637,6 +637,7 @@ pub async fn read<P: crate::provider::Provider>(
         oids,
         ahead,
         [fa.is_some(), fa.is_some(), fb.is_some(), fb.is_some()],
+        clock,
     )
     .await
     {
@@ -676,6 +677,7 @@ pub async fn read<P: crate::provider::Provider>(
 /// (`changes`: the change added or removed it), else not needed; a blob
 /// the host does not give as text is not known. Also returns the blob
 /// text read from the host.
+#[allow(clippy::too_many_arguments)]
 async fn colour_texts<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -684,6 +686,7 @@ async fn colour_texts<P: crate::provider::Provider>(
     oids: Vec<String>,
     ahead: &crate::xray::version_diff::Ahead,
     changes: [bool; 4],
+    clock: crate::session::Clock,
 ) -> Result<([Option<String>; 4], u64)> {
     let stored = cache.get_blobs(oids).await?;
     let stored_of = |at: &BlobAt| -> Option<Blob> {
@@ -710,6 +713,7 @@ async fn colour_texts<P: crate::provider::Provider>(
             .ok_or_else(|| Error::NotFound {
                 what: "the PR in the cache".into(),
             })?;
+        crate::events::not_held(cache, clock).await?;
         let read = provider.blobs_at(&name, &missing).await?;
         if read.len() != missing.len() {
             return Err(Error::Internal("the host answered for other blobs".into()));

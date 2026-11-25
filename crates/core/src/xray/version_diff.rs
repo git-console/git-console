@@ -1032,12 +1032,18 @@ pub enum Owns {
 impl Owns {
     /// The own changes `compare`'s kind reads its files from: none after
     /// an amend, GitHub's compare of the two heads after a plain push,
-    /// each version's own change after a new base.
+    /// each version's own change after a new base. Asks the host for
+    /// nothing while a stored rate limit holds (#659).
     pub async fn read<P: crate::provider::Provider>(
         provider: Option<&P>,
+        cache: &crate::cache::Cache,
         compare: &Compare,
         repo_db_id: u64,
+        clock: crate::session::Clock,
     ) -> Result<Self> {
+        if matches!(compare.how, How::Pushed | How::NewBase) {
+            crate::events::not_held(cache, clock).await?;
+        }
         let connected =
             || provider.ok_or_else(|| Error::Internal("not connected to the host".into()));
         let (a, b) = (compare.a.as_str(), compare.b.as_str());
@@ -1113,7 +1119,7 @@ pub async fn read<P: crate::provider::Provider>(
     if let Some(e) = no_lines(&compare, &f) {
         return Err(e);
     }
-    let owns = Owns::read(provider, &compare, id.repo_db_id).await?;
+    let owns = Owns::read(provider, cache, &compare, id.repo_db_id, clock).await?;
     let r = read_file(
         provider,
         cache,
@@ -1300,6 +1306,7 @@ pub async fn read_file<P: crate::provider::Provider>(
     } else {
         let provider =
             provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+        crate::events::not_held(cache, clock).await?;
         let read = provider.blobs_at(&pr_name().await?, &missing).await?;
         if read.len() != missing.len() {
             return Err(Error::Internal("the host answered for other blobs".into()));

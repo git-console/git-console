@@ -8546,6 +8546,15 @@ mod diff_view {
             after.contains("no syntax colour: rate limited by github.com"),
             "{after}"
         );
+        // The next colours that come end it.
+        let diff = changed_in_place();
+        h.app.update(&Update::Colours {
+            id: queue()[0].id.clone(),
+            head_oid: diff.head_oid.clone(),
+            files: Vec::new(),
+        });
+        let coloured = painted(&h, 200, 12);
+        assert!(!coloured.contains("no syntax colour"), "{coloured}");
         // Only the header changed.
         let rows = |s: &str| {
             s.lines()

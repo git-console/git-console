@@ -230,7 +230,7 @@ pub async fn step<P: crate::provider::Provider>(
     clock: crate::session::Clock,
 ) -> Result<WholeDiff> {
     if job.compare.is_none() {
-        open(provider, cache, job).await?;
+        open(provider, cache, job, clock).await?;
     }
     let compare = job.compare.clone().expect("opened");
     let started = clock();
@@ -247,7 +247,7 @@ pub async fn step<P: crate::provider::Provider>(
             if read_ahead_once && clock() - started >= STEP_MS {
                 break;
             }
-            read_ahead(provider, cache, job, &compare).await;
+            read_ahead(provider, cache, job, &compare, clock).await;
             read_ahead_once = true;
             since = clock();
         }
@@ -328,6 +328,7 @@ async fn read_ahead<P: crate::provider::Provider>(
     cache: &crate::cache::Cache,
     job: &mut Job,
     compare: &Compare,
+    clock: crate::session::Clock,
 ) {
     job.ahead.clear();
     job.ahead_to = job.next;
@@ -367,6 +368,7 @@ async fn read_ahead<P: crate::provider::Provider>(
             .ok_or_else(|| Error::NotFound {
                 what: "the PR in the cache".into(),
             })?;
+        crate::events::not_held(cache, clock).await?;
         let read = provider.blobs_at(&name, &wanted).await?;
         if read.len() != wanted.len() {
             return Err(Error::Internal("the host answered for other blobs".into()));
@@ -399,9 +401,10 @@ async fn open<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
     job: &mut Job,
+    clock: crate::session::Clock,
 ) -> Result<()> {
     let compare = stored(cache, &job.id, &job.a, &job.b).await?;
-    job.owns = Some(Owns::read(provider, &compare, job.id.repo_db_id).await?);
+    job.owns = Some(Owns::read(provider, cache, &compare, job.id.repo_db_id, clock).await?);
     job.compare = Some(Arc::new(compare));
     Ok(())
 }

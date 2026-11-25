@@ -105,7 +105,8 @@ pub fn as_diff(oid: &str, parent: Option<&str>, files: &CommitFiles, total: Opti
 }
 
 /// Commit `oid` of PR `id` (`None`: the first that is not a merge), with
-/// the PR's commits. Reads the host only for what the cache lacks.
+/// the PR's commits. Reads the host only for what the cache lacks, and
+/// nothing while a stored rate limit holds (#659).
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
@@ -133,6 +134,7 @@ pub async fn read<P: crate::provider::Provider>(
     if stale {
         let provider =
             provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+        crate::events::not_held(cache, clock).await?;
         crate::xray::read_commits(provider, cache, id, &pr.node_id, clock).await?;
         stored = cache.xray(id.clone()).await?;
     }
@@ -170,6 +172,7 @@ pub async fn read<P: crate::provider::Provider>(
         None => {
             let provider =
                 provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+            crate::events::not_held(cache, clock).await?;
             let files = provider
                 .commit_files(&pr.summary.pr_ref.full_name, &commit.oid, clock())
                 .await?;
