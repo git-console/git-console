@@ -26657,14 +26657,8 @@ async fn issue_tabs_sync_while_the_view_shows_them() {
     // The stored tab first: never synced, no rows.
     let first = run.until(|u| issue_tab(u, &assigned).is_some()).await;
     assert_eq!(issue_tab(&first, &assigned), Some((Vec::new(), None)));
-    // Its first page shows before the walk ends, as no sync yet
-    // (NEX-422); then its rows as stored with their sync.
-    let page = run
-        .until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| !n.is_empty()))
-        .await;
-    let (numbers, sync) = issue_tab(&page, &assigned).unwrap();
-    assert_eq!(numbers, [12, 11]);
-    assert_eq!(sync.and_then(|s| s.last_synced_at_ms), None, "a page");
+    // Then its rows with their sync. Its one page can show before, with no
+    // sync (`an_issue_tab_shows_page_by_page`), or the sync can end first.
     let synced = run
         .until(|u| {
             issue_tab(u, &assigned)
