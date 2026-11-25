@@ -9,7 +9,9 @@
 //! (`triage::judge`); the view only words it, and host text is cleaned
 //! before it is drawn.
 
-use std::cell::Cell;
+mod send_list;
+
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -34,9 +36,10 @@ use super::preview::{padded, section_head};
 use super::status::{Message, count};
 use super::text::{clean, fit, right, width};
 use crate::action::{Action, Goal};
-use crate::format::{age, ago};
+use crate::format::{AGO_W, age, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
+use send_list::SendList;
 
 /// The tab's keys (docs/specs/issues.md "Keys"). The index is the action
 /// in `IssuesView::run`, which runs `TABS`, `SYNC` and `PREVIEW` itself.
@@ -413,8 +416,6 @@ enum Send {
         batch: Arc<Batch>,
         /// Issues that changed since decided and that the user keeps.
         kept: HashSet<IssueId>,
-        /// The changed issue the cursor is on (`k` keep, `d` drop).
-        choice: usize,
     },
     Sending {
         batch: Arc<Batch>,
@@ -423,6 +424,13 @@ enum Send {
     Done(Arc<Sent>),
     Refused(String),
 }
+
+/// Rows of a send's list on the screen at least, when it is cut: an
+/// issue, a write, and how many more lines there are.
+const SEND_ROWS: usize = 3;
+
+/// Columns a send's text needs: narrower, a wrapped word is no word.
+const SEND_COLS: usize = 20;
 
 #[derive(Debug)]
 enum Dialog {
@@ -546,6 +554,10 @@ pub struct TriageTab {
     /// the next row, never the top).
     follow: Option<IssueId>,
     dialog: Option<Dialog>,
+    /// The last frame offered `y send`: `y` sends only then.
+    shown: Cell<bool>,
+    /// The send's list, as the last frames showed it.
+    list: RefCell<SendList>,
     replies: Option<(Arc<Vec<Reply>>, Option<String>)>,
     /// A reply picker waits for the replies.
     replies_for: Option<Kind>,
@@ -636,6 +648,8 @@ impl TriageTab {
             undo: Vec::new(),
             follow: None,
             dialog: None,
+            shown: Cell::new(false),
+            list: RefCell::default(),
             replies: None,
             replies_for: None,
             memory: HashMap::new(),
@@ -1979,75 +1993,72 @@ impl TriageTab {
         Action::Consumed
     }
 
+    /// Keys of the send dialog, as in every write's dialog: `y` and `Y`
+    /// send, `n`, `q`, Esc, Enter and Ctrl-C close, and another key never
+    /// closes it.
     fn send_key(&mut self, s: Send, key: KeyEvent) -> Action {
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let closes = match key.code {
+            KeyCode::Char('n' | 'N' | 'q') => plain,
+            KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
+            KeyCode::Esc | KeyCode::Enter => true,
+            _ => false,
+        };
         match s {
-            Send::Reading { .. } => match key.code {
-                KeyCode::Char('y') => {
-                    self.dialog = Some(Dialog::Send(Send::Reading { early: true }));
-                    Action::Consumed
-                }
-                _ => Action::Consumed,
-            },
-            Send::Ready {
-                batch,
-                mut kept,
-                mut choice,
-            } => {
-                let changed: Vec<IssueId> = batch
-                    .issues
-                    .iter()
-                    .filter(|i| i.changed.is_some() && i.refused.is_none())
-                    .map(|i| i.id.clone())
-                    .collect();
+            Send::Reading { .. } if closes => Action::Consumed,
+            Send::Reading { early } => {
+                let early = early || (plain && matches!(key.code, KeyCode::Char('y' | 'Y')));
+                self.dialog = Some(Dialog::Send(Send::Reading { early }));
+                Action::Consumed
+            }
+            Send::Ready { .. } if closes => Action::Consumed,
+            Send::Ready { batch, mut kept } => {
+                let list = self.list.get_mut();
                 match key.code {
-                    KeyCode::Char('y') => {
-                        let held: Vec<IssueId> = changed
-                            .iter()
-                            .filter(|id| !kept.contains(id))
-                            .cloned()
+                    KeyCode::Char('y' | 'Y') if plain && self.shown.get() => {
+                        let held: Vec<IssueId> = (batch.issues.iter())
+                            .filter(|i| i.changed.is_some() && i.refused.is_none())
+                            .filter(|i| !kept.contains(&i.id))
+                            .map(|i| i.id.clone())
                             .collect();
-                        if batch.steps(&held) == 0 {
-                            self.note = Some(Message::info("nothing to send".to_owned()));
-                            self.dialog = Some(Dialog::Send(Send::Ready {
-                                batch,
-                                kept,
-                                choice,
-                            }));
-                            return Action::Consumed;
-                        }
                         self.dialog = Some(Dialog::Send(Send::Sending {
                             batch: batch.clone(),
                             sent: None,
                         }));
                         return Action::Send(Command::TriageSend { batch, held });
                     }
-                    KeyCode::Char('k') if !changed.is_empty() => {
-                        let id = changed[choice.min(changed.len() - 1)].clone();
-                        kept.insert(id);
-                        choice = (choice + 1).min(changed.len() - 1);
+                    // Not for an issue that is not on the screen.
+                    KeyCode::Char('k') if plain && list.any_changed() => {
+                        if let Some(c) = list.chosen()
+                            && kept.insert(c.id.clone())
+                        {
+                            list.keep_chosen();
+                            // It changes what `y` sends.
+                            self.shown.set(false);
+                        }
                     }
-                    KeyCode::Char('d') if !changed.is_empty() => {
-                        let id = changed[choice.min(changed.len() - 1)].clone();
-                        let staged = self.row_of(&id).and_then(|r| r.staged.clone());
-                        self.undo.push(Step::of(vec![(id.clone(), staged)]));
-                        self.note = Some(Message::info(
-                            "dropped the decision; u stages it again".to_owned(),
-                        ));
-                        return Action::Send(Command::TriageUnstage {
-                            items: vec![(id, None)],
-                        });
+                    KeyCode::Char('d') if plain => {
+                        if let Some(c) = list.chosen() {
+                            let (id, name) = (c.id.clone(), clean(&c.reference));
+                            let staged = self.row_of(&id).and_then(|r| r.staged.clone());
+                            self.undo.push(Step::of(vec![(id.clone(), staged)]));
+                            self.note = Some(Message::info(format!(
+                                "dropped the decision on {name}; u stages it again"
+                            )));
+                            return Action::Send(Command::TriageUnstage {
+                                items: vec![(id, None)],
+                            });
+                        }
                     }
-                    KeyCode::Char('j') | KeyCode::Down if !changed.is_empty() => {
-                        choice = (choice + 1).min(changed.len() - 1);
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => choice = choice.saturating_sub(1),
-                    _ => return Action::Consumed,
+                    KeyCode::Char('j') | KeyCode::Down => list.step(true),
+                    KeyCode::Char('k') | KeyCode::Up => list.step(false),
+                    KeyCode::PageDown | KeyCode::Char(' ') => list.page_by(true),
+                    KeyCode::PageUp => list.page_by(false),
+                    _ => {}
                 }
-                self.dialog = Some(Dialog::Send(Send::Ready {
-                    batch,
-                    kept,
-                    choice,
-                }));
+                self.dialog = Some(Dialog::Send(Send::Ready { batch, kept }));
                 Action::Consumed
             }
             Send::Sending { batch, sent } => {
@@ -2201,10 +2212,11 @@ impl TriageTab {
             }
             Update::TriagePrepared(batch) => {
                 if let Some(Dialog::Send(Send::Reading { .. })) = &self.dialog {
+                    self.shown.set(false);
+                    *self.list.get_mut() = SendList::default();
                     self.dialog = Some(Dialog::Send(Send::Ready {
                         batch: batch.clone(),
                         kept: HashSet::new(),
-                        choice: 0,
                     }));
                 }
             }
@@ -2257,6 +2269,12 @@ fn dummy_id() -> IssueId {
 }
 
 /// A dialog's title, its keys, its lines and the chosen line.
+/// `⋯ 3 more lines`.
+fn more_lines(n: usize, t: &Theme) -> String {
+    let lines = if n == 1 { "line" } else { "lines" };
+    format!("{} {n} more {lines}", t.icons.ellipsis)
+}
+
 type DialogText = (
     String,
     Vec<(&'static str, &'static str)>,
@@ -2952,6 +2970,10 @@ impl TriageTab {
         let t = ctx.theme;
         let area = frame.area();
         let room = usize::from(area.width.saturating_sub(4).min(80)).saturating_sub(4);
+        self.shown.set(false);
+        if let Dialog::Send(Send::Ready { batch, kept }) = dialog {
+            return self.render_ready(frame, batch, kept, room, ctx);
+        }
         let (title, keys, lines, chosen): DialogText = match dialog {
             Dialog::Pick(p) => {
                 let mut lines = Vec::new();
@@ -3124,10 +3146,148 @@ impl TriageTab {
         );
     }
 
+    /// A prepared send. The count of writes, the account and the age stay
+    /// on the screen; the list scrolls under them. `y` is offered, and
+    /// works, once each row of the list was on the screen.
+    fn render_ready(
+        &self,
+        frame: &mut Frame,
+        batch: &Batch,
+        kept: &HashSet<IssueId>,
+        room: usize,
+        ctx: &Ctx<'_>,
+    ) {
+        let t = ctx.theme;
+        let mut list = self.list.borrow_mut();
+        list.lay_out(batch, kept, room);
+        let sends = format!(
+            "y sends {} as {} \u{b7} read again ",
+            count(list.steps() as u64, "write", "writes"),
+            clean(&batch.viewer)
+        );
+        // The age's cells are free in any case: the box does not move with
+        // the clock.
+        let age = format!("{:<AGO_W$}", ago(ctx.now_ms, batch.read_at_ms));
+        let mut head: Vec<Line<'static>> = super::text::wrap(&format!("{sends}{age}"), room)
+            .into_iter()
+            .map(|part| Line::styled(format!(" {part}"), t.body))
+            .collect();
+        head.push(Line::raw(""));
+        let title = format!(
+            "Send {}",
+            count(
+                batch.issues.len() as u64,
+                "staged decision",
+                "staged decisions"
+            )
+        );
+        let area = frame.area();
+        let narrow = area.width.saturating_sub(4);
+        let widest = (head.iter().map(super::text::line_width))
+            .chain([list.widest(), width(&title) + 6])
+            .chain([(width(&sends) + AGO_W + 1).min(room + 1)])
+            .max()
+            .unwrap_or(0);
+        let box_w = u16::try_from(widest + 3)
+            .unwrap_or(u16::MAX)
+            .clamp(48, 84)
+            .min(narrow);
+        let inner = usize::from(box_w.saturating_sub(2));
+        let high = usize::from(area.height.saturating_sub(2));
+        let all = head.len() + list.len();
+        let cut_off = all > high;
+        let free = high.saturating_sub(head.len());
+        // The row that says how much more there is.
+        let page = if cut_off {
+            free.saturating_sub(1)
+        } else {
+            list.len()
+        };
+        type Keys = Vec<(&'static str, &'static str)>;
+        let keys_of =
+            |send: Option<&'static str>, scroll: Option<&'static str>, acts: [bool; 2]| {
+                let mut keys: Keys = Vec::new();
+                keys.extend(send.map(|y| (y, "send")));
+                keys.extend(scroll.map(|key| (key, "scroll")));
+                let acts = [("k", "keep"), ("d", "drop")].into_iter().zip(acts);
+                keys.extend(acts.filter(|(_, on)| *on).map(|(key, _)| key));
+                keys.push(("n/esc", "not now"));
+                keys
+            };
+        // Up, while `k` keeps.
+        let up = if list.any_changed() { "up" } else { "k" };
+        // As `Theme::popup` draws them. At most: no key moves the box.
+        let most = keys_of(None, cut_off.then_some(up), [list.any_changed(); 2]);
+        let most_send = keys_of(Some("y"), None, [list.any_changed(); 2]);
+        let keys_w =
+            |keys: &Keys| (keys.iter().map(|(k, d)| width(k) + width(d) + 4)).sum::<usize>() - 1;
+        let width_of = super::text::line_width;
+        list.fit(page);
+        let mut lines = head;
+        lines.extend(list.draw(batch, kept, t));
+        let fits = inner >= SEND_COLS
+            && list.widest() <= inner
+            && lines.iter().all(|l| width_of(l) <= inner)
+            && keys_w(&most).max(keys_w(&most_send)) <= inner
+            && (!cut_off || page >= SEND_ROWS);
+        if fits {
+            list.showed();
+        } else {
+            list.hide();
+        }
+        let armed = fits && list.read() && list.steps() > 0;
+        self.shown.set(armed);
+        let rest = list.rest();
+        // Where rows are left to read; with none, where the list goes on.
+        let scroll = if rest.unread_below > 0 {
+            Some("j")
+        } else if rest.unread_above > 0 {
+            Some(up)
+        } else if rest.below > 0 {
+            Some("j")
+        } else {
+            (rest.above > 0).then_some(up)
+        };
+        let acts = list
+            .chosen()
+            .map_or([false; 2], |c| [!kept.contains(&c.id), true]);
+        let (title, keys) = if fits {
+            let send = armed.then_some("y");
+            (title, keys_of(send, scroll.filter(|_| !armed), acts))
+        } else {
+            ("too small: enlarge".to_owned(), vec![("n/esc", "not now")])
+        };
+        if cut_off && fits {
+            let ell = t.icons.ellipsis;
+            let words = if rest.unread_below == 0 && rest.unread_above > 0 {
+                let n = rest.unread_above;
+                format!("{ell} {} above not read", count(n as u64, "line", "lines"))
+            } else if rest.below > 0 {
+                more_lines(rest.below, t)
+            } else {
+                format!("{ell} the end of the list")
+            };
+            lines.push(Line::styled(format!(" {words}"), t.muted));
+        }
+        drop(list);
+        let height = u16::try_from(all + 2).unwrap_or(u16::MAX).min(area.height);
+        let rect = centred(area, box_w, height);
+        super::popup::backdrop(frame);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(&clean(&title), &keys)),
+            rect,
+        );
+    }
+
+    /// The app covers the view: nothing is armed.
+    pub fn disarm(&self) {
+        self.shown.set(false);
+    }
+
     /// The send dialog's lines.
     fn send_lines(&self, s: &Send, room: usize, ctx: &Ctx<'_>) -> DialogText {
         let t = ctx.theme;
-        let now = ctx.now_ms;
         let wrap_into = |text: &str, style: Style, out: &mut Vec<Line<'static>>| {
             for part in super::text::wrap(&clean(text), room) {
                 out.push(Line::styled(format!(" {part}"), style));
@@ -3170,128 +3330,8 @@ impl TriageTab {
                     None,
                 )
             }
-            Send::Ready {
-                batch,
-                kept,
-                choice,
-            } => {
-                let mut lines = Vec::new();
-                let mut n = 0;
-                let changed: Vec<&IssueId> = batch
-                    .issues
-                    .iter()
-                    .filter(|i| i.changed.is_some() && i.refused.is_none())
-                    .map(|i| &i.id)
-                    .collect();
-                let held: Vec<IssueId> = changed
-                    .iter()
-                    .filter(|id| !kept.contains(id))
-                    .map(|id| (*id).clone())
-                    .collect();
-                let mut chosen = None;
-                for i in &batch.issues {
-                    lines.push(Line::raw(""));
-                    lines.push(Line::from(vec![
-                        Span::styled(format!(" {}", clean(&i.reference)), t.body),
-                        Span::styled(
-                            format!(
-                                "  {}",
-                                cut(
-                                    &clean(&i.title),
-                                    room.saturating_sub(width(&i.reference) + 3),
-                                    t.icons.ellipsis
-                                )
-                            ),
-                            t.muted,
-                        ),
-                    ]));
-                    if let Some(why) = &i.refused {
-                        wrap_into(&format!("  not sent: {why}"), t.warn, &mut lines);
-                        continue;
-                    }
-                    let out = held.contains(&i.id);
-                    for l in &i.lines {
-                        n += usize::from(!out);
-                        let (num, style) = if out {
-                            ("  -".to_owned(), t.faint)
-                        } else {
-                            (format!("{n:>3}"), Style::new())
-                        };
-                        lines.push(Line::from(vec![
-                            Span::styled(format!("  {num}  "), t.muted),
-                            Span::styled(
-                                cut(&clean(l), room.saturating_sub(7), t.icons.ellipsis),
-                                style,
-                            ),
-                        ]));
-                    }
-                    for note in &i.notes {
-                        wrap_into(&format!("       {note}"), t.notable, &mut lines);
-                    }
-                    if !i.leaves.is_empty() {
-                        wrap_into(
-                            &format!("       not taken back: {}", clean(&i.leaves.join(", "))),
-                            t.notable,
-                            &mut lines,
-                        );
-                    }
-                    if let Some(what) = &i.changed {
-                        let pos = changed.iter().position(|c| **c == i.id).unwrap_or(0);
-                        let state = if kept.contains(&i.id) {
-                            "kept: it is sent"
-                        } else {
-                            "held: k keeps it \u{b7} d drops it"
-                        };
-                        let first = lines.len();
-                        wrap_into(
-                            &format!("! changed since you decided: {what}. {state}"),
-                            t.warn,
-                            &mut lines,
-                        );
-                        if pos == *choice && changed.len() > 1 {
-                            chosen = Some(first);
-                            let line = std::mem::take(&mut lines[first]);
-                            lines[first] = super::popup::with_cursor(line, t);
-                        }
-                    }
-                }
-                lines.push(Line::raw(""));
-                wrap_into(
-                    &format!(
-                        "Read again {}. Each write is sent once, in this order, as {}. Nothing is sent until you press y.",
-                        ago(now, batch.read_at_ms),
-                        batch.viewer
-                    ),
-                    t.muted,
-                    &mut lines,
-                );
-                let steps = batch.steps(&held);
-                let title = format!(
-                    "Send {}",
-                    count(
-                        batch.issues.len() as u64,
-                        "staged decision",
-                        "staged decisions"
-                    )
-                );
-                let keys = if steps == 0 {
-                    vec![("n/esc", "not now")]
-                } else if changed.is_empty() {
-                    vec![("y", "send"), ("n/esc", "not now")]
-                } else {
-                    vec![
-                        ("y", "send"),
-                        ("k", "keep"),
-                        ("d", "drop"),
-                        ("n/esc", "not now"),
-                    ]
-                };
-                lines.push(Line::styled(
-                    format!(" y sends {}", count(steps as u64, "write", "writes")),
-                    t.body,
-                ));
-                (title, keys, lines, chosen)
-            }
+            // `render_ready` draws it.
+            Send::Ready { .. } => (String::new(), Vec::new(), Vec::new(), None),
             Send::Sending { batch, sent } => {
                 let mut lines = Vec::new();
                 for i in &batch.issues {

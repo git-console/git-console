@@ -231,8 +231,11 @@ pub fn outcome(before: u32, after: &crate::Result<RunInfo>) -> RerunOutcome {
 /// Send one prepared re-run, once (ADR 0024), and read the run until its
 /// new attempt shows: GitHub shows it a moment after its 201 (seen live),
 /// so up to three reads, a second apart.
-pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> RerunOutcome {
-    send_one(provider, plan).await.0
+/// `true`: the host refused the token.
+pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> (RerunOutcome, bool) {
+    let (outcome, stop) = send_one(provider, plan).await;
+    let refused = stop.as_ref().is_some_and(crate::session::token_refused);
+    (outcome, refused)
 }
 
 /// Send every plan, one after another (`ngt ci rerun --confirm`). After a

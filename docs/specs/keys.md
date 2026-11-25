@@ -143,7 +143,7 @@ GitHub until `w`. With marked rows (Space), a key decides for each.
 | `z` | snooze: 1 day, 3 days, a week, or a date; it comes back early on activity that is not a bot's |
 | Space | mark the row |
 | `u` | undo the last decision staged here; after a send, stage the inverse of the last sent one |
-| `w` | send: every staged issue is read again, then one dialog lists each write; an issue that changed since you decided is held (`k` keeps it, `d` drops it); `y` sends, anything else does not |
+| `w` | send: every staged issue is read again, then one dialog lists each write; an issue that changed since you decided is held (`k` keeps it, `d` drops it: the one with the cursor, only while it is on the screen). `j`, the arrows, the wheel, PgDn, PgUp and Space scroll (`k` too, when none changed). `y` and `Y` send, once each row was on the screen; `n`, `q`, Esc, Enter and Ctrl-C close; another key does neither (NEX-441) |
 | Enter | on a staged row: its writes (`d` drops one, `D` all); on a row that may have gone out (a send stopped after a write): its writes, `D` drops it after you checked GitHub; else the issue view (NEX-441; before, the browser) |
 | `o`, `y`, `r`, `p`, `J` `K`, Tab, `1`-`9` | as in the other tabs |
 

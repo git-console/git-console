@@ -668,6 +668,10 @@ pub trait Component {
             .then(|| status::Message::info(preview::NO_ROOM))
     }
 
+    /// The app's dialog, bar or menu covers the view: a dialog of the view
+    /// under it arms nothing. Asked after the frame.
+    fn disarm(&self) {}
+
     /// What the palette says beside the view's place (NEX-441): a count the
     /// view holds under `scope`, with the age of what it counts. `None`:
     /// not known, not whole, or read under another scope.

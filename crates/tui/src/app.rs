@@ -679,8 +679,9 @@ pub struct App {
     /// when the open question was asked (NEX-297).
     marks_asks: std::collections::VecDeque<ngt_proto::PrId>,
     marks_asked_ms: i64,
-    /// The question of a write as a frame drew it: with its marks, or
-    /// alone. `None`: no frame showed it yet, and `y` sends nothing.
+    /// The question on screen as a frame drew it: a write with its marks,
+    /// or alone; a re-run and the marks' own question are alone. `None`: no
+    /// frame showed all of it yet, and `y` sends nothing.
     question: std::cell::Cell<Option<bool>>,
     /// The `f` picker's last choice per kind of view (NEX-270), shared
     /// with each view of that kind, so one opened again finds it.
@@ -1667,6 +1668,14 @@ impl App {
                 KeyCode::Char('c') if !plain => self.keep_marks(plan.marks.len()),
                 _ => self.flow = Some(Flow::PreparingViewed(plan, early)),
             },
+            // No frame showed the question, as in `Confirming` below.
+            Some(flow @ (Flow::ConfirmingViewed(_) | Flow::ConfirmingRerun(_)))
+                if plain
+                    && matches!(key.code, KeyCode::Char('y' | 'Y'))
+                    && self.question.get().is_none() =>
+            {
+                self.flow = Some(flow);
+            }
             Some(Flow::ConfirmingViewed(plan)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
@@ -2522,6 +2531,10 @@ impl App {
         if write.is_some() && self.top().chosen_pr().map(|pr| &pr.id) == write {
             return;
         }
+        // One dialog at a time: the view under it has one open, or types.
+        if self.top().typing() {
+            return;
+        }
         while self.flow.is_none() && self.edit.is_none() {
             let Some(id) = self.marks_asks.pop_front() else {
                 return;
@@ -2539,6 +2552,7 @@ impl App {
                 .map(|w| Box::new(w.plan(&id)));
             if let Some(plan) = plan {
                 self.marks_asked_ms = self.now_ms;
+                self.question.set(None);
                 self.flow = Some(Flow::PreparingViewed(plan.clone(), false));
                 self.send_write(Command::PrepareViewed(plan));
             }
@@ -3236,13 +3250,17 @@ impl App {
     /// The user types: the bar, a write dialog, the copy menu or a view's
     /// input takes printable keys (NEX-73).
     fn typing(&self) -> bool {
+        self.covered() || self.top().typing()
+    }
+
+    /// The bar, a dialog or a menu of the app is over the view.
+    fn covered(&self) -> bool {
         self.bar.is_some()
             || self.dialog_open()
             || self.copy.is_some()
             || self.theme_picker.is_some()
             || self.scope_picker.is_some()
             || self.goto.is_some()
-            || self.top().typing()
     }
 
     fn global_available(&self, index: usize) -> bool {
@@ -4130,15 +4148,23 @@ impl App {
                 // meanwhile: their own question comes now.
                 let kept = marks.map_or(0, |plan| {
                     self.marks_sending(&plan.pr, false);
-                    if self.marks_asks.contains(&plan.pr) {
+                    if *unknown {
+                        self.marks_asks.retain(|pr| *pr != plan.pr);
+                    } else if self.marks_asks.contains(&plan.pr) {
                         return 0;
                     }
                     self.marks_kept(&plan)
                 });
                 let said = match (kept, unknown) {
                     (0, _) => text.clone(),
-                    // First: a narrow header cuts the end of a long text.
-                    (n, true) => format!("{} here · {text}", marks_wait(n)),
+                    // A narrow header cuts the end: what may have happened
+                    // first, then the marks.
+                    (n, true) => {
+                        format!(
+                            "GitHub may have applied it · {} here · {text}",
+                            marks_wait(n)
+                        )
+                    }
                     (n, false) => {
                         format!(
                             "{text} · {} here: the diff asks when it leaves",
@@ -4192,6 +4218,7 @@ impl App {
             }
             Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr, ..)) if *pr == plan.pr) =>
             {
+                self.question.set(None);
                 self.flow = Some(Flow::ConfirmingRerun(plan.clone()));
             }
             Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p, ..) | Flow::SendingRerun(p, _)) if p == pr) =>
@@ -4511,6 +4538,10 @@ impl App {
             self.selection.set(None);
         }
         self.render_dialog(frame, body);
+        // What covers the view covers its dialog: nothing of it is armed.
+        if self.covered() {
+            self.top().disarm();
+        }
         self.place_cursor(frame);
     }
 
@@ -4533,11 +4564,35 @@ impl App {
     }
 
     /// The Viewed marks' question, who sends them, and the files (NEX-297).
-    fn marks_lines(&self, plan: &ngt_core::viewed::Plan, room: usize) -> Vec<Line<'static>> {
+    /// A path takes one row, cut: a long one hides no other file. `free`:
+    /// the rows of the box; as many files as fit, and how many more.
+    fn marks_lines(
+        &self,
+        plan: &ngt_core::viewed::Plan,
+        room: usize,
+        free: usize,
+    ) -> Vec<Line<'static>> {
         let t = &self.theme;
-        let described = ngt_core::viewed::describe(plan);
+        let all = plan.marks.len();
+        let most = all.min(ngt_core::viewed::SHOWN);
+        let of = |shown: usize| {
+            let mut lines = self.marks_head(plan, room);
+            lines.extend(self.marks_files(plan, shown, room, " "));
+            if shown < all {
+                lines.push(Line::styled(format!(" and {} more", all - shown), t.muted));
+            }
+            lines.push(Line::styled(" Only you see Viewed marks.", t.muted));
+            lines
+        };
+        let shown = (1..=most).rev().find(|n| of(*n).len() <= free);
+        of(shown.unwrap_or(1))
+    }
+
+    /// The question, who sends it, and the PR with its commit.
+    fn marks_head(&self, plan: &ngt_core::viewed::Plan, room: usize) -> Vec<Line<'static>> {
+        let t = &self.theme;
         let mut lines = Vec::new();
-        for (i, l) in described.iter().enumerate() {
+        for (i, l) in ngt_core::viewed::describe(plan).iter().enumerate() {
             let style = if i == 0 { t.body } else { t.muted };
             lines.extend(
                 wrap(&clean(l), room)
@@ -4547,10 +4602,39 @@ impl App {
             if i == 0
                 && let Some(account) = &self.account
             {
-                lines.push(Line::styled(format!(" as {}", clean(account)), t.muted));
+                lines.extend(self.as_rows(account, room));
             }
         }
         lines
+    }
+
+    /// The first `shown` files, one row each.
+    fn marks_files(
+        &self,
+        plan: &ngt_core::viewed::Plan,
+        shown: usize,
+        room: usize,
+        indent: &str,
+    ) -> Vec<Line<'static>> {
+        let t = &self.theme;
+        let of = |m: &ngt_core::viewed::Mark| {
+            let off = if m.viewed { "" } else { " (not Viewed)" };
+            let path = fit_middle(
+                &clean(&m.path),
+                room.saturating_sub(indent.len() - 1 + off.len()),
+                t.icons.ellipsis,
+            );
+            Line::styled(format!("{indent}{path}{off}"), t.muted)
+        };
+        plan.marks.iter().take(shown).map(of).collect()
+    }
+
+    /// Who sends it, wrapped: every row of a question is counted.
+    fn as_rows(&self, account: &str, room: usize) -> Vec<Line<'static>> {
+        wrap(&format!("as {}", clean(account)), room)
+            .into_iter()
+            .map(|part| Line::styled(format!(" {part}"), self.theme.muted))
+            .collect()
     }
 
     /// The marks in an approve's question: what else `y` sends, after the
@@ -4593,15 +4677,7 @@ impl App {
             title..title,
             what.map(|part| Line::styled(format!(" {part}"), t.body)),
         );
-        for m in &plan.marks[..shown] {
-            let off = if m.viewed { "" } else { " (not Viewed)" };
-            let path = fit_middle(
-                &clean(&m.path),
-                room.saturating_sub(2 + off.len()),
-                t.icons.ellipsis,
-            );
-            lines.push(Line::styled(format!("   {path}{off}"), t.muted));
-        }
+        lines.extend(self.marks_files(plan, shown, room, "   "));
         if shown < all {
             lines.push(Line::styled(
                 format!("   and {} more", all - shown),
@@ -4618,6 +4694,8 @@ impl App {
         let login_room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(3);
         // The chosen reviewer's row in the box (NEX-85).
         let mut chosen_row = None;
+        // A question `y` answers, and whether the marks go with it.
+        let mut asks = None;
         // Inside the border, one space each side.
         let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
         // The keys go on the bottom border (NEX-259, founder 2026-11-02).
@@ -4730,7 +4808,9 @@ impl App {
             }
             // Opened at once, with the files to mark (NEX-297).
             Some(Flow::PreparingViewed(plan, early)) => {
-                let mut lines = self.marks_lines(plan, room);
+                let free = usize::from(area.height.saturating_sub(2));
+                // One row for the check.
+                let mut lines = self.marks_lines(plan, room, free.saturating_sub(1));
                 lines.push(if *early {
                     Line::styled(
                         " y waits until the head is checked; nothing was sent",
@@ -4748,11 +4828,14 @@ impl App {
                     lines,
                 )
             }
-            Some(Flow::ConfirmingViewed(plan)) => (
-                "confirm · nothing is sent without y",
-                &[("y", "yes"), ("n/q/esc/enter", "keep local")],
-                self.marks_lines(plan, room),
-            ),
+            Some(Flow::ConfirmingViewed(plan)) => {
+                asks = Some(false);
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "yes"), ("n/q/esc/enter", "keep local")],
+                    self.marks_lines(plan, room, usize::from(area.height.saturating_sub(2))),
+                )
+            }
             Some(Flow::ViewedReport(title, lines)) => {
                 let mut rows: Vec<Line<'static>> = wrap(&clean(title), room)
                     .into_iter()
@@ -4791,7 +4874,7 @@ impl App {
                 .map(|part| Line::styled(format!(" {part}"), t.body))
                 .collect();
                 if let Some(account) = &self.account {
-                    lines.push(Line::styled(format!(" as {}", clean(account)), t.muted));
+                    lines.extend(self.as_rows(account, room));
                 }
                 lines.push(if *early {
                     Line::styled(" y waits until the run is read; nothing was sent", t.warn)
@@ -4808,6 +4891,7 @@ impl App {
                 )
             }
             Some(Flow::ConfirmingRerun(plan)) => {
+                asks = Some(false);
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
                 let described = ngt_core::rerun::describe(plan);
                 // The account goes after the whole title, however it wraps.
@@ -4831,10 +4915,8 @@ impl App {
                     })
                     .collect();
                 if let Some(account) = &self.account {
-                    lines.insert(
-                        title_rows,
-                        Line::styled(format!(" as {}", clean(account)), t.muted),
-                    );
+                    let rows = self.as_rows(account, room);
+                    lines.splice(title_rows..title_rows, rows);
                 }
                 (
                     "confirm · nothing is sent without y",
@@ -4865,14 +4947,18 @@ impl App {
                 // Who sends it: a narrow header leaves the account out (NEX-55).
                 let mut at = title_rows;
                 if let Some(account) = &self.account {
-                    lines.insert(at, Line::styled(format!(" as {}", clean(account)), t.muted));
-                    at += 1;
+                    let rows = self.as_rows(account, room);
+                    let n = rows.len();
+                    lines.splice(at..at, rows);
+                    at += n;
                 }
                 lines.splice(at..at, self.thread_lines(&w.target, room));
                 // The text it sends, wrapped here: the box counts these
                 // rows, so the text never runs out of it unsaid and the keys
                 // on its border always show. A small screen gives up text rows
                 // first (NEX-123).
+                // The rows shown of a text that does not show whole.
+                let mut unread = None;
                 if let Some(body) = &w.body {
                     let bar = t.icons.border.vertical_left;
                     let rows: Vec<String> = body
@@ -4894,6 +4980,7 @@ impl App {
                         lines.push(Line::styled(format!(" {bar} {r}"), t.muted));
                     }
                     if rows.len() > shown {
+                        unread = Some(shown);
                         let left = rows.len() - shown;
                         lines.push(Line::styled(
                             format!(
@@ -4906,10 +4993,13 @@ impl App {
                     }
                 }
                 let both: &[(&str, &str)] = &[("y", "send both"), ("n/q/esc/enter", "cancel both")];
+                // All of the text first: a cut one is the approve's alone.
                 let with = marks
                     .as_ref()
+                    .filter(|_| unread.is_none())
                     .is_some_and(|plan| self.draw_marks(&mut lines, title_rows, plan, area, both));
-                self.question.set(Some(with));
+                // A text with no row shown is not read at all.
+                asks = (unread != Some(0)).then_some(with);
                 let keys = if with {
                     both
                 } else {
@@ -4920,6 +5010,29 @@ impl App {
             _ => return,
         };
         let width = area.width.saturating_sub(4).min(72);
+        // `y` arms when every row of the question is on the screen.
+        let wide = usize::from(width.saturating_sub(2));
+        let fits = lines.len() + 2 <= usize::from(area.height)
+            && lines.iter().all(|l| line_width(l) <= wide);
+        let small = matches!(
+            self.flow,
+            Some(Flow::Confirming(..) | Flow::ConfirmingRerun(_) | Flow::ConfirmingViewed(_))
+        ) && !(fits && asks.is_some());
+        self.question.set(asks.filter(|_| !small));
+        let (title, keys) = if small {
+            const CLOSE: &[(&str, &str)] = &[("n/q/esc/enter", "cancel")];
+            const KEEP: &[(&str, &str)] = &[("n/q/esc/enter", "keep local")];
+            let close = match self.flow {
+                Some(Flow::ConfirmingViewed(_)) => KEEP,
+                _ => CLOSE,
+            };
+            // One row holds both borders: the words go on it.
+            const ONE: &[(&str, &str)] = &[("too small:", "enlarge")];
+            let keys = if area.height < 2 { ONE } else { close };
+            ("too small: enlarge", keys)
+        } else {
+            (title, keys)
+        };
         let height = u16::try_from(lines.len() + 2)
             .unwrap_or(u16::MAX)
             .min(area.height);
@@ -5177,10 +5290,7 @@ impl App {
                 .map(|part| Line::styled(format!(" {part}"), self.theme.body))
                 .collect();
         if let Some(account) = &self.account {
-            lines.push(Line::styled(
-                format!(" as {}", clean(account)),
-                self.theme.muted,
-            ));
+            lines.extend(self.as_rows(account, room));
         }
         lines.extend(self.thread_lines(target, room));
         lines

@@ -178,6 +178,9 @@ struct State {
     since_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Answers for `write_context`.
     contexts: Mutex<VecDeque<Result<crate::review::WriteContext>>>,
+    issue_contexts: Mutex<VecDeque<Result<crate::issue_writes::Context>>>,
+    /// Answers for `issue_write`.
+    issue_write_results: Mutex<VecDeque<Result<()>>>,
     /// Every write sent, and the answers for them.
     writes: Mutex<Vec<crate::review::WriteKind>>,
     write_results: Mutex<VecDeque<Result<()>>>,
@@ -1199,7 +1202,14 @@ impl Provider for Fake {
         _ask: &crate::issue_writes::Ask,
     ) -> Result<crate::issue_writes::Context> {
         self.0.request("issue_write_context").await;
-        Err(Error::NotImplemented("issue writes"))
+        let next = self.0.issue_contexts.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::NotImplemented("issue writes")))
+    }
+
+    async fn issue_write(&self, _issue: &str, _step: &crate::issue_writes::Step) -> Result<()> {
+        self.0.request("issue_write").await;
+        let next = self.0.issue_write_results.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::NotImplemented("issue writes")))
     }
 
     async fn issue_by_number(
@@ -3152,6 +3162,227 @@ mod expiring_token {
         );
         tokio::time::sleep(MIN).await;
         assert_eq!(connects.load(Ordering::SeqCst), 2, "never a loop");
+    }
+
+    /// An issue with a lock staged, as Triage sends it.
+    async fn stage_one(dir: &Dir) -> crate::issues::IssueRecord {
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let row = super::issue(5);
+        cache
+            .record_issue_tab(crate::issues::TabFetch {
+                tab_key: "t".into(),
+                started_ms: clock(),
+                finished_ms: clock(),
+                search: super::issues_found(vec![row.clone()]),
+            })
+            .await
+            .unwrap();
+        cache
+            .stage_triage(
+                row.id(&Host::github_com()),
+                row.host_updated_at.clone(),
+                vec![crate::triage::Write::Lock],
+                1,
+            )
+            .await
+            .unwrap();
+        row
+    }
+
+    /// GitHub's facts of `row`, unchanged since it was staged.
+    fn issue_context(row: &crate::issues::IssueRecord) -> crate::issue_writes::Context {
+        crate::issue_writes::Context {
+            viewer: "me".into(),
+            repo: crate::issue_writes::RepoFacts {
+                db_id: row.repo.db_id,
+                node_id: "R_1".into(),
+                full_name: row.repo.full_name.clone(),
+                owner: "org".into(),
+                is_private: false,
+                viewer_permission: Some("ADMIN".into()),
+                has_issues: true,
+                archived: false,
+            },
+            issue: crate::issue_writes::IssueFacts {
+                node_id: row.node_id.clone(),
+                number: row.number,
+                state: ngt_proto::IssueState::Open,
+                state_reason: None,
+                updated_at: row.host_updated_at.clone(),
+                locked: false,
+                labels: Vec::new(),
+                labels_total: 0,
+                assignees: Vec::new(),
+                assignees_total: 0,
+            },
+            labels: Vec::new(),
+            users: Vec::new(),
+            users_cut: Vec::new(),
+            duplicate: None,
+            target: None,
+            issue_type: None,
+        }
+    }
+
+    /// NEX-441: each step of a re-run, of Triage's send and of Viewed marks
+    /// reads a refused token again and says so. Nothing is sent by itself.
+    #[tokio::test(start_paused = true)]
+    async fn each_step_of_a_write_reads_a_refused_token_again() {
+        fresh_clock();
+        let steps = [
+            ("rerun", 0),
+            ("triage", 1),
+            ("marks-send", 2),
+            ("marks-set", 3),
+            ("rerun-send", 4),
+            ("triage-send", 5),
+            ("triage-write", 6),
+        ];
+        for (name, step) in steps {
+            let dir = Dir::new(&format!("expired-{name}"));
+            let mut renewed = None;
+            let (mut run, old, connects) = synced(&dir, |cache| {
+                let (new, make) = token(cache, "me@github.com");
+                renewed = Some(new);
+                vec![make]
+            })
+            .await;
+            let new = renewed.unwrap();
+            let said = match step {
+                0 => {
+                    old.run_infos.lock().unwrap().push_back(refused());
+                    run.send(Command::PrepareRerun {
+                        pr: pr_id(1),
+                        job_id: 7,
+                    })
+                    .await;
+                    match run
+                        .until(|u| matches!(u, Update::RerunRefused { .. }))
+                        .await
+                    {
+                        Update::RerunRefused { message, .. } => message,
+                        u => panic!("{u:?}"),
+                    }
+                }
+                1 => {
+                    stage_one(&dir).await;
+                    old.issue_contexts.lock().unwrap().push_back(refused());
+                    run.send(Command::TriagePrepare { only: None }).await;
+                    match run
+                        .until(|u| {
+                            matches!(u, Update::TriageRefused(_) | Update::TriagePrepared(_))
+                        })
+                        .await
+                    {
+                        Update::TriageRefused(message) => message,
+                        u => panic!("{u:?}"),
+                    }
+                }
+                4 => {
+                    let info = crate::rerun::RunInfo {
+                        id: 42,
+                        name: "Lint".into(),
+                        attempt: 1,
+                        status: "completed".into(),
+                        conclusion: Some("failure".into()),
+                        head_sha: "a".repeat(40),
+                    };
+                    old.run_infos.lock().unwrap().push_back(Ok(info));
+                    (old.failed_jobs.lock().unwrap()).push_back(Ok(vec!["lint".into()]));
+                    old.rerun_answers.lock().unwrap().push_back(refused());
+                    run.send(Command::PrepareRerun {
+                        pr: pr_id(1),
+                        job_id: 7,
+                    })
+                    .await;
+                    let Update::RerunPrepared(plan) = run
+                        .until(|u| {
+                            matches!(u, Update::RerunPrepared(_) | Update::RerunRefused { .. })
+                        })
+                        .await
+                    else {
+                        panic!("not prepared");
+                    };
+                    run.send(Command::Rerun(plan)).await;
+                    match run.until(|u| matches!(u, Update::Rerun { .. })).await {
+                        Update::Rerun {
+                            outcome: crate::rerun::RerunOutcome::Failed(why),
+                            ..
+                        } => why,
+                        u => panic!("{u:?}"),
+                    }
+                }
+                5 | 6 => {
+                    let row = stage_one(&dir).await;
+                    let ctx = || Ok(issue_context(&row));
+                    let before = if step == 5 { refused() } else { ctx() };
+                    (old.issue_contexts.lock().unwrap()).extend([ctx(), before]);
+                    (old.issue_write_results.lock().unwrap()).push_back(refused());
+                    run.send(Command::TriagePrepare { only: None }).await;
+                    let Update::TriagePrepared(batch) = run
+                        .until(|u| {
+                            matches!(u, Update::TriageRefused(_) | Update::TriagePrepared(_))
+                        })
+                        .await
+                    else {
+                        panic!("not prepared");
+                    };
+                    let held = Vec::new();
+                    run.send(Command::TriageSend { batch, held }).await;
+                    match run
+                        .until(|u| matches!(u, Update::TriageSent(s) if s.done))
+                        .await
+                    {
+                        Update::TriageSent(sent) => sent.stopped.clone().unwrap_or_default(),
+                        u => panic!("{u:?}"),
+                    }
+                }
+                _ => {
+                    let plan = Box::new(crate::viewed::Plan {
+                        pr: target().pr,
+                        pr_ref: target().pr_ref,
+                        node_id: target().node_id,
+                        head_oid: context(false).head_oid,
+                        marks: vec![crate::viewed::Mark {
+                            path: "a.rs".into(),
+                            viewed: true,
+                        }],
+                    });
+                    let head = || Ok(context(false));
+                    if step == 2 {
+                        (old.contexts.lock().unwrap()).extend([head(), refused()]);
+                    } else {
+                        (old.contexts.lock().unwrap()).extend([head(), head()]);
+                        old.marked_answers.lock().unwrap().push_back(refused());
+                    }
+                    run.send(Command::PrepareViewed(plan.clone())).await;
+                    run.until(|u| matches!(u, Update::ViewedPrepared(_))).await;
+                    run.send(Command::SendViewed(plan)).await;
+                    match run.until(|u| matches!(u, Update::ViewedSent { .. })).await {
+                        Update::ViewedSent { sent, .. } => format!("{:?}", sent.files),
+                        u => panic!("{u:?}"),
+                    }
+                }
+            };
+            assert!(
+                said.contains("github.com rejected the token")
+                    && said.contains("(ngt reads the token again: try again)"),
+                "{name}: {said}"
+            );
+            run.sync_done().await;
+            tokio::time::sleep(MIN).await;
+            run.drain();
+            assert_eq!(connects.load(Ordering::SeqCst), 2, "{name}: one reconnect");
+            // One try with the old token at most, and none with the new one.
+            assert!(new.marked.lock().unwrap().is_empty(), "{name}");
+            assert!(new.reruns.lock().unwrap().is_empty(), "{name}");
+            let tried = (
+                old.marked.lock().unwrap().len(),
+                old.reruns.lock().unwrap().len(),
+            );
+            let want = (usize::from(step == 3), usize::from(step == 4));
+            assert_eq!(tried, want, "{name}");
+        }
     }
 
     /// 401 twice: the token read again is refused too (the sync blocks).
@@ -18414,26 +18645,21 @@ mod viewed_marks {
         }
     }
 
-    /// The question names what is marked and what is taken off, the files
-    /// cleaned, and the rest counted.
+    /// The question names what is marked and what is taken off, the PR
+    /// and the commit. The front-end adds the files.
     #[test]
-    fn the_question_names_the_files() {
+    fn the_question_names_the_marks() {
         let lines = |p: &Plan| crate::viewed::describe(p);
-        let two = lines(&plan(&[("a.rs", true), ("b\u{202e}\u{1b}.rs", true)]));
+        let two = lines(&plan(&[("a.rs", true), ("b.rs", true)]));
         assert_eq!(two[0], "Mark 2 files Viewed on GitHub?");
-        assert!(two.contains(&"a.rs".to_owned()), "{two:?}");
-        assert!(!two.concat().contains(['\u{202e}', '\u{1b}']), "{two:?}");
+        assert_eq!(two[1], format!("org/app#1 at commit {}", &HEAD[..12]));
         let off = lines(&plan(&[("a.rs", false)]));
         assert_eq!(off[0], "Mark 1 file not Viewed on GitHub?");
-        assert!(off.contains(&"a.rs (not Viewed)".to_owned()), "{off:?}");
         let both = lines(&plan(&[("a.rs", true), ("b.rs", false), ("c.rs", false)]));
         assert_eq!(
             both[0],
             "Mark 1 file Viewed and 2 files not Viewed on GitHub?"
         );
-        let names: Vec<String> = (0..20).map(|i| format!("f{i}")).collect();
-        let many: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
-        assert!(lines(&plan(&many)).contains(&"and 12 more".to_owned()));
     }
 }
 

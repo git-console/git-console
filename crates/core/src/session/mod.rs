@@ -2834,6 +2834,8 @@ enum Done<P> {
     Rerun(
         Box<crate::rerun::RerunPlan>,
         crate::rerun::RerunOutcome,
+        /// The host refused the token.
+        bool,
         Result<()>,
     ),
     /// A prepare, and the cache of the account it read for.
@@ -3659,6 +3661,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
+    /// What a prepare that `e` ended says: with a refused token, that ngt
+    /// reads it again (#665).
+    fn said_with_token(&mut self, said: String, e: &Error) -> String {
+        if token_refused(e) && self.reread_token() {
+            format!("{said} ({TOKEN_READ_AGAIN}: try again)")
+        } else {
+            said
+        }
+    }
+
     /// Connected: show the account and its own cache at once, before any
     /// sync, so no row of an old account stays under the new name.
     async fn connected(&mut self, c: Connected<P>) -> bool {
@@ -4316,11 +4328,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(e) => {
                 let said = logged("cannot prepare the write", &e);
                 // The front-end adds that nothing was sent.
-                let said = if token_refused(&e) && self.reread_token() {
-                    format!("{said} ({TOKEN_READ_AGAIN}: try again)")
-                } else {
-                    said
-                };
+                let said = self.said_with_token(said, &e);
                 Self::write_failed(target, kind, said)
             }
         };
@@ -4390,11 +4398,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(why) => why,
             Err(e) => {
                 let said = logged("cannot prepare the Viewed marks", &e);
-                Some(if token_refused(&e) && self.reread_token() {
-                    format!("{said} ({TOKEN_READ_AGAIN}: try again)")
-                } else {
-                    said
-                })
+                Some(self.said_with_token(said, &e))
             }
         };
         if let Some(message) = refused {
@@ -4467,6 +4471,15 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true; // for an account no longer on screen
+        }
+        let mut sent = sent;
+        // The marks not sent wait: the user sends them again.
+        if sent.token_refused && self.reread_token() {
+            for (_, outcome) in &mut sent.files {
+                if let crate::viewed::Outcome::NotSent(why) = outcome {
+                    why.push_str(&format!(" ({TOKEN_READ_AGAIN}: try again)"));
+                }
+            }
         }
         let (sent, refresh_failed) = match marks {
             None => (sent, None),
@@ -4548,12 +4561,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                     "preparing a re-run failed: {}",
                     e.log_text()
                 );
-                return self
-                    .send(Update::RerunRefused {
-                        pr,
-                        message: e.to_string(),
-                    })
-                    .await;
+                let message = self.said_with_token(e.to_string(), &e);
+                return self.send(Update::RerunRefused { pr, message }).await;
             }
         };
         if let Some(why) = crate::rerun::refusal(&plan) {
@@ -4593,7 +4602,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let clock = self.clock;
         Ok(Box::pin(as_user(async move {
-            let outcome = crate::rerun::send(&*provider, &plan).await;
+            let (outcome, refused) = crate::rerun::send(&*provider, &plan).await;
             let started = clock();
             let refreshed = match node_id {
                 Some(id) => match provider.pr_detail(&id).await {
@@ -4602,7 +4611,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 },
                 None => Err(Error::Internal("the PR is not in the cache".into())),
             };
-            Done::Rerun(plan, outcome, refreshed)
+            Done::Rerun(plan, outcome, refused, refreshed)
         })))
     }
 
@@ -4611,9 +4620,17 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn rerun_done(
         &mut self,
         plan: Box<crate::rerun::RerunPlan>,
-        outcome: crate::rerun::RerunOutcome,
+        mut outcome: crate::rerun::RerunOutcome,
+        refused: bool,
         refreshed: Result<()>,
     ) -> bool {
+        use crate::rerun::RerunOutcome as O;
+        if let O::Failed(why) | O::NotSent(why) = &mut outcome
+            && refused
+            && self.reread_token()
+        {
+            why.push_str(&format!(" ({TOKEN_READ_AGAIN}: try again)"));
+        }
         let read = match (refreshed, &self.shown) {
             (Err(e), _) => Err(e),
             (Ok(()), Some((cache, _))) => cache.get_pr(plan.pr.clone()).await,
@@ -9706,7 +9723,7 @@ pub async fn run<P, C, F>(
                     Done::ViewedPrepared(plan, cache, result) => s.viewed_prepared(plan, cache, result).await,
                     Done::ViewedSent(plan, cache, sent, marks) => s.viewed_sent(plan, cache, sent, marks).await,
                     Done::RerunPrepared(pr, cache, result) => s.rerun_prepared(pr, cache, result).await,
-                    Done::Rerun(plan, outcome, refreshed) => s.rerun_done(plan, outcome, refreshed).await,
+                    Done::Rerun(plan, outcome, refused, refreshed) => s.rerun_done(plan, outcome, refused, refreshed).await,
                     Done::TriagePrepared(cache, result) => s.triage_prepared(cache, result).await,
                     Done::TriageSent(cache, sent) => s.triage_sent(cache, sent).await,
                     _ => unreachable!("only writes run here"),

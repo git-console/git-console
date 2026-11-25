@@ -1931,6 +1931,10 @@ impl Component for IssuesView {
             .map(FilterLine::typing_hints)
     }
 
+    fn disarm(&self) {
+        self.triage.disarm();
+    }
+
     fn typing(&self) -> bool {
         if self.on_triage() {
             return self.triage.typing();

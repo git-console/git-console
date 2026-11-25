@@ -736,8 +736,12 @@ Controls:
   An approve of the same commit asks for the marks that wait in its own
   dialog (NEX-441): one `y` for the two writes it names. The marks are
   frozen at the dialog's first frame. `y` sends what the last frame
-  showed: nothing before one showed the checked question, and the approve
-  alone when the marks did not fit. New commits while it is open take the
+  showed: nothing before one showed all of the checked question, and the
+  approve alone when the marks did not fit. That holds for the dialog of
+  every write (a review write, a merge, a re-run, the marks' own question,
+  Triage's send), except the end of a long text the user wrote or chose,
+  which the dialog says is cut. Triage's `k` and `d` act only on an issue
+  that the last frame showed with the cursor. A dialog under another one arms nothing. New commits while it is open take the
   marks out. They are prepared after GitHub confirmed the
   approve, by the same step as above, which reads the head again; a
   refused or lost approve, or a moved head, sends none. The session still

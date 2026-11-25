@@ -70,6 +70,8 @@ pub struct Sent {
     /// The PR got new commits while its marks were sent: the head the
     /// host had then.
     pub moved_to: Option<String>,
+    /// The host refused the token: the rest was not sent.
+    pub token_refused: bool,
 }
 
 impl Sent {
@@ -126,26 +128,14 @@ fn words(marks: &[Mark]) -> String {
         .join(" and ")
 }
 
-/// The lines of the confirmation: the question, the PR and the commit,
-/// and the files. Host text (paths) is cleaned.
+/// The first lines of the confirmation: the question, the PR and the
+/// commit. The files follow, as the screen has room.
 pub fn describe(plan: &Plan) -> Vec<String> {
     let short: String = plan.head_oid.chars().take(12).collect();
-    let mut lines = vec![
+    let lines = vec![
         format!("Mark {} on GitHub?", words(&plan.marks)),
         format!("{} at commit {short}", plan.pr_ref),
     ];
-    lines.extend(plan.marks.iter().take(SHOWN).map(|m| {
-        let path = crate::text::clean(&m.path);
-        if m.viewed {
-            path
-        } else {
-            format!("{path} (not Viewed)")
-        }
-    }));
-    if plan.marks.len() > SHOWN {
-        lines.push(format!("and {} more", plan.marks.len() - SHOWN));
-    }
-    lines.push("Only you see Viewed marks.".into());
     lines
 }
 
@@ -215,13 +205,17 @@ pub async fn send<P: Provider>(provider: &P, plan: &Plan) -> Sent {
     let mut sent = Sent {
         files: Vec::with_capacity(plan.marks.len()),
         moved_to: None,
+        token_refused: false,
     };
     let mut stopped: Option<String> = None;
     for marks in plan.marks.chunks(BATCH) {
         if stopped.is_none() {
             stopped = match prepare(provider, plan).await {
                 Ok(why) => why,
-                Err(e) => Some(format!("the PR's head was not read ({e})")),
+                Err(e) => {
+                    sent.token_refused |= crate::session::token_refused(&e);
+                    Some(format!("the PR's head was not read ({e})"))
+                }
             };
         }
         if let Some(why) = &stopped {
@@ -229,7 +223,9 @@ pub async fn send<P: Provider>(provider: &P, plan: &Plan) -> Sent {
             sent.files.extend(marks.iter().map(not));
             continue;
         }
+        let mut token_refused = false;
         let mut stop = |e: &Error| {
+            token_refused |= crate::session::token_refused(e);
             if e.may_have_applied() {
                 stopped = Some("stopped after a lost answer".into());
             } else if stops(e) {
@@ -260,6 +256,7 @@ pub async fn send<P: Provider>(provider: &P, plan: &Plan) -> Sent {
                     .extend(marks.iter().map(|m| (m.clone(), outcome.clone())));
             }
         }
+        sent.token_refused |= token_refused;
     }
     sent
 }

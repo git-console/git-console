@@ -2319,6 +2319,21 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `y` in the dialog of any write waits for a frame that showed all of what
+  it sends (NEX-441), except the end of a long text you wrote or chose,
+  which the dialog says is cut: a re-run, Viewed marks and Triage's send
+  did not. One pressed between the answer and that frame sent a text nobody
+  saw. On a screen too small for the question the dialog says `too small:
+  enlarge` and `y` does nothing.
+- Triage's send dialog shows each write in full and the first rows of a
+  comment (NEX-441). The count of writes and the account stay above its
+  list, which scrolls, and `y` comes when all of it was on the screen. Down,
+  Up and the wheel scroll it: Down closed it before, as any other key did.
+  Only `n`, `q`, Esc, Enter, Ctrl-C and `d` (drop) close it; `Y` is `y`,
+  Ctrl-Y nothing. `k` and `d` act on the changed issue on the screen, and
+  `d` says which one it dropped.
+- The check and the send of a re-run, of Triage and of Viewed marks read an
+  expired token again and say so (NEX-441).
 - The confirm of a staged undo says what it does not take back also after
   a restart (#747).
 - After a send from the issue view, the Triage tab below shows no "Sent"

@@ -506,6 +506,7 @@ pub async fn send<P: Provider>(
                         }
                         Err(e) => {
                             give_back(cache, plan).await;
+                            sent.token_refused |= crate::session::token_refused(&e);
                             if e.is_org_denial() {
                                 refused.insert(
                                 plan.id.repo_db_id,
@@ -534,6 +535,7 @@ pub async fn send<P: Provider>(
         };
         let tried = claimed.is_ok();
         if let Some(e) = &failed {
+            sent.token_refused |= crate::session::token_refused(e);
             // A permission is per repo: GitHub's refusal for want of it
             // (or an organization's denial) stops that repo's issues; the
             // other repos' still go. Another refusal stops only its issue.

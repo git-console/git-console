@@ -6535,6 +6535,107 @@ fn a_full_triage_queue_repaints_within_budget() {
         })
         .collect();
     within_budget("triage: labels picker", picker);
+    send_budget(&mut app, &mut term);
+}
+
+/// The send dialog at its limit (re-check of #751): 500 staged decisions,
+/// each with a comment at GitHub's limit, half of them changed since.
+/// Its arrival, each way to scroll, a kept one and a resize.
+fn send_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+    use ngt_core::session::Update;
+    use ngt_core::triage::{Batch, BatchIssue, Write};
+    use std::sync::Arc;
+    let body = |i: usize| {
+        let line = format!("Thanks for the report {i}: it ships with the next release. ");
+        // One long paragraph, or many short ones.
+        let sep = if i.is_multiple_of(2) { "" } else { "\n" };
+        (line + sep).repeat(1_100)
+    };
+    let issues = (0..500)
+        .map(|i| BatchIssue {
+            id: ngt_proto::IssueId {
+                host: ngt_proto::Host::github_com(),
+                repo_db_id: 1,
+                number: 1_000 + i as u64,
+            },
+            reference: format!("example-org/service-{:02}#{}", i % 40, 1_000 + i),
+            title: "Retry token refresh on 401 with a backoff that grows".into(),
+            lines: vec![
+                format!("comment on example-org/service-{:02}#{}", i % 40, 1_000 + i),
+                format!(
+                    "add the labels `kind/bug`, `area/networking`, `priority/critical` to \
+                     example-org/service-{:02}#{}",
+                    i % 40,
+                    1_000 + i
+                ),
+            ],
+            notes: vec!["who can read it: everyone".into()],
+            leaves: vec!["the comment".into()],
+            writes: vec![
+                Write::Comment {
+                    body: body(i),
+                    asks_info: false,
+                },
+                Write::Lock,
+            ],
+            changed: i
+                .is_multiple_of(2)
+                .then(|| "jo (member) commented 1m ago".into()),
+            refused: None,
+        })
+        .collect();
+    let prepared = Update::TriagePrepared(Arc::new(Batch {
+        read_at_ms: queue::NOW,
+        viewer: "torben".into(),
+        issues,
+    }));
+    let mut step = |app: &mut ngt_tui::app::App, what: &mut dyn FnMut(&mut ngt_tui::app::App)| {
+        let start = Instant::now();
+        what(app);
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        start.elapsed()
+    };
+    let arrivals: Vec<Duration> = (0..RUNS)
+        .map(|_| {
+            app.handle_key(KeyEvent::from(KeyCode::Char('w')));
+            let t = step(app, &mut |app| app.update(&prepared));
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+            t
+        })
+        .collect();
+    within_budget("triage send: arrival", arrivals);
+    app.handle_key(KeyEvent::from(KeyCode::Char('w')));
+    app.update(&prepared);
+    step(app, &mut |_| {});
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char(' '),
+        KeyCode::Up,
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            step(app, &mut |app| {
+                app.handle_key(KeyEvent::from(keys[i % 4]));
+            })
+        })
+        .collect();
+    within_budget("triage send: key to frame", times);
+    // Up, to changed ones that are not kept yet: `k` wraps the list again.
+    let kept: Vec<Duration> = (0..RUNS)
+        .map(|_| {
+            for _ in 0..3 {
+                step(app, &mut |app| {
+                    app.handle_key(KeyEvent::from(KeyCode::PageUp));
+                });
+            }
+            step(app, &mut |app| {
+                app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+            })
+        })
+        .collect();
+    within_budget("triage send: keep", kept);
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
 }
 
 /// NEX-423: the issue view at a long conversation: the newest 1,000
@@ -6781,6 +6882,7 @@ fn viewed_marks_at_the_limit_repaint_within_budget() {
             })
             .collect(),
         moved_to: None,
+        token_refused: false,
     };
     let report = Update::ViewedSent {
         pr: plan.pr.clone(),

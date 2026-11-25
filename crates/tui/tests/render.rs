@@ -7493,7 +7493,7 @@ mod diff_view {
             })
         }
 
-        fn two() -> Box<Plan> {
+        pub(crate) fn two() -> Box<Plan> {
             plan(&[("Cargo.lock", true), ("docs/SESSION.md", true)])
         }
 
@@ -7510,6 +7510,8 @@ mod diff_view {
             h.press(KeyCode::Esc);
             if confirm {
                 h.app.update(&Update::ViewedPrepared(two()));
+                // `y` waits for a frame that shows the question.
+                h.screen(120, 30);
             }
             h
         }
@@ -7541,6 +7543,7 @@ mod diff_view {
                 sent: Sent {
                     files: plan.marks.iter().cloned().zip(outcomes).collect(),
                     moved_to: None,
+                    token_refused: false,
                 },
                 refresh_failed: None,
             }
@@ -7657,6 +7660,9 @@ mod diff_view {
             h.press(KeyCode::Char('y'));
             assert_eq!(writes(&mut h), []);
             h.app.update(&Update::ViewedPrepared(two()));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), [], "no frame showed the checked question");
+            h.screen(120, 30);
             // Other keys do nothing; `y` sends, once.
             h.press(KeyCode::Char('j'));
             h.press(KeyCode::Char('y'));
@@ -7777,7 +7783,7 @@ mod diff_view {
         }
 
         /// Every write that went out.
-        fn sends(h: &mut Harness) -> Vec<Command> {
+        pub(crate) fn sends(h: &mut Harness) -> Vec<Command> {
             commands_of(h)
                 .into_iter()
                 .filter(|c| {
@@ -7790,7 +7796,7 @@ mod diff_view {
         }
 
         /// `y`: the approve goes out, alone.
-        fn approve(h: &mut Harness) -> ngt_core::review::WriteTarget {
+        pub(crate) fn approve(h: &mut Harness) -> ngt_core::review::WriteTarget {
             h.press(KeyCode::Char('y'));
             let sent = sends(h);
             let [Command::Write(w)] = &sent[..] else {
@@ -7800,7 +7806,7 @@ mod diff_view {
             w.target.clone()
         }
 
-        fn confirmed(h: &mut Harness, target: ngt_core::review::WriteTarget) {
+        pub(crate) fn confirmed(h: &mut Harness, target: ngt_core::review::WriteTarget) {
             h.app.update(&Update::Written {
                 target,
                 kind: WriteKind::Approve,
@@ -7808,7 +7814,11 @@ mod diff_view {
             });
         }
 
-        fn refused(h: &mut Harness, target: ngt_core::review::WriteTarget, unknown: bool) {
+        pub(crate) fn refused(
+            h: &mut Harness,
+            target: ngt_core::review::WriteTarget,
+            unknown: bool,
+        ) {
             h.app.update(&Update::WriteFailed {
                 target,
                 kind: WriteKind::Approve,
@@ -7819,7 +7829,7 @@ mod diff_view {
         }
 
         /// The words of the dialog, without its border, on one line.
-        fn dialog(screen: &str) -> String {
+        pub(crate) fn dialog(screen: &str) -> String {
             let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
             let of = |l: &[char], c: char| l.iter().position(|x| *x == c);
             let top = lines.iter().find(|l| of(l, '┌').is_some());
@@ -7923,8 +7933,9 @@ mod diff_view {
             let head = generated_sample().head_oid;
             for with_pending in [false, true] {
                 let mut seen = [false, false];
+                let mut small = 0;
                 for w in [30, 40, 44, 50, 60, 80, 120] {
-                    for rows in 5..=24 {
+                    for rows in 3..=24 {
                         let review = with_pending.then(|| pending(Some(&head)));
                         let mut h = answered_unseen(IconSet::Unicode, review);
                         let screen = h.screen(w, rows);
@@ -7940,6 +7951,20 @@ mod diff_view {
                             }
                             assert!(keys, "{w}x{rows}\n{screen}");
                         }
+                        if screen.contains("too small: enlarge") {
+                            h.press(KeyCode::Char('y'));
+                            assert_eq!(sends(&mut h), [], "{w}x{rows}\n{screen}");
+                            assert!(h.app.dialog_open());
+                            small += 1;
+                            continue;
+                        }
+                        // All of the approve's own text, or no `y`.
+                        let own = with_pending.then_some("submits your pending review");
+                        let commit = "commit 3f7d57f23ba5";
+                        for words in [Some("Approve org/api-gateway#4812"), Some(commit), own] {
+                            let Some(words) = words else { continue };
+                            assert!(text.contains(words), "{w}x{rows}: {words}\n{screen}");
+                        }
                         let target = approve(&mut h);
                         confirmed(&mut h, target);
                         let marks = sends(&mut h).len();
@@ -7947,6 +7972,7 @@ mod diff_view {
                     }
                 }
                 assert_eq!(seen, [true, true], "both kinds of size");
+                assert!(small > 0, "a size that is too small");
             }
         }
 
@@ -8047,10 +8073,10 @@ mod diff_view {
             assert!(text.contains("src/file_7.rs and 2 more"), "{screen}");
             // A few rows: the long path stays, and the rest is counted.
             let small = h.screen(80, 11);
-            if small.contains("send both") {
-                assert!(small.contains("/end.rs"), "{small}");
-                assert!(small.contains(" more"), "{small}");
-            }
+            let text = dialog(&small);
+            assert!(text.contains("send both"), "{small}");
+            assert!(text.contains("/end.rs"), "{small}");
+            assert!(text.contains("and 8 more"), "{small}");
         }
 
         /// From the PR view with marks that were kept: the same dialog.
@@ -8079,21 +8105,181 @@ mod diff_view {
         fn an_approve_that_failed_sends_no_mark() {
             for unknown in [false, true] {
                 let mut h = approving(IconSet::Unicode);
-                let target = approve(&mut h);
-                refused(&mut h, target, unknown);
+                let late = approve(&mut h);
+                refused(&mut h, late.clone(), unknown);
                 assert_eq!(sends(&mut h), [], "{unknown}");
                 let screen = h.screen(200, 30);
                 assert!(screen.contains("2 to send"), "{unknown}: {screen}");
                 let words = if unknown {
-                    "2 Viewed marks wait here · GitHub said no"
+                    "GitHub may have applied it · 2 Viewed marks wait here · GitHub said no"
                 } else {
                     "GitHub said no · 2 Viewed marks wait here: the diff asks when it leaves"
                 };
                 assert!(screen.contains(words), "{unknown}: {screen}");
                 // A late confirmation sends nothing.
+                confirmed(&mut h, late);
+                assert_eq!(sends(&mut h), [], "{unknown}");
+                assert!(!h.screen(200, 30).contains("done: approve"), "{unknown}");
                 h.press(KeyCode::Esc);
                 assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
             }
+        }
+
+        /// A lost answer on a narrow header: what may have happened comes
+        /// first, then the marks; both show at 100 and 80 columns. The diff
+        /// left meanwhile: the marks' own question does not come over it.
+        #[test]
+        fn a_lost_answer_is_said_first_also_on_a_narrow_header() {
+            for left in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                if left {
+                    h.press(KeyCode::Esc);
+                }
+                h.app.update(&Update::WriteFailed {
+                    target,
+                    kind: WriteKind::Approve,
+                    message: "could not reach github.com: the connection was closed".into(),
+                    unknown: true,
+                    refresh_failed: None,
+                });
+                assert_eq!(sends(&mut h), [], "{left}");
+                assert!(!h.app.dialog_open(), "{left}");
+                for w in [100, 80] {
+                    let screen = h.screen(w, 30);
+                    let head = screen.lines().next().unwrap_or_default();
+                    let may = head.find("GitHub may have applied it");
+                    let wait = head.find("2 Viewed marks wait");
+                    assert!(may.is_some() && may < wait, "{left} at {w}: {head}");
+                }
+            }
+        }
+
+        /// What `y` sends is what the last frame showed, also when the
+        /// window changed after it: smaller, the marks stay; larger, they
+        /// come.
+        #[test]
+        fn y_sends_what_the_last_frame_showed_after_a_resize() {
+            for (first, then, marks) in [
+                ((120, 30), (40, 12), 0),
+                ((40, 12), (120, 30), 1),
+                // The resize is not drawn yet: `App::render` did not run.
+                ((120, 30), (120, 30), 1),
+            ] {
+                let mut h = answered_unseen(IconSet::Unicode, None);
+                h.screen(first.0, first.1);
+                if first != then {
+                    h.screen(then.0, then.1);
+                }
+                let target = approve(&mut h);
+                confirmed(&mut h, target);
+                assert_eq!(sends(&mut h).len(), marks, "{first:?} {then:?}");
+                // The marks that did not go wait.
+                if marks == 0 {
+                    assert!(h.screen(140, 35).contains("2 to send"));
+                }
+            }
+            // Too small after a frame that armed it: not armed any more.
+            let mut h = answered_unseen(IconSet::Unicode, None);
+            h.screen(120, 30);
+            assert!(h.screen(60, 5).contains("too small"));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(sends(&mut h), []);
+        }
+
+        /// A text over 8 rows does not show whole: the dialog is the
+        /// approve's alone, at any size (design.md).
+        #[test]
+        fn a_long_text_goes_alone() {
+            let words = |n: usize| "word ".repeat(n * 13);
+            for (text, with) in [(words(7), true), (words(12), false)] {
+                let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+                let _ = commands_of(&mut h);
+                h.press(KeyCode::Char(':'));
+                let line = format!("pr approve org/api-gateway#4812 --body \"{text}\"");
+                type_text(&mut h, &line);
+                h.press(KeyCode::Enter);
+                let found = commands_of(&mut h).into_iter().find_map(|c| match c {
+                    Command::Find(t) => Some(t),
+                    _ => None,
+                });
+                h.app.update(&Update::Found {
+                    target: found.expect("a lookup"),
+                    pr: Box::new(queue()[0].clone()),
+                });
+                let mut view = with_detail(MIN);
+                let details = view.summary.details.as_mut().unwrap();
+                details.head_sha = Some(generated_sample().head_oid);
+                h.app.update(&Update::Pr(Box::new(view)));
+                answer(&mut h, None);
+                // No row of the text fits, or its last row is cut: no `y`.
+                for (w, rows) in [(80, 9), (30, 24)] {
+                    let small = h.screen(w, rows);
+                    assert!(small.contains("too small: enlarge"), "{small}");
+                    h.press(KeyCode::Char('y'));
+                    assert_eq!(sends(&mut h), [], "{w}x{rows}");
+                }
+                let screen = h.screen(120, 50);
+                assert_eq!(screen.contains("send both"), with, "{screen}");
+                assert_eq!(screen.contains("more lines of text"), !with, "{screen}");
+                let target = approve(&mut h);
+                confirmed(&mut h, target);
+                // The marks go after it, or their own question comes: the
+                // bar's approve left the diff.
+                let [Command::PrepareViewed(plan)] = &sends(&mut h)[..] else {
+                    panic!("{with}");
+                };
+                assert_eq!(*plan, two());
+                assert_eq!(h.app.dialog_open(), !with);
+            }
+        }
+
+        /// A question is armed by its own frame, not by one of a question
+        /// before it.
+        #[test]
+        fn a_second_question_waits_for_its_own_frame() {
+            let mut h = asking();
+            h.press(KeyCode::Char('n'));
+            reopen(&mut h);
+            let _ = writes(&mut h);
+            h.press(KeyCode::Esc);
+            h.app.update(&Update::ViewedPrepared(two()));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), [Command::PrepareViewed(two())]);
+            h.screen(120, 30);
+            h.press(KeyCode::Char('y'));
+            assert_eq!(writes(&mut h), [Command::SendViewed(two())]);
+        }
+
+        /// The marks' own question: a file takes one row, hidden characters
+        /// are cleaned, the rest is counted; on a few rows `y` does not arm.
+        #[test]
+        fn the_marks_question_shows_all_it_sends_or_does_not_arm() {
+            let mut names: Vec<String> = (0..10).map(|i| format!("src/file_{i}.rs")).collect();
+            names[0] = format!("a/{}/end.rs", "long".repeat(60));
+            names[1] = "b/hid\u{202e}den.rs".into();
+            let mut h = many(&names);
+            h.press(KeyCode::Esc);
+            let sent = sends(&mut h);
+            let [Command::PrepareViewed(plan)] = &sent[..] else {
+                panic!("{sent:?}");
+            };
+            h.app.update(&Update::ViewedPrepared(plan.clone()));
+            let screen = h.screen(80, 24);
+            let text = dialog(&screen);
+            assert!(text.contains("long/end.rs"), "{screen}");
+            assert!(!screen.contains('\u{202e}'), "{screen}");
+            assert!(text.contains("src/file_7.rs and 2 more"), "{screen}");
+            let few = dialog(&h.screen(80, 11));
+            assert!(few.contains("and 8 more Only you see"), "{few}");
+            let tiny = h.screen(80, 6);
+            assert!(tiny.contains("too small: enlarge"), "{tiny}");
+            assert!(tiny.contains("keep local"), "{tiny}");
+            h.press(KeyCode::Char('y'));
+            assert_eq!(sends(&mut h), []);
+            h.screen(80, 24);
+            h.press(KeyCode::Char('y'));
+            assert_eq!(sends(&mut h), [Command::SendViewed(plan.clone())]);
         }
 
         /// The marks say that they wait only when they do: new commits
@@ -8115,19 +8301,17 @@ mod diff_view {
         /// the marks' own question comes then. After a success it does not.
         #[test]
         fn a_diff_that_left_meanwhile_asks_after_a_refusal() {
-            for unknown in [false, true] {
-                let mut h = approving(IconSet::Unicode);
-                let target = approve(&mut h);
-                h.press(KeyCode::Esc);
-                assert_eq!(sends(&mut h), [], "not while the approve runs");
-                refused(&mut h, target, unknown);
-                assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
-                let screen = h.screen(120, 30);
-                assert!(
-                    screen.contains("Mark 2 files Viewed on GitHub?"),
-                    "{screen}"
-                );
-            }
+            let mut h = approving(IconSet::Unicode);
+            let target = approve(&mut h);
+            h.press(KeyCode::Esc);
+            assert_eq!(sends(&mut h), [], "not while the approve runs");
+            refused(&mut h, target, false);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            let screen = h.screen(120, 30);
+            assert!(
+                screen.contains("Mark 2 files Viewed on GitHub?"),
+                "{screen}"
+            );
             let mut h = approving(IconSet::Unicode);
             let target = approve(&mut h);
             h.press(KeyCode::Esc);
@@ -21680,6 +21864,8 @@ mod ci_view {
         let mut h = shown(IconSet::Unicode);
         h.press(KeyCode::Char('R'));
         h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        // `y` waits for a frame that shows the question.
+        h.screen(80, 24);
         h
     }
 
@@ -21783,6 +21969,9 @@ mod ci_view {
         assert!(h.commands.try_recv().is_err(), "y sends nothing yet");
         assert!(h.screen(80, 24).contains("y waits until the run is read"));
         h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        // What runs again came with the answer: no frame showed it yet.
+        h.press(KeyCode::Char('y'));
+        assert!(h.commands.try_recv().is_err(), "nobody saw the question");
         assert!(h.screen(80, 24).contains("Re-run the failed jobs of"));
         h.press(KeyCode::Char('y'));
         let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
@@ -21807,6 +21996,69 @@ mod ci_view {
             assert!(!h.app.should_quit(), "{key:?} quit");
             assert!(h.screen(80, 24).contains("cancelled; nothing was sent"));
         }
+    }
+
+    /// A question is armed by its own frame, not by one of a question
+    /// before it.
+    #[test]
+    fn a_second_rerun_waits_for_its_own_frame() {
+        let mut h = asked();
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('R'));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('y'));
+        assert!(h.commands.try_recv().is_err(), "no frame showed it");
+        h.screen(80, 24);
+        h.press(KeyCode::Char('y'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert_eq!(sent, [Command::Rerun(Box::new(rerun_plan()))]);
+    }
+
+    /// All of the question shows, or `y` does not arm: the dialog says to
+    /// enlarge. An account's row that wraps is counted.
+    #[test]
+    fn a_rerun_is_not_sent_from_a_screen_too_small_for_its_text() {
+        let mut armed = [0, 0];
+        for rows in 3..=24 {
+            for w in [30, 50, 80] {
+                let mut h = shown(IconSet::Unicode);
+                h.press(KeyCode::Char('R'));
+                h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+                while h.commands.try_recv().is_ok() {}
+                let screen = h.screen(w, rows);
+                let small = screen.contains("too small: enlarge");
+                h.press(KeyCode::Char('y'));
+                let sent = std::iter::from_fn(|| h.commands.try_recv().ok())
+                    .any(|c| matches!(c, Command::Rerun(_)));
+                assert_eq!(sent, !small, "{w}x{rows}\n{screen}");
+                assert!(
+                    small || screen.contains("as torben@"),
+                    "{w}x{rows}\n{screen}"
+                );
+                armed[usize::from(sent)] += 1;
+            }
+        }
+        assert!(armed[0] > 0 && armed[1] > 0, "{armed:?}");
+        // A long account wraps into rows that are counted.
+        let mut h = Harness::new(IconSet::Unicode);
+        h.app.update(&Update::Account {
+            label: "a-very-long-name-of-an-account@github.a-long-name.example.com".into(),
+            previous: None,
+        });
+        let mut h = h.with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(detail())));
+        h.press(KeyCode::Char('R'));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        while h.commands.try_recv().is_ok() {}
+        let screen = h.screen(50, 24);
+        assert!(!screen.contains("too small"), "{screen}");
+        assert!(screen.contains("example.com"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        let sent = std::iter::from_fn(|| h.commands.try_recv().ok())
+            .any(|c| matches!(c, Command::Rerun(_)));
+        assert!(sent, "{screen}");
     }
 
     #[test]
@@ -47404,6 +47656,733 @@ mod triage_view {
         assert_eq!(items[0].1, NOW + 3 * DAY);
     }
 
+    /// A prepared batch of `n` issues with these writes each, in the words
+    /// core builds; `changed`: those that changed since.
+    fn batch_of(n: usize, lines: &[&str], writes: Vec<Write>, changed: &[usize]) -> Arc<Batch> {
+        let q = queue(&staged_two());
+        let row = q.rows().next().expect("a row");
+        let issues = (0..n)
+            .map(|i| BatchIssue {
+                id: ngt_proto::IssueId {
+                    number: 100 + i as u64,
+                    ..row.issue.id.clone()
+                },
+                reference: format!("ochre-labs/api-gateway#{}", 100 + i),
+                title: "Sessions drop after token refresh under load".into(),
+                lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+                notes: Vec::new(),
+                leaves: Vec::new(),
+                writes: writes.clone(),
+                changed: changed
+                    .contains(&i)
+                    .then(|| "jo-ochre (member) commented 1m ago".into()),
+                refused: None,
+            })
+            .collect();
+        Arc::new(Batch {
+            read_at_ms: NOW - 4_000,
+            viewer: "torben".into(),
+            issues,
+        })
+    }
+
+    /// The send dialog with `batch`, no frame of it yet.
+    fn sending(batch: Arc<Batch>) -> Harness {
+        let mut h = open_with(Harness::new(IconSet::Unicode), queue(&staged_two()));
+        h.drawn(120, 34);
+        h.press(KeyCode::Char('w'));
+        h.app.update(&Update::TriagePrepared(batch));
+        sent(&mut h);
+        h
+    }
+
+    fn held_of(h: &mut Harness) -> Option<Vec<ngt_proto::IssueId>> {
+        sent(h).into_iter().find_map(|c| match c {
+            Command::TriageSend { held, .. } => Some(held),
+            _ => None,
+        })
+    }
+
+    /// The dialog's words with no spaces: a wrapped word is whole.
+    fn squeezed(screen: &str) -> String {
+        let text = crate::diff_view::marks::dialog(screen);
+        text.split_whitespace().collect()
+    }
+
+    /// At each size `y` sends exactly when the frame offers it, and then
+    /// every write, the count and the account were on the screen in full
+    /// (review of #751: a write was cut to one row).
+    #[test]
+    fn a_send_shows_each_write_in_full_or_does_not_arm() {
+        let label = "add the labels `kind/bug`, `area/networking`, `priority/critical`, \
+                     `needs/reproduction` to ochre-labs/api-gateway#4834";
+        let close = "close ochre-labs/api-gateway#4834 as not planned";
+        let mut armed = [0, 0];
+        for (w, rows) in [6, 12, 16, 24, 30, 40, 50, 60, 80, 120, 200]
+            .into_iter()
+            .flat_map(|w| [4, 8, 14, 24, 50].map(|r| (w, r)))
+        {
+            let mut h = sending(batch_of(1, &[label, close], vec![Write::Lock], &[]));
+            let screen = h.screen(w, rows);
+            let offered = squeezed_or_empty(&screen).contains("ysend·");
+            h.press(KeyCode::Char('y'));
+            let went = held_of(&mut h).is_some();
+            assert_eq!(went, offered, "{w}x{rows}\n{screen}");
+            armed[usize::from(went)] += 1;
+            if went {
+                let text = squeezed(&screen);
+                for words in [label, close, "y sends 2 writes as torben"] {
+                    let words: String = words.split_whitespace().collect();
+                    assert!(text.contains(&words), "{w}x{rows}: {words}\n{screen}");
+                }
+            }
+        }
+        assert!(armed[0] > 0 && armed[1] > 0, "{armed:?}");
+        // The reviewer's case: four labels on a large screen.
+        let h = sending(batch_of(1, &[label], vec![Write::Lock], &[]));
+        assert!(h.screen(200, 50).contains("needs/reproduction"));
+        for w in [6, 16, 24] {
+            let small = h.screen(w, 34);
+            assert!(!small.contains("y send ·"), "{w}\n{small}");
+        }
+    }
+
+    fn squeezed_or_empty(screen: &str) -> String {
+        if screen.contains('┌') {
+            squeezed(screen)
+        } else {
+            String::new()
+        }
+    }
+
+    /// A list longer than the screen scrolls under the count and the
+    /// account, which stay. `y` waits until each row was there; the keys
+    /// and the wheel (Up and Down) never close it.
+    #[test]
+    fn a_long_send_is_read_to_its_end_before_it_arms() {
+        let lines = ["close it as not planned", "lock it as spam"];
+        let mut h = sending(batch_of(12, &lines, vec![Write::Lock], &[]));
+        let first = h.screen(80, 20);
+        for words in ["y sends 24 writes as torben", "more lines", "j scroll"] {
+            assert!(first.contains(words), "{words}\n{first}");
+        }
+        assert!(!first.contains("y send ·"), "{first}");
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none());
+        let mut one = false;
+        for (i, key) in [KeyCode::Char('j'), KeyCode::Down]
+            .into_iter()
+            .cycle()
+            .take(60)
+            .enumerate()
+        {
+            h.press(key);
+            let screen = h.screen(80, 20);
+            assert!(
+                screen.contains("y sends 24 writes as torben"),
+                "{i}\n{screen}"
+            );
+            assert!(!screen.contains("⋯ 1 more lines"), "{screen}");
+            one |= screen.contains("⋯ 1 more line ");
+        }
+        assert!(one, "one line below");
+        let last = h.screen(80, 20);
+        assert!(last.contains("the end of the list"), "{last}");
+        assert!(last.contains("y send"), "{last}");
+        // Another batch of that size starts unread.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('w'));
+        let again = batch_of(12, &["lock it as spam"; 2], vec![Write::Lock], &[]);
+        h.app.update(&Update::TriagePrepared(again));
+        let screen = h.screen(80, 20);
+        assert!(!screen.contains("y send ·"), "{screen}");
+        for _ in 0..60 {
+            h.press(KeyCode::Down);
+            h.screen(80, 20);
+        }
+        sent(&mut h);
+        // Up again: all of it was read, and it stays armed.
+        for key in [KeyCode::Up, KeyCode::Char('k'), KeyCode::PageUp] {
+            h.press(key);
+        }
+        assert!(h.screen(80, 20).contains("y send ·"));
+        h.press(KeyCode::Char('y'));
+        assert_eq!(held_of(&mut h), Some(Vec::new()));
+        // Each way to close it, and none other.
+        for (key, open) in [
+            (KeyEvent::from(KeyCode::Char('n')), false),
+            (KeyEvent::from(KeyCode::Esc), false),
+            (KeyEvent::from(KeyCode::Enter), false),
+            (KeyEvent::from(KeyCode::Char('q')), false),
+            (KeyEvent::from(KeyCode::Char('x')), true),
+            (KeyEvent::from(KeyCode::Down), true),
+            (KeyEvent::from(KeyCode::Char('Y')), true),
+        ] {
+            let mut h = sending(batch_of(12, &lines, vec![Write::Lock], &[]));
+            h.screen(80, 20);
+            h.app.handle_key(key);
+            let screen = h.screen(80, 20);
+            assert_eq!(screen.contains("Send 12 staged"), open, "{key:?}\n{screen}");
+        }
+    }
+
+    /// `k` changes what `y` sends: `y` waits for a frame that shows it, and
+    /// for the rows not read yet. `Y` is `y`.
+    #[test]
+    fn a_kept_decision_waits_for_its_frame() {
+        let lines = ["close it as not planned", "lock it as spam"];
+        let two = || sending(batch_of(2, &lines, vec![Write::Lock], &[0, 1]));
+        let mut h = two();
+        h.screen(80, 12);
+        for key in ['k', 'k', 'y'] {
+            h.press(KeyCode::Char(key));
+        }
+        assert!(held_of(&mut h).is_none());
+        // Armed: the third decision did not change.
+        let mut h = sending(batch_of(3, &lines, vec![Write::Lock], &[0, 1]));
+        assert!(h.screen(80, 34).contains("y send ·"));
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none(), "no frame showed the kept one");
+        let mut h = two();
+        h.screen(80, 34);
+        h.press(KeyCode::Char('k'));
+        let screen = h.screen(80, 34);
+        assert!(squeezed(&screen).contains("kept:itissent"), "{screen}");
+        assert!(screen.contains("y sends 2 writes"), "{screen}");
+        h.press(KeyCode::Char('Y'));
+        assert_eq!(held_of(&mut h).map(|held| held.len()), Some(1));
+        // Nothing to send: `y` is not offered.
+        let mut h = two();
+        let screen = h.screen(80, 34);
+        assert!(!screen.contains("y send ·"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none());
+    }
+
+    /// Twelve decisions of which the first and the last changed: more
+    /// than a screen of 80x20, so one of them shows at a time.
+    fn two_of_twelve() -> Harness {
+        let lines = ["close it as not planned", "lock it as spam"];
+        sending(batch_of(12, &lines, vec![Write::Lock], &[0, 11]))
+    }
+
+    fn numbers(held: Option<Vec<ngt_proto::IssueId>>) -> Vec<u64> {
+        held.expect("sent").iter().map(|i| i.number).collect()
+    }
+
+    /// To the end of the list, a frame after each key.
+    fn read_to_the_end(h: &mut Harness, w: u16, rows: u16) {
+        for _ in 0..200 {
+            h.press(KeyCode::Down);
+            h.screen(w, rows);
+        }
+    }
+
+    /// `k` and `d` act on the changed issue that the last frame showed as
+    /// chosen, after each way to scroll; with none on the screen they do
+    /// nothing and are not offered (re-check of #751: a page down, `k` and
+    /// `y` sent an issue that was not on the screen).
+    #[test]
+    fn k_and_d_act_on_the_issue_on_the_screen() {
+        let offers = |s: &str| (s.contains("k keep"), s.contains("d drop"));
+        // The reviewer's case.
+        let mut h = two_of_twelve();
+        let first = h.screen(80, 20);
+        assert_eq!(offers(&first), (true, true), "{first}");
+        read_to_the_end(&mut h, 80, 20);
+        let last = h.screen(80, 20);
+        assert!(last.contains("#111 changed since"), "{last}");
+        assert!(!last.contains("#100"), "{last}");
+        assert!(last.contains("y send ·"), "{last}");
+        h.press(KeyCode::Char('k'));
+        let kept = h.screen(80, 20);
+        assert!(squeezed(&kept).contains("kept:itissent"), "{kept}");
+        assert!(kept.contains("y sends 22 writes"), "{kept}");
+        // It is kept: `k` is not offered for it.
+        assert_eq!(offers(&kept), (false, true), "{kept}");
+        h.press(KeyCode::Char('y'));
+        assert_eq!(numbers(held_of(&mut h)), [100]);
+        // A page moves the list and the choice, and the choice only counts
+        // once a frame showed it.
+        let keys = [
+            KeyCode::PageDown,
+            KeyCode::Char(' '),
+            KeyCode::Char('j'),
+            KeyCode::Down,
+        ];
+        for key in keys {
+            let mut h = two_of_twelve();
+            h.screen(80, 20);
+            let mut none = 0;
+            for _ in 0..60 {
+                h.press(key);
+                let screen = h.screen(80, 20);
+                // A whole issue: its name and what is said of it.
+                let there = |n| {
+                    screen.contains(&format!("-gateway#{n}  Sessions"))
+                        && screen.contains(&format!("#{n} changed since"))
+                        && screen.contains("it is not sent")
+                };
+                if offers(&screen) == (false, false) {
+                    none += 1;
+                    assert!(!there(100) && !there(111), "{key:?}\n{screen}");
+                    // Nothing happens, and `k` does not scroll either.
+                    for key in [KeyCode::Char('k'), KeyCode::Char('d')] {
+                        h.press(key);
+                        assert_eq!(sent(&mut h), [], "{key:?}");
+                        assert_eq!(h.screen(80, 20), screen, "{key:?}");
+                    }
+                } else {
+                    assert_eq!(offers(&screen), (true, true), "{screen}");
+                    assert!(there(100) != there(111), "{key:?}\n{screen}");
+                    // The cursor is on its row.
+                    let n = if there(100) { 100 } else { 111 };
+                    assert!(
+                        screen.contains(&format!("│›! ochre-labs/api-gateway#{n} changed")),
+                        "{key:?}\n{screen}"
+                    );
+                }
+            }
+            assert!(none > 0, "{key:?}: a screen with no changed issue");
+            let screen = h.screen(80, 20);
+            assert!(screen.contains("#111 changed since"), "{key:?}\n{screen}");
+            h.press(KeyCode::Char('d'));
+            let dropped = sent(&mut h);
+            assert!(
+                matches!(&dropped[..], [Command::TriageUnstage { items }]
+                    if items[0].0.number == 111),
+                "{key:?}: {dropped:?}"
+            );
+            let said = h.screen(120, 34);
+            assert!(
+                said.contains("dropped the decision on ochre-labs/api-gateway#111"),
+                "{said}"
+            );
+        }
+        // No frame between the scroll and the key.
+        let mut h = two_of_twelve();
+        h.screen(80, 20);
+        for _ in 0..8 {
+            h.press(KeyCode::PageDown);
+        }
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('d'));
+        assert_eq!(sent(&mut h), []);
+        let screen = h.screen(80, 20);
+        assert!(screen.contains("held: it is not sent"), "{screen}");
+        // Off the screen since the frame, and no other one on it.
+        let mut h = two_of_twelve();
+        h.screen(80, 20);
+        h.press(KeyCode::PageDown);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('d'));
+        assert_eq!(sent(&mut h), []);
+        h.press(KeyCode::PageUp);
+        let screen = h.screen(80, 20);
+        assert!(screen.contains("held: it is not sent"), "{screen}");
+        // A frame too small shows no issue.
+        let mut h = two_of_twelve();
+        h.screen(80, 20);
+        for (w, rows) in [(80, 5), (30, 60)] {
+            assert!(h.screen(w, rows).contains("too small"), "{w}x{rows}");
+            h.press(KeyCode::Char('k'));
+            h.press(KeyCode::Char('d'));
+            assert_eq!(sent(&mut h), []);
+        }
+        let screen = h.screen(80, 20);
+        assert!(screen.contains("held: it is not sent"), "{screen}");
+        // Nor between `k` and another `k`.
+        let mut h = sending(batch_of(
+            2,
+            &["lock it as spam"],
+            vec![Write::Lock],
+            &[0, 1],
+        ));
+        h.screen(80, 34);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('d'));
+        assert_eq!(sent(&mut h), []);
+        h.screen(80, 34);
+        h.press(KeyCode::Char('y'));
+        assert_eq!(numbers(held_of(&mut h)), [101]);
+    }
+
+    fn cursor_on(screen: &str, n: u64) -> bool {
+        screen.contains(&format!("│›! ochre-labs/api-gateway#{n} changed"))
+    }
+
+    /// The choice that leaves the screen goes to the nearest one that is
+    /// there, up and down.
+    #[test]
+    fn the_choice_goes_to_the_nearest_on_the_screen() {
+        let all: Vec<usize> = (0..12).collect();
+        let mut h = sending(batch_of(12, &["lock it as spam"], vec![Write::Lock], &all));
+        let first = h.screen(80, 30);
+        assert!(cursor_on(&first, 100), "{first}");
+        let whole = |s: &str| -> Vec<u64> {
+            (100..112)
+                .filter(|n| {
+                    s.contains(&format!("-gateway#{n}  Sessions"))
+                        && s.contains(&format!("#{n} changed since"))
+                })
+                .collect()
+        };
+        h.press(KeyCode::PageDown);
+        let next = h.screen(80, 30);
+        let there = whole(&next);
+        assert!(there.len() > 2 && there[0] > 100, "{next}");
+        assert!(cursor_on(&next, there[0]), "{next}");
+        for _ in 0..3 {
+            h.press(KeyCode::PageDown);
+        }
+        let last = h.screen(80, 30);
+        assert!(cursor_on(&last, whole(&last)[0]), "{last}");
+        h.press(KeyCode::Char('j'));
+        let there = whole(&h.screen(80, 30));
+        assert!(cursor_on(&h.screen(80, 30), there[1]));
+        for _ in 0..4 {
+            h.press(KeyCode::PageUp);
+        }
+        let up = h.screen(80, 30);
+        let there = whole(&up);
+        assert!(cursor_on(&up, *there.last().expect("some")), "{up}");
+    }
+
+    /// An issue taller than the screen is kept where the rows show that
+    /// name it.
+    #[test]
+    fn an_issue_taller_than_the_screen_can_be_kept() {
+        let mut h = sending(batch_of(
+            1,
+            &["lock it as spam"; 40],
+            vec![Write::Lock],
+            &[0],
+        ));
+        let first = h.screen(80, 20);
+        assert!(!first.contains("k keep"), "{first}");
+        read_to_the_end(&mut h, 80, 20);
+        let last = h.screen(80, 20);
+        assert!(
+            last.contains("! ochre-labs/api-gateway#100 changed"),
+            "{last}"
+        );
+        assert!(last.contains("k keep · d drop"), "{last}");
+        h.press(KeyCode::Char('k'));
+        let kept = h.screen(80, 20);
+        assert!(kept.contains("y sends 40 writes"), "{kept}");
+        // Its other rows were not shown as kept yet.
+        assert!(!kept.contains("y send ·"), "{kept}");
+        for _ in 0..200 {
+            h.press(KeyCode::Up);
+            h.screen(80, 20);
+        }
+        h.press(KeyCode::Char('y'));
+        assert_eq!(held_of(&mut h), Some(Vec::new()));
+    }
+
+    /// A resize that takes the chosen issue off the screen: `k` is for the
+    /// one that shows.
+    #[test]
+    fn a_resize_keeps_the_choice_on_the_screen() {
+        let mut h = sending(batch_of(
+            3,
+            &["close it as not planned"; 4],
+            vec![Write::Lock],
+            &[0, 2],
+        ));
+        h.screen(80, 40);
+        // Both show; the second is chosen.
+        h.press(KeyCode::Char('j'));
+        assert!(cursor_on(&h.screen(80, 40), 102));
+        let small = h.screen(80, 14);
+        assert!(small.contains("#100 changed since"), "{small}");
+        assert!(!small.contains("#102 changed since"), "{small}");
+        h.press(KeyCode::Char('k'));
+        h.screen(80, 40);
+        read_to_the_end(&mut h, 80, 40);
+        h.press(KeyCode::Char('y'));
+        assert_eq!(numbers(held_of(&mut h)), [102]);
+    }
+
+    /// The rows of a kept issue were not on the screen as they are now: `y`
+    /// waits for a frame that shows them.
+    #[test]
+    fn a_kept_issue_is_shown_as_kept_before_it_is_sent() {
+        let mut h = two_of_twelve();
+        h.screen(80, 20);
+        read_to_the_end(&mut h, 80, 20);
+        assert!(h.screen(80, 20).contains("y send ·"));
+        h.press(KeyCode::Char('k'));
+        // Away from it before a frame.
+        for _ in 0..8 {
+            h.press(KeyCode::PageUp);
+        }
+        let screen = h.screen(80, 20);
+        assert!(!screen.contains("y send ·"), "{screen}");
+        assert!(screen.contains("j scroll"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none());
+        for _ in 0..8 {
+            h.press(KeyCode::PageDown);
+            h.screen(80, 20);
+        }
+        h.press(KeyCode::Char('y'));
+        assert_eq!(numbers(held_of(&mut h)), [100]);
+    }
+
+    /// The clock moves no row and takes no `y` away, at any age.
+    #[test]
+    fn the_age_takes_no_y_away() {
+        for w in [60, 80, 100, 120] {
+            let batch = |pad: usize| {
+                let mut b = (*batch_of(12, &["lock it"], vec![Write::Lock], &[])).clone();
+                b.issues[0].title = "x".repeat(pad);
+                // The longest login GitHub gives: the widest row.
+                if pad == 20 {
+                    b.viewer = "a-login-of-the-longest-length-github-ha".into();
+                }
+                Arc::new(b)
+            };
+            for pad in [1, 20, 40] {
+                let mut h = sending(batch(pad));
+                h.screen(w, 20);
+                read_to_the_end(&mut h, w, 20);
+                let edge = |s: &str| {
+                    let top = s.lines().find(|l| l.contains("┌ Send 12")).expect("a box");
+                    top.chars().position(|c| c == '┌')
+                };
+                let now = h.screen(w, 20);
+                for secs in [0, 59, 61, 600, 3_700, 200_000] {
+                    h.app.set_now(NOW + secs * 1_000);
+                    let screen = h.screen(w, 20);
+                    assert!(screen.contains("y send ·"), "{w} {pad} {secs}\n{screen}");
+                    assert_eq!(edge(&screen), edge(&now), "{w} {pad} {secs}");
+                }
+            }
+        }
+    }
+
+    /// The end of the list with unread rows above: the dialog says how
+    /// many, and each key it names does something until `y` is there.
+    #[test]
+    fn rows_not_read_above_are_said() {
+        let lines = ["close it as not planned", "lock it as spam"];
+        for changed in [&[][..], &[0, 11]] {
+            let up = if changed.is_empty() { "k" } else { "up" };
+            let mut h = sending(batch_of(12, &lines, vec![Write::Lock], changed));
+            h.screen(80, 20);
+            for _ in 0..20 {
+                h.press(KeyCode::PageDown);
+            }
+            let screen = h.screen(80, 20);
+            assert!(screen.contains("lines above not read"), "{screen}");
+            assert!(screen.contains(&format!("{up} scroll ·")), "{screen}");
+            let mut one = false;
+            for i in 0..=200 {
+                assert!(i < 200, "y never comes");
+                let screen = h.screen(80, 20);
+                one |= screen.contains("⋯ 1 line above not read");
+                let key = if screen.contains("y send ·") {
+                    break;
+                } else if screen.contains("j scroll ·") {
+                    KeyCode::Char('j')
+                } else if screen.contains("up scroll ·") {
+                    KeyCode::Up
+                } else if screen.contains("k scroll ·") {
+                    KeyCode::Char('k')
+                } else {
+                    panic!("no key\n{screen}");
+                };
+                h.press(key);
+                assert_ne!(h.screen(80, 20), screen, "{i}: {key:?} does nothing");
+            }
+            assert!(one, "one line");
+        }
+        // Rows to read on both sides: those below come first.
+        let mut h = sending(batch_of(12, &lines, vec![Write::Lock], &[]));
+        h.screen(80, 20);
+        h.press(KeyCode::PageDown);
+        h.press(KeyCode::PageDown);
+        let screen = h.screen(80, 20);
+        assert!(screen.contains("more lines"), "{screen}");
+        assert!(!screen.contains("above not read"), "{screen}");
+        // All read, and nothing to send: the hint goes on to where the
+        // list does.
+        let mut h = sending(batch_of(
+            12,
+            &lines,
+            vec![Write::Lock],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        ));
+        let first = h.screen(80, 20);
+        assert!(first.contains("j scroll ·"), "{first}");
+        read_to_the_end(&mut h, 80, 20);
+        let last = h.screen(80, 20);
+        assert!(!last.contains("y send ·"), "{last}");
+        assert!(last.contains("up scroll ·"), "{last}");
+        assert!(last.contains("the end of the list"), "{last}");
+    }
+
+    /// Other rows than those a frame showed are not read: after another
+    /// width, and after `k` when the list takes another number of rows.
+    #[test]
+    fn rows_wrapped_again_are_not_read() {
+        let lines = ["close it as not planned", "lock it as spam"];
+        let mut h = sending(batch_of(12, &lines, vec![Write::Lock], &[]));
+        h.screen(80, 20);
+        read_to_the_end(&mut h, 80, 20);
+        assert!(h.screen(80, 20).contains("y send ·"));
+        // Short rows: they do not wrap at 60, and still they were not
+        // shown as they are there.
+        assert!(!h.screen(60, 20).contains("y send ·"));
+        // A wider screen than the box wraps nothing again.
+        let mut h = sending(batch_of(12, &lines, vec![Write::Lock], &[]));
+        h.screen(100, 20);
+        read_to_the_end(&mut h, 100, 20);
+        assert!(h.screen(140, 20).contains("y send ·"));
+        let mut other = 0;
+        for pad in 30..60 {
+            let mut b = (*batch_of(12, &lines, vec![Write::Lock], &[11])).clone();
+            let what = format!("jo-ochre (member) commented {}", "x".repeat(pad));
+            b.issues[11].changed = Some(what);
+            let mut h = sending(Arc::new(b));
+            h.screen(80, 20);
+            read_to_the_end(&mut h, 80, 20);
+            assert!(h.screen(80, 20).contains("y send ·"), "{pad}");
+            h.press(KeyCode::Char('k'));
+            let screen = h.screen(80, 20);
+            assert!(screen.contains("y sends 24 writes"), "{screen}");
+            if !screen.contains("y send ·") {
+                assert!(screen.contains("above not read"), "{screen}");
+                other += 1;
+            }
+        }
+        assert!((1..30).contains(&other), "{other} of 30 wrap otherwise");
+    }
+
+    /// The issue view's own confirm: what covered it leaves it not armed.
+    #[test]
+    fn the_issue_views_confirm_is_not_armed_by_a_covered_frame() {
+        use crate::diff_view::marks;
+        let row = queue(&staged_two())
+            .rows()
+            .find(|r| r.issue.record.number == 1219)
+            .unwrap()
+            .clone();
+        let mut h = marks::approving(IconSet::Unicode);
+        let target = marks::approve(&mut h);
+        h.press(KeyCode::Esc);
+        let mut h =
+            super::issue_view::open_with(h, super::issue_view::page(row.issue.clone(), "", None));
+        h.app
+            .update(&Update::TriageQueue(Arc::new(queue(&staged_two()))));
+        h.drawn(120, 34);
+        h.press(KeyCode::Char('='));
+        h.screen(120, 34);
+        h.press(KeyCode::Enter);
+        let items = sent(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::TriageStage { items } => Some(items),
+                _ => None,
+            })
+            .expect("staged");
+        h.app.update(&answered(&items[0]));
+        let mut b = (*batch_of(1, &["lock it as spam"], vec![Write::Lock], &[])).clone();
+        b.issues[0].id = row.issue.id.clone();
+        h.app.update(&Update::TriagePrepared(Arc::new(b)));
+        assert!(h.screen(120, 34).contains("y send ·"));
+        marks::confirmed(&mut h, target);
+        h.app.update(&Update::ViewedRefused {
+            pr: marks::two().pr,
+            message: "the PR has new commits".into(),
+        });
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("no Viewed mark was sent"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none(), "its frame was covered");
+        h.screen(120, 34);
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_some());
+    }
+
+    /// A comment shows its first rows, and how many more there are: the
+    /// user wrote or chose it.
+    #[test]
+    fn a_comments_first_rows_show() {
+        let body = |n: usize| {
+            let rows: Vec<String> = (1..=n).map(|i| format!("row {i} of it")).collect();
+            Write::Comment {
+                body: rows.join("\n"),
+                asks_info: false,
+            }
+        };
+        let line = "comment on ochre-labs/api-gateway#100";
+        for (n, shown, more) in [
+            (1, 1, None),
+            (4, 4, None),
+            (5, 3, Some("2 more lines")),
+            (9, 3, Some("6 more lines")),
+        ] {
+            let mut h = sending(batch_of(1, &[line], vec![body(n)], &[]));
+            let screen = h.screen(80, 34);
+            for i in 1..=n {
+                let there = screen.contains(&format!("row {i} of it"));
+                assert_eq!(there, i <= shown, "{n}: {i}\n{screen}");
+            }
+            assert_eq!(screen.contains("more line"), more.is_some(), "{screen}");
+            assert!(more.is_none_or(|m| screen.contains(m)), "{screen}");
+            h.press(KeyCode::Char('y'));
+            assert!(held_of(&mut h).is_some(), "{n}");
+        }
+    }
+
+    /// One dialog at a time: the marks' question waits for Triage's, and a
+    /// report over Triage's dialog leaves it not armed.
+    #[test]
+    fn no_dialog_arms_the_one_below_it() {
+        use crate::diff_view::marks;
+        let prepared_batch = || batch_of(1, &["lock it as spam"], vec![Write::Lock], &[]);
+        // An approve with marks runs; the user opens Triage's send.
+        let triage_over_approve = || {
+            let mut h = marks::approving(IconSet::Unicode);
+            let target = marks::approve(&mut h);
+            h.press(KeyCode::Esc);
+            let mut h = open_with(h, queue(&staged_two()));
+            h.screen(120, 34);
+            h.press(KeyCode::Char('w'));
+            (h, target)
+        };
+        let (mut h, target) = triage_over_approve();
+        marks::refused(&mut h, target, false);
+        assert_eq!(marks::sends(&mut h), [], "the marks' question waits");
+        h.app.update(&Update::TriagePrepared(prepared_batch()));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("Send 1 staged decision"), "{screen}");
+        h.press(KeyCode::Char('n'));
+        assert_eq!(marks::sends(&mut h), [Command::PrepareViewed(marks::two())]);
+
+        let (mut h, target) = triage_over_approve();
+        h.app.update(&Update::TriagePrepared(prepared_batch()));
+        h.screen(120, 34);
+        marks::confirmed(&mut h, target);
+        h.app.update(&Update::ViewedRefused {
+            pr: marks::two().pr,
+            message: "the PR has new commits".into(),
+        });
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("no Viewed mark was sent"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_none(), "its frame was covered");
+        h.screen(120, 34);
+        h.press(KeyCode::Char('y'));
+        assert!(held_of(&mut h).is_some());
+    }
+
     /// `w`: the dialog opens at once while every staged issue is read
     /// again; then each write in words, an issue that changed held until
     /// kept, default No. `y` sends without the held issue.
@@ -47455,7 +48434,42 @@ mod triage_view {
             ],
         });
         h.app.update(&Update::TriagePrepared(batch.clone()));
+        // No frame showed what it sends: `y` held down sends nothing.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('y'));
+        }
+        let sends = |c: &Command| matches!(c, Command::TriageSend { .. });
+        assert!(!sent(&mut h).iter().any(sends));
+        // Too few rows: it does not arm.
+        let tiny = h.screen(120, 6);
+        assert!(tiny.contains("too small: enlarge"), "{tiny}");
+        h.press(KeyCode::Char('y'));
+        assert!(!sent(&mut h).iter().any(sends));
+        // Opened again: that frame was of the question before.
+        h.screen(120, 34);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('w'));
+        h.app.update(&Update::TriagePrepared(batch.clone()));
+        h.press(KeyCode::Char('y'));
+        assert!(!sent(&mut h).iter().any(sends));
+        // Keys that send nothing never close it.
+        for key in [
+            KeyCode::Char('x'),
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Char('j'),
+            KeyCode::Tab,
+            KeyCode::PageDown,
+        ] {
+            h.press(key);
+            assert!(h.screen(120, 34).contains("Send 2 staged"), "{key:?}");
+        }
         insta::assert_snapshot!("triage_send_dialog", h.screen(120, 34));
+        h.app.handle_key(KeyEvent::new(
+            KeyCode::Char('y'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        assert!(!sent(&mut h).iter().any(sends), "Ctrl-Y is no `y`");
         h.press(KeyCode::Char('y'));
         let got = sent(&mut h);
         let Some(Command::TriageSend { held, .. }) = got
@@ -47489,6 +48503,7 @@ mod triage_view {
                 refresh_failed: None,
             }],
             done: true,
+            token_refused: false,
             stopped: Some("not sent: the answer to the step before was lost".into()),
         })));
         insta::assert_snapshot!("triage_sent", h.screen(120, 34));
@@ -47517,6 +48532,7 @@ mod triage_view {
                 })
                 .collect(),
             done: true,
+            token_refused: false,
             stopped: None,
         }))
     }
@@ -47535,6 +48551,8 @@ mod triage_view {
     /// The prepare step's answer, `y`, then the send's end.
     fn confirmed(h: &mut Harness, s: &ngt_core::triage::Stage, end: &Update) {
         prepared(h, s);
+        // `y` waits for a frame that shows the question.
+        h.screen(120, 34);
         h.press(KeyCode::Char('y'));
         let got = sent(h);
         assert!(
@@ -47847,6 +48865,7 @@ mod triage_view {
                 })
                 .into(),
             done: true,
+            token_refused: false,
             stopped: None,
         }));
         confirmed(&mut h, &decided, &end);
@@ -47859,6 +48878,8 @@ mod triage_view {
         )]))));
         // Its confirm in the issue view: not now, and back to the tab.
         prepared(&mut h, &s);
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("Send 1 staged decision"), "{screen}");
         h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         // No "Sent" dialog of its own here (#747).
@@ -48028,6 +49049,7 @@ mod triage_view {
                 refresh_failed: None,
             }],
             done: true,
+            token_refused: false,
             stopped: None,
         })));
         let done = h.screen(120, 34);
@@ -48053,6 +49075,7 @@ mod triage_view {
                 refresh_failed: None,
             }],
             done: true,
+            token_refused: false,
             stopped: None,
         }));
         confirmed(&mut h, &s, &end);
@@ -48086,6 +49109,7 @@ mod triage_view {
                 refresh_failed: None,
             }],
             done: true,
+            token_refused: false,
             stopped: None,
         }));
         confirmed(&mut h, &s, &end);

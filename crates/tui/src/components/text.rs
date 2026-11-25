@@ -366,6 +366,40 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
     lines
 }
 
+/// How many rows `wrap` gives the cleaned `text`, and the widest, with no
+/// copy of plain text: a list with thousands of rows is sized in a frame,
+/// and a comment at GitHub's limit is counted when it shows.
+pub fn wrap_size(text: &str, room: usize) -> (usize, usize) {
+    let room = room.max(1);
+    if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        let rows = wrap(&clean(text), room);
+        let widest = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+        return (rows.len(), widest);
+    }
+    let solid = |s: &str| s.trim_end().len();
+    if text.len() <= room {
+        return (1, solid(text));
+    }
+    // The walk of `wrap`: a byte is a cell. `row` is where the row starts.
+    let (mut rows, mut widest, mut row, mut at) = (0, 0, 0, 0);
+    let blank = |from: usize, to: usize| text[from..to].bytes().all(|b| b == b' ');
+    for word in text.split_inclusive(' ') {
+        if at - row + solid(word) > room && !blank(row, at) {
+            rows += 1;
+            widest = widest.max(solid(&text[row..at]));
+            row = at;
+        }
+        at += word.len();
+        while at - row > room {
+            rows += 1;
+            // A cut row is full, with its spaces.
+            widest = room;
+            row += room;
+        }
+    }
+    (rows + 1, widest.max(solid(&text[row..])))
+}
+
 /// `wrap` with each row measured as a whole for each word: the rule that
 /// `wrap` must keep, and too slow to run on host text.
 #[cfg(test)]
@@ -711,6 +745,27 @@ mod tests {
             }
         }
         assert!(checked > 4_000, "{checked}");
+    }
+
+    /// The size without a copy is the size of the rows: hostile text,
+    /// and each text of four words, long ones and spaces among them.
+    #[test]
+    fn the_size_of_the_rows_is_the_rows() {
+        let mut texts = hostile();
+        let words = ["a", "bb", "ccccccccccc", " ", "   ", "dddd "];
+        for i in 0..6usize.pow(4) {
+            let part = |k: u32| words[i / 6usize.pow(k) % 6];
+            let sep = [" ", "", "  "][i % 3];
+            texts.push((0..4).map(|k| format!("{}{sep}", part(k))).collect());
+        }
+        for text in &texts {
+            for room in [0, 1, 2, 3, 4, 5, 8, 13] {
+                let rows = wrap(&clean(text), room);
+                let widest = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+                let size = (rows.len(), widest);
+                assert_eq!(wrap_size(text, room), size, "{text:?} at {room}");
+            }
+        }
     }
 
     /// The pieces of ASCII text are its bytes, one cell each, with no

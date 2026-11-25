@@ -2033,6 +2033,8 @@ pub struct Sent {
     /// Why the rest was not sent (a lost answer, a permission or rate
     /// limit error).
     pub stopped: Option<String>,
+    /// The host refused the token: the rest was not sent.
+    pub token_refused: bool,
 }
 
 pub mod send;

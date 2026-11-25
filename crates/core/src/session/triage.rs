@@ -279,10 +279,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                 } else {
                     super::logged("cannot prepare the triage send", &e)
                 };
-                self.send(Update::TriageRefused(format!(
-                    "{message}; nothing was sent"
-                )))
-                .await
+                let message = format!("{message}; nothing was sent");
+                let message = self.said_with_token(message, &e);
+                self.send(Update::TriageRefused(message)).await
             }
         }
     }
@@ -336,6 +335,13 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
+        }
+        let mut sent = sent;
+        if let Some(why) = &mut sent.stopped
+            && sent.token_refused
+            && self.reread_token()
+        {
+            why.push_str(&format!(" ({}: try again)", super::TOKEN_READ_AGAIN));
         }
         let told = self.send(Update::TriageSent(Arc::new(sent))).await && self.send_triage().await;
         if let Some(index) = (0..self.issue_tabs.tabs.len()).find(|i| self.is_triage(*i)) {

@@ -153,6 +153,21 @@ for the diff's next leave, and the report names both writes. No key sends
 the approve alone: the dialog stays a yes or a no. Where the marks do not
 fit on the screen, the dialog is the approve's alone.
 
-`y` in the dialog of any write waits for a frame that showed the question
-after the check: an update is drawn at the frame limit, a key is taken at
-once, and a `y` between them approved a text nobody saw.
+`y` in the dialog of any write (a review write, a merge, a re-run, the
+Viewed marks, Triage's send) waits for a frame that showed all of the
+question after the check, and does not arm on a screen too small for it.
+All of it, except the end of a long text the user wrote or chose (also a
+saved reply, or a text staged before): a review's text shows its first
+rows, up to 8, fewer on a short screen, Triage's comment its first 3, and
+the dialog says how many more lines there are. For a saved or staged text
+that is weaker: the user may not have read it lately. Triage's list scrolls
+under the count of writes, the account and the age of the read; `y` waits
+until each of its rows was on the screen, wrapped as it is now. `k` and `d`
+act on a changed issue only while all of it is on the screen, and after `k`
+its rows wait for a frame that shows them as kept. A question of the app waits while the view under it has a dialog
+open or takes typed keys, and what covers a view leaves its dialog not
+armed. In every write's dialog `y` and `Y` send, `n`, `q`, Esc, Enter and
+Ctrl-C close, and no other key closes it, but Triage's `d`, which drops
+the decision and ends the question.
+An update is drawn at the frame limit, a key is taken at once: a `y`
+between them approved a text nobody saw.

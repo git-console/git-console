@@ -453,10 +453,10 @@ async fn a_held_undo_names_what_came_after_the_send() {
     tui.press(KeyCode::Char('w')).await;
     tui.until("y sends 0 writes").await;
     let screen = tui.screen();
-    assert!(
-        screen.contains("rakhimovv (reporter) commented"),
-        "{screen}"
-    );
+    // The dialog wraps the words.
+    let words = "changed since you decided: rakhimovv (reporter) ";
+    assert!(screen.contains(words), "{screen}");
+    assert!(screen.contains("│ commented "), "{screen}");
     assert!(!screen.contains("closed it"), "{screen}");
     assert_eq!(host.lock().unwrap().writes.len(), 2);
     drop(tui);

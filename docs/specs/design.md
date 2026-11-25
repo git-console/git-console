@@ -2207,11 +2207,38 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the keys do not fit, the dialog is the approve's alone. The approve goes
   first; a refused or lost approve sends no mark: they wait, and if the
   diff left meanwhile their own question comes. New commits while the
-  question is open take the marks out. The report names both writes. `y`
-  in any write's dialog waits for a frame that showed the question. In
-  the change since my review the header says `· 1 to
-  send` too, and `V` keeps its cell, blank, on a file that is not the
-  PR's.
+  question is open take the marks out. The report names both writes. In
+  the change since my review the header says `· 1 to send` too, and `V`
+  keeps its cell, blank, on a file that is not the PR's.
+- Every write's dialog (a review write, a merge, a re-run, the marks' own
+  question, Triage's send; NEX-441, ADR 0019):
+  - `y` works only after a frame that showed all of what it sends, as it
+    is now. A key that changes what `y` sends takes that back.
+  - A list longer than the screen scrolls (`j`, `k`, the arrows, the wheel,
+    pages). `y` is offered once each of its rows was on the screen, wrapped
+    as it is now. The count of writes, the account and the age of the read
+    stay above it. `k` is "keep" while a decision changed; Up scrolls then.
+  - The last row says how many lines are below, or, when all below was
+    read, `N lines above not read`. The border names a key that scrolls to
+    them, never one that does nothing.
+  - `k` and `d` act on the changed issue with the cursor. Each scroll keeps
+    it on the screen: when it leaves, the nearest changed issue that is
+    fully shown takes the cursor; with none, the two keys do nothing and
+    are not offered. An issue taller than the screen counts as shown by the
+    rows that name it and say that it changed. Both wait for a frame that
+    showed the cursor there.
+  - Only the end of a long text the user wrote or chose can be cut (a saved
+    reply and a staged text too): a review's after up to 8 rows, fewer on a
+    short screen, Triage's comment after 3. The dialog says how many more
+    lines there are, and a cut text goes without the Viewed marks.
+  - On a screen too small for it the title says `too small: enlarge`, and
+    `y` does nothing.
+  - `y` and `Y` send. `n`, `q`, Esc, Enter and Ctrl-C close. No other key
+    closes it, but Triage's `d`: it drops the decision, so the question
+    ends (`w` asks again for the rest).
+  - One dialog at a time: a question of the app waits while the view under
+    it has a dialog open or takes typed keys. What covers a view leaves its
+    dialog not armed.
 - The diff's links, gap steps and thread text (NEX-301). A hunk's
   `lines 82-86` is a terminal link to `blob/<head>/<path>#L82-L86`, the
   sticky head's too; not for a hunk that only removes, a new file's

@@ -1873,6 +1873,12 @@ impl Component for IssueView {
         index >= TRIAGE_FROM && self.issue().is_some()
     }
 
+    fn disarm(&self) {
+        if let Some(t) = &self.triage {
+            t.disarm();
+        }
+    }
+
     fn typing(&self) -> bool {
         self.triage.as_ref().is_some_and(|t| t.typing())
     }
