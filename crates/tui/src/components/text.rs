@@ -20,7 +20,22 @@ pub fn width(s: &str) -> usize {
     if s.is_ascii() {
         return s.bytes().filter(|b| !b.is_ascii_control()).count();
     }
+    // One cell a letter (`one_cell`).
+    if s.chars().all(|c| c.is_ascii() || one_cell(c)) {
+        return s.chars().filter(|c| !c.is_ascii_control()).count();
+    }
     pieces(&Span::raw(s)).map(|(_, _, cells)| cells).sum()
+}
+
+/// A letter of Latin-1 and Latin Extended (U+00A0 to U+024F) but the
+/// soft hyphen (#744): ratatui draws each in one cell, and none joins the
+/// letter before or after it into one piece (none is a mark, a joiner or
+/// a prepended sign). Text of these and ASCII needs no walk over letters
+/// and marks, which took 5 times as long as ASCII for prose with some
+/// accents. `latin_pieces_are_the_pieces_ratatui_draws` holds every one
+/// to ratatui.
+fn one_cell(c: char) -> bool {
+    matches!(c, '\u{a0}'..='\u{24f}') && c != '\u{ad}'
 }
 
 /// The cells ratatui draws for `span`.
@@ -52,10 +67,17 @@ pub fn pieces<'a>(span: &'a Span<'a>) -> impl Iterator<Item = (usize, &'a str, u
             .filter(|(_, b)| !b.is_ascii_control())
             .map(move |(at, _)| (at, &text[at..=at], 1))
     });
-    let drawn = ascii.is_none().then(|| drawn_pieces(span));
+    // Latin letters as ASCII: one piece of one cell each (`one_cell`).
+    let latin = (ascii.is_none() && text.chars().all(|c| c.is_ascii() || one_cell(c))).then(|| {
+        text.char_indices()
+            .filter(|(_, c)| !c.is_ascii_control())
+            .map(move |(at, c)| (at, &text[at..at + c.len_utf8()], 1))
+    });
+    let drawn = (ascii.is_none() && latin.is_none()).then(|| drawn_pieces(span));
     ascii
         .into_iter()
         .flatten()
+        .chain(latin.into_iter().flatten())
         .chain(drawn.into_iter().flatten())
 }
 
@@ -868,6 +890,47 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// #744: every letter that `pieces` takes as one cell with no walk is
+    /// one piece of one cell to ratatui, alone, between letters, spaces
+    /// and controls, before and after each other such letter, and in the
+    /// hostile texts: a ratatui or a Unicode version that joins one of
+    /// them fails here. The letters just outside the range are not taken.
+    #[test]
+    fn latin_pieces_are_the_pieces_ratatui_draws() {
+        let latin: Vec<char> = ('\u{a0}'..='\u{24f}').filter(|c| one_cell(*c)).collect();
+        assert_eq!(latin.len(), 431);
+        assert!(!one_cell('\u{ad}') && !one_cell('\u{9f}') && !one_cell('\u{250}'));
+        let same = |text: &str| {
+            let span = Span::raw(text);
+            assert_eq!(
+                pieces(&span).collect::<Vec<_>>(),
+                drawn_pieces(&span).collect::<Vec<_>>(),
+                "{text:?}"
+            );
+            assert_eq!(
+                width(text),
+                drawn_pieces(&span).map(|(_, _, c)| c).sum::<usize>(),
+                "{text:?}"
+            );
+        };
+        let all: String = latin.iter().collect();
+        same(&all);
+        same(&format!("a\r\n{all}\tb\u{7f} {all}\u{1b}[2J"));
+        for &a in &latin {
+            for &b in &latin {
+                same(&format!("{a}{b}"));
+            }
+            for n in ["x", " ", "\r\n", "\t", "1"] {
+                same(&format!("{n}{a}{n}"));
+            }
+        }
+        for s in hostile() {
+            same(&format!("{s} für Größe {s}ñ"));
+        }
+        // A mark after a Latin letter joins it: such text takes the walk.
+        same("e\u{301}é\u{301}");
     }
 
     /// #688: `width` is the cells ratatui draws, for every hostile text,

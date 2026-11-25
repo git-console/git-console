@@ -1521,6 +1521,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Text with Latin letters such as `é`, `ß` or `ñ` is measured and
+  wrapped nearly as fast as plain ASCII (#744): a 65 KB comment of prose
+  with some accents wrapped in 1.8 ms, now 0.7 ms; a review thread at
+  GitHub's limit in 111 ms, now 54 ms.
 - A PR's stored text shows about 3 ms after Enter, not 12 (#787): the
   cache's answer no longer waits for the frame limit, as a row's preview
   already did not.
