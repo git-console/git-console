@@ -909,6 +909,7 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             review_known,
             ci_state,
             ci_known,
+            row: None,
             author_kind: author_kind(f.author.as_ref().map(|a| a.typename.as_str())),
             author_login: f.author.map(|a| a.login),
         });

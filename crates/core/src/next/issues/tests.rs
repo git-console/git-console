@@ -109,6 +109,7 @@ fn fix(number: u64, by: &str) -> FixPr {
         review_known: true,
         ci_state: Some(CiState::Success),
         ci_known: true,
+        row: None,
         author_login: Some(by.into()),
         author_kind: AuthorKind::User,
     }

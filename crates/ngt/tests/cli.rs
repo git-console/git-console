@@ -7480,14 +7480,28 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         for w in want {
             check(rows.iter().find(|i| i["number"] == w.0).unwrap(), w);
         }
+        // #714: GitHub's rollup of each fix PR says passing. Only #15's own
+        // row, read after the tab, has a check: the others say why not.
+        let ci = |item: &serde_json::Value, n: u64| {
+            let want = match n {
+                105 => ("success", serde_json::Value::Null),
+                _ => ("unknown", "not_checked".into()),
+            };
+            let fix = &item["fixes"][0];
+            assert_eq!(fix["ci"], want.0, "#{n}: {fix}");
+            assert_eq!(fix["ci_unknown"], want.1, "#{n}: {fix}");
+        };
         for w in want {
             let issue = format!("org/app#{}", w.0);
             let out = sb.run(&["issue", "status", &issue, "--json"], &[]);
             assert_eq!(out.status.code(), Some(0), "{out:?}");
-            check(&masked_times(&out)["items"][0], w);
+            let status = masked_times(&out);
+            check(&status["items"][0], w);
+            ci(&status["items"][0], w.0);
             let tool = mcp.call("issue_status", serde_json::json!({ "issue": issue }));
             assert_eq!(tool["isError"], false, "{tool}");
             check(&tool["structuredContent"]["items"][0], w);
+            ci(&tool["structuredContent"]["items"][0], w.0);
         }
         let (code, _, stderr) = mcp.finish();
         assert_eq!(code, Some(0), "{stderr}");

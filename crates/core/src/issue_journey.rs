@@ -517,6 +517,7 @@ mod tests {
             review_known: true,
             ci_state: None,
             ci_known: true,
+            row: None,
             author_login: Some("dev".into()),
             author_kind: AuthorKind::User,
         }

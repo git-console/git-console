@@ -362,6 +362,12 @@ actionable.
   from one fast status, a maintainer approves, the check finds 0 waiting
   and PENDING. `ci_at_ms` is a walk's start for every page, so it dates
   no page's own read.
+- A linked PR (`FixPr`, `LinkingPr`) is shown through `ci_now` (#714),
+  never from its raw rollup: the links hold no head, so only the PR's own
+  row, read at or after them, answers for "passing" and "no checks". An
+  issue tab on screen is read every 30 s and the PR's section is not, so
+  these PRs mostly say "not checked"; a stored head (a schema step) would
+  let an older check of the same head answer.
 - A read that can take minutes must not hold the section's sync slot
   (`pending`): `Early::wanted` ends the checks when the user wants it.
 - The approval check of a sync (NEX-310) is `Approvals` (what it asked,

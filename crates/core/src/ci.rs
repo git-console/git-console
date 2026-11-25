@@ -37,6 +37,70 @@ pub enum CiNow {
     Unknown(Why),
 }
 
+/// A PR head's CI as its row in the cache holds it: what `at` needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadCi {
+    /// The host's rollup; `None` with `known`: no checks.
+    pub state: Option<ngt_proto::CiState>,
+    /// The last answer said what the head's CI is.
+    pub known: bool,
+    /// Workflows that wait for approval on the head; `None`: not read for
+    /// it, or not countable.
+    pub waiting: Option<u64>,
+    /// Why `waiting` does not say whether workflows wait (#658).
+    pub waiting_not_known: Option<Why>,
+    pub head_at_ms: Option<i64>,
+    pub retention: Retention,
+}
+
+impl HeadCi {
+    /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
+    /// than the repo keeps CI history is unknown, not "none".
+    /// Workflows that wait for approval make "passing" or "no checks"
+    /// "expected": their checks never ran (NEX-89). With no answer about
+    /// them for this head, passing and "no checks" are unknown (#658).
+    pub fn at(&self, now_ms: i64) -> CiNow {
+        use ngt_proto::CiState;
+        match self.state {
+            _ if !self.known => CiNow::Unknown(Why::NotRead),
+            Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
+            Some(CiState::Success) | None if self.waiting_not_known.is_some() => {
+                CiNow::Unknown(self.waiting_not_known.unwrap_or(Why::NotChecked))
+            }
+            Some(s) => CiNow::Known(Some(s)),
+            None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
+                CiNow::Unknown(Why::MayHaveExpired)
+            }
+            None => CiNow::Known(None),
+        }
+    }
+
+    fn waits(&self) -> bool {
+        self.waiting.is_some_and(|n| n > 0)
+    }
+}
+
+/// The CI of a PR that an issue links (#714), from GitHub's rollup at the
+/// links' read (`None`: not known) and the PR's own `row`, when its CI was
+/// read at or after that. The newer read decides. A rollup with no check
+/// for workflows that wait for approval is never "passing" or "no checks":
+/// the links do not say which head it is of, so an older row's check does
+/// not answer for it.
+pub fn linked(
+    rollup: Option<Option<ngt_proto::CiState>>,
+    row: Option<&HeadCi>,
+    now_ms: i64,
+) -> CiNow {
+    if let Some(row) = row.filter(|r| r.known) {
+        return row.at(now_ms);
+    }
+    match rollup {
+        None => CiNow::Unknown(Why::NotRead),
+        Some(Some(ngt_proto::CiState::Success) | None) => CiNow::Unknown(Why::NotChecked),
+        Some(Some(s)) => CiNow::Known(Some(s)),
+    }
+}
+
 /// Why CI is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {

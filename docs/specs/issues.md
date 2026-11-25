@@ -165,7 +165,12 @@ Built (NEX-422): the facts come from the row; the description and the
 first member reply from one cache read (`Command::IssuePreview`), never
 from the host. Fix lists each closing PR read, the one the row shows
 first, with its review and CI at the read (open threads are not read by
-the tab sync, so they are left out); a PR not read is counted. With no
+the tab sync, so they are left out); a PR not read is counted. The CI is
+that of the PR's own stored row when that was read at or after the closing
+PRs (#714). GitHub's rollup of a closing PR can say passing, or no checks,
+while workflows wait for approval, and the tab sync does not read its head.
+So "CI passing" and "no checks" come only from that row, with its check
+(`cache-schema.md`, rule 26); else the Fix says "CI not checked". With no
 PR, Fix says what closed the issue, never "closed by hand" ("closed by
 alice, no PR links it", "closed by commit 4f2a91c, and no PR links
 it"). Ship words every `Ship` (not merged, merged and not released,
@@ -346,8 +351,8 @@ PRs, `issue_fixes`):
 "Mine" is the PR's author login, the account's login. For rules 1 and
 2 a PR in my PRs' search speaks through its own `:next` row
 (`ci_failed_on_mine`, `changes_requested_on_mine`), so the two lanes
-never disagree; else the closing PR's CI and review at the tab read
-count. Not known: the closing PRs were not read; GitHub links more PRs
+never disagree; else the closing PR's review at the tab read counts, and
+its CI as the Fix says it. Not known: the closing PRs were not read; GitHub links more PRs
 than ngt read and no PR read gives a rule; a PR of mine whose CI or
 review was not known at the read and that is not in my PRs' search.
 "No PR yet" is no rule: the Assigned tab lists those.

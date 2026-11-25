@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ngt_proto::{CiState, IssueId, PrState, ReviewDecision};
+use ngt_proto::{IssueId, PrState, ReviewDecision};
 
 pub use super::asks::{AskState, Asked};
 use super::asks::{Word, ask_state};
 use super::{NextRow, Reason};
 use crate::cache::{StoredIssue, StoredIssueDetail, SyncStatus};
+use crate::ci::{CiNow, Why};
 use crate::issues::{FixPr, Tab};
 
 /// Most mentioned issues a `:next` sync reads the detail of, 1 point
@@ -248,12 +249,13 @@ fn fix_needs(
         .author_login
         .as_deref()
         .is_some_and(|l| l.eq_ignore_ascii_case(me));
-    // My PR not in my PRs' search: the closing PR's state at the tab read.
+    // My PR not in my PRs' search: the closing PR's state at the tab read,
+    // or its own row's CI when that is newer (#714).
     if mine && !mine_ids.contains(&key) {
-        match (pr.ci_known, pr.ci_state) {
-            (true, Some(CiState::Failure | CiState::Error)) => needs.push(FixNeed::CiFailed),
-            (true, _) => {}
-            (false, _) => unknown = true,
+        if pr.ci_failing() {
+            needs.push(FixNeed::CiFailed);
+        } else if pr.ci_now(0) == CiNow::Unknown(Why::NotRead) {
+            unknown = true;
         }
         match (pr.review_known, pr.review_decision) {
             (true, Some(ReviewDecision::ChangesRequested)) => needs.push(FixNeed::ChangesRequested),

@@ -921,7 +921,7 @@ impl IssueView {
             if pr.state == PrState::Open {
                 let words: Vec<&str> = [
                     (state != FixState::Approved).then(|| review_words(pr)),
-                    (state != FixState::Failing).then(|| ci_words(pr)),
+                    (state != FixState::Failing).then(|| ci_words(pr, ctx.now_ms)),
                 ]
                 .into_iter()
                 .flatten()

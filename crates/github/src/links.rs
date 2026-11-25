@@ -240,6 +240,7 @@ pub fn links_from(host: &ngt_proto::Host, data: NodesData) -> Result<Vec<IssueLi
                     created_at_ms,
                     review: review(p.review_decision.as_deref()),
                     ci: None,
+                    row: None,
                 });
             }
             issues.push(Issue {

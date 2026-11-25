@@ -8944,6 +8944,146 @@ mod waiting {
         assert!(due(&cache).await.is_empty());
     }
 
+    /// #714: the closing PR of an issue and a PR that links an issue are
+    /// passing, or have no checks, only by their own row: read at or after
+    /// the links, with a check for its head. The newer read decides; a
+    /// rollup that needs no check shows as it is.
+    #[tokio::test]
+    async fn a_linked_pr_passes_only_by_its_own_row_and_check() {
+        use crate::ci::Why;
+        use crate::links::{Issue, LinkingPr, Links};
+        use crate::next::Source;
+        let dir = Dir::new("waiting-linked");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mine = Source::Mine.section().key;
+        let success = Some(CiState::Success);
+        let failure = Some(CiState::Failure);
+        let unchecked = CiNow::Unknown(Why::NotChecked);
+        // `None`: a word new to ngt.
+        let linked = async |at: i64, rollup: Option<Option<CiState>>| {
+            let mut i = issues::issue(1, 7, at);
+            let fix = &mut i.fixes.as_mut().unwrap().prs[0];
+            fix.node_id = "PR_1_1".into();
+            (fix.state, fix.merged_at_ms, fix.merge_oid) = (PrState::Open, None, None);
+            (fix.ci_state, fix.ci_known) = (rollup.flatten(), rollup.is_some());
+            let tab = issues::tab("t", at, true, vec![i]);
+            cache.record_issue_tab(tab).await.unwrap();
+            let linking = |id: &str| LinkingPr {
+                node_id: id.into(),
+                repo: "o/r".into(),
+                number: 1,
+                title: "A fix".into(),
+                author: None,
+                author_kind: ngt_proto::AuthorKind::User,
+                draft: false,
+                created_at_ms: 1,
+                review: None,
+                ci: rollup,
+                row: None,
+            };
+            let links = Links {
+                issues: vec![Issue {
+                    repo: "o/r".into(),
+                    number: 7,
+                    prs: vec![linking("PR_1_99"), linking("PR_1_1")],
+                    more: false,
+                }],
+                more_issues: false,
+            };
+            let node_id = "PR_1_2".into();
+            let read = crate::provider::IssueLinks { node_id, links };
+            cache.record_links(at, vec![(read, 10)]).await.unwrap();
+        };
+        // The PR that links the issue too, #2, is in my search from the
+        // start; the linked PR, #1, comes to another section.
+        cache
+            .record_section_fetch(fetch(
+                &mine,
+                1,
+                true,
+                vec![with_ci(pr(1, 2, "b", 10), failure, None)],
+            ))
+            .await
+            .unwrap();
+        let list = async |at, ci| {
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![row(ci)]))
+                .await
+                .unwrap();
+        };
+        let check = async |at, ci, waiting| {
+            cache
+                .record_waiting(at, vec![read(A, ci, Some(waiting))])
+                .await
+                .unwrap();
+        };
+        let shown = async || -> CiNow {
+            let tab = cache.issue_tab("t".into(), 10).await.unwrap();
+            let fix = &tab.issues[0].record.fixes.as_ref().unwrap().prs[0];
+            let inputs = cache.next_inputs(10).await.unwrap();
+            let links = inputs.mine[0].details.as_ref().unwrap().links.as_ref();
+            let prs = &links.unwrap().0.issues[0].prs;
+            assert_eq!(
+                prs[0].ci_now(NOW),
+                crate::ci::linked(prs[0].ci, None, NOW),
+                "a PR with no row takes no other PR's"
+            );
+            assert_eq!(fix.ci_now(NOW), prs[1].ci_now(NOW), "one rule");
+            let failing = fix.ci_now(NOW) == CiNow::Known(failure);
+            assert_eq!(
+                crate::issues::FixState::of(fix) == crate::issues::FixState::Failing,
+                failing,
+                "the fix says what its CI says"
+            );
+            fix.ci_now(NOW)
+        };
+        // No row: only what needs no check.
+        for (rollup, want) in [
+            (Some(success), unchecked),
+            (Some(None), unchecked),
+            (Some(failure), CiNow::Known(failure)),
+            (None, CiNow::Unknown(Why::NotRead)),
+        ] {
+            linked(100, rollup).await;
+            assert_eq!(shown().await, want, "{rollup:?}");
+        }
+        linked(101, Some(success)).await;
+        // A row and its check from before the links answer for a head the
+        // links may not be of.
+        list(50, success).await;
+        check(60, success, 0).await;
+        assert_eq!(details(&cache).await.ci(NOW), CiNow::Known(success));
+        assert_eq!(shown().await, unchecked, "an older row");
+        // At the read or after it, the row's CI and its check decide.
+        list(101, success).await;
+        assert_eq!(shown().await, CiNow::Known(success));
+        check(110, success, 2).await;
+        assert_eq!(shown().await, CiNow::Known(Some(CiState::Expected)));
+        list(120, failure).await;
+        assert_eq!(shown().await, CiNow::Known(failure));
+        list(130, success).await;
+        check(140, Some(CiState::Pending), 0).await;
+        assert_eq!(shown().await, unchecked, "a row that is not checked");
+        list(150, None).await;
+        check(160, None, 0).await;
+        assert_eq!(shown().await, details(&cache).await.ci(NOW), "no checks");
+        // A newer read of the links is not answered by that row.
+        linked(200, Some(None)).await;
+        assert_eq!(shown().await, unchecked);
+        linked(300, Some(failure)).await;
+        assert_eq!(shown().await, CiNow::Known(failure));
+        // A row whose CI was not read says nothing.
+        let mut unread = row(success);
+        unread.details.as_mut().unwrap().ci_known = false;
+        unread.details.as_mut().unwrap().ci_state = None;
+        unread.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+        cache
+            .record_section_fetch(fetch("s", 400, true, vec![unread]))
+            .await
+            .unwrap();
+        assert_eq!(shown().await, CiNow::Known(failure));
+    }
+
     /// #658 review: a head the host does not answer for is not counted, for
     /// that head and rollup; a row whose head moved keeps what it has. An
     /// answer with no suites (`waiting` not read) stores nothing.
@@ -23835,6 +23975,7 @@ mod issues {
                     review_known: true,
                     ci_state: Some(CiState::Success),
                     ci_known: true,
+                    row: None,
                     author_login: Some("alice".into()),
                     author_kind: AuthorKind::User,
                 }],
@@ -25020,6 +25161,7 @@ mod issue_model {
                     review_known: false,
                     ci_state: None,
                     ci_known: false,
+                    row: None,
                     author_login: None,
                     author_kind: ngt_proto::AuthorKind::Unknown,
                 }],

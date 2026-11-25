@@ -130,12 +130,33 @@ pub struct FixPr {
     /// `false`: a decision ngt cannot read; then `review_decision` is
     /// `None` and means nothing.
     pub review_known: bool,
-    /// GitHub's rollup of the PR's head; `None` with `ci_known`: no checks.
+    /// GitHub's rollup of the PR's head at the read; `None` with
+    /// `ci_known`: no checks. To show it: `ci_now`.
     pub ci_state: Option<ngt_proto::CiState>,
     pub ci_known: bool,
+    /// The CI of the PR's own row in the cache, read at or after the
+    /// closing PRs (#714). The cache's read fills it; no host answer does.
+    pub row: Option<crate::ci::HeadCi>,
     /// `None`: GitHub gave no account.
     pub author_login: Option<String>,
     pub author_kind: AuthorKind,
+}
+
+impl FixPr {
+    /// The CI to show (#714).
+    pub fn ci_now(&self, now_ms: i64) -> crate::ci::CiNow {
+        let rollup = self.ci_known.then_some(self.ci_state);
+        crate::ci::linked(rollup, self.row.as_ref(), now_ms)
+    }
+
+    /// The CI shown is failing. No time decides that.
+    pub fn ci_failing(&self) -> bool {
+        use ngt_proto::CiState;
+        matches!(
+            self.ci_now(0),
+            crate::ci::CiNow::Known(Some(CiState::Failure | CiState::Error))
+        )
+    }
 }
 
 /// A repo by its numeric ID and its name at the read.
@@ -813,7 +834,7 @@ fn ms(d: std::time::Duration) -> i64 {
 pub enum FixState {
     /// Merged.
     Merged,
-    /// Open, and its CI failed at the read.
+    /// Open, and its CI failed, at the read or in a newer one of its row.
     Failing,
     /// Open, ready, and GitHub's review decision is approved.
     Approved,
@@ -829,16 +850,13 @@ impl FixState {
     /// The state of `pr` at its read. A CI or a review ngt could not
     /// read is not failing or approved: the PR is then only open.
     pub fn of(pr: &FixPr) -> Self {
-        use ngt_proto::CiState;
         match pr.state {
             PrState::Merged => Self::Merged,
             PrState::Closed => Self::Closed,
             PrState::Open => {
-                let failing =
-                    pr.ci_known && matches!(pr.ci_state, Some(CiState::Failure | CiState::Error));
                 let approved =
                     pr.review_known && pr.review_decision == Some(ReviewDecision::Approved);
-                if failing {
+                if pr.ci_failing() {
                     Self::Failing
                 } else if pr.is_draft {
                     Self::Draft
@@ -1445,6 +1463,7 @@ mod tests {
             review_known: false,
             ci_state: None,
             ci_known: false,
+            row: None,
             author_login: Some("max".into()),
             author_kind: AuthorKind::User,
         }

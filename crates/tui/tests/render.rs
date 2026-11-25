@@ -24286,6 +24286,7 @@ mod next_view {
             created_at_ms: NOW - 2 * DAY,
             review: Some(Some(ReviewDecision::ReviewRequired)),
             ci: Some(ci),
+            row: None,
         };
         let mut s = shown();
         let d = s.queue.rows[0].pr.details.as_mut().expect("details");
@@ -24435,6 +24436,26 @@ mod next_view {
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
+    }
+
+    /// #714: the list says passing only by a PR's own row and its check
+    /// for workflows that wait for approval.
+    #[test]
+    fn a_groups_pr_passes_only_after_its_check() {
+        for (pr, want, _) in super::issues_view::linked_cis() {
+            let mut s = with_group();
+            let links = s.queue.rows[0].pr.details.as_mut().unwrap();
+            let other = &mut links.links.as_mut().unwrap().0.issues[0].prs[2];
+            (other.ci, other.row) = (Some(pr.ci_state), pr.row);
+            let mut h = opened(IconSet::Unicode);
+            answered(&mut h, s, false, None);
+            h.press(KeyCode::Char('j'));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let screen = h.screen(120, 24);
+            let line = screen.lines().find(|l| l.contains("#4790")).unwrap();
+            assert!(line.contains(&format!("│ {want} ◦")), "{want}: {line}");
+        }
     }
 
     /// NEX-261 (founder 2026-11-02): a PR that waits on my review and
@@ -46163,6 +46184,7 @@ mod issues_view {
             review_known: true,
             ci_state: Some(CiState::Pending),
             ci_known: true,
+            row: None,
             author_login: Some(by.into()),
             author_kind: AuthorKind::User,
         }
@@ -46491,6 +46513,65 @@ mod issues_view {
     fn issues_painted() {
         let h = open_with(Theme::new(IconSet::Unicode, true), rows(), sync(MIN, None));
         insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    }
+
+    /// An open closing PR by what GitHub's rollup said and what its own row
+    /// says (#714): its glyph and its words.
+    pub(super) fn linked_cis() -> Vec<(FixPr, &'static str, &'static str)> {
+        let row = |state, waiting, waiting_not_known| {
+            Some(ngt_core::ci::HeadCi {
+                state,
+                known: true,
+                waiting,
+                waiting_not_known,
+                head_at_ms: Some(NOW),
+                retention: ngt_core::ci::Retention { days: Some(90) },
+            })
+        };
+        let pr = |ci_state, row| FixPr {
+            ci_state,
+            row,
+            ..fix("billing", 4790, "akira")
+        };
+        let ok = Some(CiState::Success);
+        let not_counted = Some(ngt_core::ci::Why::NotCounted);
+        vec![
+            (pr(ok, None), "?", "CI not checked"),
+            (pr(None, None), "?", "CI not checked"),
+            (pr(ok, row(ok, None, not_counted)), "?", "CI not known"),
+            (pr(ok, row(ok, Some(0), None)), "✓", "CI passing"),
+            (pr(ok, row(ok, Some(2), None)), "◦", "CI expected"),
+            (pr(None, row(None, Some(0), None)), "-", "no checks"),
+        ]
+    }
+
+    /// #714: the pane's Fix says passing, or no checks, only by the PR's
+    /// own row and its check.
+    #[test]
+    fn the_preview_says_passing_only_after_its_check() {
+        for (pr, _, want) in linked_cis() {
+            let mut list = rows();
+            list[0].record.fixes = fixes(vec![pr]);
+            let mut h = fill(
+                Harness::new(IconSet::Unicode),
+                list.clone(),
+                sync(MIN, None),
+            );
+            h.drawn(120, 30);
+            h.app.ask_prefetch();
+            h.app.update(&Update::IssuePreview {
+                id: list[0].id.clone(),
+                preview: Some(Arc::new(IssuePreview {
+                    issue: list[0].clone(),
+                    doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                    reply: None,
+                    moved_ref: None,
+                })),
+            });
+            let screen = h.screen(120, 30);
+            let words = format!("review required · {want}");
+            assert!(screen.contains(&words), "{want}: {screen}");
+        }
     }
 
     /// Issue fields (NEX-426): a row with a type and a single select
@@ -49900,6 +49981,19 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             ship.contains("in v3.8.0, released") && ship.contains("· reverted by #1299"),
             "{screen}"
         );
+    }
+
+    /// #714: the Fix says passing, or no checks, only by the PR's own row
+    /// and its check.
+    #[test]
+    fn the_fix_passes_only_after_its_check() {
+        for (pr, _, want) in super::issues_view::linked_cis() {
+            let mut p = released();
+            p.issue.record.fixes.as_mut().unwrap().prs = vec![pr];
+            let screen = opened(IconSet::Unicode, p).screen(120, 34);
+            let words = format!("review required · {want}");
+            assert!(screen.contains(&words), "{want}: {screen}");
+        }
     }
 
     /// A fix in another repo names that repo: in the Fix line and in the

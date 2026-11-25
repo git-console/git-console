@@ -1077,6 +1077,7 @@ impl Events {
                         review_known: true,
                         ci_state: Some(CiState::Success),
                         ci_known: true,
+                        row: None,
                         author_login: Some("alice".into()),
                         author_kind: AuthorKind::User,
                     }],
@@ -1122,6 +1123,45 @@ impl Events {
         };
         self.rt
             .block_on(self.cache.record_issue_tab(fetch))
+            .unwrap();
+        // #714: after the tab, a list reads #13 and #15, and its check
+        // answers for #15.
+        let row = |number: u64| {
+            let mut p = pr(number, now_ms);
+            p.repo = repo();
+            p.number = number;
+            p.node_id = format!("PR_{number}");
+            p.state = PrState::Merged;
+            let d = p.details.as_mut().unwrap();
+            (d.ci_state, d.ci_known) = (Some(CiState::Success), true);
+            d.head_sha = Some(format!("{number:040x}"));
+            p
+        };
+        let prs = vec![row(13), row(15)];
+        let list = SectionFetch {
+            section_key: "fixes".into(),
+            started_ms: now_ms - 50_000,
+            finished_ms: now_ms - 49_000,
+            complete: true,
+            total: 2,
+            prs,
+            hidden: None,
+            read_all: true,
+        };
+        let check = ngt_core::provider::Waiting {
+            node_id: "PR_15".into(),
+            head_sha: format!("{:040x}", 15),
+            ci_state: Some(CiState::Success),
+            ci_known: true,
+            waiting: Some(0),
+        };
+        self.rt
+            .block_on(async {
+                self.cache.record_section_fetch(list).await?;
+                self.cache
+                    .record_waiting(now_ms - 40_000, vec![check])
+                    .await
+            })
             .unwrap();
     }
 }

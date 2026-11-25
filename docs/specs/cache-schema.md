@@ -1274,6 +1274,13 @@ only when the stored field of its own direction is 0.
       sighting. The rule is one SQL expression (`approval_answered!`), for
       what shows and for what is due. No schema step: an answer an older
       ngt stored still counts.
+    - A linked PR (`issue_fixes`, and the PRs in `issue_links`) has GitHub's
+      rollup and no head (#714). Its CI is that of its own
+      `pull_requests` row (by node ID) when that row's CI was read
+      (`ci_at_ms`) at or after the links: the newer read decides. Else
+      the rollup shows, and "passing" and "no checks" are unknown, "not
+      checked" (`ci::linked`): an older row's check can be of another
+      head. Nothing is stored for it.
     - An answer with `waiting_count` NULL leaves the row unknown, "not
       counted", for that head and rollup: more than 100 check suites (1 of
       about 1,600 open heads of 12 public repos, 2026-11-24), or a PR the

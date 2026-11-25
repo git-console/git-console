@@ -3882,11 +3882,18 @@ pub struct IssueFix {
     pub draft: bool,
     pub merged_at_ms: Option<i64>,
     pub merge_commit: Option<String>,
-    /// GitHub's rollup of the PR's head: `success`, `failure`, `pending`,
-    /// `error`, `expected`, or `none` (no checks); `unknown` with
-    /// `ci_unknown`.
+    /// The PR's CI: `success`, `failure`, `pending`, `error`, `expected`,
+    /// or `none` (no checks); `unknown` with `ci_unknown`. GitHub's rollup
+    /// at the read, or the CI of the PR's own stored row when that is
+    /// newer. `success` and `none` come only from that row, with its check
+    /// for workflows that wait for approval (#714).
     pub ci: OrUnknown<&'static str>,
-    /// Why `ci` is `unknown`: `new_value` (a state ngt does not know).
+    /// Why `ci` is `unknown`: `not_checked` (GitHub's rollup says passing
+    /// or no checks, and no check since the read says whether workflows
+    /// wait for approval; `pr status --sync` of the PR makes one),
+    /// `not_counted` (it could not count them), `may_have_expired` (no
+    /// checks on a head older than the repo keeps CI history) or
+    /// `new_value` (a state ngt does not know).
     pub ci_unknown: Option<&'static str>,
     /// GitHub's review decision: `approved`, `changes_requested` or
     /// `review_required`; `unknown` with `review_unknown`.

@@ -6235,10 +6235,10 @@
             },
             "ci": {
               "$ref": "#/$defs/OrUnknown2",
-              "description": "GitHub's rollup of the PR's head: `success`, `failure`, `pending`,\n`error`, `expected`, or `none` (no checks); `unknown` with\n`ci_unknown`."
+              "description": "The PR's CI: `success`, `failure`, `pending`, `error`, `expected`,\nor `none` (no checks); `unknown` with `ci_unknown`. GitHub's rollup\nat the read, or the CI of the PR's own stored row when that is\nnewer. `success` and `none` come only from that row, with its check\nfor workflows that wait for approval (#714)."
             },
             "ci_unknown": {
-              "description": "Why `ci` is `unknown`: `new_value` (a state ngt does not know).",
+              "description": "Why `ci` is `unknown`: `not_checked` (GitHub's rollup says passing\nor no checks, and no check since the read says whether workflows\nwait for approval; `pr status --sync` of the PR makes one),\n`not_counted` (it could not count them), `may_have_expired` (no\nchecks on a head older than the repo keeps CI history) or\n`new_value` (a state ngt does not know).",
               "type": [
                 "string",
                 "null"

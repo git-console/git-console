@@ -86,9 +86,20 @@ pub struct LinkingPr {
     /// GitHub's review decision; `None` inside: none (no review
     /// required). Outer `None`: a word new to ngt, not known.
     pub review: Option<Option<ReviewDecision>>,
-    /// GitHub's rollup of the head's checks; `None` inside: no checks.
-    /// Outer `None`: not read, or a word new to ngt.
+    /// GitHub's rollup of the head's checks at the read; `None` inside: no
+    /// checks. Outer `None`: not read, or a word new to ngt. To show it:
+    /// `ci_now`.
     pub ci: Option<Option<CiState>>,
+    /// The CI of the PR's own row, read at or after the links (#714). Not
+    /// stored with them: only `:next`'s read fills it.
+    pub row: Option<crate::ci::HeadCi>,
+}
+
+impl LinkingPr {
+    /// The CI to show (#714).
+    pub fn ci_now(&self, now_ms: i64) -> crate::ci::CiNow {
+        crate::ci::linked(self.ci, self.row.as_ref(), now_ms)
+    }
 }
 
 /// `links` as the cache stores it: a JSON object.
@@ -161,6 +172,7 @@ pub(crate) fn from_stored(text: &str) -> Result<Links> {
             created_at_ms: p["created"].as_i64().ok_or_else(bad)?,
             review,
             ci,
+            row: None,
         })
     };
     let issues = v["issues"]
@@ -203,6 +215,7 @@ mod tests {
             created_at_ms: 1_700_000_000_000 + number as i64,
             review: Some(Some(ReviewDecision::ReviewRequired)),
             ci: Some(None),
+            row: None,
         }
     }
 

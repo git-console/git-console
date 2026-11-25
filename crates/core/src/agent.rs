@@ -5281,6 +5281,7 @@ mod golden {
                 created_at_ms: 3,
                 review: None,
                 ci: None,
+                row: None,
             };
             // Two open PRs close one issue of `repo`: a group.
             pr.details.as_mut().expect("details").links = Some((
@@ -6751,6 +6752,7 @@ mod golden {
                         created_at_ms: 3,
                         review: None,
                         ci: None,
+                        row: None,
                     };
                     let issue = |prs| Issue {
                         repo: "o/r".into(),

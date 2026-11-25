@@ -108,24 +108,19 @@ impl PrDetailsView {
             && self.opinions.is_some_and(|o| o.only_bots_approved())
     }
 
-    /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
-    /// than the repo keeps CI history is unknown, not "none".
-    /// Workflows that wait for approval make "passing" or "no checks"
-    /// "expected": their checks never ran (NEX-89). With no answer about
-    /// them for this head, passing and "no checks" are unknown (#658).
+    /// The head's CI as of `now_ms`: `HeadCi::at`.
     pub fn ci(&self, now_ms: i64) -> crate::ci::CiNow {
-        use crate::ci::{CiNow, Why};
-        match self.ci_state {
-            _ if !self.ci_known => CiNow::Unknown(Why::NotRead),
-            Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
-            Some(CiState::Success) | None if self.waiting_not_known.is_some() => {
-                CiNow::Unknown(self.waiting_not_known.unwrap_or(Why::NotChecked))
-            }
-            Some(s) => CiNow::Known(Some(s)),
-            None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
-                CiNow::Unknown(Why::MayHaveExpired)
-            }
-            None => CiNow::Known(None),
+        self.head_ci().at(now_ms)
+    }
+
+    fn head_ci(&self) -> crate::ci::HeadCi {
+        crate::ci::HeadCi {
+            state: self.ci_state,
+            known: self.ci_known,
+            waiting: self.waiting,
+            waiting_not_known: self.waiting_not_known,
+            head_at_ms: self.head_at_ms,
+            retention: self.retention,
         }
     }
 
@@ -601,6 +596,134 @@ macro_rules! approval_answered {
                    AND p.ci_at_ms < p.detail_fetched_at_ms
                    AND p.waiting_at_ms >= p.ci_at_ms)))"
     };
+}
+
+/// The columns `linked_ci` reads, of the PR row `p` (which may be absent)
+/// and its repo `r`: the CI a linked PR shows comes from them (#714).
+macro_rules! linked_ci_columns {
+    () => {
+        concat!(
+            "coalesce(p.ci_at_ms, p.detail_fetched_at_ms), p.ci_state, p.ci_known,
+    CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
+    CASE WHEN ",
+            approval_answered!(),
+            " THEN 1 ELSE 0 END, p.head_at_ms, r.ci_retention_days"
+        )
+    };
+}
+pub(super) const LINKED_CI: &str = linked_ci_columns!();
+
+/// `LINKED_CI` from column `at` on, when the row's CI was read at or after
+/// `since_ms`. `None`: no row, its CI not read, or read before that.
+pub(super) fn linked_ci(
+    row: &Row<'_>,
+    at: usize,
+    since_ms: i64,
+) -> rusqlite::Result<Option<LinkedRow>> {
+    if row
+        .get::<_, Option<i64>>(at)?
+        .is_none_or(|read| read < since_ms)
+    {
+        return Ok(None);
+    }
+    Ok(Some(LinkedRow {
+        state: row.get(at + 1)?,
+        known: row.get(at + 2)?,
+        waiting: row.get(at + 3)?,
+        answered: row.get(at + 4)?,
+        head_at_ms: row.get(at + 5)?,
+        retention_days: row.get(at + 6)?,
+    }))
+}
+
+pub(super) struct LinkedRow {
+    state: Option<String>,
+    known: bool,
+    waiting: Option<i64>,
+    answered: bool,
+    head_at_ms: Option<i64>,
+    retention_days: Option<i64>,
+}
+
+impl LinkedRow {
+    pub(super) fn into_ci(self) -> Result<crate::ci::HeadCi> {
+        let waiting = waiting_count(self.waiting)?;
+        Ok(crate::ci::HeadCi {
+            state: self
+                .state
+                .map(|v| CiState::parse(&v).ok_or_else(|| corrupt("CI state", &v)))
+                .transpose()?,
+            known: self.known,
+            waiting,
+            waiting_not_known: waiting_not_known(self.answered, waiting),
+            head_at_ms: self.head_at_ms,
+            retention: retention(self.retention_days)?,
+        })
+    }
+}
+
+fn waiting_count(n: Option<i64>) -> Result<Option<u64>> {
+    n.map(|n| u64::try_from(n).map_err(|_| corrupt("waiting count", &n.to_string())))
+        .transpose()
+}
+
+/// Why the waiting workflows are not known; `None`: they are.
+fn waiting_not_known(answered: bool, waiting: Option<u64>) -> Option<crate::ci::Why> {
+    match (answered, waiting) {
+        (false, _) => Some(crate::ci::Why::NotChecked),
+        (true, None) => Some(crate::ci::Why::NotCounted),
+        (true, Some(_)) => None,
+    }
+}
+
+fn retention(days: Option<i64>) -> Result<crate::ci::Retention> {
+    Ok(crate::ci::Retention {
+        days: days
+            .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
+            .transpose()?,
+    })
+}
+
+/// Give each PR of `prs`' link groups its own stored row's CI (#714).
+fn link_rows<'a>(conn: &Connection, prs: impl Iterator<Item = &'a mut PrSummary>) -> Result<()> {
+    let mut linked: Vec<(&mut crate::links::LinkingPr, i64)> = prs
+        .filter_map(|pr| pr.details.as_mut()?.links.as_mut())
+        .flat_map(|(links, read_ms)| {
+            let read_ms = *read_ms;
+            links
+                .issues
+                .iter_mut()
+                .filter(|i| i.is_group())
+                .flat_map(move |i| i.prs.iter_mut().map(move |p| (p, read_ms)))
+        })
+        .collect();
+    if linked.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<(&str, i64)> = linked
+        .iter()
+        .map(|(p, read)| (p.node_id.as_str(), *read))
+        .collect();
+    let keys = serde_json::to_string(&keys).expect("strings and integers serialize");
+    let rows: Vec<(usize, Option<LinkedRow>)> = conn
+        .prepare_cached(concat!(
+            "SELECT j.key, j.value ->> 1, ",
+            linked_ci_columns!(),
+            " FROM json_each(?1) j
+             CROSS JOIN pull_requests p ON p.node_id = j.value ->> 0
+             JOIN repos r ON r.repo_db_id = p.repo_db_id"
+        ))
+        .and_then(|mut s| {
+            s.query_map([keys], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, linked_ci(r, 2, r.get(1)?)?))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read linked PRs' CI", e))?;
+    for (at, row) in rows {
+        linked[at].0.row = row.map(LinkedRow::into_ci).transpose()?;
+    }
+    Ok(())
 }
 
 /// A PR row as the reads take it. `$body` is the PR's body from
@@ -1905,6 +2028,14 @@ pub(super) fn next_inputs(
         }
     }
     drop(pk_of);
+    link_rows(
+        &tx,
+        inputs
+            .review_requested
+            .iter_mut()
+            .chain(&mut inputs.mine)
+            .chain(&mut inputs.reviewed),
+    )?;
     // YOUR ISSUES (NEX-426): the two issue searches, in the same moment
     // as the PR rows, and the stored details of the mentioned issues.
     for source in crate::next::IssueSource::ALL {
@@ -5310,6 +5441,7 @@ impl Raw {
         let number = positive(self.number, "PR number")?;
         let state = PrState::parse(&self.state).ok_or_else(|| corrupt("state", &self.state))?;
         let stack = self.stack_known.then(|| self.stack()).transpose()?;
+        let waiting = waiting_count(self.waiting)?;
         let details = match self.detail_fetched_at_ms {
             None => None,
             Some(fetched_at_ms) => Some(PrDetailsView {
@@ -5330,22 +5462,10 @@ impl Raw {
                 review_known: self.review_known,
                 ci_known: self.ci_known,
                 ci_at_ms: self.ci_at_ms.unwrap_or(fetched_at_ms),
-                waiting: self
-                    .waiting
-                    .map(|n| u64::try_from(n).map_err(|_| corrupt("waiting count", &n.to_string())))
-                    .transpose()?,
-                waiting_not_known: match (self.approval_answered, self.waiting) {
-                    (false, _) => Some(crate::ci::Why::NotChecked),
-                    (true, None) => Some(crate::ci::Why::NotCounted),
-                    (true, Some(_)) => None,
-                },
+                waiting,
+                waiting_not_known: waiting_not_known(self.approval_answered, waiting),
                 head_at_ms: self.head_at_ms,
-                retention: crate::ci::Retention {
-                    days: self
-                        .ci_retention_days
-                        .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
-                        .transpose()?,
-                },
+                retention: retention(self.ci_retention_days)?,
                 stack,
                 read_by_viewer: self.read_by_viewer,
                 opinions: match (self.approvals, self.changes_requested) {

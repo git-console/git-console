@@ -10,6 +10,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{IssuePreview, IssueTabSize, IssueTabView, StoredIssue, SyncStatus};
+use ngt_core::ci::{CiNow, Why};
 use ngt_core::filter::Facets;
 use ngt_core::issues::{ClosedBy, Fix, FixPr, FixState, Reply, Ship, ShipUnknown, Standing, Tab};
 use ngt_core::scope::{People, Who};
@@ -1438,14 +1439,18 @@ fn row(i: &StoredIssue, c: &Columns, repos: &Repos, cols: usize, ctx: &Ctx<'_>) 
     Line::from(spans)
 }
 
-/// The words for a fix PR's CI at its read.
-pub(super) fn ci_words(pr: &FixPr) -> &'static str {
-    match (pr.ci_known, pr.ci_state) {
-        (false, _) => "CI not known",
-        (true, None) => "no checks",
-        (true, Some(CiState::Success)) => "CI passing",
-        (true, Some(CiState::Failure | CiState::Error)) => "CI failing",
-        (true, Some(CiState::Pending | CiState::Expected)) => "CI running",
+/// The words for a fix PR's CI (#714). Those for an unknown CI are
+/// short: the line also holds the review.
+pub(super) fn ci_words(pr: &FixPr, now: i64) -> &'static str {
+    match pr.ci_now(now) {
+        CiNow::Unknown(Why::NotChecked) => "CI not checked",
+        CiNow::Unknown(_) => "CI not known",
+        CiNow::Known(None) => "no checks",
+        CiNow::Known(Some(CiState::Success)) => "CI passing",
+        CiNow::Known(Some(CiState::Failure | CiState::Error)) => "CI failing",
+        CiNow::Known(Some(CiState::Pending)) => "CI running",
+        // Also where workflows wait for approval.
+        CiNow::Known(Some(CiState::Expected)) => "CI expected",
     }
 }
 
@@ -1508,7 +1513,7 @@ fn pane_facts(
         out.extend(padded(&Line::styled(words, t.notable), widths.whole));
     }
     out.push(Line::raw(""));
-    out.extend(fix_facts(issue, t, cols));
+    out.extend(fix_facts(issue, ctx.now_ms, t, cols));
     if let Some(ship) = ship_words(issue, t) {
         out.extend(fact("Ship", ship, cols, t));
     }
@@ -1611,7 +1616,12 @@ fn age_words(issue: &StoredIssue, now: i64) -> String {
 
 /// The Fix fact: each closing PR read, the one the row shows first, or
 /// what closed the issue when no PR links it.
-pub(super) fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line<'static>> {
+pub(super) fn fix_facts(
+    issue: &StoredIssue,
+    now: i64,
+    t: &Theme,
+    cols: usize,
+) -> Vec<Line<'static>> {
     let r = &issue.record;
     let mut out = Vec::new();
     let Some(fixes) = r.fixes.as_ref() else {
@@ -1663,7 +1673,7 @@ pub(super) fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line
         if pr.state == PrState::Open {
             let words: Vec<&str> = [
                 (state != FixState::Approved).then(|| review_words(pr)),
-                (state != FixState::Failing).then(|| ci_words(pr)),
+                (state != FixState::Failing).then(|| ci_words(pr, now)),
             ]
             .into_iter()
             .flatten()

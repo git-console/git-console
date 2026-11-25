@@ -16455,6 +16455,7 @@ async fn a_sync_reads_the_issues_its_rows_close() {
         created_at_ms: 10,
         review: Some(None),
         ci: None,
+        row: None,
     };
     let issue = |number: u64, prs: Vec<LinkingPr>| Issue {
         repo: "o/r".into(),
@@ -26898,6 +26899,7 @@ async fn the_fixes_line_follows_the_prs_own_links() {
             review_known: false,
             ci_state: None,
             ci_known: false,
+            row: None,
             author_login: None,
             author_kind: ngt_proto::AuthorKind::Unknown,
         }],

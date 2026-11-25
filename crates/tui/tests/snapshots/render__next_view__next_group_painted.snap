@@ -23,7 +23,7 @@ c.c
 c.g.g......cr
   MERGING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           (copilot-swe-agent)    2d│
 ............c
-  ✓ ◦  inf│ - ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
+  ✓ ◦  inf│ ? ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
 c.g
   READY TO└ j/k move · g/G ends · enter open · esc/q close ──────────────────────────────────────────────────┘
   ✓ ✓  mobile-ios#2210              Cache avatar images on disk               ready to merge                         2w

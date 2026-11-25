@@ -7,6 +7,7 @@ use ngt_proto::{AuthorKind, Host, IssueState};
 use serde_json::Value;
 
 use crate::cache::{Cache, StoredIssue, StoredIssueDetail};
+use crate::ci::{CiNow, Why};
 use crate::grammar::IssueTarget;
 use crate::issues::{ClosedBy, Fix, FixPr, IssueRecord, Ship, Tab};
 use crate::provider::Provider;
@@ -793,11 +794,12 @@ fn fixes_total(i: &IssueRecord) -> OrUnknown<u64> {
 }
 
 /// The PR's CI, or `unknown` and why.
-fn ci_word(pr: &FixPr) -> (OrUnknown<&'static str>, Option<&'static str>) {
-    match (pr.ci_known, pr.ci_state) {
-        (false, _) => (OrUnknown::UNKNOWN, Some("new_value")),
-        (true, None) => (OrUnknown::Known("none"), None),
-        (true, Some(c)) => (OrUnknown::Known(c.as_str()), None),
+fn ci_word(pr: &FixPr, now_ms: i64) -> (OrUnknown<&'static str>, Option<&'static str>) {
+    match pr.ci_now(now_ms) {
+        CiNow::Unknown(Why::NotRead) => (OrUnknown::UNKNOWN, Some("new_value")),
+        CiNow::Unknown(why) => (OrUnknown::UNKNOWN, Some(why.code())),
+        CiNow::Known(None) => (OrUnknown::Known("none"), None),
+        CiNow::Known(Some(c)) => (OrUnknown::Known(c.as_str()), None),
     }
 }
 
@@ -866,8 +868,8 @@ pub fn issue_status_records(
             draft: p.is_draft,
             merged_at_ms: p.merged_at_ms,
             merge_commit: p.merge_oid.as_deref().map(clean),
-            ci: ci_word(p).0,
-            ci_unknown: ci_word(p).1,
+            ci: ci_word(p, now_ms).0,
+            ci_unknown: ci_word(p, now_ms).1,
             review: review_word(p).0,
             review_unknown: review_word(p).1,
             trust: trust_of(i, vis, [p.repo.full_name.as_str()]),
@@ -1285,6 +1287,7 @@ mod tests {
             review_known: true,
             ci_state: None,
             ci_known: true,
+            row: None,
             author_login: None,
             author_kind: AuthorKind::User,
         }

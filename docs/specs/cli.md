@@ -865,7 +865,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `xray path`): `not_checked` (GitHub's rollup says passing or no checks,
   and ngt did not check the head for workflows that wait for approval
   yet: `pr status --sync` or a section sync does), `not_counted` (it
-  could not count them), `may_have_expired` or `not_read`. `review` is GitHub's
+  could not count them), `may_have_expired` or `not_read`. A closing PR in
+  `issue status` (`fixes[]`) has the same codes (#714; `new_value` for
+  `not_read`): `success` and `none` come only from the PR's own stored
+  row, read at or after the closing PRs, with its check. `review` is GitHub's
   decision; with none, it is `none` only when the base's rules, read
   whole, ask for no approval, else `"unknown"`, and `approvals` and
   `changes_requested` count what reviewers said (`null`: not known;

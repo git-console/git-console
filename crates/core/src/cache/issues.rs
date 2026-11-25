@@ -5,7 +5,7 @@ use ngt_proto::{AuthorKind, CiState, Host, IssueId, IssueState, PrState, ReviewD
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::FetchResult;
-use super::read::SyncStatus;
+use super::read::{LINKED_CI, LinkedRow, SyncStatus, linked_ci};
 use super::write::{
     Label, RepoRecord, clock_stepped, execute_cached, labels_json, older, record_scope_failure,
     to_i64, upsert_repo,
@@ -1287,19 +1287,24 @@ fn read_fixes(
         return Ok(out);
     }
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT issue_pk, pr_node_id, pr_repo_db_id, pr_full_name, pr_number, state,
-                    is_draft, created_at_ms, merged_at_ms, merge_oid, review_decision,
-                    review_known, ci_state, ci_known, author_login, author_kind, title
-             FROM issue_fixes WHERE issue_pk IN (SELECT value FROM json_each(?1))
-             ORDER BY issue_pk, position",
-        )
+        .prepare_cached(&format!(
+            "SELECT f.issue_pk, f.pr_node_id, f.pr_repo_db_id, f.pr_full_name, f.pr_number,
+                    f.state, f.is_draft, f.created_at_ms, f.merged_at_ms, f.merge_oid,
+                    f.review_decision, f.review_known, f.ci_state, f.ci_known, f.author_login,
+                    f.author_kind, f.title, i.fixes_at_ms, {LINKED_CI}
+             FROM issue_fixes f JOIN issues i ON i.pk = f.issue_pk
+             LEFT JOIN pull_requests p ON p.node_id = f.pr_node_id
+             LEFT JOIN repos r ON r.repo_db_id = p.repo_db_id
+             WHERE f.issue_pk IN (SELECT value FROM json_each(?1))
+             ORDER BY f.issue_pk, f.position"
+        ))
         .map_err(|e| Error::cache("read closing PRs", e))?;
     type Row = (
         i64,
         (String, i64, String, i64, String, bool, i64, Option<i64>),
         (Option<String>, Option<String>, bool, Option<String>, bool),
         (Option<String>, Option<String>, Option<String>),
+        Option<LinkedRow>,
     );
     let keys = serde_json::to_string(pks).expect("integers serialize");
     let rows: Vec<Row> = stmt
@@ -1318,6 +1323,8 @@ fn read_fixes(
                 ),
                 (r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?),
                 (r.get(14)?, r.get(15)?, r.get(16)?),
+                // A fix row has a read: `fixes_at_ms` is set (a trigger).
+                linked_ci(r, 18, r.get(17)?)?,
             ))
         })
         .and_then(Iterator::collect)
@@ -1327,6 +1334,7 @@ fn read_fixes(
         (node_id, repo, full_name, number, state, is_draft, created, merged),
         (merge_oid, review, review_known, ci, ci_known),
         (author_login, author_kind, title),
+        row,
     ) in rows
     {
         let fix = FixPr {
@@ -1350,6 +1358,7 @@ fn read_fixes(
                 .map(|c| CiState::parse(&c).ok_or_else(|| corrupt("fix CI")))
                 .transpose()?,
             ci_known,
+            row: row.map(LinkedRow::into_ci).transpose()?,
             author_login,
             author_kind: kind_of(author_kind),
         };

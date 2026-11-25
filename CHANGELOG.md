@@ -2319,6 +2319,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A linked PR says "passing" or "no checks" only after its check for
+  workflows that wait for approval (#714), as the PR list does: in the
+  popup on `:next`'s "open PRs link issue" line, in an issue's Fix, and in
+  `issue status` (`ci: "unknown"` with `ci_unknown: "not_checked"`), also
+  over MCP. It comes from the PR's own stored row when that is as new as
+  the links; else the CI is "not checked". An issue's Fix says "CI
+  expected", not "CI running", where workflows wait.
 - `y` in the dialog of any write waits for a frame that showed all of what
   it sends (NEX-441), except the end of a long text you wrote or chose,
   which the dialog says is cut: a re-run, Viewed marks and Triage's send

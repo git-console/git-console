@@ -1772,7 +1772,7 @@ impl NextView {
                 t,
             ));
         }
-        lines.extend(super::issues::fix_facts(&row.issue, t, cols));
+        lines.extend(super::issues::fix_facts(&row.issue, ctx.now_ms, t, cols));
         if let Some(ship) = super::issues::ship_words(&row.issue, t) {
             lines.extend(fact("Ship", ship, cols, t));
         }
@@ -1858,7 +1858,10 @@ impl NextView {
             .zip(&refs)
             .zip(&whos)
             .map(|((pr, r), (who, who_style))| {
-                let (ci, ci_style) = t.ci(pr.ci);
+                let (ci, ci_style) = t.ci(match pr.ci_now(ctx.now_ms) {
+                    ngt_core::ci::CiNow::Known(state) => Some(state),
+                    ngt_core::ci::CiNow::Unknown(_) => None,
+                });
                 let (rv, rv_style) = match pr.review {
                     None => (t.icons.unknown, t.muted),
                     Some(None) => (t.icons.none, t.muted),
