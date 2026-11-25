@@ -209,7 +209,7 @@ pub fn app_with_100_threads() -> (App, Sink) {
 /// `app_with_every_thread_arrived` with 100 threads (#411).
 #[allow(dead_code)]
 pub fn app_with_100_threads_arrived() -> (App, Sink) {
-    every_thread_of(100, "A body.", None, None)
+    every_thread_of(100, "A body.", None, None, "")
 }
 
 /// The PR view of the first PR with every review at its limit (NEX-151):
@@ -365,7 +365,16 @@ fn every_thread(
     conversation: Option<ngt_core::cache::Conversation>,
     first: Option<&str>,
 ) -> (App, Sink) {
-    every_thread_of(EVERY_THREAD, body, conversation, first)
+    every_thread_of(EVERY_THREAD, body, conversation, first, "")
+}
+
+/// `app_with_every_thread` with `more` after the text of each comment
+/// (#657): long comments, which the diff's `b` wraps.
+#[allow(dead_code)]
+pub fn app_with_every_thread_longer(more: &str) -> (App, Sink) {
+    let (app, mut term) = every_thread_of(EVERY_THREAD, "A body.", None, None, more);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
 }
 
 fn every_thread_of(
@@ -373,6 +382,7 @@ fn every_thread_of(
     body: &str,
     conversation: Option<ngt_core::cache::Conversation>,
     first: Option<&str>,
+    more: &str,
 ) -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
     use ngt_core::cache::{
@@ -400,7 +410,7 @@ fn every_thread_of(
                     body: match first {
                         Some(text) if t == 0 && c == 0 => text.to_owned(),
                         _ => format!(
-                            "Comment {c} on thread {t}: this needs a lock around the refresh.\nSecond line of the comment with more words to wrap."
+                            "Comment {c} on thread {t}: this needs a lock around the refresh.\nSecond line of the comment with more words to wrap.{more}"
                         ),
                     },
                     created_at_ms: NOW - (c as i64) * 60_000,

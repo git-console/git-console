@@ -2272,6 +2272,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The diff's `b` (the text of every thread) and a new width no longer
+  stop the screen on a PR with thousands of long comments. The text of
+  the threads near the screen wraps at once; the rest wraps in the
+  frames after, and no row on the screen moves when it comes (#657).
 - More reads wait for a rate limit that another ngt stored, send nothing
   and say why (#659): a commit's files and diff, a compare of two versions
   (its line counts and its whole diff too), the change since a head,

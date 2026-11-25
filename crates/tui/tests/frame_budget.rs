@@ -1233,6 +1233,112 @@ fn a_diff_with_every_thread_repaints_within_budget() {
     );
 }
 
+/// #657: `b` in the diff of a PR at the PR view's limit when each of its
+/// 7,500 comments is 2,200 characters long (16 MB of text). The threads
+/// near the screen wrap in the key's frame; the others wrap in the
+/// frames after it, a share in each. The first `b`, each of those
+/// frames, a new width, and the keys once all the text shows fit one
+/// frame each. A view takes its first `b` once: each run is a fresh
+/// view. Before, the first `b` or a new width wrapped all of it in one
+/// frame: 128 ms.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_first_b_on_long_thread_text_repaints_within_budget() {
+    let _serial = serial();
+    let lines =
+        "This needs a lock around the refresh, or two requests race when the token expires. ";
+    let more = format!("\n\n{}", lines.repeat(6)).repeat(4);
+    assert!((2_000..2_400).contains(&more.len()), "{}", more.len());
+    let diff = every_thread_diff();
+    // A frame that is due now: the view asks for it while text waits.
+    let due = |app: &ngt_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
+    let (mut first, mut rest, mut frames_of) = (Vec::new(), Vec::new(), Vec::new());
+    let mut view = None;
+    for _ in 0..RUNS {
+        drop(view.take());
+        let (mut app, mut term) = queue::app_with_every_thread_longer(&more);
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        app.update(&ngt_core::session::Update::Diff {
+            id: queue::pr(0).id,
+            diff: std::sync::Arc::clone(&diff),
+            current: true,
+        });
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        assert!(!due(&app), "nothing waits before the key");
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        first.push(start.elapsed());
+        let mut frames = 0;
+        while due(&app) {
+            let start = Instant::now();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            rest.push(start.elapsed());
+            frames += 1;
+            assert!(frames < 1_000, "the text never ends wrapping");
+        }
+        frames_of.push(frames);
+        view = Some((app, term));
+    }
+    let (mut app, mut term) = view.expect("RUNS is not 0");
+    within_budget("diff with long thread text: the first b", first);
+    within_budget(
+        "diff with long thread text: a frame while the rest wraps",
+        rest,
+    );
+    // The text is more than one frame's share in each view.
+    eprintln!("diff with long thread text: frames until all text wrapped: {frames_of:?}");
+    assert!(frames_of.iter().all(|n| *n > 10), "{frames_of:?}");
+    // All of it shows: the last comment of the last thread is at the end.
+    let screen = |app: &ngt_tui::app::App| {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        t.draw(|f| app.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
+    let shown = screen(&app);
+    assert!(shown.contains("Comment 49 on thread 149"), "{shown}");
+    assert!(shown.contains("the token expires."), "{shown}");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('n'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('N'),
+        KeyCode::PageUp,
+        KeyCode::Char('g'),
+        KeyCode::Char('w'),
+        KeyCode::Char('s'),
+        KeyCode::Char('b'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("diff with long thread text: key to frame", times);
+    assert!(!due(&app), "the kept lines show at once");
+    // A new width wraps every thread again: 20 frames, each a column
+    // narrower than the one before. Each is as the first `b`: a thread
+    // keeps its lines for one width only.
+    let widths: Vec<Duration> = (0..RUNS)
+        .map(|run| {
+            let width = 199 - u16::try_from(run).unwrap();
+            let mut narrow = queue::sink(width, 50);
+            let start = Instant::now();
+            draw_synced(&mut narrow, |f| app.render_linked(f)).unwrap();
+            let took = start.elapsed();
+            assert!(due(&app), "the text waits again at {width} columns");
+            took
+        })
+        .collect();
+    within_budget("diff with long thread text: a new width", widths);
+}
+
 /// NEX-109: a 20,000-line diff (100 files of 100 changed line pairs,
 /// about 640 KB, a size GitHub's `pulls/{n}/files` returns) arrives, then
 /// a key: both fit one frame. Building its rows takes longer than a frame,

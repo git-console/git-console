@@ -896,7 +896,17 @@ actionable.
   an author's name.
 - An unfolded thread's wrapped lines are kept per width
   (`DiffView::wrapped`), since `b` unfolds them all. Clear it where
-  `list` changes.
+  `list` changes. A build wraps only `WRAP_SHARE` bytes of comments
+  (#657); past that a thread waits in `Shown::waiting`, with its row
+  and no text. `wrap_near` wraps the waiting threads on the screen and
+  a page over and under it at once (after each key and in each frame),
+  the others a share a frame, and shows them when all have lines.
+  A key that puts a row a few lines under the top passes that row to
+  `wrap_near` (`jump_thread`, `fold_threads`), or text that comes in
+  over it moves it; `G` goes to the end again after the wrap. The test
+  `thread_text_that_waits_moves_no_row_on_screen` plays keys in a view
+  with a share of one byte and in one with no limit, and compares the
+  screens: a new key that moves the diff goes into it.
 - Viewed marks that wait (NEX-297) live in the app's `WaitingMarks`, not
   in the diff view: a diff that left and comes back shows them. They are
   drawn per frame from that store, only at the head they were set on.

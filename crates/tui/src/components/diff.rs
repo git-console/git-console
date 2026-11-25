@@ -796,6 +796,13 @@ pub(crate) const SEEN_AFTER_MS: i64 = 300;
 /// 45,000 rows of it help no reader, and `w` cuts it so h/l scroll it.
 const WRAP_ROWS: usize = 100;
 
+/// The comment text that wraps in one frame, in bytes, after the threads
+/// near the screen (#657). Long lines wrap at about 14 ms a megabyte, so
+/// this share takes about 1 ms. At the PR view's limit (150 threads of 50
+/// comments) with comments of 2,200 characters, `b` or a new width
+/// wrapped 17 MB in one frame of 235 ms.
+const WRAP_SHARE: usize = 64 * 1024;
+
 /// The files pane's last chosen row (a file's path) for each of the newest
 /// `PRS_KEPT` PRs (NEX-246, NEX-298). The app owns it and shares it with
 /// each diff it opens: the diff of the same PR, opened again in the same
@@ -917,6 +924,11 @@ struct Shown {
     hunks: Vec<usize>,
     /// The text of each unfolded thread, by thread index.
     texts: HashMap<usize, Rc<Vec<TextLine>>>,
+    /// Unfolded threads whose text is not wrapped yet (#657), by thread
+    /// index, in the rows' order: each shows its row and no text.
+    waiting: Vec<usize>,
+    /// The width the threads' text wraps to.
+    room: usize,
     /// Thread rows, and those of open threads, on screen.
     threads: usize,
     open: usize,
@@ -1098,6 +1110,14 @@ pub struct DiffView {
     /// ID (NEX-301): with `b` every thread's, and each key that builds the
     /// rows again would wrap them again. A new detail clears them.
     wrapped: RefCell<HashMap<String, Wrapped>>,
+    /// The comment text that may still wrap in this frame, in bytes
+    /// (#657): `wrap_share` again after each frame.
+    wrap_left: Cell<usize>,
+    /// What a frame may wrap: `WRAP_SHARE`.
+    wrap_share: usize,
+    /// Threads waited for their lines after the last frame: the next
+    /// frame comes at once and wraps more.
+    wrapping: Cell<bool>,
     /// The thread `n`, `N`, Ctrl-n or Ctrl-p went to: Enter opens it.
     chosen: Option<String>,
     /// The rows on screen, built when needed (`shown`).
@@ -1271,6 +1291,9 @@ impl DiffView {
             threads: HashSet::new(),
             list: threads.to_vec(),
             wrapped: RefCell::default(),
+            wrap_left: Cell::new(WRAP_SHARE),
+            wrap_share: WRAP_SHARE,
+            wrapping: Cell::new(false),
             after_row: HashMap::new(),
             on_lines: Vec::new(),
             off_lines: Vec::new(),
@@ -1974,7 +1997,12 @@ impl DiffView {
                 .borrow()
                 .as_ref()
                 .and_then(|s| s.items.get(self.top.get()).copied());
-            let built = self.build_shown(cols);
+            // The thread on top keeps its text under its row (#657).
+            let on_top = match anchor {
+                Some(Item::Thread(k) | Item::Text(k, _)) => Some(k),
+                _ => None,
+            };
+            let built = self.build_shown(cols, on_top);
             // A line `_` just folded keeps its place at its hunk's head.
             // When `/` ends (NEX-296), its row of folded files goes to the
             // end, and a head an open gap replaces to the gap's first line.
@@ -2037,7 +2065,10 @@ impl DiffView {
     /// NEX-177: a wrapped line adds a row per piece. Split, a hunk's
     /// removed and added lines pair up side by side, and a context line is
     /// on both sides; a file that only adds or only removes stays unified.
-    fn build_shown(&self, cols: usize) -> Shown {
+    ///
+    /// #657: thread text wraps while this frame's share lasts, and the
+    /// text of thread `on_top` always; the other threads wait.
+    fn build_shown(&self, cols: usize, on_top: Option<usize>) -> Shown {
         let split = self.splits(cols);
         let mut s = Shown {
             cols,
@@ -2051,6 +2082,7 @@ impl DiffView {
         s.num_w = num_w;
         s.file_hidden.clone_from(&d.hidden_chars);
         let room = cols.saturating_sub(text_indent(num_w) + 2);
+        s.room = room;
         let unified_room = cols.saturating_sub(text_indent(num_w));
         let (left, right) = side_width(cols);
         let (left_room, right_room) = (
@@ -2159,14 +2191,11 @@ impl DiffView {
                 s.open += usize::from(!self.list[k].is_resolved);
                 let th = &self.list[k];
                 if self.unfolded.contains(&th.node_id) {
-                    let mut wrapped = self.wrapped.borrow_mut();
-                    let text = match wrapped.get(&th.node_id) {
-                        Some((r, text)) if *r == room => Rc::clone(text),
-                        _ => {
-                            let text = Rc::new(thread_text(th, room));
-                            wrapped.insert(th.node_id.clone(), (room, Rc::clone(&text)));
-                            text
-                        }
+                    // #657: past this frame's share of text, a thread
+                    // waits for its lines (`wrap_near`).
+                    let Some(text) = self.lines_of(k, room, on_top == Some(k)) else {
+                        s.waiting.push(k);
+                        continue;
                     };
                     s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
                     s.texts.insert(k, text);
@@ -2338,6 +2367,102 @@ impl DiffView {
         s.starts = starts.into_inner();
         s.marks = marks(&s.items, d, self.versions.is_none());
         s
+    }
+
+    /// Thread `k`'s lines at `room` cells (#657): the kept ones, else
+    /// wrapped now when they `must` show or while this frame's share of
+    /// text lasts. A comment counts 64 bytes more than its text, for the
+    /// lines it has with no text.
+    fn lines_of(&self, k: usize, room: usize, must: bool) -> Option<Rc<Vec<TextLine>>> {
+        let th = &self.list[k];
+        let mut wrapped = self.wrapped.borrow_mut();
+        if let Some((r, text)) = wrapped.get(&th.node_id)
+            && *r == room
+        {
+            return Some(Rc::clone(text));
+        }
+        let left = self.wrap_left.get();
+        if left == 0 && !must {
+            return None;
+        }
+        let bytes: usize = th.comments.iter().map(|c| c.body.len() + 64).sum();
+        self.wrap_left.set(left.saturating_sub(bytes));
+        let text = Rc::new(thread_text(th, room));
+        wrapped.insert(th.node_id.clone(), (room, Rc::clone(&text)));
+        Some(text)
+    }
+
+    /// #657: the text of every thread wraps in one frame only while it is
+    /// little (`WRAP_SHARE`). Past that, the threads near the screen wrap
+    /// at once: those on it, on the page under it and on the page over
+    /// it, so a scroll or a page moves over true rows. The others wait
+    /// with their row alone; each frame wraps its share of them, and they
+    /// show when all have their lines.
+    ///
+    /// Text that comes in moves no row on the screen that it is not
+    /// under. `keep` names the row that stays where it is; with none, or
+    /// when it is not on screen, the first row from the top that is not a
+    /// waiting thread's: that thread's text is above the row after it.
+    fn wrap_near(&self, keep: Option<Item>) {
+        let page = self.page.get().max(1);
+        let (kept, changed) = {
+            let s = self.shown();
+            if s.waiting.is_empty() {
+                return;
+            }
+            let n = s.items.len();
+            let top = self.top.get().min(n.saturating_sub(1));
+            let waits = |p: usize| match s.items[p] {
+                Item::Thread(k) if !s.texts.contains_key(&k) => {
+                    self.unfolded.contains(&self.list[k].node_id).then_some(k)
+                }
+                _ => None,
+            };
+            let screen = top..(top + page + 1).min(n);
+            let kept = keep
+                .and_then(|a| screen.clone().find(|&p| s.items[p] == a))
+                .or_else(|| screen.clone().find(|&p| waits(p).is_none()));
+            let from = kept.unwrap_or(top);
+            let mut near = false;
+            let mut lines = |p: usize| match waits(p) {
+                Some(k) => {
+                    near = true;
+                    self.lines_of(k, s.room, true).map_or(0, |t| t.len())
+                }
+                None => 0,
+            };
+            // From the row that stays: the rest of the screen and a page.
+            let (mut rows, mut p) = (from - top, from);
+            while p < n && rows < 2 * page + 2 {
+                rows += 1 + lines(p);
+                p += 1;
+            }
+            // Over it: the rows up to the top, and a page.
+            let (mut rows, mut p) = (0, from);
+            while p > 0 && rows < page + (from - top) {
+                p -= 1;
+                rows += 1 + lines(p);
+            }
+            // The others, while this frame's share lasts.
+            let left = s
+                .waiting
+                .iter()
+                .filter(|&&k| self.lines_of(k, s.room, false).is_none())
+                .count();
+            (kept.map(|p| (p - top, s.items[p])), near || left == 0)
+        };
+        if !changed {
+            return;
+        }
+        self.reshow();
+        let at = kept.and_then(|(row, a)| {
+            let s = self.shown();
+            let p = s.items.iter().position(|it| *it == a)?;
+            Some(p.saturating_sub(row).min(s.items.len().saturating_sub(1)))
+        });
+        if let Some(at) = at {
+            self.top.set(at);
+        }
     }
 
     /// Line numbers as wide as the largest shown: the diff's, or a line
@@ -3024,6 +3149,8 @@ impl DiffView {
                     self.top.set(p - 3);
                 }
                 self.chosen = Some(self.list[k].node_id.clone());
+                // Text over it that still waits goes in over it (#657).
+                self.wrap_near(Some(Item::Thread(k)));
             }
             _ if forward => self.note(&format!("no {what} below")),
             _ => self.note(&format!("no {what} above")),
@@ -3341,6 +3468,9 @@ impl DiffView {
         self.reshow();
         if let (Some(row), Some(p)) = (row, chosen(self)) {
             self.top.set(p.saturating_sub(row).min(self.max_top()));
+            // So it does when the text near the screen wraps (#657).
+            let thread = self.shown().items[p];
+            self.wrap_near(Some(thread));
         }
     }
 
@@ -5492,6 +5622,8 @@ impl DiffView {
         let longer = |cols: usize| {
             self.cols.set(cols);
             self.rail_on.set(cols + lead < full);
+            // With the thread text near the screen (#657).
+            self.wrap_near(None);
             self.shown().items.len() > height
         };
         // A new width tries the rail first: a long diff is the common
@@ -5507,7 +5639,12 @@ impl DiffView {
         self.cols.set(cols);
         self.rail_on.set(rail_on);
         self.syntax.set(ctx.theme.syntax);
+        self.wrap_near(None);
         let shown = self.shown();
+        // The next frame has its own share of thread text (#657), and
+        // comes at once while threads wait.
+        self.wrap_left.set(self.wrap_share);
+        self.wrapping.set(!shown.waiting.is_empty());
         let top = self.top.get();
         if rail_on {
             let lines = rail(&shown.marks, top, height, ctx.theme);
@@ -6615,7 +6752,9 @@ impl Component for DiffView {
                     .find(|&due| due > now_ms)
             })
             .flatten();
-        wait.into_iter().chain(seen).min()
+        // #657: thread text still waits: the next frame wraps more.
+        let wrap = self.wrapping.get().then_some(now_ms);
+        wait.into_iter().chain(seen).chain(wrap).min()
     }
 
     fn share_file_picks(&mut self, picks: &FilePicks) {
@@ -7076,6 +7215,9 @@ impl Component for DiffView {
             return Action::Consumed;
         }
         let action = keys::dispatch(self, key);
+        // Thread text near the new place wraps before the next key
+        // (#657): each key moves over true rows.
+        self.wrap_near(None);
         // A key of the diff, on the pane: say why it did nothing (NEX-298).
         // `None`, as no table here runs it.
         if self.pane.is_some()
@@ -7199,10 +7341,16 @@ impl Component for DiffView {
             }
             (PAGE, _) => self.page_by(true, page),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top.set(0),
-            (ENDS, _) => {
+            // #657: thread text that waited on the last page wraps
+            // now, and the end is further down: go there again.
+            (ENDS, _) => loop {
                 let rows = self.shown().items.len();
                 self.top.set(rows.saturating_sub(page).min(self.max_top()));
-            }
+                self.wrap_near(None);
+                if self.shown().items.len() == rows {
+                    break;
+                }
+            },
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
@@ -7592,6 +7740,8 @@ impl Component for DiffView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
+        // A frame that draws no rows wraps none (#657).
+        self.wrapping.set(false);
         // The tree beside the diff when there is room; else in its place,
         // only while it has the keys (NEX-298). From `FILES_PANE` columns
         // it shows unless hidden (NEX-258); the keys show it too.
@@ -10519,5 +10669,167 @@ mod tests {
         );
         v.top.set(0);
         assert!(underlined(&cells(&v, 100, 16), "fn one"));
+    }
+
+    /// Twelve files of 30 added lines for #657: rows 32 f to 32 f + 31
+    /// are file f, its hunk's head and its lines. Each file has threads of
+    /// long text (40 lines, more than a page) and of short text: two on
+    /// line 3, one on line 4, one on line 20, one on its last line, and
+    /// one under its header. A frame may wrap `share` bytes of it.
+    fn long_threads(share: usize) -> DiffView {
+        let lines: String = (1..=30).map(|n| format!("\n+line {n}")).collect();
+        let long: String = (0..40).map(|n| format!("text {n}\n")).collect();
+        let on = [
+            (Some(3), long.as_str()),
+            (Some(3), "short"),
+            (Some(4), long.as_str()),
+            (Some(20), "short"),
+            (Some(30), long.as_str()),
+            (None, "old"),
+        ];
+        let threads: Vec<ThreadRecord> = (0..12)
+            .flat_map(|f| {
+                on.iter().enumerate().map(move |(i, (line, text))| {
+                    let (id, path) = (format!("T{f}-{i}"), format!("f{f}.rs"));
+                    thread_on(&id, &path, *line, i % 2 == 1, &[text, "A reply."])
+                })
+            })
+            .collect();
+        let mut v = DiffView::new(pr(), &threads);
+        v.wrap_share = share;
+        v.wrap_left.set(share);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: (0..12)
+                    .map(|f| file(&format!("f{f}.rs"), &format!("@@ -0,0 +1,30 @@{lines}")))
+                    .collect(),
+                files_total: 12,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        v
+    }
+
+    /// #657: past a frame's share, thread text wraps near the screen
+    /// first and the rest in the frames after. Every key then shows what
+    /// it shows when all the text wraps at once: the same rows on the
+    /// same lines, for scrolls, pages, jumps and the ends, with or
+    /// without a frame between two keys, also at a new width. Only the
+    /// overview rail, the last column, is of the rows known so far. When
+    /// the rest has come, the line on top is the same.
+    #[test]
+    fn thread_text_that_waits_moves_no_row_on_screen() {
+        // One byte: each frame wraps the threads near the screen and
+        // one more.
+        let (mut lazy, mut whole) = (long_threads(1), long_threads(usize::MAX));
+        let key = |c: char| KeyEvent::from(KeyCode::Char(c));
+        let ctrl = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let (up, down) = (
+            KeyEvent::from(KeyCode::PageUp),
+            KeyEvent::from(KeyCode::PageDown),
+        );
+        let screen = |v: &DiffView, w: u16| -> Vec<String> {
+            frame_at(v, w, 20, 0, IconSet::Unicode)
+                .into_iter()
+                .map(|row| row.chars().take(usize::from(w) - 1).collect())
+                .collect()
+        };
+        // Keys with no frame after them, as a held key sends them.
+        let press = |lazy: &mut DiffView, whole: &mut DiffView, keys: &[KeyEvent]| {
+            for k in keys {
+                lazy.handle_key(*k);
+                whole.handle_key(*k);
+            }
+        };
+        let same = |lazy: &mut DiffView, whole: &mut DiffView, k: KeyEvent, w: u16| {
+            press(lazy, whole, &[k]);
+            assert_eq!(screen(lazy, w), screen(whole, w), "after {k:?} at {w}");
+            assert!(whole.shown().waiting.is_empty());
+        };
+        let waiting = |v: &DiffView| v.shown().waiting.len();
+        assert_eq!(screen(&lazy, 100), screen(&whole, 100));
+        same(&mut lazy, &mut whole, key('b'), 100);
+        assert!(waiting(&lazy) > 60, "most threads wait");
+        // A thread's row keeps its line when text over it comes.
+        same(&mut lazy, &mut whole, key('n'), 100);
+        same(&mut lazy, &mut whole, key('n'), 100);
+        // A page down to a file's last line, which has a long thread: the
+        // sticky hunk head counts on the rows under the new top. To file
+        // 8's header, then down until its last line is the last on
+        // screen; no key came near that thread before.
+        let on_top = |v: &DiffView| v.shown().items[v.top.get()];
+        press(&mut lazy, &mut whole, &[key('}'); 8]);
+        assert_eq!(on_top(&lazy), Item::Row(32 * 8));
+        let line_17 = Item::Row(32 * 8 + 1 + 17);
+        let mut steps = 0;
+        while on_top(&lazy) != line_17 {
+            press(&mut lazy, &mut whole, &[key('j')]);
+            steps += 1;
+            assert!(steps < 200, "line 17 of file 8 never comes on top");
+        }
+        same(&mut lazy, &mut whole, down, 100);
+        // Two files down and a page up, with no frame between: the page
+        // over the header is the end of a long thread's text.
+        press(&mut lazy, &mut whole, &[key('}'); 2]);
+        same(&mut lazy, &mut whole, up, 100);
+        same(&mut lazy, &mut whole, up, 100);
+        same(&mut lazy, &mut whole, key('k'), 100);
+        // A hunk's head on the second line: the line over it is the end
+        // of a thread's text.
+        same(&mut lazy, &mut whole, key(']'), 100);
+        same(&mut lazy, &mut whole, key(']'), 100);
+        // The end is the end of the last thread's text.
+        same(&mut lazy, &mut whole, key('G'), 100);
+        for k in [key('k'), up, ctrl('u'), ctrl('p'), ctrl('d')] {
+            same(&mut lazy, &mut whole, k, 100);
+        }
+        assert!(waiting(&lazy) > 20, "{} wait", waiting(&lazy));
+        // A new width wraps every thread again: a thread on top, with
+        // rows under it, keeps its text under its row.
+        for k in [key('g'), key('n'), key('n')] {
+            same(&mut lazy, &mut whole, k, 100);
+        }
+        while !matches!(on_top(&lazy), Item::Thread(_)) {
+            same(&mut lazy, &mut whole, key('j'), 100);
+        }
+        for k in [key('j'), key('G'), up, key('N'), key('g'), key('n')] {
+            same(&mut lazy, &mut whole, k, 80);
+        }
+        // `b` folds them all. At one more width, `b` on a chosen thread
+        // under two others: its row keeps its line.
+        same(&mut lazy, &mut whole, key('b'), 80);
+        assert!(lazy.shown().texts.is_empty());
+        for k in [key('g'), key('n'), key('n'), key('b')] {
+            same(&mut lazy, &mut whole, k, 90);
+        }
+        assert_eq!(lazy.chosen.as_deref(), Some("T0-2"));
+        // Into a thread's text, while most threads wait.
+        for _ in 0..6 {
+            same(&mut lazy, &mut whole, key('j'), 90);
+        }
+        assert!(waiting(&lazy) > 20, "{} wait", waiting(&lazy));
+        let top = on_top(&lazy);
+        assert!(matches!(top, Item::Text(..)), "{top:?}");
+        // The frames the view asks for wrap the rest: no row moves.
+        let mut frames = 0;
+        while lazy.wrapping.get() {
+            assert_eq!(screen(&lazy, 90), screen(&whole, 90), "frame {frames}");
+            frames += 1;
+            assert!(frames < 200, "the text never ends wrapping");
+        }
+        assert!(frames > 20, "{frames}");
+        assert_eq!(waiting(&lazy), 0);
+        assert_eq!(lazy.shown().items, whole.shown().items);
+        assert_eq!(lazy.top.get(), whole.top.get());
+        // With the rail too.
+        assert_eq!(
+            frame_at(&lazy, 90, 20, 0, IconSet::Unicode),
+            frame_at(&whole, 90, 20, 0, IconSet::Unicode)
+        );
     }
 }
