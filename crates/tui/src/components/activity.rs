@@ -253,6 +253,8 @@ pub struct ActivityView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
     scope: ngt_core::scope::Active,
+    /// The scope the feed on screen was read under.
+    read_under: ngt_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR, or a page `o` opens, or a push `i`
     /// compares: Enter, `o` and `i` keep their cells on the others
@@ -492,6 +494,7 @@ impl ActivityView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
+            read_under: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_page: false,
@@ -2258,6 +2261,13 @@ impl Component for ActivityView {
         self.pinned = None;
     }
 
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        let f = (self.feed.as_ref())
+            .filter(|f| f.looked_at_ms.is_some() && self.read_under == *scope)?;
+        let at = f.synced_at_ms?;
+        Some(format!("{} new, {}", f.new_count, ago(now_ms, at)))
+    }
+
     fn view_key(&self) -> Option<String> {
         Some(view_key(&self.opened))
     }
@@ -2426,6 +2436,7 @@ impl Component for ActivityView {
                 }
                 self.heat = Some(HeatGrid::new(&feed.heat, &self.tz));
                 self.feed = Some((**feed).clone());
+                self.read_under = self.scope.clone();
                 self.widest = Widest::of(feed);
                 self.error = None;
                 self.build(Gone::Place);

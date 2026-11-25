@@ -72,11 +72,12 @@ The keys to start with:
 | `⏎` `esc` | open, back |
 | `d` `C` | the diff, the checks |
 | `T` | on a PR, the x-ray: each version of the PR and where each thread was written |
+| `Q` `I` `L` `M` `A` | what waits on you, issues, what landed, the CI board, activity |
 | `?` | every key, in the view you are in |
 
 ## What waits on you
 
-`:next` lists the PRs that need you, in lanes: waiting on me (your
+`:next` (`Q`) lists the PRs that need you, in lanes: waiting on me (your
 review), your move (your PR needs you), returned to you (a reply waits
 on you), working (your drafts), merging, and ready to merge. Each row
 says why it is there. `z` snoozes a PR until it changes. Open a PR to
@@ -96,8 +97,8 @@ its PR, its CI and the first release that holds it. When main is red,
 ngt says since when. It names the first landing that failed after the
 last green run, and the changes between them. `n` goes
 to the next landing whose CI failed. `C` opens its workflow runs, and
-Enter opens the failed job's log at its first error. `:ci` shows
-everything that is red in your work.
+Enter opens the failed job's log at its first error. `:ci` (`M`)
+shows everything that is red in your work.
 
 <img alt="The landed feed with a red main branch, the runs of the first red landing, and the failed job's log at its first error" src="docs/demo/media/landed-dark.gif" width="900">
 

@@ -4522,8 +4522,8 @@ fn the_help_flows_into_columns() {
             .unwrap_or(0)
     };
     assert_eq!(heads_per_row(200, 50), 3);
-    // The list's help takes two columns from 52 rows (NEX-441).
-    assert_eq!(heads_per_row(120, 52), 2);
+    // The list's help takes two columns from 54 rows (NEX-441).
+    assert_eq!(heads_per_row(120, 54), 2);
     assert_eq!(heads_per_row(80, 24), 1);
     // A short result takes one column's width, not three.
     let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -4846,7 +4846,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 33 "), "{screen}");
+    assert!(screen.contains(" 9 of 34 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -5782,18 +5782,11 @@ fn enter_in_a_pr_without_threads_opens_the_diff() {
     );
 }
 
-/// NEX-271 (founder 2026-11-01): `p` opens the PR from the `:ci` board
-/// and from its checks. From checks opened in that PR's view, `p` goes
-/// back to it: no second view of one PR.
+/// NEX-271 (founder 2026-11-01): `p` opens the PR from its checks (the
+/// `:ci` board's `p` is its preview, NEX-441). From checks opened in that
+/// PR's view, `p` goes back to it: no second view of one PR.
 #[test]
-fn p_opens_the_pr_from_the_ci_board_and_its_checks() {
-    let mut h = ci_board::shown(IconSet::Unicode);
-    let depth = h.app.depth();
-    let _ = commands_of(&mut h);
-    h.press(KeyCode::Char('p'));
-    assert_eq!(h.app.depth(), depth + 1);
-    assert!(h.opened_id().is_some(), "the board opens the chosen PR");
-
+fn p_opens_the_pr_from_its_checks() {
     // The list's PR, then its checks, then `p`.
     let mut h = opened();
     h.press(KeyCode::Char('C'));
@@ -22690,7 +22683,8 @@ mod next_view {
     /// the issues view does.
     #[test]
     fn the_preview_of_my_issue_says_you() {
-        let shown = |account: Option<&str>| {
+        // `Q` opens it as the bar does (NEX-441).
+        let shown = |account: Option<&str>, key: bool| {
             let mut h = Harness::new(IconSet::Unicode).with(normal());
             if let Some(label) = account {
                 h.app.update(&Update::Account {
@@ -22698,9 +22692,13 @@ mod next_view {
                     previous: None,
                 });
             }
-            h.press(KeyCode::Char(':'));
-            type_text(&mut h, "next");
-            h.press(KeyCode::Enter);
+            if key {
+                h.press(KeyCode::Char('Q'));
+            } else {
+                h.press(KeyCode::Char(':'));
+                type_text(&mut h, "next");
+                h.press(KeyCode::Enter);
+            }
             answered(&mut h, issues_shown(), false, None);
             h.screen(200, 50);
             for _ in 0..4 {
@@ -22708,10 +22706,12 @@ mod next_view {
             }
             h.screen(200, 50)
         };
-        let mine = shown(Some("torben@github.com"));
-        assert!(mine.contains("#4788 · you · open"), "{mine}");
-        let other = shown(Some("ana-oc@github.com"));
-        assert!(other.contains("#4788 · torben · open"), "{other}");
+        for key in [false, true] {
+            let mine = shown(Some("torben@github.com"), key);
+            assert!(mine.contains("#4788 · you · open"), "{mine}");
+            let other = shown(Some("ana-oc@github.com"), key);
+            assert!(other.contains("#4788 · torben · open"), "{other}");
+        }
     }
 
     #[test]
@@ -26921,7 +26921,7 @@ mod status_row {
         checks_pr.press(KeyCode::Char('p'));
         let mut board_pr = ci_board::shown(IconSet::Unicode);
         board_pr.press(KeyCode::Char('j'));
-        board_pr.press(KeyCode::Enter);
+        board_pr.press(KeyCode::Char('C'));
         board_pr.press(KeyCode::Char('p'));
         views.extend([
             (
@@ -37500,8 +37500,8 @@ mod row_preview {
             h.press(KeyCode::Char('j'));
         }
         for text in [
-            " Checks  not read yet; enter reads them",
-            "         for an older commit; enter reads them again",
+            " Checks  not read yet; C reads them",
+            "         for an older commit; C reads them again",
             " Waits   ◦ 2 workflows wait for approval by a maintainer",
             " Rewrite the deploy script",
             " org/infra#1 · sam-k · landed 16h ago",
@@ -37776,22 +37776,46 @@ mod row_preview {
         assert!(rule_at(&h.screen(200, 50)).is_some());
     }
 
-    /// The CI board keeps `p` for the PR (NEX-271): the pane follows
-    /// the choice `p` made in another view.
+    /// The CI board's keys are the lists' (NEX-441): Enter opens the PR,
+    /// `C` its checks, `p` the preview, and the first `p` says so once.
     #[test]
-    fn the_ci_board_keeps_p_for_the_pr_and_follows_the_choice() {
+    fn the_ci_boards_keys_are_the_lists() {
         let mut h = super::ci_board::shown(IconSet::Unicode);
         let screen = h.screen(200, 50);
         assert!(rule_at(&screen).is_some(), "{screen}");
-        assert!(screen.contains("p the PR"), "{screen}");
+        for hint in ["enter open", "C checks", "p preview"] {
+            assert!(screen.contains(hint), "{hint}: {screen}");
+        }
+        asked(&mut h);
+        // `p` hides it for every view, and says what it is now.
         h.press(KeyCode::Char('p'));
+        assert_eq!(commands_of(&mut h), vec![Command::HidePreview(true)]);
+        let screen = h.screen(200, 50);
+        assert_eq!(rule_at(&screen), None, "{screen}");
+        assert!(!screen.contains("J/K"), "{screen}");
+        let told = "p is the preview now: enter opens the PR";
+        assert!(screen.contains(told), "{screen}");
+        // Once: then what every view says.
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("preview shown · p hides it"), "{screen}");
+        assert!(!screen.contains(told), "{screen}");
+        assert!(rule_at(&screen).is_some(), "{screen}");
+        h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+        assert_eq!(h.app.view_name(), "Pull request");
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        h.press(KeyCode::Char('C'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.lines().next().unwrap().contains("checks"),
+            "{screen}"
+        );
         // `p` in `:next` hides it on the board too.
         let mut h = super::ci_board::shown(IconSet::Unicode);
         h.screen(200, 50);
-        h.press(KeyCode::Char(':'));
-        type_text(&mut h, "next");
-        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('Q'));
         super::next_view::answered(&mut h, super::next_view::shown(), false, None);
         h.press(KeyCode::Char('p'));
         assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
@@ -37799,47 +37823,58 @@ mod row_preview {
         let screen = h.screen(200, 50);
         assert!(screen.contains("MY PRS"), "the board: {screen}");
         assert_eq!(rule_at(&screen), None, "{screen}");
-        assert!(!screen.contains("J/K"), "{screen}");
     }
 
-    /// `P` hides the CI board's pane and shows it again (founder,
-    /// 2026-11-06): the same choice, saved for the account, as `p` in
-    /// the other views, so it carries to them both ways.
+    /// `P` is the preview for one release and says so. `p` is the preview
+    /// at every size: with no room it says so. `C` on a branch opens its
+    /// commit in landed, as Enter.
     #[test]
-    fn shift_p_hides_the_ci_boards_pane_for_every_view() {
+    fn the_ci_boards_old_keys_say_what_replaces_them() {
         let mut h = super::ci_board::shown(IconSet::Unicode);
-        let screen = h.screen(200, 50);
-        assert!(rule_at(&screen).is_some(), "{screen}");
-        assert!(screen.contains("P preview"), "{screen}");
+        h.screen(200, 50);
         asked(&mut h);
         h.press(KeyCode::Char('P'));
         assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
         assert_eq!(h.opened_id(), None, "P opens nothing");
         let screen = h.screen(200, 50);
-        assert!(screen.contains("preview hidden · P shows it"), "{screen}");
         assert_eq!(rule_at(&screen), None, "{screen}");
-        assert!(!screen.contains("J/K"), "{screen}");
-        h.press(KeyCode::Char('P'));
-        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
-        let screen = h.screen(200, 50);
-        assert!(screen.contains("preview shown · P hides it"), "{screen}");
-        assert!(rule_at(&screen).is_some(), "{screen}");
-        // Hidden on the board, hidden in `:next`; `p` there shows it on
-        // the board again.
-        h.press(KeyCode::Char('P'));
-        let _ = commands_of(&mut h);
-        h.press(KeyCode::Char(':'));
-        type_text(&mut h, "next");
-        h.press(KeyCode::Enter);
-        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
-        let screen = h.screen(200, 50);
-        assert_eq!(rule_at(&screen), None, ":next: {screen}");
+        assert!(
+            screen.contains("P goes in the next release: p is the preview"),
+            "{screen}"
+        );
+        // No room: the keys say so and open nothing, the first with what
+        // opens the PR.
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("p preview"), "{screen}");
+        asked(&mut h);
+        let none = "no room for the preview here";
+        let how = ": enter opens the PR";
+        for (key, first) in [('p', true), ('p', false), ('P', false)] {
+            h.press(KeyCode::Char(key));
+            assert!(commands_of(&mut h).is_empty(), "{key}");
+            assert_eq!(h.app.view_name(), "CI board", "{key}");
+            let screen = h.screen(80, 24);
+            assert!(screen.contains(none), "{key}: {screen}");
+            assert_eq!(screen.contains(how), first, "{key}: {screen}");
+        }
+        // With room the same key is the preview: it goes by the room.
+        h.screen(200, 50);
         h.press(KeyCode::Char('p'));
-        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
-        h.press(KeyCode::Char('-'));
-        let screen = h.screen(200, 50);
-        assert!(screen.contains("MY PRS"), "the board: {screen}");
-        assert!(rule_at(&screen).is_some(), "{screen}");
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        let mut enter = super::ci_board::shown(IconSet::Unicode);
+        for (h, key) in [(&mut h, KeyCode::Char('C')), (&mut enter, KeyCode::Enter)] {
+            h.screen(80, 24);
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.press(key);
+        }
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("ci › landed"), "{screen}");
+        assert_eq!(screen, enter.screen(80, 24));
+        assert!(screen.contains("landed"), "{screen}");
     }
 
     /// The board's help lists `P` with `J`/`K`.
@@ -42491,6 +42526,249 @@ mod base_moved {
         let mut h = opened(IconSet::Unicode, &view(Drift::Read(Box::new(m))));
         h.press(KeyCode::Char('B'));
         assert!(!h.screen(80, 24).contains("Base moved:"));
+    }
+}
+
+/// NEX-441: the places in the palette's GO TO, in one order, each with
+/// what its view holds.
+mod places {
+    use super::*;
+
+    /// The palette's GO TO rows, from the top.
+    fn go_to(h: &mut Harness) -> Vec<String> {
+        h.press(KeyCode::Char(':'));
+        // To the last row: GO TO is under the view's own actions.
+        h.press(KeyCode::Up);
+        let mut rows: Vec<String> = Vec::new();
+        for _ in 0..60 {
+            let screen = h.screen(160, 60);
+            let inside = screen.lines().filter_map(|l| l.split('│').nth(1));
+            let shown: Vec<String> = inside
+                .skip_while(|l| !l.contains(" GO TO"))
+                .skip(1)
+                .map(|l| l.trim_start_matches(['›', ' ']).trim().to_owned())
+                .collect();
+            if !shown.is_empty() {
+                rows = shown;
+                break;
+            }
+            h.press(KeyCode::Up);
+        }
+        h.press(KeyCode::Esc);
+        // The note and the key stand apart.
+        rows.iter()
+            .map(|r| r.split("  ").filter(|p| !p.is_empty()).map(str::trim))
+            .map(|parts| parts.collect::<Vec<_>>().join(" | "))
+            .collect()
+    }
+
+    #[test]
+    fn go_to_lists_the_places_first() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let rows = go_to(&mut h);
+        assert_eq!(
+            rows[..6],
+            [
+                "next | Q",
+                "issues | I",
+                "landed | L",
+                "CI board | M",
+                "activity | A",
+                "scope | S",
+            ],
+            "nothing is known of a view never opened"
+        );
+        // Each opened once: what it holds and how old that is. The list
+        // comes first, with its whole count.
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        let open = |h: &mut Harness, c: char| h.press(KeyCode::Char(c));
+        open(&mut h, 'M');
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(
+            super::ci_board::board(),
+        )));
+        open(&mut h, 'T');
+        open(&mut h, 'A');
+        let rows = go_to(&mut h);
+        assert_eq!(
+            rows[..6],
+            [
+                "pull requests | 7 in Needs my review, 1m ago | esc",
+                "next | 6 waiting, 1 ?, 3m ago | Q",
+                "issues | I",
+                "landed | L",
+                "CI board | 2 of my PRs failing, 2 ?, 1m ago | M",
+                "scope | S",
+            ],
+            "{rows:?}"
+        );
+    }
+
+    fn of(h: &mut Harness, place: &str) -> String {
+        let rows = go_to(h);
+        let row = rows.iter().find(|r| r.starts_with(place));
+        row.unwrap_or_else(|| panic!("{place}: {rows:?}")).clone()
+    }
+
+    /// `:next` on `shown`, then the CI board over it on `board`.
+    fn kept(shown: ngt_core::next::Shown, board: ngt_core::ci::CiBoard) -> Harness {
+        let mut h = super::next_view::opened(IconSet::Unicode);
+        super::next_view::answered(&mut h, shown, false, None);
+        h.press(KeyCode::Char('M'));
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(board)));
+        h.press(KeyCode::Char('T'));
+        h
+    }
+
+    /// A view on top of the one on screen: its author's PRs.
+    fn over(h: &mut Harness) {
+        let depth = h.app.depth();
+        h.screen(160, 60);
+        h.press(KeyCode::Char('.'));
+        type_text(h, "by");
+        h.press(KeyCode::Enter);
+        assert_eq!((h.app.depth(), h.app.view_name()), (depth + 1, "Search"));
+    }
+
+    /// A count is shown only when it is whole: each search it counts saw
+    /// every match and hid none from the token.
+    #[test]
+    fn a_count_that_is_not_whole_is_not_shown() {
+        use super::ci_board::board;
+        use super::next_view::shown;
+        let hidden = || ngt_core::provider::Hidden {
+            count: 1,
+            why: "an organization hides it".into(),
+            hint: String::new(),
+        };
+        let mut h = kept(shown(), board());
+        assert_eq!(of(&mut h, "next"), "next | 6 waiting, 1 ?, 3m ago | Q");
+        assert_eq!(
+            of(&mut h, "CI board"),
+            "CI board | 2 of my PRs failing, 2 ?, 1m ago | M"
+        );
+        let breaks: [fn(&mut Option<SyncStatus>, ngt_core::provider::Hidden); 4] = [
+            |s, _| *s = None,
+            |s, _| s.as_mut().expect("synced").complete = Some(false),
+            |s, _| s.as_mut().expect("synced").complete = None,
+            |s, hidden| s.as_mut().expect("synced").hidden = Some(hidden),
+        ];
+        for (i, b) in breaks.iter().enumerate() {
+            let (mut s, mut c) = (shown(), board());
+            // Any one of the searches.
+            let last = s.queue.sources.last_mut().expect("searches");
+            b(&mut last.1, hidden());
+            b(&mut c.mine_sync, hidden());
+            let mut h = kept(s, c);
+            assert_eq!(of(&mut h, "next"), "next | Q", "{i}");
+            assert_eq!(of(&mut h, "CI board"), "CI board | M", "{i}");
+            let mut list = normal();
+            b(&mut list.sync, hidden());
+            let mut h = Harness::new(IconSet::Unicode).with(list);
+            h.press(KeyCode::Char('M'));
+            assert_eq!(of(&mut h, "pull"), "pull requests | esc", "{i}");
+        }
+        // All known: no `?`.
+        let mut s = shown();
+        s.queue.unknown = Default::default();
+        let mut h = kept(s, board());
+        assert_eq!(of(&mut h, "next"), "next | 6 waiting, 3m ago | Q");
+        // A repo never read can have a red branch.
+        for (unsynced, want) in [(0, "landed | main 1 red"), (1, "landed | L")] {
+            let mut h = super::landed_view::opened(IconSet::Unicode);
+            let mut f = super::landed_view::feed();
+            f.unsynced = unsynced;
+            h.app.update(&Update::Landed(Box::new(f)));
+            h.press(KeyCode::Char('M'));
+            let row = of(&mut h, "landed");
+            assert!(row.starts_with(want), "{row}");
+        }
+    }
+
+    /// Leaving Activity is looking at it: the count of the kept view is
+    /// over. Under a PR it opened, the view is still there.
+    #[test]
+    fn activitys_count_ends_when_the_user_leaves_it() {
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        over(&mut h);
+        assert!(
+            of(&mut h, "activity").contains(" new, "),
+            "{}",
+            of(&mut h, "activity")
+        );
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('M'));
+        assert_eq!(of(&mut h, "activity"), "activity | A");
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Esc);
+        assert_eq!(of(&mut h, "activity"), "activity | A");
+    }
+
+    /// A count belongs to the scope it was read in: after another scope,
+    /// none until the view reads again.
+    #[test]
+    fn a_count_goes_with_its_scope() {
+        let mut h = kept(super::next_view::shown(), super::ci_board::board());
+        let scope = ngt_core::scope::Scope::parse(Some("api".into()), "repo:org/api-gateway");
+        let scope = ngt_core::scope::Active::On(std::sync::Arc::new(scope.expect("a scope")));
+        h.app.update(&Update::Scope(scope.clone()));
+        assert_eq!(of(&mut h, "next"), "next | Q");
+        assert_eq!(of(&mut h, "CI board"), "CI board | M");
+        // The board reads again under it.
+        h.press(KeyCode::Char('M'));
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(
+            super::ci_board::board(),
+        )));
+        h.press(KeyCode::Char('T'));
+        assert!(
+            of(&mut h, "CI board").contains("failing"),
+            "{}",
+            of(&mut h, "CI board")
+        );
+        // Off again: the count was read under the scope.
+        h.app.update(&Update::Scope(ngt_core::scope::Active::Off));
+        assert_eq!(of(&mut h, "CI board"), "CI board | M");
+        // A view still on the stack knows the new scope before its rows.
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let mut f = super::landed_view::feed();
+        f.unsynced = 0;
+        h.app.update(&Update::Landed(Box::new(f)));
+        over(&mut h);
+        assert!(of(&mut h, "landed").contains("red"));
+        h.app.update(&Update::Scope(scope));
+        assert_eq!(of(&mut h, "landed"), "landed | L");
+    }
+
+    /// The preview's scroll only moves, and issues are a place (#664).
+    #[test]
+    fn the_palette_lists_issues_and_no_scroll() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(160, 60);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "scroll");
+        let screen = h.screen(160, 60);
+        assert!(!screen.contains("scroll preview"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "issues");
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "issues");
+    }
+
+    /// "pull requests" goes to the list from any depth; at the list it is
+    /// not offered.
+    #[test]
+    fn pull_requests_goes_to_the_list() {
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.depth(), 3);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "pull");
+        h.press(KeyCode::Enter);
+        assert_eq!((h.app.depth(), h.app.view_name()), (1, "PR list"));
+        h.press(KeyCode::Char(':'));
+        let screen = h.screen(160, 60);
+        assert!(!screen.contains("pull requests"), "{screen}");
     }
 }
 

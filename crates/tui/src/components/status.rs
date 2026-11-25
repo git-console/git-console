@@ -396,6 +396,13 @@ pub fn count(n: impl Into<u64>, one: &str, many: &str) -> String {
 /// (NEX-291): never a plausible default, never 0 for an unknown count.
 pub const NOT_KNOWN: &str = "not known";
 
+/// When a search was read, if its rows are all that match: a sync that saw
+/// every match, with none hidden from the token.
+pub fn whole(sync: Option<&ngt_core::cache::SyncStatus>) -> Option<i64> {
+    let s = sync.filter(|s| s.complete == Some(true) && s.hidden.is_none())?;
+    s.last_synced_at_ms
+}
+
 /// The default branches for the context block (NEX-262, NEX-291): `1
 /// red, 2 green, 1 ?`, of `read` branches, `unknown` of them without
 /// settled CI. Before one is read: not known. `?` as for unknown CI:

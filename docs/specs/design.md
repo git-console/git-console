@@ -748,9 +748,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     or Retried (the names), After (landings whose CI is not settled
     yet), and the size the landing holds; then its PR by number as
     landed shows it (from GitHub after the dwell), or its commit's
-    runs. `p` stays the PR on the board (NEX-271; keys are additive):
-    `P` shows or hides the pane there (founder, 2026-11-06), the same
-    choice as `p` in the other views, and `J` `K` scroll.
+    runs. `p` shows or hides the pane and `J` `K` scroll it, as in
+    the other views (NEX-441; before, `p` was the PR and `P` the pane).
 - A landing's runs (NEX-290, founder 2026-11-03: "runs, then logs"):
   Enter or `C` on a landed commit with no PR number, or `C` on a red
   landing with a PR, whose failing `push` run sits on the merge commit.
@@ -1949,7 +1948,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the line never moves while the list grows or shrinks. Section heads
   in faint capitals; an action's key at the box's right edge, so the
   palette teaches the keys; the chosen row has the cursor glyph on the
-  selection. A help the row cuts shows whole under a rule.
+  selection. A help the row cuts shows whole under a rule. GO TO lists
+  the places first, in one order, each with what its view holds and how
+  old that is, muted (NEX-441).
 - The diff (NEX-258, part 1, from round 2 mockup 5): a file's header is
   a faint rule, the status letter in its tone (`A` good, `D` alert, `M`
   warn, `R` notable; the letter says it without colour), the path as

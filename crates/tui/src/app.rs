@@ -173,7 +173,29 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "go to",
     },
+    // NEX-441 (founder, 2026-11-24): the places that had no key. Last of
+    // all: after the row verbs, whose cells they never take.
+    Entry {
+        keys: &[Key::char('Q')],
+        hint: "Q",
+        label: "next",
+        priority: 11,
+        group: Group::GoTo,
+        short: "next",
+    },
+    Entry {
+        keys: &[Key::char('M')],
+        hint: "M",
+        label: "CI board",
+        priority: 11,
+        group: Group::GoTo,
+        short: "CI board",
+    },
 ];
+
+/// The palette's key of the PR list, which has no key of its own (Esc goes
+/// there step by step): no terminal sends it.
+const HOME: KeyEvent = KeyEvent::new(KeyCode::F(35), crossterm::event::KeyModifiers::NONE);
 
 /// What `A` opens: the activity of my world, default window.
 fn activity_filter() -> ngt_core::events::Filter {
@@ -236,6 +258,8 @@ const HEADER: usize = 11;
 const SCOPE: usize = 12;
 const ISSUES: usize = 13;
 const GOTO: usize = 14;
+const NEXT: usize = 15;
+const BOARD: usize = 16;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -1122,7 +1146,12 @@ impl App {
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
-                _ => Action::None,
+                _ => {
+                    if let Some(m) = self.top_mut().no_room(&key) {
+                        self.say(m);
+                    }
+                    Action::None
+                }
             },
             action => action,
         };
@@ -1659,6 +1688,10 @@ impl App {
             BarEvent::Close => self.bar = None,
             BarEvent::Run(line) => self.run_line(&line),
             // A palette action: as if the key were pressed with no bar.
+            BarEvent::Key(key) if key == HOME => {
+                self.bar = None;
+                self.close_to_root();
+            }
             BarEvent::Key(key) => {
                 self.bar = None;
                 self.handle_key(key);
@@ -1747,8 +1780,20 @@ impl App {
         } else {
             BACK_KEY
         };
+        // The places first, in one order (founder, 2026-11-24), each with
+        // what its view holds.
+        if self.stack.len() > 1 {
+            let hint = if self.stack.len() == 2 && back == BACK {
+                "esc"
+            } else {
+                ""
+            };
+            let label = "pull requests".to_owned();
+            let note = self.place_note(None);
+            out.push(action(true, note)((label, hint.to_owned(), HOME)));
+        }
         for i in [
-            ACTIVITY, LANDED, SCOPE, back, FORWARD, LAST, HEADER, HELP, QUIT,
+            NEXT, ISSUES, LANDED, BOARD, ACTIVITY, SCOPE, back, FORWARD, LAST, HEADER, HELP, QUIT,
         ] {
             if self.q_goes_back(i) {
                 // `q` goes back here: "quit" runs Ctrl-C, which quits from
@@ -1759,10 +1804,11 @@ impl App {
                     KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
                 )));
             } else if self.global_usable(i) && !self.opens_the_top(i) {
+                let note = self.place_key(i).and_then(|k| self.place_note(Some(&k)));
                 out.extend(
                     keys::palette_parts(&GLOBAL[i])
                         .into_iter()
-                        .map(action(true, None)),
+                        .map(action(true, note)),
                 );
             }
         }
@@ -1977,9 +2023,7 @@ impl App {
             grammar::Command::Next => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).
-                self.handle_action(Action::Top(Box::new(
-                    crate::components::next::NextView::new().with_viewer(self.account.as_deref()),
-                )));
+                self.handle_action(self.next_view());
                 return Ok(());
             }
             grammar::Command::Pr(
@@ -2167,9 +2211,7 @@ impl App {
                     // The section's failing and running PRs (NEX-31).
                     (None, None) => {
                         self.bar = None;
-                        self.handle_action(Action::Top(Box::new(
-                            crate::components::ci_board::CiBoardView::new(self.tz.clone()),
-                        )));
+                        self.handle_action(self.ci_board_view());
                         return Ok(());
                     }
                 };
@@ -2198,6 +2240,20 @@ impl App {
     fn activity_view(&self, filter: ngt_core::events::Filter) -> Action {
         Action::Top(Box::new(crate::components::activity::ActivityView::new(
             filter,
+            self.tz.clone(),
+        )))
+    }
+
+    /// `:next`, as `Q` and the bar open it.
+    fn next_view(&self) -> Action {
+        Action::Top(Box::new(
+            crate::components::next::NextView::new().with_viewer(self.account.as_deref()),
+        ))
+    }
+
+    /// The CI board, as `M` and the bar open it.
+    fn ci_board_view(&self) -> Action {
+        Action::Top(Box::new(crate::components::ci_board::CiBoardView::new(
             self.tz.clone(),
         )))
     }
@@ -2988,13 +3044,36 @@ impl App {
     /// feed, `L` in landed. The key still reads the view again; the header
     /// leaves its hint out (NEX-231).
     fn opens_the_top(&self, index: usize) -> bool {
-        let key = match index {
+        let key = self.place_key(index);
+        key.is_some() && self.top().view_key() == key
+    }
+
+    /// The `view_key` of the place global entry `index` opens.
+    fn place_key(&self, index: usize) -> Option<String> {
+        Some(match index {
             ACTIVITY => crate::components::activity::view_key(&activity_filter()),
             LANDED => crate::components::landed::view_key(&landed_filter()),
             ISSUES => crate::components::issues::view_key(),
-            _ => return false,
-        };
-        self.top().view_key().as_deref() == Some(key.as_str())
+            NEXT => crate::components::next::VIEW_KEY.to_owned(),
+            BOARD => crate::components::ci_board::VIEW_KEY.to_owned(),
+            _ => return None,
+        })
+    }
+
+    /// What the place with this `view_key` (the PR list with `None`) holds,
+    /// when its view is open or kept: no read.
+    fn place_note(&self, key: Option<&str>) -> Option<crate::components::ActionNote> {
+        let view = match key {
+            None => self.stack.first(),
+            Some(_) => (self.stack.iter())
+                // Leaving Activity is looking at it: its count is over.
+                .chain((self.left.iter().chain(&self.tops)).filter(|v| v.name() != "Activity"))
+                .find(|v| v.view_key().as_deref() == key),
+        }?;
+        Some(crate::components::ActionNote {
+            text: view.place_note(self.now_ms, &self.scope)?,
+            tone: crate::components::NoteTone::Plain,
+        })
     }
 
     /// Global entry `index` is `q` above the list, where it goes back
@@ -3042,6 +3121,8 @@ impl App {
                 self.open_goto();
                 Action::Consumed
             }
+            NEXT => self.next_view(),
+            BOARD => self.ci_board_view(),
             HELP => {
                 // The row last chosen in this kind of view (NEX-246).
                 let at = self
@@ -5122,6 +5203,16 @@ impl App {
         }
         let mut pinned = Vec::new();
         for (i, e) in GLOBAL.iter().enumerate() {
+            // `.` on a row that leads nowhere keeps its cell while the
+            // verbs keep theirs (NEX-280): the keys after it do not move.
+            if i == GOTO
+                && !typing
+                && !self.global_available(i)
+                && (top.row_verbs().iter()).any(|(verb, _)| keys::reserved(top, *verb))
+            {
+                main.push((e, Hint::Blank));
+                continue;
+            }
             if e.priority == HELP_ONLY
                 || !self.global_available(i)
                 || self.opens_the_top(i)

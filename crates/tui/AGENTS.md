@@ -257,9 +257,11 @@ actionable.
   `Below::Key`, as landed does. A view takes `Below::want()` while it
   borrows its row, then calls `Pane::wants`: no `PrSummary` clone per
   frame. Search reads nothing while its input has the keys until the
-  hit stayed `DWELL_MS` (`Pane::settled`). The CI board keeps `p` for
-  the PR (NEX-271): `P` toggles its pane (`Pane::toggle('P')`, so the
-  note names the key), with `J`/`K`.
+  hit stayed `DWELL_MS` (`Pane::settled`). The CI board has the same
+  keys since NEX-441; `P` goes one release later. Where the pane has
+  no room, `Component::no_room` gives the words (`preview::NO_ROOM`)
+  for a key the view did not take: a view with `keys::PREVIEW` needs
+  nothing more.
 - `Preview::update` takes an answer only for the key it asked for, also
   `Update::Preview` (every view on the stack gets every answer). The
   harness does not call `ask_prefetch`: a test that answers a preview
@@ -519,8 +521,16 @@ actionable.
   NEX-415, NEX-441). A row that knows its PR only by number returns
   `Action::Find(target, Goal)`, and the app opens that view when the PR
   is found. Never a second way to open a diff, checks or an x-ray. A view
-  where a letter means something else (the diff's commit steps, `:ci`'s
-  `C`) keeps its own entry.
+  where a letter means something else (the diff's commit steps) keeps its
+  own entry.
+- A place in the palette's GO TO (NEX-441) says what its view holds
+  (`Component::place_note`): a whole count with the age of its data, and
+  nothing when either is not known. Whole: `status::whole` of every
+  sync it counts, and read under the scope in use (`read_under`). It
+  asks only views on the stack or kept (`left`, `tops`), never the
+  cache; Activity only on the stack, as leaving it is looking at it.
+- `Q` and `M` have priority 11, after the row verbs (10): a global key
+  before them takes `T`'s cell in a full MORE column.
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",
   not "back", while a feed has a filter (NEX-159).

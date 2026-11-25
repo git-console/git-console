@@ -28,7 +28,7 @@ tests never start in them.
 | 3 | No blank rows below while rows are hidden above | nine views |
 | 4 | Back restores item, scroll, tab, filter | – |
 | 5 | Tab away and back is exact | all five tabbed views |
-| 6 | Enter opens the main thing, in ngt | CI board (#706) |
+| 6 | Enter opens the main thing, in ngt | – |
 | 7 | A letter means one thing in row views; a write letter is never a toggle | `i`, `x`, `m`, `s` |
 | 8 | `d` `C` `T` on every row with a PR | – (slice 5) |
 | 9 | `/` is at the bottom | – (slice 6) |

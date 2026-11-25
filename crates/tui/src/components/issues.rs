@@ -2077,6 +2077,18 @@ impl Component for IssuesView {
         Some(Command::IssuesLeft)
     }
 
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        if self.on_triage() || self.scope != *scope || self.tab_scope() != scope.scope() {
+            return None;
+        }
+        let at = super::status::whole(self.sync())?;
+        let Size::Rows(n) = self.size_of(self.active) else {
+            return None;
+        };
+        let title = clean(&self.tab().title);
+        Some(format!("{n} in {title}, {}", ago(now_ms, at)))
+    }
+
     fn view_key(&self) -> Option<String> {
         Some(view_key())
     }

@@ -276,7 +276,8 @@ pub fn moves(e: &Entry) -> bool {
             | KeyCode::PageDown
             | KeyCode::Home
             | KeyCode::End => true,
-            KeyCode::Char('j' | 'k' | 'g' | 'G' | ' ') => plain,
+            // `J` and `K` scroll the preview (#664).
+            KeyCode::Char('j' | 'k' | 'J' | 'K' | 'g' | 'G' | ' ') => plain,
             // Ctrl-D and Ctrl-U page only beside the page keys: alone,
             // Ctrl-D hides drafts (review of #330).
             KeyCode::Char('d' | 'u') => ctrl && pages,

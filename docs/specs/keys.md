@@ -8,15 +8,14 @@ same change as a key.
 ## Rules
 
 - A lowercase letter acts on the chosen item. Shift and a letter opens a
-  view (`A`, `L`, `I`, `C`, `T`, `O`). Ctrl and a letter switches something on
+  view (`A`, `L`, `I`, `Q`, `M`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
   `J`, `K`, `P`, `S` and the diff's `V` act and open no view. `N` and `G` go the other way of `n`
   and `g`; `J` and `K` scroll the preview while `j` and `k` move the
   list (NEX-254; landed and activity too, founder 2026-11-05; `:next`,
-  search, overlap and the CI board too); `P` shows or hides the CI
-  board's preview, as `p` does elsewhere, because `p` there is the PR
-  (founder 2026-11-06); `V` marks a file Viewed, as the pane's `V` mark
+  search, overlap and the CI board too); `P` is the CI board's old key
+  of the preview, for one release (NEX-441); `V` marks a file Viewed, as the pane's `V` mark
   says it (founder 2026-11-03, D3, NEX-297); `S` opens the scope picker, which acts on every
   view (founder 2026-11-08, NEX-321); the others came before the rule
   and stay, as keys are additive.
@@ -35,8 +34,7 @@ same change as a key.
   key moves as the cursor moves: Enter on an event whose PR is not
   known, `o` on a deleted branch, `enter log` on a check with no
   log, `enter log` on a run that passed, `R` on a job whose workflow
-  passed, `d`, `C` and `T` on a row with no known PR, `p` on a branch in
-  `:ci`, `o` on a heading or a file in the path view, `c` on a row of
+  passed, `d`, `C` and `T` on a row with no known PR, `o` on a heading or a file in the path view, `c` on a row of
   the x-ray that is not a version, `T` on a row of the x-ray with no
   file, Enter on a base change in the x-ray (NEX-401) and on its line of
   commits that left (NEX-427), and on a folded row of files in "Versions
@@ -95,14 +93,16 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | Ctrl-C | quit from any view; also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |
-| `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the views, the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (NEX-352, `docs/specs/cli.md`); `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
+| `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the places (pull requests, next, issues, landed, CI board, activity; NEX-441) with what each holds and how old that is when its view is open or kept (only a whole count, read under the scope in use), the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (NEX-352, `docs/specs/cli.md`); `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
 | `[` `]` | back, forward (the diff uses them for hunks) |
-| `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `:next`, `:ci`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |
+| `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `I`, `Q`, `M`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |
 | `S` | scope (NEX-321): show only some repos in every view. The picker lists `none` first, then the config's `[[scopes]]` and the last scopes you typed, each with what it shows and hides in the view under it, then `hide` and `only` the repo of the PR under the cursor. It opens on the scope in use, so off and back on is one move each way. Type to narrow them, or type a scope with no name: `owner/name` or a link for a repo, `acme` or `acme/*` for an org, `-` (or `!`) before one to hide it. As you type, it completes the repos and orgs ngt knows (for a typo, the nearest names) and counts what the line shows; a word still being typed lists its completions first, so Enter never takes a repo that does not exist, and a word that names no repo you know says so. Tab puts the chosen completion, or the chosen scope's words, in the line to change. Enter uses it and keeps it per account, Esc closes. Turning a scope off says how to bring it back. `:scope work`, `:scope acme/api` and `:scope off` do the same from the bar, with the same completion. The top line shows `scope work`, or `outside scope work` while a full `repo:` filter or a PR opened by number asks outside it |
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `I` | issues (NEX-422, `docs/specs/issues.md`; as you left it: the tab, the row, the filter; it reads again). Last among the keys of the header's grid and footer, so no view's key gives way to it; `?` and the palette list it |
 | `.` | go to (NEX-441): a picker of where the thing under the cursor leads, in every view whose row leads somewhere: the landed row, its CI runs, the PR's checks, the PR it reverts or that reverted it, the issues it fixes or the PRs that fix it, the parent, blockers and sub-issues (issue view), the stack's other layers, the author's PRs in the cache, the path view. It lists only what ngt knows and reads nothing to build the list; a fact older than 5 minutes says its age, and a state with no stored read time (a landing's CI) is not said. A kind shows 20 entries and says how many more. The palette lists it under THIS ROW. Typing finds: a letter alone puts its entry first, and only Enter opens, so a letter never jumps. Esc closes, and Esc from the view it opened comes back to the same row. It opens again on the kind last chosen in that view |
+| `Q` | `:next`, the queue (NEX-441; as you left it; it reads again). With `M` the last of all keys in the header's grid and footer, after `d` `C` `T`: no key gives way to them |
+| `M` | the CI board, `:ci` (NEX-441; as you left it; it reads again) |
 | `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context` (NEX-441): the command `ngt agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine |
 | `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |
@@ -180,7 +180,7 @@ each one.
 | `C` | list, PR | checks |
 | `C` | `:next`, landed, activity, search, overlap, path, issues, Triage | the checks of the PR on the row (NEX-289); on an issue row the closing PR it shows (NEX-441) |
 | `C` | landed, on a landing that did not pass or a commit with no PR number | its workflow runs (NEX-290, NEX-335): `C runs`; the push tip's runs for a commit inside a push |
-| `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
+| `C` | `:ci` | a PR's checks; on a branch its red commit in landed, as Enter |
 | `d` | list, PR | diff |
 | `d` | `:next`, landed, activity, `:ci`, search, overlap, path, issues, Triage | the diff of the PR on the row (NEX-289); on an issue row the closing PR it shows (NEX-441) |
 | Ctrl-D | list | hide or show drafts |
@@ -209,9 +209,9 @@ each one.
 | Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). Each tab keeps its place: back from By PR, the event you left is chosen (NEX-441). On a tab's first visit the chosen event stays chosen, or its group |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
-| `p` | list, landed, activity, `:next`, search, overlap | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview, the CI board too; in search's input, a letter of the query |
-| `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271). On `:ci` it stays so (keys are additive) |
-| `P` | `:ci` | show or hide the preview beside the rows (from 120x30): the same choice as `p` in the other views |
+| `p` | list, landed, activity, `:next`, search, overlap, `:ci`, issues | show or hide the preview beside the rows (from 120x30; where it cannot show, `p` says `no room for the preview here` and keeps the choice); one choice per account for every view with a preview; in search's input, a letter of the query |
+| `p` | checks | the PR view; from checks opened in that PR's view, back to it (NEX-271) |
+| `P` | `:ci` | deprecated (NEX-441): the preview, as `p`. It goes in the next release; `?` lists it, and it says so |
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync; in Activity and Landed, also permits one failed preview fetch to retry after a cache read |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
@@ -330,12 +330,15 @@ the PR by its number: ngt finds it first, as Enter does. A row with no
 known PR (a direct push, an event whose PR is not known, a red branch,
 a landed commit in search with no PR, an issue with no fix read, a
 heading) does not offer them, except `C` on a landing, which opens its
-runs. A landed commit in search opens `:landed` with Enter. While you
+runs. `C` on a red branch of `:ci` opens its commit in landed, as Enter;
+the footer does not show it there. A landed commit in search opens `:landed` with Enter. While you
 type or a dialog is open, a PR found late does not open: the header says
 so.
 In `:next`, on a `≃` line under a row, they act on the row's own PR, as `z` and `o` do.
-`:ci` keeps its own `C` (as Enter: a PR's checks, or a branch's red
-commit in landed).
+`:ci` has the lists' keys since NEX-441: Enter opens the PR (it opened
+the checks), `C` the checks, `p` the preview (it opened the PR). The
+first `p` says so. Where the preview cannot show, `p` says `no room for
+the preview here`. For one release `P` is the preview too.
 
 A landing's runs (NEX-290) open from landed. Enter and `C` open them on
 a commit with no PR number; runs need only the commit's SHA. `C` also

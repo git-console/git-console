@@ -465,6 +465,8 @@ pub struct LandedView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
     scope: ngt_core::scope::Active,
+    /// The scope the feed on screen was read under.
+    read_under: ngt_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR: `d` keeps its cell on the others
     /// (NEX-280). Set where the rows are built, never in a frame.
@@ -688,6 +690,7 @@ impl LandedView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
+            read_under: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_closes: false,
@@ -2909,6 +2912,15 @@ impl Component for LandedView {
         })
     }
 
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        // A branch never read can be red: no count then.
+        let f = (self.feed.as_ref()).filter(|f| f.unsynced == 0 && self.read_under == *scope)?;
+        let m = &f.facts.as_ref()?.main;
+        let at = f.synced_at_ms?;
+        let main = mains(m.red.len() as u64, m.repos, m.unknown);
+        Some(format!("main {main}, {}", ago(now_ms, at)))
+    }
+
     fn view_key(&self) -> Option<String> {
         Some(view_key(&self.opened))
     }
@@ -3093,6 +3105,7 @@ impl Component for LandedView {
                 }
                 self.note_changes(feed);
                 self.feed = Some((**feed).clone());
+                self.read_under = self.scope.clone();
                 self.widest = Widest::of(feed);
                 let checks = self.checks();
                 let widest = health::Widest::of(checks);

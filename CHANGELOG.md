@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `Q` opens `:next` and `M` the CI board, from every view where `I`, `L`
+  and `A` open theirs (NEX-441).
+- The palette's GO TO lists the places first: pull requests, next,
+  issues, landed, CI board, activity (NEX-441). Each shows its key and,
+  when its view is open or kept, what it holds and how old that is. A
+  count is shown only when it is whole and of the scope in use.
 - The copy menu (`y`) of a PR has `agent context` (NEX-441): the command
   `ngt agent-context '<the PR's URL>'` to paste to an agent, never host
   text. With two accounts of a host it names the account.
@@ -1467,6 +1473,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The CI board has the keys of the lists (NEX-441): Enter opens the PR,
+  `C` its checks, `p` the preview. Before, Enter opened the checks and
+  `p` the PR. The first `p` says so.
+- Where the preview cannot show, `p` says `no room for the preview here`
+  in every view that has one (NEX-441). It did nothing.
 - Enter on a row of Triage that has no staged write opens the issue view
   (NEX-441). It opened the browser; `o` still does.
 - `_` hides or shows whitespace-only changes in the diff (NEX-441). `W`
@@ -2225,6 +2236,8 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Deprecated
+- `P` on the CI board goes in the next release (NEX-441): `p` is the
+  preview. It says so.
 - `W` in the diff goes in the next release (NEX-441): use `_`. It still
   works, and it says so.
 - `f` in the diff goes in the next release (NEX-298). It now does what
@@ -2232,6 +2245,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The palette lists the issues view as a place and no longer lists
+  "scroll preview", which only moves (#664).
 - `ngt issue triage --repo R` and MCP `triage_queue` say when the queue
   of R was not read (`repo_status`, `repo_hint`), and no longer call such
   a repo public (#645).

@@ -67,6 +67,8 @@ pub enum NoteTone {
     Good,
     Alert,
     Pending,
+    /// A count, with no state to judge: no glyph.
+    Plain,
 }
 
 /// A view's step in the breadcrumb (NEX-282, founder 2026-11-03): one
@@ -552,6 +554,21 @@ pub trait Component {
     /// title when `o` opens that PR (NEX-158), and a `:` command that
     /// names no PR acts on it (NEX-153).
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        None
+    }
+
+    /// What a key of the preview says when the pane has no room here: the
+    /// app asks for a key the view did not take. `None`: no such key.
+    fn no_room(&mut self, key: &crossterm::event::KeyEvent) -> Option<status::Message> {
+        let i = keys::find(self.keymap(), key)?;
+        (self.keymap()[i].keys == keys::PREVIEW.keys && !self.typing())
+            .then(|| status::Message::info(preview::NO_ROOM))
+    }
+
+    /// What the palette says beside the view's place (NEX-441): a count the
+    /// view holds under `scope`, with the age of what it counts. `None`:
+    /// not known, not whole, or read under another scope.
+    fn place_note(&self, _now_ms: i64, _scope: &ngt_core::scope::Active) -> Option<String> {
         None
     }
 

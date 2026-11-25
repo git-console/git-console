@@ -7,7 +7,7 @@
 //! it open; a filter brought back the "depends on where I open it"
 //! confusion). Only the cache: `r` reads it again, and `:next`'s searches
 //! and my world's sync keep it fresh in the background. Enter opens a
-//! PR's checks, or a branch's red commit in `:landed`.
+//! PR, or a branch's red commit in `:landed`; `C` a PR's checks.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::landed::{REPO_W, TITLE_MIN, WIDE, share_title};
 use super::rows::{Gone, Kind, Rows};
-use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
+use super::status::{Fresh, Message, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{cell, clean, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
@@ -58,9 +58,9 @@ const KEYS: &[Entry] = &[
         short: "move",
     },
     Entry {
-        keys: &[Key::plain(KeyCode::Enter), Key::char('C')],
+        keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "checks / landed",
+        label: "open",
         priority: 1,
         group: Group::Navigate,
         short: "open",
@@ -134,31 +134,24 @@ const KEYS: &[Entry] = &[
         short: "values",
     },
     crate::keys::COPY,
-    // NEX-271 (founder 2026-11-01): into the PR itself.
-    Entry {
-        keys: &[Key::char('p')],
-        hint: "p",
-        label: "the PR",
-        priority: 3,
-        group: Group::GoTo,
-        short: "PR",
-    },
-    // NEX-289: a PR's diff, as in the list. `C` stays what it was here:
-    // Enter's other key, which also opens a branch's red commit.
+    // NEX-441 (founder, 2026-11-24): the lists' keys. Enter opens the PR
+    // (or a branch's commit), `C` the checks, `p` the preview.
+    crate::keys::CHECKS,
+    // NEX-289: a PR's diff, as in the list.
     crate::keys::DIFF,
     // The preview's scroll, as the list's (founder, 2026-11-05).
     crate::keys::SCROLL_PREVIEW,
-    // `p` stays the PR here (NEX-271; keys are additive-only): `P`
-    // hides the pane or shows it, the same choice as `p` elsewhere.
+    crate::keys::PREVIEW,
+    crate::keys::ROW_XRAY,
+    // The preview's key before NEX-441, for one release.
     Entry {
         keys: &[Key::char('P')],
         hint: "P",
-        label: "preview",
-        priority: 4,
+        label: "preview: p from the next release on",
+        priority: crate::keys::HELP_ONLY,
         group: Group::View,
         short: "preview",
     },
-    crate::keys::ROW_XRAY,
 ];
 
 const MOVE: usize = 0;
@@ -170,11 +163,12 @@ const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
-const PR: usize = 10;
+const CHECKS: usize = 10;
 const DIFF: usize = 11;
 const SCROLL_PREVIEW: usize = 12;
 const PREVIEW: usize = 13;
 const XRAY: usize = 14;
+const OLD_PREVIEW: usize = 15;
 
 /// My PRs were read once: a first sync that failed read none.
 fn mine_read(b: &CiBoard) -> bool {
@@ -366,6 +360,9 @@ enum Kept {
     Branch(String),
 }
 
+/// Its `Component::view_key`.
+pub const VIEW_KEY: &str = "ci";
+
 pub struct CiBoardView {
     board: Option<Arc<CiBoard>>,
     rows: Vec<Row>,
@@ -389,6 +386,8 @@ pub struct CiBoardView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the board under it.
     scope: ngt_core::scope::Active,
+    /// The scope the board on screen was read under.
+    read_under: ngt_core::scope::Active,
     passing: (usize, usize),
     /// Items a new read changed, not chosen yet, and their tints (NEX-259,
     /// founder 2026-11-02: the list's change marks, NEX-255).
@@ -405,6 +404,10 @@ pub struct CiBoardView {
     /// The chosen item's preview beside the rows, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
+    /// What the last key says, before the pane's own note.
+    note: Option<Message>,
+    /// `p` said what it is now (NEX-441).
+    told: bool,
     /// The rows prefetch reads (NEX-94, #460).
     prefetch: super::prefetch::Prefetch,
 }
@@ -544,6 +547,7 @@ impl CiBoardView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
+            read_under: ngt_core::scope::Active::Off,
             passing: (0, 0),
             marks: Default::default(),
             tints: Default::default(),
@@ -552,6 +556,8 @@ impl CiBoardView {
             wait: super::status::Wait::default(),
             widths: Widths::default(),
             pane: super::preview::Pane::default(),
+            note: None,
+            told: false,
             prefetch: Default::default(),
         }
     }
@@ -644,15 +650,11 @@ impl CiBoardView {
                 let (label, words, style) = match &r.detail {
                     Some(_) if Self::older(r) => (
                         "",
-                        "for an older commit; enter reads them again".to_owned(),
+                        "for an older commit; C reads them again".to_owned(),
                         t.warn,
                     ),
                     Some(d) => ("", format!("read {}", ago(now, d.checks_at_ms)), t.faint),
-                    None => (
-                        "Checks",
-                        "not read yet; enter reads them".to_owned(),
-                        t.muted,
-                    ),
+                    None => ("Checks", "not read yet; C reads them".to_owned(), t.muted),
                 };
                 lines.extend(fact(label, vec![Span::styled(words, style)], cols, t));
                 Top {
@@ -1154,18 +1156,18 @@ impl CiBoardView {
         match &row.detail {
             Some(_) if Self::older(row) => {
                 out.push(Line::styled(
-                    "      these checks are for an older commit; enter reads them again",
+                    "      these checks are for an older commit; C reads them again",
                     t.warn,
                 ));
             }
             _ if !out.is_empty() => {}
             None => out.push(Line::styled(
-                "      its checks were not read yet; enter reads them",
+                "      its checks were not read yet; C reads them",
                 t.muted,
             )),
             Some(d) => out.push(Line::styled(
                 format!(
-                    "      the last detail read ({}) shows none failing: enter reads them again",
+                    "      the last detail read ({}) shows none failing: C reads them again",
                     ago(ctx.now_ms, d.checks_at_ms)
                 ),
                 t.muted,
@@ -1473,8 +1475,39 @@ impl Component for CiBoardView {
         ]
     }
 
+    /// Once with what opens the PR now (NEX-441); `P` too.
+    fn no_room(&mut self, key: &crossterm::event::KeyEvent) -> Option<Message> {
+        let i = crate::keys::find(KEYS, key)?;
+        if !matches!(i, PREVIEW | OLD_PREVIEW) || self.typing() {
+            return None;
+        }
+        let none = super::preview::NO_ROOM;
+        Some(if std::mem::replace(&mut self.told, true) {
+            Message::info(none)
+        } else {
+            Message::info(format!("{none}: enter opens the PR"))
+        })
+    }
+
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        let b = self.board.as_ref().filter(|_| self.read_under == *scope)?;
+        let at = super::status::whole(b.mine_sync.as_ref())?;
+        let failing = (b.mine.iter())
+            .filter(|r| matches!(r.ci, CiState::Failure | CiState::Error))
+            .count();
+        // CI that is not known is not passing.
+        let unknown = match b.mine_unknown {
+            0 => String::new(),
+            n => format!(", {n} ?"),
+        };
+        Some(format!(
+            "{failing} of my PRs failing{unknown}, {}",
+            ago(now_ms, at)
+        ))
+    }
+
     fn view_key(&self) -> Option<String> {
-        Some("ci".into())
+        Some(VIEW_KEY.to_owned())
     }
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
@@ -1523,7 +1556,11 @@ impl Component for CiBoardView {
     }
 
     fn row_verbs(&self) -> &'static [(usize, Goal)] {
-        &[(DIFF, Goal::Diff), (XRAY, Goal::Xray)]
+        &[
+            (DIFF, Goal::Diff),
+            (CHECKS, Goal::Checks),
+            (XRAY, Goal::Xray),
+        ]
     }
 
     fn keymap(&self) -> &'static [Entry] {
@@ -1531,7 +1568,9 @@ impl Component for CiBoardView {
     }
 
     fn take_message(&mut self) -> Option<super::status::Message> {
-        self.pane.take_note()
+        // The pane's own note goes with it: one message per key.
+        let pane = self.pane.take_note();
+        self.note.take().or(pane)
     }
 
     /// The chosen row and the rows ahead of it, PRs only (NEX-94, #460):
@@ -1569,17 +1608,24 @@ impl Component for CiBoardView {
         match index {
             SYNC | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
-            PREVIEW => self.pane.room(),
+            PREVIEW | OLD_PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
-            PR => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
     }
 
-    /// `p`, `d` and `T` keep their cells on a branch's row while a PR's row
-    /// is on the board (NEX-289): else `d` moved to `p`'s cell.
+    /// `C` on a branch still opens its commit in landed, as Enter.
+    fn answers(&self, index: usize) -> bool {
+        match index {
+            CHECKS => !self.typing() && self.chosen().is_some(),
+            _ => false,
+        }
+    }
+
+    /// `C`, `d` and `T` keep their cells on a branch's row while a PR's
+    /// row is on the board (NEX-289): else the keys after them move.
     fn reserved(&self, index: usize) -> bool {
-        matches!(index, PR | DIFF | XRAY) && self.rows.iter().any(|r| self.pr_of(*r).is_some())
+        matches!(index, CHECKS | DIFF | XRAY) && self.rows.iter().any(|r| self.pr_of(*r).is_some())
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
@@ -1667,17 +1713,12 @@ impl Component for CiBoardView {
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         match (index, key.code) {
             (MOVE | ENDS | PAGE, code) => self.move_by(code),
-            (PR, _) => {
-                return self
-                    .chosen_pr()
-                    .map_or(Action::Consumed, |pr| Action::Open(Box::new(pr.clone())));
-            }
-            (OPEN, _) => {
+            (OPEN | CHECKS, _) => {
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;
                 };
                 if let Some(pr) = self.pr_of(row) {
-                    return Action::Ci(Box::new(pr.clone()));
+                    return Action::Open(Box::new(pr.clone()));
                 }
                 // The commit whose CI settled, in `:landed`: its footer
                 // says what changed since each workflow was green.
@@ -1695,7 +1736,20 @@ impl Component for CiBoardView {
                 self.pane.retry();
                 return Action::Send(Command::SyncBoard);
             }
-            (PREVIEW, _) => return Action::Send(self.pane.toggle('P')),
+            (PREVIEW, _) => {
+                let cmd = self.pane.toggle('p');
+                if !std::mem::replace(&mut self.told, true) {
+                    self.note = Some(Message::info("p is the preview now: enter opens the PR"));
+                }
+                return Action::Send(cmd);
+            }
+            (OLD_PREVIEW, _) => {
+                let cmd = self.pane.toggle('p');
+                self.note = Some(Message::info(
+                    "P goes in the next release: p is the preview",
+                ));
+                return Action::Send(cmd);
+            }
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (FACETS, _) => self.facets.open(
                 self.facet_data(),
@@ -1739,6 +1793,7 @@ impl Component for CiBoardView {
                 self.note_changes(board);
                 self.widths = Self::measure(board);
                 self.board = Some(Arc::clone(board));
+                self.read_under = self.scope.clone();
                 self.error = None;
                 self.build(Gone::Place);
             }

@@ -151,6 +151,10 @@ pub fn toggle(pane: &Shared, key: char) -> (super::status::Message, Command) {
     (note, Command::HidePreview(hide))
 }
 
+/// What the preview's keys say where the pane cannot show: the same in
+/// every view. The choice does not change.
+pub const NO_ROOM: &str = "no room for the preview here";
+
 /// What the pane shows below its top block, and what it reads for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Key {

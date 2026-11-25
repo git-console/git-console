@@ -2254,12 +2254,74 @@ fn an_issue_rows_verbs_push_no_key_out_of_the_footer() {
                 .map(|h| h.split(' ').next().unwrap_or_default().to_owned())
                 .collect()
         };
-        for key in keys(&without) {
+        // `Q` and `M` come after the verbs (NEX-441): they give way.
+        for key in keys(&without).into_iter().filter(|k| k != "Q" && k != "M") {
             assert!(
                 keys(&with).contains(&key),
                 "{w}: {key:?}\n{with}\n{without}"
             );
         }
+    }
+}
+
+/// `Q` opens `:next` and `M` the CI board from each view where `I`, `L`
+/// and `A` open theirs (NEX-441, founder 2026-11-24).
+#[test]
+fn q_and_m_open_their_place_from_every_view() {
+    let opens = |v: &View, letter: char| {
+        let mut h = filled(v, &items());
+        h.press(KeyCode::Char(letter));
+        h.app.view_name()
+    };
+    let mut wrong = Vec::new();
+    let mut places = 0;
+    for v in VIEWS {
+        let works = ['I', 'L', 'A'].map(|c| opens(v, c)) == ["issues", "Landed", "Activity"];
+        places += usize::from(works);
+        let new = ['Q', 'M'].map(|c| opens(v, c));
+        if works && new != ["Next", "CI board"] {
+            wrong.push(format!("{}: {new:?}", v.name));
+        }
+    }
+    assert!(places >= VIEWS.len() - 2, "{places}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `p` is the preview at every size (founder, 2026-11-24): where it cannot
+/// show, each view with a preview says so in the same words, and the
+/// choice does not change. While the user types, `p` is a letter.
+#[test]
+fn p_says_when_there_is_no_room_for_the_preview() {
+    const NO_ROOM: &str = "no room for the preview here";
+    let mut said = Vec::new();
+    for v in VIEWS {
+        for ids in [items(), Vec::new()] {
+            let mut h = filled(v, &ids);
+            h.screen(200, 50);
+            let has = offers(&mut h, "p", "preview");
+            h.screen(80, 24);
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('p'));
+            let screen = h.screen(80, 24);
+            assert_eq!(screen.contains(NO_ROOM), has, "{}: {screen}", v.name);
+            if has {
+                assert_eq!(commands_of(&mut h), vec![], "{}", v.name);
+                said.push(v.name);
+            }
+            // With room again it shows, as it was.
+            let wide = h.screen(200, 50);
+            assert!(!wide.contains("preview hidden"), "{}: {wide}", v.name);
+            if has && v.slash {
+                h.press(KeyCode::Char('/'));
+                h.press(KeyCode::Char('p'));
+                assert!(!h.screen(80, 24).contains(NO_ROOM), "{}", v.name);
+            }
+        }
+    }
+    for name in [
+        "list", "landed", "activity", "next", "search", "overlap", "ci board", "issues", "triage",
+    ] {
+        assert!(said.contains(&name), "{name}: {said:?}");
     }
 }
 
@@ -2317,9 +2379,8 @@ const LETTER_EXCEPTIONS: &[(&str, char, &str)] = &[
     ("landed", 'C', "runs  "),
     ("landed", 'i', "the issue it closes"),
     ("activity", 'i', "what changed"),
-    ("ci board", 'C', "checks / landed"),
-    ("ci board", 'p', "the PR"),
-    ("ci board", 'P', "preview"),
+    // The old key, for one release (NEX-441).
+    ("ci board", 'P', "preview: p from the next release on"),
     ("compare", 'T', "path: open PRs, merges, owners"),
     ("checks", 'l', "log"),
     ("checks", 'p', "the PR"),

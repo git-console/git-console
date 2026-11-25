@@ -793,9 +793,10 @@ impl CommandBar {
                                 super::NoteTone::Good => (t.icons.ok, t.good),
                                 super::NoteTone::Alert => (t.icons.bad, t.alert),
                                 super::NoteTone::Pending => (t.icons.pending, t.pending),
+                                super::NoteTone::Plain => ("", t.muted),
                             };
-                            let text =
-                                fit(&format!("{glyph} {}", n.text), free - 2, t.icons.ellipsis);
+                            let text = format!("{glyph} {}", n.text);
+                            let text = fit(text.trim_start(), free - 2, t.icons.ellipsis);
                             let text = text.trim_end().to_owned();
                             used = 2 + width(&text);
                             spans.push(Span::raw("  "));

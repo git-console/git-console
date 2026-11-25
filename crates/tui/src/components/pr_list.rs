@@ -35,7 +35,7 @@ use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
-use crate::format::age;
+use crate::format::{age, ago};
 use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
 use crate::subject::Subject;
 
@@ -1570,6 +1570,18 @@ impl Component for PrListView {
     /// Each read of a PR sends the section again: the list is fresh.
     fn on_back(&self) -> Option<Command> {
         None
+    }
+
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        if self.scope != *scope || self.tab_scope() != scope.scope() {
+            return None;
+        }
+        let at = super::status::whole(self.sync())?;
+        let Size::Rows(n) = self.size(self.active) else {
+            return None;
+        };
+        let title = clean(&self.sections[self.active].title);
+        Some(format!("{n} in {title}, {}", ago(now_ms, at)))
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

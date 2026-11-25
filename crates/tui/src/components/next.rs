@@ -629,6 +629,9 @@ fn issue_who(row: &IssueRow) -> String {
     super::text::author_label(r.author_login.as_deref(), r.author_kind).0
 }
 
+/// Its `Component::view_key`.
+pub const VIEW_KEY: &str = "next";
+
 pub struct NextView {
     /// The viewer's login.
     me: Option<String>,
@@ -2276,8 +2279,32 @@ impl Component for NextView {
         ]
     }
 
+    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+        let q = &self.shown.as_ref()?.queue;
+        let under = match self.query.as_ref().map(FilterLine::applied) {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        };
+        if self.scope != *scope || under != scope.scope() {
+            return None;
+        }
+        // A search that did not see all may hold more: no count then.
+        let at = (q.sources.iter().map(|(_, s)| s))
+            .chain(q.issue_sources.iter().map(|(_, s)| s))
+            .map(|s| super::status::whole(s.as_ref()))
+            .collect::<Option<Vec<i64>>>()?;
+        let at = crate::format::ago(now_ms, at.into_iter().min()?);
+        // Those whose facts do not say whether they wait. They are counted
+        // in every repo: under a scope the number is not known.
+        match q.unknown.prs + q.issue_unknown.issues {
+            0 => Some(format!("{} waiting, {at}", self.held.0)),
+            n if under.is_none() => Some(format!("{} waiting, {n} ?, {at}", self.held.0)),
+            _ => None,
+        }
+    }
+
     fn view_key(&self) -> Option<String> {
-        Some("next".into())
+        Some(VIEW_KEY.to_owned())
     }
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {

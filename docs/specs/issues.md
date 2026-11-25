@@ -34,8 +34,8 @@ like Activity and Landed. It has the list, the shared preview from
 120x30, `/` and `f`, the scope (`S`), and the large or small header.
 Built (NEX-422):
 
-- `I` is the last key of the header's grid and footer, as `S`: no
-  view's key gives way to it; `?` and the palette always list it.
+- `I` is among the last keys of the header's grid and footer, as `S`,
+  `Q` and `M`: no view's key gives way to it; `?` and the palette always list it.
   `:issues` is a command of the bar only; the shell says where it runs.
 - The tab on screen syncs when the view shows it and its last good read
   is older than a focused poll, on `r`, and on the poll while the view
