@@ -533,15 +533,49 @@ pub struct AttemptJobs {
     pub jobs: u64,
 }
 
+/// How each stored run stands, by its ID.
+pub type RunStates = HashMap<u64, RunState>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunState {
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub attempt: u32,
+    /// A merge queue's.
+    pub queue: bool,
+}
+
+impl RunState {
+    fn of(r: &WorkflowRun) -> Self {
+        Self {
+            status: r.status.clone(),
+            conclusion: r.conclusion.clone(),
+            attempt: r.attempt,
+            queue: r.event == "merge_group",
+        }
+    }
+
+    /// It failed, was cancelled or goes on: both lists are then read whole
+    /// every `RERUN_EVERY` (`LandedWork::runs_unsettled`, in SQL).
+    fn unsettled(&self) -> bool {
+        self.status != "completed"
+            || !matches!(
+                self.conclusion.as_deref(),
+                Some("success" | "neutral" | "skipped")
+            )
+    }
+}
+
 /// What a landed sync read about stored runs (NEX-335), beyond the runs
 /// list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunFacts {
     pub earlier: Vec<EarlierAttempt>,
     pub jobs: Vec<AttemptJobs>,
-    /// Both runs lists answered: with pages, or that they did not change
+    /// Which runs list answered: with pages, or that it did not change
     /// (304). A list that did not change is the list as of this read.
-    pub answered: bool,
+    pub push_answered: bool,
+    pub queue_answered: bool,
 }
 
 /// One page of the runs list.
@@ -2080,7 +2114,12 @@ pub struct LandedWork {
     /// Stored runs in reach by run ID: status, conclusion, attempt
     /// (NEX-333). A run read with another state changes its commit's
     /// rollup.
-    pub run_states: HashMap<u64, (String, Option<String>, u32)>,
+    pub run_states: RunStates,
+    /// A stored run in reach is a merge queue's (#725).
+    pub queue_runs: bool,
+    /// When the merge queue's list is due again for a landing in reach: its
+    /// runs have appeared then (#663). `None`: read after each of them.
+    pub queue_after_ms: Option<i64>,
     /// When both runs lists were last read to the end.
     pub runs_full_ms: Option<i64>,
     /// PRs of landed commits in reach whose size was not read yet, newest
@@ -3068,7 +3107,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     if !needs_history && !needs_deep && !work.active {
         return Ok(out);
     }
-    let mut answered = false;
+    let mut answered = RunFacts::default();
     let mut reader = None;
     let mut pages = 0;
     // The chain of a walk from the tip that left events behind.
@@ -3163,14 +3202,42 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         && (work.active || !out.commits.is_empty())
     {
         let (day, day_ms) = utc_day(from);
-        let reread = work.runs_unsettled
-            && work
-                .runs_full_ms
-                .is_none_or(|at| now_ms - at >= RERUN_EVERY.as_millis() as i64);
-        for (event, etag) in [("push", &work.push_etag), ("merge_group", &work.queue_etag)] {
+        // A whole read after now (a clock step) is none.
+        let lately = work
+            .runs_full_ms
+            .is_some_and(|at| (0..RERUN_EVERY.as_millis() as i64).contains(&(now_ms - at)));
+        let reread = work.runs_unsettled && !lately;
+        let due = !out.commits.is_empty()
+            || work
+                .tags_attempt_ms
+                .is_none_or(|at| now_ms - at >= TAGS_EVERY.as_millis() as i64);
+        let mut whole = true;
+        for (event, etag, since) in [
+            ("push", &work.push_etag, work.push_since_ms),
+            ("merge_group", &work.queue_etag, work.queue_since_ms),
+        ] {
+            // A repo with no merge queue (#725): its list was read and holds
+            // no run in reach. Asked after a landing, again when the
+            // landing's runs have appeared, and with the releases.
+            if event == "merge_group"
+                && since.is_some()
+                && !work.queue_runs
+                && !(reread || due || work.queue_after_ms.is_some_and(|at| now_ms >= at))
+            {
+                continue;
+            }
             let etag = if reread { &None } else { etag };
-            let read = read_runs(provider, repo_db_id, event, &branch, &day, day_ms, etag).await?;
-            if let Some((runs, read)) = read {
+            // Not in a whole read (#725).
+            let stored = (etag.as_ref().and(since)).map(|since| (&work.run_states, since));
+            let day = (day.as_str(), day_ms);
+            let read = read_runs(provider, repo_db_id, event, &branch, day, etag, stored).await?;
+            *(if event == "push" {
+                &mut answered.push_answered
+            } else {
+                &mut answered.queue_answered
+            }) = true;
+            if let Some((runs, read, full)) = read {
+                whole &= full;
                 out.runs.extend(runs);
                 *(if event == "push" {
                     &mut out.push
@@ -3179,13 +3246,8 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
                 }) = Some(read);
             }
         }
-        answered = true;
-        out.runs_full = out.push.is_some() && out.queue.is_some();
+        out.runs_full = whole && out.push.is_some() && out.queue.is_some();
         steps.mark("runs");
-        let due = !out.commits.is_empty()
-            || work
-                .tags_attempt_ms
-                .is_none_or(|at| now_ms - at >= TAGS_EVERY.as_millis() as i64);
         if due {
             match releases(
                 provider,
@@ -3312,7 +3374,8 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     out.closes = closes(provider, repo_db_id, &work, &out.commits, now_ms).await?;
     steps.mark("closes");
     out.run_facts = RunFacts {
-        answered,
+        push_answered: answered.push_answered,
+        queue_answered: answered.queue_answered,
         ..run_facts(provider, repo_db_id, &work).await?
     };
     steps.mark("facts");
@@ -3395,10 +3458,7 @@ async fn rollups<P: crate::provider::Provider>(
     let landed: HashSet<&str> = work.landed_oids.iter().map(String::as_str).collect();
     let changed = runs
         .iter()
-        .filter(|r| {
-            work.run_states.get(&r.run_id)
-                != Some(&(r.status.clone(), r.conclusion.clone(), r.attempt))
-        })
+        .filter(|r| work.run_states.get(&r.run_id) != Some(&RunState::of(r)))
         .map(|r| r.head_sha.as_str())
         .filter(|oid| landed.contains(oid));
     let mut seen = HashSet::new();
@@ -3932,16 +3992,24 @@ async fn pr_links<P: crate::provider::Provider>(
     Ok(links)
 }
 
-/// Read one runs list back to `day`. `None`: unchanged (304).
+/// Read one runs list back to `day`. `None`: unchanged (304). With `stored`
+/// (each stored run as it stands, and the stored start) the read stops after
+/// the first page on which every run stands as it is stored (#725): the runs
+/// below it are stored as the last read left them, and the start holds. One
+/// that changed below waits for the next whole read. One comes within
+/// `RERUN_EVERY`, as the read stops only while a run of this list stays
+/// unsettled (review of #785): only a read of this list settles it, and the
+/// one that settles the last goes to the end. Whether the read was whole
+/// comes last.
 async fn read_runs<P: crate::provider::Provider>(
     provider: &P,
     repo_db_id: u64,
     event: &str,
     branch: &str,
-    day: &str,
-    day_ms: i64,
+    (day, day_ms): (&str, i64),
     etag: &Option<String>,
-) -> crate::Result<Option<(Vec<WorkflowRun>, RunsRead)>> {
+    stored: Option<(&RunStates, i64)>,
+) -> crate::Result<Option<(Vec<WorkflowRun>, RunsRead, bool)>> {
     let mut runs: Vec<WorkflowRun> = Vec::new();
     let mut first_etag = None;
     for page in 1..=MAX_RUN_PAGES {
@@ -3964,28 +4032,47 @@ async fn read_runs<P: crate::provider::Provider>(
                 if page == 1 {
                     first_etag = etag;
                 }
+                // An empty page says nothing: the provider leaves out the
+                // queue runs of other branches.
+                let start = stored
+                    .filter(|(stored, _)| {
+                        let same =
+                            |r: &WorkflowRun| stored.get(&r.run_id) == Some(&RunState::of(r));
+                        !batch.is_empty() && batch.iter().all(same)
+                    })
+                    .map(|(_, since)| since);
                 runs.append(&mut batch);
+                let start = start.filter(|_| {
+                    let read: HashSet<u64> = runs.iter().map(|r| r.run_id).collect();
+                    let queue = event == "merge_group";
+                    runs.iter().any(|r| RunState::of(r).unsettled())
+                        || (stored.into_iter().flat_map(|(stored, _)| stored))
+                            .any(|(id, s)| s.queue == queue && s.unsettled() && !read.contains(id))
+                });
                 if last {
-                    return Ok(Some((
-                        runs,
-                        RunsRead {
-                            etag: first_etag,
-                            since_ms: Some(day_ms),
-                        },
-                    )));
+                    let read = RunsRead {
+                        etag: first_etag,
+                        since_ms: Some(day_ms),
+                    };
+                    return Ok(Some((runs, read, true)));
+                }
+                if start.is_some() {
+                    let read = RunsRead {
+                        etag: first_etag,
+                        since_ms: start,
+                    };
+                    return Ok(Some((runs, read, false)));
                 }
             }
         }
     }
     // The page cap came first: complete only from the oldest run read.
     let since = runs.iter().map(|r| r.created_at_ms).min();
-    Ok(Some((
-        runs,
-        RunsRead {
-            etag: first_etag,
-            since_ms: since,
-        },
-    )))
+    let read = RunsRead {
+        etag: first_etag,
+        since_ms: since,
+    };
+    Ok(Some((runs, read, true)))
 }
 
 fn is_zero(oid: &str) -> bool {

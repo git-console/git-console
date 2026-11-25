@@ -1434,6 +1434,23 @@ only when the stored field of its own direction is 0.
       were last read to the end. While a stored run in reach failed or has
       not finished, the lists are read without ETags after
       `landed::RERUN_EVERY` (15 min).
+    - Else a list that changed is read down to the first page on which every
+      run stands as it is stored (status, conclusion, attempt; #725): the
+      runs below it are stored as the last read left them. Such a read is not
+      a whole one (`runs_full_ms` stays), and it leaves the list's start and
+      kept start.
+      A run that changed below it shows with the next whole read. The read
+      stops only while a run of that list stays failed, cancelled or
+      unfinished after it: then a whole read is due within `RERUN_EVERY`, and
+      the read that settles the last such run goes to the end. So a change
+      below the stop shows at most 15 minutes and one sync late. A whole read
+      after now (a clock step) counts as none.
+    - The merge queue's list of a repo that stores no queue run in reach is
+      asked with the releases (`TAGS_EVERY`, 15 min, and after each new
+      landing), in a whole read, and once when a landing's runs have appeared
+      (`RUNS_APPEAR_MS` after it), since its Actions time waits for that read.
+      Not asked is not read: `queue_read_ms` stays. So the first queue runs
+      of a repo that turns its queue on show up to 15 minutes late.
     - What a runs list says (schema step 91, #663; each of these once for
       the push list and once for the merge queue's):
       `*_since_ms` is the newest read's own start. A read stops at

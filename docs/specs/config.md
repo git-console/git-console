@@ -477,8 +477,9 @@ an update take longer.
 
 One world sync reads every repo of my world, one request at a time
 (NEX-169). Its events are a conditional read (about 0.35 s); a repo with
-Actions also reads its runs lists (about 2 to 3 s, also when GitHub
-answers "not modified"). With a dozen repos a quiet sync takes 20 to
+Actions also reads its runs list (about 0.5 to 1 s when GitHub answers "not
+modified"; up to 5 pages of about 2 s when it changed, fewer where the rest
+stands as stored, #725), and a merge queue's, in a repo that has one. With a dozen repos a quiet sync takes 20 to
 45 s; the next one starts as soon as it ends. Activity and Landed show
 "updating" while it runs, and STALE only when no world sync started
 within two polls (30 s) of the last one's end (NEX-338). Run with
@@ -551,8 +552,10 @@ does not mean that a new cache has fetched all 90 days.
 
 The same sync reads what landed on each repo's default branch (`:landed`,
 NEX-50): 1 GraphQL point per 100 commits of history when new landings
-arrive, 1 point for their PRs, and two Actions runs lists (REST, free when
-unchanged) while commits landed in the last 30 days. For the release that
+arrive, 1 point for their PRs, and the Actions runs list (REST, free when
+unchanged) while commits landed in the last 30 days; the merge queue's list
+too in a repo with queue runs, else every 15 minutes and after a landing
+(#725). For the release that
 holds each commit it reads the repo's releases (1 point; 2 for a repo
 without releases) after new landings and every 15 minutes, 1 history
 page when a release is new, and one REST compare per new release whose

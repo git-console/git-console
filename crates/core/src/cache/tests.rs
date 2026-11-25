@@ -17779,7 +17779,8 @@ mod flow_rows {
                 Some("304") => {
                     let mut l = landed(vec![], &[], vec![]);
                     l.run_facts = RunFacts {
-                        answered: true,
+                        push_answered: true,
+                        queue_answered: true,
                         ..Default::default()
                     };
                     cache.record_landed(l, at, at).await.unwrap();
@@ -18014,7 +18015,8 @@ mod flow_rows {
         );
         let mut l = landed(vec![], &[], vec![]);
         l.run_facts = RunFacts {
-            answered: true,
+            push_answered: true,
+            queue_answered: true,
             ..Default::default()
         };
         cache.record_landed(l, T, T).await.unwrap();
@@ -19772,7 +19774,8 @@ mod flow_rows {
         };
         // Its runs had appeared: the lists did not change.
         let mut unchanged = landed(vec![], &[], vec![]);
-        unchanged.run_facts.answered = true;
+        unchanged.run_facts.push_answered = true;
+        unchanged.run_facts.queue_answered = true;
         let read_at = T + crate::landed::RUNS_APPEAR_MS;
         cache
             .record_landed(unchanged, read_at, read_at)

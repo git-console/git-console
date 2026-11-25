@@ -1521,6 +1521,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A world sync reads less of a busy repo's Actions runs (#725): a list that
+  changed is read down to the first page that stands as it is stored, while a
+  run failed, was cancelled or goes on, and whole at least every 15 minutes
+  then. A repo with no merge queue is asked for queue runs every 15 minutes
+  and after a landing, not in every sync.
 - The TUI starts its session before it reads the system time zone
   (#722): the cache opens and the first rows are read while it reads.
   The first read of the time zone takes about 1 ms.

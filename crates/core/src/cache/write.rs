@@ -4717,8 +4717,8 @@ pub(super) fn record_landed(
         .as_ref()
         .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
     // A list answered: with pages, or that it did not change.
-    let read = |list: &Option<crate::landed::RunsRead>, old: bool| {
-        ((list.is_some() || l.run_facts.answered) && !old).then_some(started_ms)
+    let read = |list: &Option<crate::landed::RunsRead>, answered: bool, old: bool| {
+        ((list.is_some() || answered) && !old).then_some(started_ms)
     };
     // An old copy is no read: its ETag and reach are not stored, the
     // runs are not complete, and the repo shows as not synced now. The
@@ -4759,8 +4759,8 @@ pub(super) fn record_landed(
             old.then_some(OLD_COPY),
             push_kept,
             queue_kept,
-            read(&l.push, push_old),
-            read(&l.queue, queue_old),
+            read(&l.push, l.run_facts.push_answered, push_old),
+            read(&l.queue, l.run_facts.queue_answered, queue_old),
             newest_attempt
         ],
     )

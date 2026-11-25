@@ -13014,23 +13014,21 @@ mod landed {
             .await
             .unwrap();
         assert_eq!(read(), (Some(first), Some(first)), "with pages");
-        // Not `RERUN_EVERY` yet: both lists answer 304.
+        // Not `RERUN_EVERY` yet: the push list answers 304. The queue's holds
+        // no run and was read after the landings: it is not asked (#725).
         tokio::time::sleep(Duration::from_secs(11 * 60)).await;
         let unchanged = || {
             let mut activity = state.activity.lock().unwrap();
             activity.push_back(Ok(ActivityPage::NotModified));
         };
         unchanged();
-        state
-            .runs
-            .lock()
-            .unwrap()
-            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let page = Ok(RunsPage::NotModified);
+        state.runs.lock().unwrap().push_back(page);
         let second = clock();
         crate::events::sync_world(&fake, &cache, &[], clock)
             .await
             .unwrap();
-        assert_eq!(read(), (Some(second), Some(second)), "with a 304");
+        assert_eq!(read(), (Some(second), Some(first)), "with a 304");
         tokio::time::sleep(Duration::from_secs(60)).await;
         unchanged();
         let none = Error::Internal("a runs page failed".into());
@@ -13039,7 +13037,7 @@ mod landed {
             .await
             .unwrap();
         assert!(!w.failed.is_empty(), "the runs read failed");
-        assert_eq!(read(), (Some(second), Some(second)), "a failure");
+        assert_eq!(read(), (Some(second), Some(first)), "a failure");
     }
 
     /// Re-check of #711, E: a sync with no landing in reach reads no runs
@@ -13074,6 +13072,554 @@ mod landed {
             })
             .unwrap();
         assert_eq!(stored, (Some("main".into()), None, None));
+    }
+
+    /// #725: between two whole reads a changed runs list is read down to the
+    /// first page on which every run stands as it is stored. The runs below
+    /// stay, the list's start holds, and such a read is not a whole one: a run
+    /// that changed below shows with the next whole read, 15 minutes after the
+    /// last. A page with one changed run goes on to the next.
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_runs_list_is_read_down_to_the_page_as_stored() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("runs-stop").await;
+        first_sync(&state);
+        let t0 = clock();
+        let at = |mut r: WorkflowRun, ago: Duration| {
+            r.created_at_ms = t0 - ms_of(ago);
+            r
+        };
+        let end = |id, c, conclusion: &str, ago| at(run(id, id, c, conclusion, MIN), ago);
+        let on = |id, c, ago| {
+            let mut r = end(id, c, "success", ago);
+            (r.status, r.conclusion) = ("in_progress".into(), None);
+            r
+        };
+        let page = |runs: Vec<WorkflowRun>, last, etag: &str| {
+            Ok(RunsPage::Page {
+                runs,
+                last,
+                etag: Some(etag.into()),
+            })
+        };
+        let none = || page(vec![], true, "Q");
+        // Five pages, where the read stops: the list starts at run 13, which
+        // runs, not at the window.
+        let deep = |last: WorkflowRun| {
+            [
+                page(vec![end(12, 'c', "failure", 51 * MIN)], false, "2"),
+                page(vec![end(15, 'b', "success", 60 * MIN)], false, "2"),
+                page(vec![end(14, 'b', "success", 61 * MIN)], false, "2"),
+                page(vec![last], false, "3"),
+            ]
+        };
+        state.runs.lock().unwrap().clear();
+        let mut all = vec![page(vec![end(11, 'c', "success", 50 * MIN)], false, "1")];
+        all.extend(deep(on(13, 'b', 110 * MIN)));
+        all.push(none());
+        state.runs.lock().unwrap().extend(all);
+        let path = cache.path().to_owned();
+        // The push list's start, its kept start, the newest whole read, and
+        // how run 13 stands.
+        let stored = || {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let sql = "SELECT push_since_ms, push_kept_ms, runs_full_ms,
+                              (SELECT status FROM workflow_runs WHERE run_id = 13)
+                       FROM landed_sync";
+            let row = |r: &rusqlite::Row<'_>| {
+                let at = |i| r.get::<_, Option<i64>>(i);
+                Ok((at(0)?, at(1)?, at(2)?, r.get::<_, String>(3)?))
+            };
+            conn.query_row(sql, [], row).unwrap()
+        };
+        let asked = || std::mem::take(&mut *state.runs_calls.lock().unwrap());
+        let sync = async |pages: Vec<Result<RunsPage>>| {
+            let quiet = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(quiet);
+            state.runs.lock().unwrap().extend(pages);
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            assert!(state.runs.lock().unwrap().is_empty(), "each page was asked");
+            (asked().into_iter())
+                .map(|(event, _, _, page, etag)| (event, page, etag))
+                .collect::<Vec<_>>()
+        };
+        let push = |page, etag: Option<&str>| ("push".to_owned(), page, etag.map(str::to_owned));
+        let queue = |etag: Option<&str>| ("merge_group".to_owned(), 1, etag.map(str::to_owned));
+        // The first sync reads its activity page, then both lists whole.
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(asked().len(), 6);
+        let first = stored();
+        assert_eq!(first.0, Some(t0 - ms_of(110 * MIN)), "where it stopped");
+        assert_eq!(first.2, Some(t0), "a whole read");
+        assert_eq!(first.3, "in_progress");
+
+        // Run 20 is new on page 1; page 2 stands as stored. Page 5, where 13
+        // has ended, is not asked: the list says nothing new of it.
+        tokio::time::sleep(3 * MIN).await;
+        let mut waits = on(20, 'c', MIN);
+        waits.status = "queued".into();
+        let calls = sync(vec![
+            page(
+                vec![waits.clone(), end(11, 'c', "success", 50 * MIN)],
+                false,
+                "4",
+            ),
+            page(vec![end(12, 'c', "failure", 51 * MIN)], false, "5"),
+        ])
+        .await;
+        assert_eq!(calls, [push(1, Some("1")), push(2, None)]);
+        assert_eq!(stored(), first, "no whole read, and the start holds");
+
+        // Nothing changed but the answer's ETag: page 1 is enough.
+        tokio::time::sleep(3 * MIN).await;
+        let calls = sync(vec![page(
+            vec![waits, end(11, 'c', "success", 50 * MIN)],
+            false,
+            "6",
+        )])
+        .await;
+        assert_eq!(calls, [push(1, Some("4"))]);
+        assert_eq!(stored(), first);
+
+        // Each part of a run's state alone is a change: its status, its
+        // conclusion, its attempt, and a run that is not stored.
+        tokio::time::sleep(MIN).await;
+        let mut again = end(11, 'c', "success", 50 * MIN);
+        again.attempt = 2;
+        let eleven = || end(11, 'c', "success", 50 * MIN);
+        let twenty = |how: &str| end(20, 'c', how, MIN);
+        let newest = vec![
+            end(21, 'c', "success", MIN / 2),
+            twenty("success"),
+            again.clone(),
+        ];
+        for (n, changed) in [
+            vec![on(20, 'c', MIN), eleven()],
+            vec![twenty("success"), eleven()],
+            vec![twenty("failure"), eleven()],
+            vec![twenty("success"), again],
+            newest.clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let etag = format!("7{n}");
+            let calls = sync(vec![
+                page(changed, false, &etag),
+                page(vec![end(12, 'c', "failure", 51 * MIN)], false, "8"),
+            ])
+            .await;
+            let pages: Vec<u32> = calls.iter().map(|c| c.1).collect();
+            assert_eq!(pages, [1, 2], "{n}");
+            assert_eq!(stored(), first, "{n}");
+        }
+
+        // 15 minutes after the whole read: both lists whole, with no ETag,
+        // though page 1 stands as stored. Run 13's end shows.
+        tokio::time::sleep(9 * MIN).await;
+        let mut pages = vec![page(newest, false, "9")];
+        pages.extend(deep(end(13, 'b', "success", 110 * MIN)));
+        pages.push(none());
+        let calls = sync(pages).await;
+        let mut want: Vec<_> = (1..=5).map(|n| push(n, None)).collect();
+        want.push(queue(None));
+        assert_eq!(calls, want);
+        let whole = stored();
+        assert_eq!((whole.2, whole.3.as_str()), (Some(clock()), "completed"));
+    }
+
+    /// #725: the merge queue's list of a repo with no queue run is asked with
+    /// the releases, after a landing, and once more when that landing's runs
+    /// have appeared (`RUNS_APPEAR_MS`): its Actions time waits for that. A
+    /// repo with a queue run is asked in every sync.
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_list_of_a_repo_with_no_queue_is_asked_seldom() {
+        for queued in [false, true] {
+            fresh_clock();
+            let (_dir, cache, state) = setup(&format!("queue-seldom-{queued}")).await;
+            first_sync(&state);
+            // `c` landed a minute ago.
+            if let Some(Ok(ActivityPage::Page { events, .. })) =
+                state.activity.lock().unwrap().front_mut()
+            {
+                events[0].occurred_at_ms = clock() - ms_of(MIN);
+            }
+            if queued {
+                let mut runs = state.runs.lock().unwrap();
+                let Some(Ok(RunsPage::Page { runs, .. })) = runs.back_mut() else {
+                    unreachable!()
+                };
+                let mut r = run(30, 1, 'c', "success", 5 * MIN);
+                r.event = "merge_group".into();
+                runs.push(r);
+            }
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            let path = cache.path().to_owned();
+            let read = || {
+                let conn = rusqlite::Connection::open(&path).unwrap();
+                let sql = "SELECT queue_read_ms FROM landed_sync";
+                conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap()
+            };
+            let start = Instant::now();
+            let mut last = read();
+            // Minutes after the first sync, and whether it is asked: at 9
+            // minutes the landing is 10 minutes old; from 15 on the failed
+            // run brings a whole read, with the releases.
+            for (at, asks) in [(5, false), (8, false), (9, true), (10, false), (15, true)] {
+                tokio::time::sleep_until(start + at * MIN).await;
+                let quiet = Ok(ActivityPage::NotModified);
+                state.activity.lock().unwrap().push_back(quiet);
+                state.runs_calls.lock().unwrap().clear();
+                state.runs.lock().unwrap().clear();
+                let pages = [Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)];
+                state.runs.lock().unwrap().extend(pages);
+                let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                    .await
+                    .unwrap();
+                assert!(w.failed.is_empty(), "{:?}", w.failed);
+                let calls = state.runs_calls.lock().unwrap().clone();
+                let asked = calls.iter().any(|c| c.0 == "merge_group");
+                assert_eq!(asked, asks || queued, "{at} {queued}");
+                // Not asked is not read.
+                let want = if asked { clock() } else { last };
+                assert_eq!(read(), want, "{at} {queued}");
+                last = want;
+            }
+        }
+    }
+
+    /// #725: what asks the merge queue's list of a repo with no queue run:
+    /// the releases, when they are due, and a whole read, each alone.
+    #[tokio::test(start_paused = true)]
+    async fn the_releases_and_a_whole_read_each_ask_the_queue_list() {
+        for (failed, tags_due, asks) in [
+            (false, false, false),
+            (false, true, true),
+            (true, false, true),
+        ] {
+            fresh_clock();
+            let name = format!("queue-asks-{failed}-{tags_due}");
+            let (_dir, cache, state) = setup(&name).await;
+            first_sync(&state);
+            if !failed {
+                let mut runs = state.runs.lock().unwrap();
+                let Some(Ok(RunsPage::Page { runs, .. })) = runs.front_mut() else {
+                    unreachable!()
+                };
+                runs[1].conclusion = Some("success".into());
+            }
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            tokio::time::sleep(16 * MIN).await;
+            if !tags_due {
+                let conn = rusqlite::Connection::open(cache.path()).unwrap();
+                let sql = "UPDATE landed_sync SET tags_attempt_ms = ?1";
+                conn.execute(sql, [clock()]).unwrap();
+            }
+            let quiet = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(quiet);
+            state.runs_calls.lock().unwrap().clear();
+            let page = |runs| {
+                Ok(RunsPage::Page {
+                    runs,
+                    last: true,
+                    etag: None,
+                })
+            };
+            let mut newest = run(11, 1, 'c', "success", 66 * MIN);
+            newest.attempt = 2;
+            let pages = [page(vec![newest]), page(vec![])];
+            state.runs.lock().unwrap().extend(pages);
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            let calls = state.runs_calls.lock().unwrap().clone();
+            let asked = calls.iter().any(|c| c.0 == "merge_group");
+            assert_eq!(asked, asks, "{failed} {tags_due}");
+        }
+    }
+
+    /// Review of #785, F1: a short read is never the last one. The run that
+    /// goes on ends on page 1, and nothing else is unsettled: no whole read
+    /// would come, and a green run that failed when it was run again, below
+    /// the stop, would never show. So this read goes to the end. One of the
+    /// merge queue's that goes on changes nothing: a push read does not
+    /// settle it, but a queue read does.
+    #[tokio::test(start_paused = true)]
+    async fn a_runs_read_that_leaves_nothing_unsettled_is_whole() {
+        for queued in [false, true] {
+            fresh_clock();
+            let (_dir, cache, state) = setup(&format!("runs-stop-last-{queued}")).await;
+            first_sync(&state);
+            let t0 = clock();
+            let at = |id: u64, c: char, ago: Duration, end: Option<&str>, attempt: u32| {
+                let mut r = run(id, id, c, end.unwrap_or("success"), MIN);
+                r.created_at_ms = t0 - ms_of(ago);
+                r.attempt = attempt;
+                if end.is_none() {
+                    (r.status, r.conclusion) = ("in_progress".into(), None);
+                }
+                r
+            };
+            let page = |r: WorkflowRun, last, etag: &str| {
+                Ok(RunsPage::Page {
+                    runs: vec![r],
+                    last,
+                    etag: Some(etag.into()),
+                })
+            };
+            let ok = Some("success");
+            let mut in_queue = at(30, 'c', 40 * MIN, None, 1);
+            in_queue.event = "merge_group".into();
+            let queue = || match queued {
+                true => page(in_queue.clone(), true, "Q"),
+                false => Ok(RunsPage::Page {
+                    runs: vec![],
+                    last: true,
+                    etag: Some("Q".into()),
+                }),
+            };
+            state.runs.lock().unwrap().clear();
+            state.runs.lock().unwrap().extend([
+                page(at(11, 'c', 50 * MIN, None, 1), false, "1"),
+                page(at(12, 'c', 51 * MIN, ok, 1), false, "2"),
+                page(at(13, 'b', 110 * MIN, ok, 1), true, "3"),
+                queue(),
+            ]);
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            // Run 11 ended green, and run 13 was run again and failed.
+            tokio::time::sleep(3 * MIN).await;
+            let quiet = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(quiet);
+            state.runs_calls.lock().unwrap().clear();
+            state.runs.lock().unwrap().extend([
+                page(at(11, 'c', 50 * MIN, ok, 1), false, "4"),
+                page(at(12, 'c', 51 * MIN, ok, 1), false, "5"),
+                page(at(13, 'b', 110 * MIN, Some("failure"), 2), true, "6"),
+                Ok(RunsPage::NotModified),
+            ]);
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            let calls = state.runs_calls.lock().unwrap().clone();
+            let pages: Vec<u32> = (calls.iter().filter(|c| c.0 == "push"))
+                .map(|c| c.3)
+                .collect();
+            assert_eq!(pages, [1, 2, 3], "{queued}");
+            let conn = rusqlite::Connection::open(cache.path()).unwrap();
+            let sql = "SELECT conclusion, attempt FROM workflow_runs WHERE run_id = 13";
+            let stored: (String, i64) = conn
+                .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!(stored, ("failure".into(), 2), "{queued}");
+        }
+    }
+
+    /// Review of #785, F1 and F2: the stop needs a whole read of the last 15
+    /// minutes that is not after now, and one that stays to come. Each state
+    /// of a run below the stop, and the clock a day back.
+    #[tokio::test(start_paused = true)]
+    async fn a_runs_read_stops_only_while_a_whole_one_is_to_come() {
+        let goes_on = ("in_progress", None);
+        let ok = ("completed", Some("success"));
+        for (n, (top, below, stepped, pages)) in [
+            (ok, goes_on, false, vec![1]),
+            // On the page that stands as stored.
+            (goes_on, ok, false, vec![1]),
+            (ok, ("completed", Some("failure")), false, vec![1]),
+            (ok, ("completed", Some("cancelled")), false, vec![1]),
+            (ok, ok, false, vec![1, 2]),
+            (ok, ("completed", Some("skipped")), false, vec![1, 2]),
+            (ok, ("completed", Some("neutral")), false, vec![1, 2]),
+            // Whole, so the queue's list too.
+            (ok, goes_on, true, vec![1, 2]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fresh_clock();
+            let (_dir, cache, state) = setup(&format!("runs-stop-while-{n}")).await;
+            first_sync(&state);
+            let t0 = clock();
+            let first = || {
+                let mut r = run(11, 1, 'c', "success", MIN);
+                r.created_at_ms = t0 - ms_of(50 * MIN);
+                r.status = top.0.into();
+                r.conclusion = top.1.map(Into::into);
+                r
+            };
+            let mut deep = run(13, 2, 'b', "success", MIN);
+            deep.created_at_ms = t0 - ms_of(110 * MIN);
+            deep.status = below.0.into();
+            deep.conclusion = below.1.map(Into::into);
+            let page = |runs: Vec<WorkflowRun>, last, etag: &str| {
+                Ok(RunsPage::Page {
+                    runs,
+                    last,
+                    etag: Some(etag.into()),
+                })
+            };
+            state.runs.lock().unwrap().clear();
+            state.runs.lock().unwrap().extend([
+                page(vec![first()], false, "1"),
+                page(vec![deep.clone()], true, "2"),
+                page(vec![], true, "Q"),
+            ]);
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            if stepped {
+                let conn = rusqlite::Connection::open(cache.path()).unwrap();
+                let sql = "UPDATE landed_sync SET runs_full_ms = ?1";
+                conn.execute(sql, [clock() + 86_400_000]).unwrap();
+            }
+            tokio::time::sleep(3 * MIN).await;
+            let quiet = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(quiet);
+            state.runs_calls.lock().unwrap().clear();
+            state.runs.lock().unwrap().extend([
+                page(vec![first()], false, "3"),
+                page(vec![deep], true, "4"),
+                page(vec![], true, "Q"),
+            ]);
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            let calls = state.runs_calls.lock().unwrap().clone();
+            let asked: Vec<u32> = (calls.iter().filter(|c| c.0 == "push"))
+                .map(|c| c.3)
+                .collect();
+            assert_eq!(asked, pages, "{n}");
+            if stepped {
+                let conn = rusqlite::Connection::open(cache.path()).unwrap();
+                let sql = "SELECT runs_full_ms FROM landed_sync";
+                let full: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+                assert_eq!(full, clock(), "the clock is as before");
+            }
+        }
+    }
+
+    /// Review of #785, F4: the provider leaves out the queue runs of other
+    /// branches, so a page can be empty and not the last: it says nothing.
+    #[tokio::test(start_paused = true)]
+    async fn an_empty_runs_page_stops_no_read() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("runs-stop-empty").await;
+        first_sync(&state);
+        let of = |id: u64, end: &str, ago: Duration| {
+            let mut r = run(id, 1, 'c', end, ago);
+            r.event = "merge_group".into();
+            r
+        };
+        let page = |runs: Vec<WorkflowRun>, last, etag: &str| {
+            Ok(RunsPage::Page {
+                runs,
+                last,
+                etag: Some(etag.into()),
+            })
+        };
+        // The queue's newest, which failed, is on its second page.
+        let failed = |ago| page(vec![of(22, "failure", ago)], false, "2");
+        state.runs.lock().unwrap().pop_back();
+        state.runs.lock().unwrap().extend([
+            page(vec![], false, "1"),
+            failed(52 * MIN),
+            page(vec![of(21, "success", 53 * MIN)], true, "3"),
+        ]);
+        let sync = async || {
+            state.runs_calls.lock().unwrap().clear();
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            let calls = state.runs_calls.lock().unwrap().clone();
+            (calls.into_iter().filter(|c| c.0 == "merge_group"))
+                .map(|c| c.3)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sync().await, [1, 2, 3]);
+        tokio::time::sleep(5 * MIN).await;
+        let quiet = Ok(ActivityPage::NotModified);
+        state.activity.lock().unwrap().push_back(quiet);
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::NotModified),
+            page(vec![], false, "4"),
+            failed(57 * MIN),
+        ]);
+        assert_eq!(
+            sync().await,
+            [1, 2],
+            "past the empty page, to the stored one"
+        );
+    }
+
+    /// #725: two short reads are no whole read either: of a repo with a merge
+    /// queue, where both lists changed at the top.
+    #[tokio::test(start_paused = true)]
+    async fn two_short_reads_of_the_runs_lists_are_no_whole_read() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("runs-two-short").await;
+        first_sync(&state);
+        let page = |event: &str, id: u64, ago: Duration, last, etag: &str| {
+            // The deep ones failed, so a whole read is to come.
+            let end = if id % 10 == 1 { "failure" } else { "success" };
+            let mut r = run(id, 1, 'c', end, ago);
+            r.event = event.into();
+            Ok(RunsPage::Page {
+                runs: vec![r],
+                last,
+                etag: Some(etag.into()),
+            })
+        };
+        let (push, queue) = ("push", "merge_group");
+        state.runs.lock().unwrap().clear();
+        state.runs.lock().unwrap().extend([
+            page(push, 12, 50 * MIN, false, "1"),
+            page(push, 11, 51 * MIN, true, "2"),
+            page(queue, 22, 52 * MIN, false, "3"),
+            page(queue, 21, 53 * MIN, true, "4"),
+        ]);
+        let sync = async || {
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            assert!(state.runs.lock().unwrap().is_empty());
+            let conn = rusqlite::Connection::open(cache.path()).unwrap();
+            let sql = "SELECT runs_full_ms, push_etag, queue_etag FROM landed_sync";
+            conn.query_row(sql, [], |r| {
+                let tag = |i| r.get::<_, Option<String>>(i);
+                Ok((r.get::<_, Option<i64>>(0)?, tag(1)?, tag(2)?))
+            })
+            .unwrap()
+        };
+        let full = clock();
+        let tags = |a: &str, b: &str| (Some(a.to_owned()), Some(b.to_owned()));
+        let (at, a, b) = sync().await;
+        assert_eq!((at, (a, b)), (Some(full), tags("1", "3")));
+        tokio::time::sleep(5 * MIN).await;
+        let quiet = Ok(ActivityPage::NotModified);
+        state.activity.lock().unwrap().push_back(quiet);
+        state.runs.lock().unwrap().extend([
+            page(push, 12, 55 * MIN, false, "5"),
+            page(queue, 22, 57 * MIN, false, "6"),
+        ]);
+        let (at, a, b) = sync().await;
+        assert_eq!((at, (a, b)), (Some(full), tags("5", "6")));
     }
 
     /// NEX-335 (astral-sh/uv f4dc197fe): the runs list gives a re-run's
@@ -13675,18 +14221,11 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
-        state.runs.lock().unwrap().extend([
-            Ok(RunsPage::Page {
-                runs: vec![run(14, 2, 'c', "success", 40 * MIN)],
-                last: true,
-                etag: Some("R".into()),
-            }),
-            Ok(RunsPage::Page {
-                runs: vec![],
-                last: true,
-                etag: Some("S".into()),
-            }),
-        ]);
+        state.runs.lock().unwrap().extend([Ok(RunsPage::Page {
+            runs: vec![run(14, 2, 'c', "success", 40 * MIN)],
+            last: true,
+            etag: Some("R".into()),
+        })]);
         let green = landed_after_sync(&mut s).await;
         assert_eq!(green.rows[0].ci, crate::landed::Ci::Pass);
         let said = red_said(&s);
@@ -13697,18 +14236,11 @@ mod landed {
         // NEX-268: the commit it was red at fails again: red, and no news.
         let same = Ok(ActivityPage::NotModified);
         state.activity.lock().unwrap().push_back(same);
-        state.runs.lock().unwrap().extend([
-            Ok(RunsPage::Page {
-                runs: vec![run(16, 2, 'c', "failure", 30 * MIN)],
-                last: true,
-                etag: Some("R2".into()),
-            }),
-            Ok(RunsPage::Page {
-                runs: vec![],
-                last: true,
-                etag: Some("S".into()),
-            }),
-        ]);
+        state.runs.lock().unwrap().extend([Ok(RunsPage::Page {
+            runs: vec![run(16, 2, 'c', "failure", 30 * MIN)],
+            last: true,
+            etag: Some("R2".into()),
+        })]);
         let red = landed_after_sync(&mut s).await;
         assert_eq!(red.rows[0].ci, crate::landed::Ci::Fail);
         assert_eq!(red_said(&s).len(), 3);
@@ -14570,18 +15102,16 @@ mod landed {
         assert_eq!(*state.merged_calls.lock().unwrap(), [oldest]);
         assert_eq!(*state.commit_pr_calls.lock().unwrap(), [vec![o('b')]]);
 
-        // Minutes later: no new events, both runs lists unchanged. No
-        // history or PR query; the runs lists are asked with their ETags.
+        // Minutes later: no new events, the push list unchanged. No history or
+        // PR query; the list is asked with its ETag, and the queue's, which
+        // holds no run, is not (#725).
         state
             .activity
             .lock()
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
-        state
-            .runs
-            .lock()
-            .unwrap()
-            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let page = Ok(RunsPage::NotModified);
+        state.runs.lock().unwrap().push_back(page);
         tokio::time::sleep(5 * MIN).await;
         let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
             .await
@@ -14590,7 +15120,7 @@ mod landed {
         assert_eq!(state.history_calls.lock().unwrap().len(), 1);
         let calls = state.runs_calls.lock().unwrap().clone();
         let etags: Vec<Option<String>> = calls[2..].iter().map(|c| c.4.clone()).collect();
-        assert_eq!(etags, [Some("P".into()), Some("Q".into())]);
+        assert_eq!(etags, [Some("P".into())]);
         assert_eq!(calls[0].0, "push");
         assert_eq!(calls[1].0, "merge_group");
         assert_eq!(feed(&cache).await.rows.len(), 2, "kept");
@@ -14601,18 +15131,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
-        state
-            .runs
-            .lock()
-            .unwrap()
-            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let page = Ok(RunsPage::NotModified);
+        state.runs.lock().unwrap().push_back(page);
         tokio::time::sleep(5 * MIN).await;
         crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
             .await
             .unwrap();
         let calls = state.runs_calls.lock().unwrap().clone();
-        let etags: Vec<Option<String>> = calls[4..].iter().map(|c| c.4.clone()).collect();
-        assert_eq!(etags, [Some("P".into()), Some("Q".into())]);
+        let etags: Vec<Option<String>> = calls[3..].iter().map(|c| c.4.clone()).collect();
+        assert_eq!(etags, [Some("P".into())]);
 
         // NEX-91 (G5): run 12 failed, and someone re-ran it. A re-run keeps
         // its ID and its place, so page 1 still answers 304. 15 minutes
@@ -14650,7 +15177,7 @@ mod landed {
             .await
             .unwrap();
         let calls = state.runs_calls.lock().unwrap().clone();
-        let etags: Vec<Option<String>> = calls[6..].iter().map(|c| c.4.clone()).collect();
+        let etags: Vec<Option<String>> = calls[4..].iter().map(|c| c.4.clone()).collect();
         assert_eq!(etags, [None, None], "read in full");
         assert_eq!(feed(&cache).await.rows[0].ci, Ci::Pass, "the re-run shows");
     }

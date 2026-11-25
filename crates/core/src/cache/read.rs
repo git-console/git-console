@@ -5771,11 +5771,28 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read unsettled runs", e))?;
+    // #725: a landing whose runs the merge queue's list was not read after
+    // (`Covered::read_after`), the oldest first. The answer waits for it.
+    let (queue_runs, queue_after_ms): (bool, Option<i64>) = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM workflow_runs
+               WHERE repo_db_id = ?1 AND event = 'merge_group' AND created_at_ms >= ?2),
+                    (SELECT min(e.occurred_at_ms)
+                     FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+                     WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+                       AND e.occurred_at_ms > coalesce(
+                             (SELECT queue_read_ms FROM landed_sync WHERE repo_db_id = ?1),
+                             0) - ?3)",
+            params![repo, from_ms, crate::landed::RUNS_APPEAR_MS],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| Error::cache("read merge queue runs", e))?;
+    let queue_after_ms = queue_after_ms.map(|at| at + crate::landed::RUNS_APPEAR_MS);
     // NEX-333: how each stored run in reach stands. A run that changes
     // changes its commit's rollup.
     let run_states = tx
         .prepare(
-            "SELECT run_id, status, conclusion, attempt FROM workflow_runs
+            "SELECT run_id, status, conclusion, attempt, event = 'merge_group' FROM workflow_runs
              WHERE repo_db_id = ?1 AND created_at_ms >= ?2",
         )
         .and_then(|mut s| {
@@ -5786,6 +5803,7 @@ pub(super) fn landed_work(
                         r.get::<_, String>(1)?,
                         r.get::<_, Option<String>>(2)?,
                         r.get::<_, i64>(3)?,
+                        r.get::<_, bool>(4)?,
                     ),
                 ))
             })?
@@ -5793,17 +5811,19 @@ pub(super) fn landed_work(
         })
         .map_err(|e| Error::cache("read stored runs", e))?
         .into_iter()
-        .map(|(run, (status, conclusion, attempt))| {
+        .map(|(run, (status, conclusion, attempt, queue))| {
             Ok((
                 positive(run, "run ID")?,
-                (
+                crate::landed::RunState {
                     status,
                     conclusion,
-                    u32::try_from(attempt).map_err(|_| corrupt("attempt", &attempt.to_string()))?,
-                ),
+                    attempt: u32::try_from(attempt)
+                        .map_err(|_| corrupt("attempt", &attempt.to_string()))?,
+                    queue,
+                },
             ))
         })
-        .collect::<Result<std::collections::HashMap<u64, (String, Option<String>, u32)>>>()?;
+        .collect::<Result<crate::landed::RunStates>>()?;
     // Merged PRs in reach whose size was not read yet.
     let no_size = tx
         .prepare(
@@ -6008,6 +6028,8 @@ pub(super) fn landed_work(
         tags_attempt_ms,
         runs_unsettled,
         run_states,
+        queue_runs,
+        queue_after_ms,
         runs_full_ms,
         no_size,
         closes_due,
