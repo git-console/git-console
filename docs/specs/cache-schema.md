@@ -3417,6 +3417,26 @@ No CLI or MCP command starts this optional work.
     covered until a list answers again. A CHECK refuses a kept start above
     the read's own.
 
+93. The viewer's unsent review (schema step 93, #676).
+    `pr_detail_state.pending_review_json`: the account's own review that
+    is not sent yet, as the detail read saw it. GitHub calls it a
+    `PENDING` review and shows it to its writer alone, so
+    `reviews(first: 1, states: PENDING)` gives the account's own, or
+    none. A JSON array of at most one `{id, comments, created, updated}`:
+    the review's node ID, its comment count as GitHub gives it, and
+    GitHub's `createdAt` and `updatedAt`. `[]`: none.
+    - NULL: not asked (a detail stored before this step, or a read whose
+      answer did not hold the field). That is not "none": the PR view
+      shows no line, and records say `unknown`.
+    - Each detail write replaces it with what its read said, NULL too. A
+      read that did not ask never keeps an older answer: a pending review
+      is sent or dropped without a change to the PR, so an old answer can
+      be false. An older read changes nothing, as for the other detail
+      parts.
+    - A CHECK refuses more than one review, a part that is missing or of
+      another type, an empty ID, a count below 0 and a time not above 0.
+    - ngt only reads it. It never sends, submits or drops it.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.
@@ -3442,6 +3462,9 @@ No CLI or MCP command starts this optional work.
   rate limit, a hidden, a gone and a reopened PR each behave (also one
   closed and opened again outside every section), two processes share
   the read, and no older fetch turns it back (rule 88).
+- The viewer's unsent review is stored with the detail; a newer read
+  that did not ask stores "not known", never "none"; a detail from
+  before step 93 does not know it (rule 93).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

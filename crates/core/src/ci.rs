@@ -690,6 +690,7 @@ mod board_tests {
 
     fn queued(head: &str, position: u32) -> PrDetailView {
         PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,

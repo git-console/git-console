@@ -752,6 +752,7 @@ mod tests {
 
     fn detail_read() -> PrDetailView {
         PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             fetched_at_ms: NOW,

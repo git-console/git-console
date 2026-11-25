@@ -1507,6 +1507,28 @@ impl PrDetailView {
         Shown { parts, thread_row }
     }
 
+    /// The viewer's unsent review (#676), under the Review line: GitHub
+    /// shows a pending review to its writer alone, and people forget
+    /// it. No line when there is none, or when ngt does not know (a
+    /// detail read before ngt asked; the read on open asks). ngt never
+    /// sends it: no key here offers to.
+    fn pending_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let p = self.detail.as_ref()?.pending_review.as_ref()?.as_ref()?;
+        let comments = match p.comments {
+            0 => "no comments".to_owned(),
+            n => super::status::count(n, "comment", "comments"),
+        };
+        Some(Line::from(vec![
+            Span::raw(" ".repeat(LABEL_W)),
+            Span::styled("your unsent review", t.notable),
+            Span::raw(format!(
+                " · {comments} · started {}",
+                ago(ctx.now_ms, p.created_at_ms)
+            )),
+        ]))
+    }
+
     /// The rows that do not change while the user reads, by part, each
     /// wrapped at its column's width (NEX-294).
     fn build_head(&self, ctx: &Ctx<'_>, width: usize) -> Built {
@@ -1605,6 +1627,7 @@ impl PrDetailView {
                 );
                 review.extend(split.into_iter().flat_map(|l| hang(l, cols)));
                 lines.extend(self.tinted(&changes::Fact::Review, review, cols, ctx));
+                lines.extend(self.pending_line(ctx));
                 // A kept state shows when it was seen (NEX-75). Where
                 // waiting workflows make it differ from GitHub's rollup,
                 // say what GitHub says (NEX-89).
@@ -4269,6 +4292,7 @@ mod tests {
 
     fn pr_view(reviews: Vec<ReviewRecord>) -> ngt_core::cache::PrView {
         let detail = Detail {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,

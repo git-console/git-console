@@ -6582,6 +6582,7 @@ mod tests {
                 since_review: None,
                 landing: None,
                 detail: Some(Detail {
+                    pending_review: None,
                     asks: None,
                     base_oid: None,
                     ci_state: None,

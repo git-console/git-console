@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view says when you have an unsent review on the PR (#676):
+  GitHub shows a pending review to its writer alone, and it is easy to
+  forget. A line under Review gives its comment count and when you
+  started it. `pr status` and `pr show` give it as `pending_review`
+  (`null` for none, `unknown` when not read). ngt never sends it.
 - `ngt demo` opens the TUI on demo data, with no token (#673): a
   made-up organization and account, so you can try ngt before you give
   it a token. It needs no gh, opens no network connection, starts no

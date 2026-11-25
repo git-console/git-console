@@ -2606,6 +2606,30 @@ CREATE INDEX IF NOT EXISTS check_history_ok ON check_history
   (repo_db_id, name, completed_at_ms, started_at_ms, workflow, app_id, head_oid)
   WHERE conclusion = 'SUCCESS';
 "#,
+    // Step 93 (#676): the viewer's own review that is not sent yet
+    // (GitHub's PENDING review: only its writer sees it), as the detail
+    // read saw it. A JSON array of at most one `{id, comments, created,
+    // updated}`: the review's node ID, its comment count, and GitHub's
+    // `createdAt` and `updatedAt`. `[]`: the viewer has none. NULL: not
+    // asked (a detail stored before this step, or a read that did not
+    // ask), which is not "none". `IS` and `coalesce`: a missing key gives
+    // NULL, and a CHECK passes on NULL.
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN pending_review_json TEXT CHECK (
+  pending_review_json IS NULL OR (
+    json_valid(pending_review_json)
+    AND json_type(pending_review_json) IS 'array'
+    AND json_array_length(pending_review_json) <= 1
+    AND (json_array_length(pending_review_json) = 0 OR (
+      json_type(pending_review_json, '$[0].id') IS 'text'
+      AND length(json_extract(pending_review_json, '$[0].id')) > 0
+      AND json_type(pending_review_json, '$[0].comments') IS 'integer'
+      AND json_extract(pending_review_json, '$[0].comments') >= 0
+      AND json_type(pending_review_json, '$[0].created') IS 'integer'
+      AND json_extract(pending_review_json, '$[0].created') > 0
+      AND json_type(pending_review_json, '$[0].updated') IS 'integer'
+      AND json_extract(pending_review_json, '$[0].updated') > 0))));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

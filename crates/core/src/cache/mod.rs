@@ -34,9 +34,9 @@ pub use read::{
 pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
-    FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
-    ReviewRecord, ReviewWord, ReviewWords, SETTLES_MS, SectionFetch, Size, ThreadRecord,
-    WaitingDue,
+    FetchResult, Label, Opinionated, PendingReviewRecord, PrCommits, PrDetailRecord, PrDetails,
+    PrRecord, RepoRecord, ReviewRecord, ReviewWord, ReviewWords, SETTLES_MS, SectionFetch, Size,
+    ThreadRecord, WaitingDue,
 };
 
 use std::path::{Path, PathBuf};

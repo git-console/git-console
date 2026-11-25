@@ -4637,6 +4637,7 @@ async fn opening_an_unknown_pr_says_it_is_missing() {
 
 fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
     PrDetailRecord {
+        pending_review: None,
         base_oid: None,
         stack_layers: None,
         merge: None,

@@ -59,6 +59,11 @@ fragment Detail on PullRequest {
       author { login __typename } state body submittedAt isMinimized
     }
   }
+  # The viewer's own review that is not sent yet (#676). Only its writer
+  # sees a pending review, so this is the viewer's, or none.
+  pendingReview: reviews(first: 1, states: PENDING) {
+    nodes { id createdAt updatedAt comments { totalCount } }
+  }
   reviewDecision
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName

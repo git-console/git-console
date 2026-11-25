@@ -779,6 +779,19 @@ pub enum Blocker {
     },
 }
 
+/// The account's own review that is not sent yet (#676): GitHub's
+/// `PENDING` review, which only its writer sees. Its comments stay
+/// hidden from everyone else until it is sent. ngt never sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PendingReview {
+    /// The comments in it, as GitHub counts them.
+    pub comments: u64,
+    /// When it was started (GitHub's `createdAt`).
+    pub started_at_ms: i64,
+    /// When it last changed (GitHub's `updatedAt`).
+    pub updated_at_ms: i64,
+}
+
 /// A PR's place in the merge queue.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Queue {
@@ -839,6 +852,10 @@ pub struct PrStatus {
     /// known.
     pub changes_requested_by_people: Option<u64>,
     pub changes_requested_by_bots: Option<u64>,
+    /// The account's own review that is not sent yet (#676), as the
+    /// detail read at `checked_at_ms` saw it. `null`: none. `unknown`:
+    /// not read (a detail stored before ngt asked, or no detail).
+    pub pending_review: OrUnknown<Option<PendingReview>>,
     pub ci: OrUnknown<&'static str>,
     /// As in `pr list`.
     pub ci_unknown: Option<&'static str>,
@@ -2853,6 +2870,9 @@ pub struct PrShowMeta {
     pub comments_total: OrUnknown<u64>,
     /// The comments the cache holds: GitHub's last 50.
     pub comments_stored: usize,
+    /// The account's own review that is not sent yet (#676), as in `pr
+    /// status`. `null`: none. `unknown`: not read.
+    pub pending_review: OrUnknown<Option<PendingReview>>,
     pub max_bytes: usize,
     /// `--include-hidden`: hidden text in bodies is kept.
     pub include_hidden: bool,

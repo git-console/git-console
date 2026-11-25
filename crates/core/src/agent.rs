@@ -1759,6 +1759,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         changes_requested_by_bots: row
             .and_then(|r| r.opinions?.bots)
             .map(|b| b.changes_requested),
+        pending_review: pending_review_record(pr.detail.as_ref()),
         ci: ci_code(row, now_ms),
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
@@ -1771,6 +1772,20 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         },
         trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
     }
+}
+
+/// The account's unsent review (#676) of a detail: `unknown` when the
+/// read did not ask, never "none".
+fn pending_review_record(
+    detail: Option<&crate::cache::PrDetailView>,
+) -> OrUnknown<Option<r::PendingReview>> {
+    known_or(detail.and_then(|d| d.pending_review.as_ref()).map(|p| {
+        p.as_ref().map(|p| r::PendingReview {
+            comments: p.comments,
+            started_at_ms: p.created_at_ms,
+            updated_at_ms: p.updated_at_ms,
+        })
+    }))
 }
 
 fn known_or<T>(v: Option<T>) -> OrUnknown<T> {
@@ -4289,6 +4304,7 @@ pub fn pr_show_records(
         reviews_total: opinions.map_or(OrUnknown::UNKNOWN, |o| OrUnknown::Known(o.total)),
         comments_total: conversation.map_or(OrUnknown::UNKNOWN, |c| OrUnknown::Known(c.total)),
         comments_stored: conversation.map_or(0, |c| c.comments.len()),
+        pending_review: pending_review_record(detail),
         max_bytes,
         include_hidden,
         untrusted_fields: UNTRUSTED_PR_SHOW,
@@ -5752,6 +5768,51 @@ mod golden {
         }
     }
 
+    /// #676: `pr status` and `pr show` give the account's unsent review:
+    /// `"unknown"` with no detail or one that did not ask, `null` for
+    /// none, else its count and GitHub's times.
+    #[test]
+    fn the_records_give_the_unsent_review_or_say_it_is_not_known() {
+        use crate::cache::PendingReviewRecord;
+        let vis = Visibility::default();
+        let mut view = PrView {
+            standing: None,
+            drift: None,
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        };
+        let both = |view: &PrView| {
+            let show = pr_show_records("me@github.com", view, (10_000, false), 10, &vis);
+            (
+                pr_status(view, 10, &vis)["pending_review"].clone(),
+                show[0]["pending_review"].clone(),
+            )
+        };
+        let unknown = serde_json::json!("unknown");
+        assert_eq!(both(&view), (unknown.clone(), unknown.clone()), "no detail");
+        view.detail = Some(big_detail(0));
+        assert_eq!(both(&view), (unknown.clone(), unknown), "not asked");
+        view.detail.as_mut().unwrap().pending_review = Some(None);
+        let none = serde_json::Value::Null;
+        assert_eq!(both(&view), (none.clone(), none), "none");
+        view.detail.as_mut().unwrap().pending_review = Some(Some(PendingReviewRecord {
+            id: "PRR_1".into(),
+            comments: 3,
+            created_at_ms: 4,
+            updated_at_ms: 6,
+        }));
+        let one = serde_json::json!({"comments": 3, "started_at_ms": 4, "updated_at_ms": 6});
+        assert_eq!(both(&view), (one.clone(), one));
+    }
+
     /// NEX-404: a PR with 400 checks, named as pytorch names its jobs
     /// (#194970: 159 check records were 65,624 bytes). The JSON a tool
     /// returns must stay under an MCP result's 64 KiB.
@@ -5794,6 +5855,7 @@ mod golden {
             description: None,
         };
         PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: Some(Some(ngt_proto::CiState::Failure)),
@@ -7118,6 +7180,7 @@ mod golden {
             let mut journey = merged.clone();
             journey.summary.created_at_ms = 3;
             journey.detail = Some(PrDetailView {
+                pending_review: None,
                 asks: None,
                 ci_state: None,
                 fetched_at_ms: 9,
@@ -7667,6 +7730,7 @@ mod golden {
                 description: None,
             };
             let detail = PrDetailView {
+                pending_review: None,
                 asks: None,
                 base_oid: None,
                 ci_state: Some(Some(CiState::Failure)),
@@ -7843,6 +7907,7 @@ mod golden {
             };
             let mut with = view.clone();
             with.detail = Some(PrDetailView {
+                pending_review: None,
                 asks: None,
                 base_oid: None,
                 ci_state: None,

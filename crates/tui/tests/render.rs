@@ -1260,6 +1260,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,
@@ -21204,6 +21205,57 @@ fn rows_the_last_sync_did_not_see_are_dim_and_say_so() {
         |y: u16| (1..79).all(|x| buf[(x, y)].modifier.contains(ratatui::style::Modifier::DIM));
     let rows: Vec<bool> = (3..7).map(dim_row).collect();
     assert_eq!(rows, [false, true, false, false]);
+}
+
+/// #676: the PR view says that the viewer has an unsent review (GitHub
+/// shows it to its writer alone), under the Review line. No line when
+/// there is none or when ngt does not know, and no key offers to send
+/// it.
+#[test]
+fn the_pr_view_says_that_you_have_an_unsent_review() {
+    use ngt_core::cache::PendingReviewRecord;
+    let shown = |pending, (w, h)| {
+        let mut pr = with_detail(MIN);
+        pr.detail.as_mut().unwrap().pending_review = pending;
+        opened_with(pr).screen(w, h)
+    };
+    let one = |comments| {
+        Some(Some(PendingReviewRecord {
+            id: "PRR_1".into(),
+            comments,
+            created_at_ms: NOW - 2 * DAY,
+            updated_at_ms: NOW - HOUR,
+        }))
+    };
+    let screen = shown(one(3), (80, 24));
+    insta::assert_snapshot!(screen);
+    let review = screen
+        .lines()
+        .position(|l| l.contains(" Review  "))
+        .unwrap();
+    assert!(
+        screen
+            .lines()
+            .nth(review + 1)
+            .unwrap()
+            .contains("         your unsent review · 3 comments · started 2d ago"),
+        "{screen}"
+    );
+    assert!(!screen.to_lowercase().contains("submit"), "{screen}");
+    let wide = shown(one(1), (200, 34));
+    assert!(
+        wide.contains("your unsent review · 1 comment · started 2d ago"),
+        "{wide}"
+    );
+    let empty = shown(one(0), (80, 24));
+    assert!(
+        empty.contains("your unsent review · no comments"),
+        "{empty}"
+    );
+    for pending in [Some(None), None] {
+        let screen = shown(pending, (80, 24));
+        assert!(!screen.contains("unsent"), "{screen}");
+    }
 }
 
 /// NEX-91 (G8): the PR view turns STALE by its own interval: data older

@@ -3912,6 +3912,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,
@@ -4278,6 +4279,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         })
         .collect();
     let detail = PrDetailView {
+        pending_review: None,
         asks: None,
         base_oid: None,
         ci_state: None,
@@ -4512,6 +4514,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
             since_review: None,
             landing: None,
             detail: Some(ngt_core::cache::PrDetailView {
+                pending_review: None,
                 asks: None,
                 base_oid: None,
                 ci_state: None,
@@ -5388,6 +5391,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         overlap: None,
     };
     let mut detail = ngt_core::cache::PrDetailView {
+        pending_review: None,
         asks: None,
         base_oid: None,
         ci_state: None,
@@ -5752,6 +5756,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         doc: doc.clone(),
         node_id: format!("PR_{n}"),
         detail: Some(PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,
@@ -5851,6 +5856,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         code: Default::default(),
         doc,
         detail: Some(PrDetailView {
+            pending_review: None,
             asks: None,
             base_oid: None,
             ci_state: None,

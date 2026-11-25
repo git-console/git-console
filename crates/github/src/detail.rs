@@ -196,6 +196,47 @@ struct Extra {
     journey: Option<GqlJourney>,
     approvals: Option<Page<GqlReview>>,
     merged_by: Option<Author>,
+    /// #676: the viewer's unsent review. Missing: not asked (an answer
+    /// shape from before).
+    pending_review: Option<Nodes<GqlPendingReview>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlPendingReview {
+    id: String,
+    created_at: String,
+    updated_at: String,
+    comments: Count,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    total_count: u64,
+}
+
+/// The viewer's unsent review (#676). `Ok(None)`: not asked;
+/// `Ok(Some(None))`: none. A review with no ID or a time ngt cannot read
+/// fails the read, as the other times do.
+fn pending_review(
+    page: Option<Nodes<GqlPendingReview>>,
+) -> std::result::Result<Option<Option<ngt_core::cache::PendingReviewRecord>>, &'static str> {
+    let Some(page) = page else {
+        return Ok(None);
+    };
+    let Some(r) = page.nodes.into_iter().flatten().next() else {
+        return Ok(Some(None));
+    };
+    if r.id.is_empty() {
+        return Err("unsent review ID");
+    }
+    Ok(Some(Some(ngt_core::cache::PendingReviewRecord {
+        id: r.id,
+        comments: r.comments.total_count,
+        created_at_ms: parse_ms(&r.created_at).ok_or("unsent review time")?,
+        updated_at_ms: parse_ms(&r.updated_at).ok_or("unsent review time")?,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -925,12 +966,14 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
             journey,
         }),
     };
+    let pending_review = pending_review(extra.pending_review).map_err(bad)?;
     let record = PrDetailRecord {
         pr,
         base_oid,
         stack_layers,
         conversation,
         life,
+        pending_review,
         merge_oid,
         checks: std::mem::take(&mut read.checks),
         checks_total: read.total,
@@ -3462,5 +3505,74 @@ mod conversation_tests {
         assert_eq!(thread_refusal(WriteKind::Resolve, open), None);
         assert!(thread_refusal(WriteKind::Resolve, resolved).is_some());
         assert!(thread_refusal(WriteKind::Unresolve, open).is_some());
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    /// cli/cli#15152, read live on 2026-11-25 by `BY_NUMBER` (#676):
+    /// the account had no pending review there, so GitHub gave an empty
+    /// list. ngt may not start a review to record one: the other cases
+    /// change the real answer's values, in GitHub's shape
+    /// (`PullRequestReview`: `id`, `createdAt`, `updatedAt`,
+    /// `comments.totalCount`).
+    fn answer() -> serde_json::Value {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/pr_detail_cli_15152_pending_asked.json"
+        ))
+        .unwrap()
+    }
+
+    fn read(v: &serde_json::Value) -> Result<PrDetailRecord> {
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        to_record(&Host::github_com(), data.into()).map(|r| r.0)
+    }
+
+    fn with_pending(nodes: serde_json::Value) -> serde_json::Value {
+        let mut v = answer();
+        v["data"]["repository"]["pullRequest"]["pendingReview"]["nodes"] = nodes;
+        v
+    }
+
+    #[test]
+    fn the_detail_reads_the_viewer_s_unsent_review() {
+        assert_eq!(read(&answer()).unwrap().pending_review, Some(None), "none");
+
+        let v = with_pending(serde_json::json!([{
+            "id": "PRR_kwDODKw3uc7unsent",
+            "createdAt": "2026-11-23T10:00:00Z",
+            "updatedAt": "2026-11-24T09:30:00Z",
+            "comments": { "totalCount": 3 }
+        }]));
+        assert_eq!(
+            read(&v).unwrap().pending_review,
+            Some(Some(ngt_core::cache::PendingReviewRecord {
+                id: "PRR_kwDODKw3uc7unsent".into(),
+                comments: 3,
+                created_at_ms: parse_ms("2026-11-23T10:00:00Z").unwrap(),
+                updated_at_ms: parse_ms("2026-11-24T09:30:00Z").unwrap(),
+            }))
+        );
+
+        // An answer without the field did not ask: not known, never none.
+        let mut v = answer();
+        v["data"]["repository"]["pullRequest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pendingReview");
+        assert_eq!(read(&v).unwrap().pending_review, None);
+    }
+
+    #[test]
+    fn an_unsent_review_ngt_cannot_read_fails_the_read() {
+        let v = with_pending(serde_json::json!([{
+            "id": "PRR_kwDODKw3uc7unsent",
+            "createdAt": "yesterday",
+            "updatedAt": "2026-11-24T09:30:00Z",
+            "comments": { "totalCount": 3 }
+        }]));
+        assert!(read(&v).is_err());
     }
 }

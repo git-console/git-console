@@ -336,6 +336,21 @@ pub struct Opinionated {
     pub total: u64,
 }
 
+/// The viewer's own review that is not sent yet (#676): GitHub's
+/// `PENDING` review. Only its writer sees it, so it is the account's.
+/// Times are GitHub's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingReviewRecord {
+    /// The host's node ID of the review.
+    pub id: String,
+    /// The comments in it, as the host counts them.
+    pub comments: u64,
+    /// When it was started (`createdAt`).
+    pub created_at_ms: i64,
+    /// When it last changed (`updatedAt`).
+    pub updated_at_ms: i64,
+}
+
 /// Everything one detail fetch said about a PR (NEX-26).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailRecord {
@@ -382,6 +397,9 @@ pub struct PrDetailRecord {
     /// When the PR ended and its first reviews, for its life line
     /// (NEX-263). `None`: not asked.
     pub life: Option<crate::life::Life>,
+    /// The viewer's unsent review (#676). Outer `None`: not asked, which
+    /// is not "none"; inner `None`: the viewer has none.
+    pub pending_review: Option<Option<PendingReviewRecord>>,
 }
 
 /// The messages of a PR's commits: the first 100, and how many it has.
@@ -1282,9 +1300,9 @@ pub(super) fn record_pr_detail(
                                       merge_known, merge_oid, checks_at_ms, events_known,
                                       merge_json, pr_updated_at_ms, stack_json, opinions_json,
                                       conversation_json, life_json, ci_state, base_oid,
-                                      asks_json)
+                                      asks_json, pending_review_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19)
+                 ?17, ?18, ?19, ?20)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
@@ -1292,6 +1310,7 @@ pub(super) fn record_pr_detail(
            opinions_json = excluded.opinions_json,
            conversation_json = excluded.conversation_json,
            asks_json = excluded.asks_json,
+           pending_review_json = excluded.pending_review_json,
            life_json = excluded.life_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
@@ -1328,6 +1347,8 @@ pub(super) fn record_pr_detail(
             // The base these commits follow (NEX-382).
             d.base_oid,
             asks,
+            // #676: not asked stores NULL (not known), never "none".
+            d.pending_review.as_ref().map(pending_review_json),
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -1970,6 +1991,22 @@ fn asks_json(a: &crate::next::asks::Digest) -> String {
         AskState::NotKnown => v["state"] = "cut".into(),
     }
     v.to_string()
+}
+
+/// The viewer's unsent review as `pr_detail_state.pending_review_json`
+/// stores it (#676): `[]` for none, else one `{id, comments, created,
+/// updated}`.
+fn pending_review_json(p: &Option<PendingReviewRecord>) -> String {
+    let list: Vec<serde_json::Value> = p
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id, "comments": p.comments,
+                "created": p.created_at_ms, "updated": p.updated_at_ms,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 /// A conversation as `pr_detail_state.conversation_json` stores it.

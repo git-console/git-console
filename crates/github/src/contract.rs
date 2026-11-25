@@ -402,6 +402,15 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_13899_asked.json"],
             replay: by_number("cli", "cli", 13899),
         },
+        // #676: the viewer's unsent review, asked as a single read sends
+        // the query. The account that recorded it had none there.
+        Case {
+            fixtures: &["pr_detail_cli_15152_pending_asked.json"],
+            replay: Replay::Graphql(
+                crate::detail::BY_NUMBER.into(),
+                json!({ "owner": "cli", "name": "cli", "number": 15_152 }),
+            ),
+        },
         // #411: the threads after the first 100. The cursor names the
         // 100th thread by its creation time and ID; it holds while that
         // thread does.

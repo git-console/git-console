@@ -181,6 +181,7 @@ expression: v
     "comments_total": 5,
     "include_hidden": false,
     "max_bytes": 32768,
+    "pending_review": "unknown",
     "pr": "ratatui/ratatui#1997",
     "pr_id": "pr:gh:600886023:1997",
     "read_at_ms": "[time]",

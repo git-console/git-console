@@ -903,7 +903,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   reviewer's account; `null` when a type is not known. `review` stays
   GitHub's decision, also when it rests on a bot's approval alone; ngt
   does not say whether GitHub counts that approval toward
-  `approvals_required`. Each record with an author (`pr show`,
+  `approvals_required`. `pending_review` (#676, also in `pr show`'s
+  `meta`) is your own review that is not sent yet, as the detail read
+  saw it: GitHub shows a pending review to its writer alone.
+  `{comments, started_at_ms, updated_at_ms}` (GitHub's count and
+  times), `null` for none, `"unknown"` when the read did not ask (a
+  detail stored before ngt did). ngt never sends, submits or drops it.
+  Each record with an author (`pr show`,
   `pr list`, `pr threads`, `next`, `pr overlap`, `agent-context`) has
   `author_kind`: `user`, `bot`, or `unknown` (no account given, or a
   type ngt does not know), from GitHub's type, never from the login. For a layer of a native stack

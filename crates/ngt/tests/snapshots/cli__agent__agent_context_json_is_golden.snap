@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 19526,
+    "bytes": 19553,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -30,7 +30,7 @@ expression: v
       "reviewed_by_me": false,
       "sections": [
         {
-          "bytes": 2103,
+          "bytes": 2130,
           "listed": null,
           "name": "status",
           "read_at_ms": "[time]",
@@ -107,7 +107,7 @@ expression: v
       "why": "body"
     },
     {
-      "bytes": 2103,
+      "bytes": 2130,
       "listed": null,
       "name": "status",
       "read_at_ms": "[time]",
@@ -227,6 +227,7 @@ expression: v
       "merge_state": "DIRTY",
       "mergeable": "CONFLICTING",
       "number": 1997,
+      "pending_review": "unknown",
       "queue": null,
       "repo": "ratatui/ratatui",
       "required_checks": [

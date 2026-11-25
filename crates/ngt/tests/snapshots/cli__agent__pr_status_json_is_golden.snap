@@ -124,6 +124,7 @@ expression: v
       "merge_state": "BLOCKED",
       "mergeable": "MERGEABLE",
       "number": 14474,
+      "pending_review": "unknown",
       "queue": null,
       "repo": "cli/cli",
       "required_checks": [

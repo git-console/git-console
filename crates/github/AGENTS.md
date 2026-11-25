@@ -655,3 +655,12 @@ actionable.
   a lost answer. So is a write GitHub stopped after 10 s (`TIMED_OUT`,
   `refused_write`). `markFileAsViewed` takes no expected
   head: read `pullRequest { headRefOid }` in the answer.
+- The viewer's pending review (#676, live 2026-11-25, cli/cli):
+  `reviews(first: 1, states: PENDING)` gives only the viewer's own
+  (GitHub shows it to its writer alone), with `id`, `createdAt`,
+  `updatedAt` and `comments { totalCount }`. In the detail it adds no
+  point (1 before and after, dry run) and no time we could measure.
+  ngt may not start a review to record one: the fixture has `nodes:
+  []`, and the tests change its values. A fixture recorded by another
+  account can hold that account's pending review: check it before you
+  keep the file.

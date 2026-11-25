@@ -112,6 +112,7 @@ expression: v
       "merge_state": "BLOCKED",
       "mergeable": "MERGEABLE",
       "number": 3537,
+      "pending_review": "unknown",
       "queue": null,
       "repo": "hashgraph-online/hol-guard",
       "required_checks": [

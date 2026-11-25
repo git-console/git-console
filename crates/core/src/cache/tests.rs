@@ -31,10 +31,18 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 91 (#663): one start per runs list. Run it first in a test
-/// that sets `user_version` to 90. The other `UNDO_` texts undo it too, as
-/// for `UNDO_85`.
+/// Undoes step 93 (#676): no unsent review. Run it first in a test that
+/// sets `user_version` to 92. The other `UNDO_` texts undo it too.
+const UNDO_93: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
+";
+
+/// Undoes steps 93 and 91 (#676, #663): no unsent review, one start per
+/// runs list. Run it first in a test that sets `user_version` to 90. The
+/// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
+/// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 ";
@@ -43,6 +51,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -53,6 +62,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -64,6 +74,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -79,6 +90,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -95,6 +107,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -116,6 +129,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -134,6 +148,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -154,6 +169,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -176,6 +192,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -199,6 +216,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -222,6 +240,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -247,6 +266,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -273,6 +293,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -303,6 +324,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -359,6 +381,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -423,6 +446,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
@@ -2996,6 +3020,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
 
 fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecord {
     PrDetailRecord {
+        pending_review: None,
         base_oid: None,
         stack_layers: None,
         pr: pr(1, 1, "a", 10),
@@ -3120,6 +3145,82 @@ async fn stored(cache: &Cache) -> PrDetailView {
         .unwrap()
         .detail
         .unwrap()
+}
+
+/// #676, rule 93: the viewer's unsent review goes with the detail. A
+/// newer read that did not ask stores "not known": never "none", and
+/// never the old answer (a pending review is sent or dropped without a
+/// change to the PR). An older read changes nothing.
+#[tokio::test]
+async fn the_viewer_s_unsent_review_is_known_only_where_a_read_asked() {
+    let dir = Dir::new("unsent-review");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let one = PendingReviewRecord {
+        id: "PRR_1".into(),
+        comments: 3,
+        created_at_ms: 40,
+        updated_at_ms: 50,
+    };
+    let mut d = detail(vec![], vec![]);
+    d.pending_review = Some(Some(one.clone()));
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.pending_review, Some(Some(one.clone())));
+    d.pending_review = Some(None);
+    cache.record_pr_detail(100, d.clone()).await.unwrap();
+    assert_eq!(
+        stored(&cache).await.pending_review,
+        Some(Some(one)),
+        "an older read"
+    );
+    cache.record_pr_detail(300, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.pending_review, Some(None), "sent");
+    d.pending_review = None;
+    cache.record_pr_detail(400, d).await.unwrap();
+    assert_eq!(stored(&cache).await.pending_review, None, "not asked");
+}
+
+/// #676, step 93: a detail stored before the step does not know the
+/// unsent review. The CHECK refuses more than one review and one with a
+/// part missing.
+#[tokio::test]
+async fn a_detail_from_before_step_93_does_not_know_the_unsent_review() {
+    let dir = Dir::new("unsent-review-upgrade");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![], vec![]);
+    d.pending_review = Some(None);
+    cache.record_pr_detail(200, d).await.unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_93).unwrap();
+    conn.execute_batch("PRAGMA user_version = 92;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(stored(&cache).await.pending_review, None);
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let set = |json: &str| {
+        conn.execute(
+            "UPDATE pr_detail_state SET pending_review_json = ?1",
+            [json],
+        )
+    };
+    set(r#"[{"id":"PRR_1","comments":0,"created":40,"updated":50}]"#).unwrap();
+    let two = r#"[{"id":"PRR_1","comments":0,"created":40,"updated":50},
+                  {"id":"PRR_2","comments":0,"created":40,"updated":50}]"#;
+    assert!(set(two).is_err(), "two");
+    assert!(
+        set(r#"[{"id":"PRR_1","comments":0,"created":40}]"#).is_err(),
+        "no update"
+    );
+    assert!(
+        set(r#"[{"id":"","comments":0,"created":40,"updated":50}]"#).is_err(),
+        "no ID"
+    );
+    assert!(set("{}").is_err(), "not a list");
 }
 
 /// NEX-94: the prefetch takes the first wanted PR stored with no detail,

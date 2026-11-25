@@ -986,6 +986,8 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
         .cloned()
         .collect();
     PrDetailView {
+        // Asked: the viewer has no unsent review in this world (#676).
+        pending_review: Some(None),
         // Read, and nobody asks the viewer by name.
         asks: Some(crate::next::asks::Digest {
             me: ME.to_owned(),

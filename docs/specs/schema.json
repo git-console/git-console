@@ -1817,6 +1817,17 @@
         "OrUnknown10": {
           "anyOf": [
             {
+              "$ref": "#/$defs/Drafts"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown11": {
+          "anyOf": [
+            {
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -1827,7 +1838,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown11": {
+        "OrUnknown12": {
           "anyOf": [
             {
               "items": {
@@ -1841,7 +1852,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown12": {
+        "OrUnknown13": {
           "anyOf": [
             {
               "format": "int64",
@@ -1856,7 +1867,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown13": {
+        "OrUnknown14": {
           "anyOf": [
             {
               "format": "int64",
@@ -1868,7 +1879,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown14": {
+        "OrUnknown15": {
           "anyOf": [
             {
               "$ref": "#/$defs/Drift"
@@ -1976,13 +1987,47 @@
         "OrUnknown9": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drafts"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             {
               "$ref": "#/$defs/UnknownWord"
             }
           ],
           "description": "A value, or `\"unknown\"`."
+        },
+        "PendingReview": {
+          "description": "The account's own review that is not sent yet (#676): GitHub's\n`PENDING` review, which only its writer sees. Its comments stay\nhidden from everyone else until it is sent. ngt never sends it.",
+          "properties": {
+            "comments": {
+              "description": "The comments in it, as GitHub counts them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "started_at_ms": {
+              "description": "When it was started (GitHub's `createdAt`).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "updated_at_ms": {
+              "description": "When it last changed (GitHub's `updatedAt`).",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "comments",
+            "started_at_ms",
+            "updated_at_ms"
+          ],
+          "type": "object"
         },
         "PrLink": {
           "anyOf": [
@@ -2095,7 +2140,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown14",
+              "$ref": "#/$defs/OrUnknown15",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -2130,6 +2175,10 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "pending_review": {
+              "$ref": "#/$defs/OrUnknown9",
+              "description": "The account's own review that is not sent yet (#676), as the\ndetail read at `checked_at_ms` saw it. `null`: none. `unknown`:\nnot read (a detail stored before ngt asked, or no detail)."
             },
             "queue": {
               "$ref": "#/$defs/OrUnknown6"
@@ -2188,6 +2237,7 @@
             "approvals_by_bots",
             "changes_requested_by_people",
             "changes_requested_by_bots",
+            "pending_review",
             "ci",
             "ci_unknown",
             "ci_at_ms",
@@ -2321,19 +2371,19 @@
               ]
             },
             "entries": {
-              "$ref": "#/$defs/OrUnknown10",
+              "$ref": "#/$defs/OrUnknown11",
               "description": "Times the PR entered the merge queue, or `\"unknown\"`."
             },
             "first_at_ms": {
-              "$ref": "#/$defs/OrUnknown12",
+              "$ref": "#/$defs/OrUnknown13",
               "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
             },
             "in_queue_ms": {
-              "$ref": "#/$defs/OrUnknown13",
+              "$ref": "#/$defs/OrUnknown14",
               "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
             },
             "removals": {
-              "$ref": "#/$defs/OrUnknown11",
+              "$ref": "#/$defs/OrUnknown12",
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
@@ -2421,7 +2471,7 @@
               ]
             },
             "drafts": {
-              "$ref": "#/$defs/OrUnknown9",
+              "$ref": "#/$defs/OrUnknown10",
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {
@@ -11040,6 +11090,51 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown2": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "PendingReview": {
+          "description": "The account's own review that is not sent yet (#676): GitHub's\n`PENDING` review, which only its writer sees. Its comments stay\nhidden from everyone else until it is sent. ngt never sends it.",
+          "properties": {
+            "comments": {
+              "description": "The comments in it, as GitHub counts them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "started_at_ms": {
+              "description": "When it was started (GitHub's `createdAt`).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "updated_at_ms": {
+              "description": "When it last changed (GitHub's `updatedAt`).",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "comments",
+            "started_at_ms",
+            "updated_at_ms"
+          ],
+          "type": "object"
+        },
         "PrBody": {
           "description": "The PR's description.",
           "properties": {
@@ -11309,6 +11404,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "pending_review": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "The account's own review that is not sent yet (#676), as in `pr\nstatus`. `null`: none. `unknown`: not read."
+            },
             "pr": {
               "description": "`owner/repo#n`.",
               "type": "string"
@@ -11363,6 +11462,7 @@
             "reviews_total",
             "comments_total",
             "comments_stored",
+            "pending_review",
             "max_bytes",
             "include_hidden",
             "untrusted_fields",
@@ -12222,6 +12322,20 @@
         "OrUnknown10": {
           "anyOf": [
             {
+              "items": {
+                "$ref": "#/$defs/QueueRemoval"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown11": {
+          "anyOf": [
+            {
               "format": "int64",
               "type": [
                 "integer",
@@ -12234,7 +12348,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown11": {
+        "OrUnknown12": {
           "anyOf": [
             {
               "format": "int64",
@@ -12246,7 +12360,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown12": {
+        "OrUnknown13": {
           "anyOf": [
             {
               "$ref": "#/$defs/Drift"
@@ -12330,7 +12444,14 @@
         "OrUnknown7": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drafts"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingReview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -12339,6 +12460,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown8": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drafts"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown9": {
           "anyOf": [
             {
               "format": "uint32",
@@ -12351,19 +12483,32 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown9": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/QueueRemoval"
-              },
-              "type": "array"
+        "PendingReview": {
+          "description": "The account's own review that is not sent yet (#676): GitHub's\n`PENDING` review, which only its writer sees. Its comments stay\nhidden from everyone else until it is sent. ngt never sends it.",
+          "properties": {
+            "comments": {
+              "description": "The comments in it, as GitHub counts them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
-            {
-              "$ref": "#/$defs/UnknownWord"
+            "started_at_ms": {
+              "description": "When it was started (GitHub's `createdAt`).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "updated_at_ms": {
+              "description": "When it last changed (GitHub's `updatedAt`).",
+              "format": "int64",
+              "type": "integer"
             }
+          },
+          "required": [
+            "comments",
+            "started_at_ms",
+            "updated_at_ms"
           ],
-          "description": "A value, or `\"unknown\"`."
+          "type": "object"
         },
         "PrLink": {
           "anyOf": [
@@ -12476,7 +12621,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown12",
+              "$ref": "#/$defs/OrUnknown13",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -12511,6 +12656,10 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "pending_review": {
+              "$ref": "#/$defs/OrUnknown7",
+              "description": "The account's own review that is not sent yet (#676), as the\ndetail read at `checked_at_ms` saw it. `null`: none. `unknown`:\nnot read (a detail stored before ngt asked, or no detail)."
             },
             "queue": {
               "$ref": "#/$defs/OrUnknown4"
@@ -12569,6 +12718,7 @@
             "approvals_by_bots",
             "changes_requested_by_people",
             "changes_requested_by_bots",
+            "pending_review",
             "ci",
             "ci_unknown",
             "ci_at_ms",
@@ -12696,19 +12846,19 @@
               ]
             },
             "entries": {
-              "$ref": "#/$defs/OrUnknown8",
+              "$ref": "#/$defs/OrUnknown9",
               "description": "Times the PR entered the merge queue, or `\"unknown\"`."
             },
             "first_at_ms": {
-              "$ref": "#/$defs/OrUnknown10",
+              "$ref": "#/$defs/OrUnknown11",
               "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
             },
             "in_queue_ms": {
-              "$ref": "#/$defs/OrUnknown11",
+              "$ref": "#/$defs/OrUnknown12",
               "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
             },
             "removals": {
-              "$ref": "#/$defs/OrUnknown9",
+              "$ref": "#/$defs/OrUnknown10",
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
@@ -12762,7 +12912,7 @@
               ]
             },
             "drafts": {
-              "$ref": "#/$defs/OrUnknown7",
+              "$ref": "#/$defs/OrUnknown8",
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {

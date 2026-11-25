@@ -553,6 +553,10 @@ pub struct PrDetailView {
     /// `next::asks::Digest`). `None`: the reviews' text was not read (a
     /// snapshot from before NEX-372).
     pub asks: Option<crate::next::asks::Digest>,
+    /// The viewer's unsent review (#676), as this read saw it. Outer
+    /// `None`: not asked (a snapshot from before #676, or a read that did
+    /// not ask), which is not "none"; inner `None`: the viewer has none.
+    pub pending_review: Option<Option<super::write::PendingReviewRecord>>,
 }
 
 impl PrDetailView {
@@ -4682,7 +4686,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
         (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
-        (life_json, ci_state, base_oid, asks_json),
+        (life_json, ci_state, base_oid, asks_json, pending_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
@@ -4690,7 +4694,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
                     pr_updated_at_ms, stack_json, opinions_json,
                     CASE WHEN ?2 THEN conversation_json END, life_json,
-                    ci_state, base_oid, asks_json
+                    ci_state, base_oid, asks_json, pending_review_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             params![pk, words == Words::Read],
             |r| {
@@ -4722,6 +4726,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                         r.get::<_, Option<String>>(17)?,
                         r.get::<_, Option<String>>(18)?,
                         r.get::<_, Option<String>>(19)?,
+                        r.get::<_, Option<String>>(20)?,
                     ),
                 ))
             },
@@ -4755,6 +4760,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         .transpose()?;
     let conversation = conversation_json.map(|j| conversation(&j)).transpose()?;
     let asks = asks_json.map(|j| asks(&j)).transpose()?;
+    let pending_review = pending_json.map(|j| pending_review(&j)).transpose()?;
     let life = life_json
         .map(|j| {
             let bad = |what: &str| corrupt("life line", what);
@@ -4958,6 +4964,23 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         conversation,
         life,
         asks,
+        pending_review,
+    }))
+}
+
+/// The viewer's unsent review as `pending_review_json` stores it (#676):
+/// `[]` is none.
+fn pending_review(j: &str) -> Result<Option<super::write::PendingReviewRecord>> {
+    let bad = |what: &str| corrupt("unsent review", what);
+    let v: serde_json::Value = serde_json::from_str(j).map_err(|_| bad("JSON"))?;
+    let Some(p) = v.as_array().ok_or_else(|| bad("list"))?.first() else {
+        return Ok(None);
+    };
+    Ok(Some(super::write::PendingReviewRecord {
+        id: p["id"].as_str().ok_or_else(|| bad("id"))?.to_owned(),
+        comments: p["comments"].as_u64().ok_or_else(|| bad("comments"))?,
+        created_at_ms: p["created"].as_i64().ok_or_else(|| bad("created"))?,
+        updated_at_ms: p["updated"].as_i64().ok_or_else(|| bad("updated"))?,
     }))
 }
 

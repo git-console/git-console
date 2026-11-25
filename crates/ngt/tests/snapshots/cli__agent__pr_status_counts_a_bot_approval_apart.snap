@@ -120,6 +120,7 @@ expression: v
       "merge_state": "BLOCKED",
       "mergeable": "MERGEABLE",
       "number": 18298,
+      "pending_review": "unknown",
       "queue": null,
       "repo": "kyverno/kyverno",
       "required_checks": [
