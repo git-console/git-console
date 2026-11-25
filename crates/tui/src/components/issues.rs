@@ -1087,19 +1087,18 @@ impl IssuesView {
     /// The selected issue in the pane: its facts from the row, its
     /// description and first reply from the cache.
     fn render_pane(&self, frame: &mut Frame, area: Rect, issue: &StoredIssue, ctx: &Ctx<'_>) {
-        let cols = usize::from(area.width);
+        let widths = super::preview::Cols::of(area.width);
         let read = self.read_of(&issue.id);
-        let me = self.me();
-        let mut lines = pane_facts(issue, read, me, ctx, cols);
-        lines.push(Line::raw(""));
-        lines.extend(self.description(issue, read, ctx, cols));
         let top = super::preview::Top {
             title: Some(issue.record.title.clone()),
-            lines,
+            lines: pane_facts(issue, read, self.me(), ctx, widths),
             size: None,
             size_later: false,
         };
-        self.pane_draw.render_top(frame, area, top, None, ctx);
+        let (more, text) = self.description(issue, read, ctx, widths.whole);
+        let age = age_words(issue, ctx.now_ms);
+        self.pane_draw
+            .render_text(frame, area, top, (age, more), text, ctx);
     }
 
     fn me(&self) -> Option<&str> {
@@ -1107,48 +1106,41 @@ impl IssuesView {
     }
 
     /// The description from the pane's read, wrapped once per issue,
-    /// width and theme.
+    /// width and theme; before it, what its head says after its name.
     fn description(
         &self,
         issue: &StoredIssue,
         read: Option<&Read>,
         ctx: &Ctx<'_>,
         cols: usize,
-    ) -> Vec<Line<'static>> {
+    ) -> (String, Rc<Vec<Line<'static>>>) {
         let t = ctx.theme;
-        let head = |more: &str| super::preview::section_head("DESCRIPTION", more, cols, t);
+        let none = |lines: Vec<Line<'static>>| (String::new(), Rc::new(lines));
         let preview = match read {
             None => {
-                return vec![
-                    head(""),
-                    Line::styled(
-                        self.wait
-                            .label("the description", t.icons.ellipsis, ctx.now_ms),
-                        t.muted,
-                    ),
-                ];
+                return none(vec![Line::styled(
+                    self.wait
+                        .label("the description", t.icons.ellipsis, ctx.now_ms),
+                    t.muted,
+                )]);
             }
             Some(Read::Missing) => {
-                let mut out = vec![head("")];
-                out.extend(padded(
+                return none(padded(
                     &Line::styled(
                         "Not in this account's cache. Press r to sync the tab.",
                         t.warn,
                     ),
                     cols,
                 ));
-                return out;
             }
             Some(Read::Failed(why)) => {
-                let mut out = vec![head("")];
-                out.extend(padded(
+                return none(padded(
                     &Line::styled(
                         format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
                         t.alert,
                     ),
                     cols,
                 ));
-                return out;
             }
             Some(Read::Stored(p)) => p,
         };
@@ -1156,10 +1148,9 @@ impl IssuesView {
             Some(tasks) => format!(" · {} of {} tasks done", tasks.done, tasks.total),
             None => String::new(),
         };
-        let mut out = vec![head(&tasks)];
         if preview.doc.lines.is_empty() {
-            out.push(Line::styled(" No description.", t.muted));
-            return out;
+            let line = Line::styled(" No description.", t.muted);
+            return (tasks, Rc::new(vec![line]));
         }
         let cached = self
             .body
@@ -1191,8 +1182,7 @@ impl IssuesView {
                 .replace(Some((issue.id.clone(), cols, t.stamp(), rows.clone())));
             rows
         });
-        out.extend(rows.iter().cloned());
-        out
+        (tasks, rows)
     }
 }
 
@@ -1498,10 +1488,10 @@ fn pane_facts(
     read: Option<&Read>,
     me: Option<&str>,
     ctx: &Ctx<'_>,
-    cols: usize,
+    widths: super::preview::Cols,
 ) -> Vec<Line<'static>> {
     let t = ctx.theme;
-    let now = ctx.now_ms;
+    let cols = widths.fact;
     let r = &issue.record;
     let mut out = Vec::new();
     // The ref line: ref, reporter, how it stands, type.
@@ -1517,7 +1507,10 @@ fn pane_facts(
     if let Some(Some(kind)) = &r.issue_type {
         parts.push(clean(kind));
     }
-    out.extend(padded(&Line::styled(parts.join(" · "), t.muted), cols));
+    out.extend(padded(
+        &Line::styled(parts.join(" · "), t.muted),
+        widths.whole,
+    ));
     if issue.moved_to.is_some() {
         // Its new place by name, from the pane's read; never the ID.
         let to = match read {
@@ -1528,7 +1521,7 @@ fn pane_facts(
             Some(to) => format!("moved to {}", clean(to)),
             None => "moved to another repo".to_owned(),
         };
-        out.extend(padded(&Line::styled(words, t.notable), cols));
+        out.extend(padded(&Line::styled(words, t.notable), widths.whole));
     }
     out.push(Line::raw(""));
     out.extend(fix_facts(issue, t, cols));
@@ -1615,22 +1608,21 @@ fn pane_facts(
             t,
         ));
     }
+    out
+}
+
+/// How old the issue and its data are.
+fn age_words(issue: &StoredIssue, now: i64) -> String {
+    let r = &issue.record;
     let comments = match r.comments_total {
         Some(n) => count(n, "comment", "comments"),
         None => "comments not known".to_owned(),
     };
-    out.extend(padded(
-        &Line::styled(
-            format!(
-                "updated {} · {comments} · data from {}",
-                ago(now, r.updated_at_ms),
-                ago(now, issue.fetched_at_ms)
-            ),
-            t.muted,
-        ),
-        cols,
-    ));
-    out
+    format!(
+        "updated {} · {comments} · data from {}",
+        ago(now, r.updated_at_ms),
+        ago(now, issue.fetched_at_ms)
+    )
 }
 
 /// The Fix fact: each closing PR read, the one the row shows first, or
@@ -2377,7 +2369,7 @@ impl Component for IssuesView {
         let terminal = body.width;
         let (body, pane) = match self.selected() {
             Some(i) if self.preview_on() => {
-                let (list, pane) = super::preview::split(frame, body, t);
+                let (list, pane) = super::preview::place(frame, body, t);
                 (list, Some((pane, i)))
             }
             _ => (body, None),

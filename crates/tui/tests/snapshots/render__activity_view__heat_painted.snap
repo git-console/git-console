@@ -17,44 +17,44 @@ ccccc...........................................................................
 .rrrrrrrrrrrrrrrrrrrrrrr
  1 Events 7   2 By PR 6   ─────────────────────────────────────────────────────────────────────────────────────────────
 .........cc
-  Activity by hour · last 4 weeks · your repos · 4 hours not read               │ push · trunk
-  Mon                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ cli/cli · trunk · Today 11:51
+  Activity by hour · last 4 weeks · your repos · 4 hours not read
+  Mon                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Tue                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │
+  Tue                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Wed        ⋅⋅      ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ Event   push · trunk
+  Wed        ⋅⋅      ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
 .......cccccc..cccccccccccccccccccccccccccccccccccccccc
-  Thu                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ Before  9999999
+  Thu                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Fri                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ After   aaaaaaa
+  Fri                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Sat                      ░░░░░░░░░░░░░░░░                                     │ Actor   BagToad
+  Sat                      ░░░░░░░░░░░░░░░░
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Sun                      ░░░░░░░░░░░░░░░░                                     │ Open    o opens on GitHub
+  Sun                      ░░░░░░░░░░░░░░░░
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-       0           6           12          18   ░ few  █ many  ⋅ not read       │
-                                                                                │ ── COMMIT ────────────────────────────
-   TIME   REPO             KIND           REF          PR                   SIZE│
- Today                                                                          │
-›◉ 11:51  cli/cli          push           trunk                                ?│
+       0           6           12          18   ░ few  █ many  ⋅ not read
+
+   TIME   REPO             KIND           REF        WHO     PR                       TITLE                         SIZE
+ Today
+›◉ 11:51  cli/cli          push           trunk      BagToad                                                           ?
 ccc
- ◉ 11:50  cli/cli          merged         Fix the loc⋯ #14437         +120   −30│
-.cc........................ggggggggggggggg..........................gggggg.rrrrr
- ◉ 10:11  org/api-gateway  force-push     fix-race     #4812                   ?│
+ ◉ 11:50  cli/cli          merged         trunk      BagToad #14437 · 3 commits       Fix the lock in ⋯       +120   −30
+.cc........................ggggggggggggggg..................................................................gggggg.rrrrr
+ ◉ 10:11  org/api-gateway  force-push     fix-race   lena-s  #4812                    Fix the race in ⋯                ?
 .cc........................mmmmmmmmmmmmmmm
- ◉ 01:30  org/api-gateway  push           night        #4790                   ?│
+ ◉ 01:30  org/api-gateway  push           night      lena-s  #4790                    title not known                  ?
 .cc
- Yesterday                                                                      │
-   19:11  org/web-app      push           main                                 ?│
-   18:11  org/web-app      merged (queue) main                                 ?│
+ Yesterday
+   19:11  org/web-app      push           main       mkoenig                                                           ?
+   18:11  org/web-app      merged (queue) main       mkoenig                                                           ?
 ...........................ggggggggggggggg
- Tue 22 Sep                                                                     │
-   20:11  org/infra        push           tag v1.4.0                           ?│
-                                                                                │
-                                                                                │
-                                                                                │
-                                                                                │
-                                                                                │
-                                                                                │
-                                                                                │
-                                                                                │
+ Tue 22 Sep
+   20:11  org/infra        push           tag v1.4.0 jdoe                                                              ?
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Today 11:51 · cli/cli · trunk · by BagToad
+ before 9999999 · after aaaaaaa

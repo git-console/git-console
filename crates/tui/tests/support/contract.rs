@@ -381,7 +381,7 @@ fn nothing(_: &mut Harness) {}
 
 /// The list under each view.
 fn under() -> Harness {
-    let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+    let mut h = paned(Harness::new(IconSet::Unicode).with(normal()));
     h.app
         .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     let _ = commands_of(&mut h);
@@ -450,7 +450,7 @@ fn summaries(ids: &[u64]) -> Vec<PrSummary> {
 }
 
 fn list() -> Harness {
-    Harness::new(IconSet::Unicode).no_preview()
+    paned(Harness::new(IconSet::Unicode))
 }
 
 fn fill_list(h: &mut Harness, ids: &[u64]) {
@@ -970,7 +970,10 @@ fn shot(h: &Harness, w: u16, rows: u16) -> Shot {
         end -= 1;
     }
     if let Some(first) = first {
-        let rule = |l: &String| l.len() > 3 && l.trim().chars().all(|c| c == '─');
+        let rule = |l: &String| {
+            let l = l.trim().trim_end_matches('▾');
+            l.len() > 3 && l.chars().all(|c| c == '─')
+        };
         if let Some(at) = lines[first..end].iter().position(rule) {
             end = first + at;
         }
@@ -1030,8 +1033,24 @@ impl Shot {
 const W: u16 = 80;
 const H: u16 = 24;
 
+thread_local! {
+    /// The checks draw at 120x30, the preview below the rows (#642).
+    static PANE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The size most checks draw at.
+fn size() -> (u16, u16) {
+    if PANE.get() { (120, 30) } else { (W, H) }
+}
+
+/// The preview stays only for the checks with the pane.
+fn paned(h: Harness) -> Harness {
+    if PANE.get() { h } else { h.no_preview() }
+}
+
 fn small(h: &Harness) -> Shot {
-    shot(h, W, H)
+    let (w, rows) = size();
+    shot(h, w, rows)
 }
 
 /// The view with the items, drawn once.
@@ -1505,10 +1524,10 @@ const CHECKS: &[(&str, Check)] = &[
         }
         let mut h = filled(v, &items());
         slash(&mut h, "item0", &items());
-        for (w, rows) in [(W, H), (120, 35)] {
+        for (w, rows) in [size(), (120, 35)] {
             let s = shot(&h, w, rows);
             // The large header takes the footer's keys.
-            let last = usize::from(rows) - if rows == H { 2 } else { 1 };
+            let last = usize::from(rows) - if rows < 35 { 2 } else { 1 };
             if !s.lines[last].trim_start().starts_with('/') {
                 return Err(format!("`/` is not at the bottom\n{}", s.text()));
             }
@@ -1516,7 +1535,10 @@ const CHECKS: &[(&str, Check)] = &[
         // Applied too, with its count.
         key(&mut h, KeyCode::Enter);
         let s = small(&h);
-        if !s.lines[usize::from(H) - 2].trim_start().starts_with('/') {
+        if !s.lines[usize::from(size().1) - 2]
+            .trim_start()
+            .starts_with('/')
+        {
             return Err(format!(
                 "the applied `/` is not at the bottom\n{}",
                 s.text()
@@ -1528,7 +1550,7 @@ const CHECKS: &[(&str, Check)] = &[
     // and the view's age stays.
     ("10 empty", |v| {
         let mut h = filled(v, &[]);
-        h.waited(W, H);
+        h.waited(size().0, size().1);
         let s = small(&h);
         if !s.items.is_empty() {
             return Err(format!("rows with no item\n{}", s.text()));
@@ -1547,7 +1569,7 @@ const CHECKS: &[(&str, Check)] = &[
             return Err(format!("rows with no match\n{}", s.text()));
         }
         // What it hides is counted while it is typed.
-        let row = &s.lines[usize::from(H) - 2];
+        let row = &s.lines[usize::from(size().1) - 2];
         if !row.contains("0 of ") {
             return Err(format!("no count beside the text: {row:?}"));
         }
@@ -1560,7 +1582,7 @@ const CHECKS: &[(&str, Check)] = &[
     ("10 failed", |v| {
         let mut h = filled(v, &items());
         fail_read(v, &mut h);
-        h.waited(W, H);
+        h.waited(size().0, size().1);
         let s = small(&h);
         if s.items.is_empty() {
             return Err(format!("the rows are gone\n{}", s.text()));
@@ -1586,7 +1608,7 @@ const CHECKS: &[(&str, Check)] = &[
         if !hold(v, &mut h) {
             return Ok(());
         }
-        h.waited(W, H);
+        h.waited(size().0, size().1);
         let s = small(&h);
         if s.items.is_empty() {
             return Err(format!("the rows are gone\n{}", s.text()));
@@ -1880,13 +1902,14 @@ fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
 /// that passes must leave this list.
 const KNOWN: &[(&str, &str, &str)] = &[];
 
-/// Every check, over every view; each break must be in `KNOWN`, and each
-/// of `KNOWN` must break.
-#[test]
-fn every_view_with_rows_keeps_the_contract() {
-    let run = |v: &'static View| -> Vec<(&'static str, &'static str, String)> {
+/// The breaks of `views`, each in its own thread; `pane`: with the
+/// preview below the rows.
+fn breaks(views: Vec<&'static View>, pane: bool) -> Vec<(&'static str, &'static str, String)> {
+    let run = move |v: &'static View| -> Vec<(&'static str, &'static str, String)> {
+        PANE.set(pane);
         CHECKS
             .iter()
+            .filter(|(id, _)| !pane || !NOT_PANED.contains(id))
             .filter_map(|(id, check)| {
                 let done = std::panic::catch_unwind(|| check(v)).unwrap_or_else(|p| {
                     let why = p
@@ -1900,12 +1923,58 @@ fn every_view_with_rows_keeps_the_contract() {
             })
             .collect()
     };
-    let broken: Vec<_> = std::thread::scope(|s| {
-        let runs: Vec<_> = VIEWS.iter().map(|v| s.spawn(move || run(v))).collect();
+    std::thread::scope(|s| {
+        let runs: Vec<_> = views.into_iter().map(|v| s.spawn(move || run(v))).collect();
         runs.into_iter()
             .flat_map(|r| r.join().expect("a view's checks"))
             .collect()
-    });
+    })
+}
+
+/// The views whose preview takes the place of `preview::place`.
+const PANED: &[&str] = &[
+    "list", "issues", "next", "landed", "health", "activity", "by PR", "search", "ci board",
+    "overlap",
+];
+
+/// Checks with nothing to say with the pane on: one shows it itself, and
+/// a pane not read yet has nothing for `J` to scroll.
+const NOT_PANED: &[&str] = &["3 pane", "13 footer"];
+
+/// #642: the same contract at 120x30, where the preview is below the
+/// rows and they are fewer.
+#[test]
+fn every_view_keeps_the_contract_with_the_pane_below() {
+    let views: Vec<_> = VIEWS.iter().filter(|v| PANED.contains(&v.name)).collect();
+    assert_eq!(views.len(), PANED.len());
+    // The pane is on in each.
+    PANE.set(true);
+    for v in &views {
+        let s = small(&filled(v, &items()));
+        let rule = |l: &String| {
+            let rule = l.trim_end_matches('▾');
+            l.chars().count() == 120 && rule.chars().all(|c| c == '─')
+        };
+        assert!(
+            s.lines.iter().any(rule),
+            "{}: no pane\n{}",
+            v.name,
+            s.text()
+        );
+    }
+    PANE.set(false);
+    let wrong: Vec<String> = breaks(views, true)
+        .iter()
+        .map(|(v, id, why)| format!("=== {v}, {id}: {why}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Every check, over every view; each break must be in `KNOWN`, and each
+/// of `KNOWN` must break.
+#[test]
+fn every_view_with_rows_keeps_the_contract() {
+    let broken = breaks(VIEWS.iter().collect(), false);
     let known = |view: &str, id: &str| KNOWN.iter().any(|(v, i, _)| (*v, *i) == (view, id));
     let mut wrong: Vec<String> = broken
         .iter()

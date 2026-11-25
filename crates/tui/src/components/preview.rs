@@ -1,5 +1,6 @@
 //! The preview pane (NEX-254): the selected row beside the list on wide
-//! terminals, as in gh-dash. The keys stay on the list. Every view with
+//! terminals, as in gh-dash, and below it from 120 to 149 columns (#642,
+//! founder 2026-11-24). The keys stay on the list. Every view with
 //! a pane uses this one (founder, 2026-11-05): the PR list, landed,
 //! activity, `:next`, search, overlap and the CI board; `split` places
 //! it the same way in each.
@@ -46,7 +47,7 @@ use super::Ctx;
 use super::checks;
 use super::pr_detail::{by_kind, ci_word, no_decision, review_word};
 use super::status::{Wait, count};
-use super::text::{clean, wrap_line};
+use super::text::{clean, line_width, wrap_line};
 use crate::event::AppEvent;
 use crate::format::{ago, duration};
 use crate::theme::Theme;
@@ -54,10 +55,19 @@ use crate::theme::Theme;
 /// The pane shows from this terminal size (founder, NEX-254), in every
 /// view that has one.
 pub const ROOM: (u16, u16) = (120, 30);
+/// From this many columns the pane is beside the rows; under it, below
+/// them (founder, 2026-11-24, #642).
+const BESIDE: u16 = 150;
 /// The list beside the pane keeps this many columns.
 const LIST_KEEPS: u16 = 80;
-/// The widest pane.
+/// The widest pane beside the rows. A pane below them is wider, so its
+/// width alone says which of the two it is (`Cols::of`).
 const WIDEST: u16 = 100;
+/// The least rows of a pane below the rows, its rule included: the
+/// title, four rows of facts, the age and one row of text.
+const BELOW_LEAST: u16 = 8;
+/// The rows over a pane keep this many.
+const LIST_ROWS: u16 = 8;
 /// A row's PR that the cache does not hold is read from the host once
 /// the row stayed selected this long (founder, 2026-11-05): when its
 /// wait label shows. The label's timer wakes the app for it.
@@ -68,6 +78,8 @@ const LABEL: usize = 8;
 /// Failing and running checks named under the CI line; the rest are
 /// counted.
 const CHECKS_SHOWN: usize = 3;
+/// A late title under this many cells says nothing: the ref stays alone.
+const LATE_LEAST: usize = 12;
 /// Rows of the description the pane holds; omitted rows are counted.
 const BODY_ROWS: usize = 200;
 
@@ -80,8 +92,31 @@ pub fn room(size: (u16, u16)) -> bool {
 }
 
 /// The list's and the pane's places in `body`, with the rule between
-/// them drawn: the list keeps `LIST_KEEPS` columns, the pane takes two
-/// fifths, at most `WIDEST`. Every view with a pane splits here.
+/// them drawn. From `BESIDE` columns the pane is at the right (`split`);
+/// under it the pane is below and takes a third of the rows (#642).
+/// Every view with a pane places it here; the Triage tab, which builds
+/// its pane in one column, uses `split`.
+pub fn place(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
+    if body.width >= BESIDE {
+        return split(frame, body, t);
+    }
+    let h = (body.height / 3)
+        .max(BELOW_LEAST)
+        .min(body.height.saturating_sub(LIST_ROWS));
+    let [list, rule, pane] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(h.min(1)),
+        Constraint::Length(h.saturating_sub(1)),
+    ])
+    .areas(body);
+    let line = t.icons.rule.repeat(usize::from(rule.width));
+    frame.render_widget(Paragraph::new(Line::styled(line, t.rule)), rule);
+    (list, pane)
+}
+
+/// The list and the pane at its right, with the rule between them drawn:
+/// the list keeps `LIST_KEEPS` columns, the pane takes two fifths, at
+/// most `WIDEST`.
 pub fn split(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
     let w = (body.width * 2 / 5)
         .min(body.width.saturating_sub(LIST_KEEPS + 1))
@@ -95,6 +130,31 @@ pub fn split(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
     let bar = vec![Line::styled(t.icons.border.vertical_left, t.rule); usize::from(rule.height)];
     frame.render_widget(Paragraph::new(bar), rule);
     (list, pane)
+}
+
+/// The widths a pane's lines are built at.
+#[derive(Debug, Clone, Copy)]
+pub struct Cols {
+    /// The pane's width: the title, the ref line and the text.
+    pub whole: usize,
+    /// A fact's: half the pane when it is below the rows, where the
+    /// facts take two columns.
+    pub fact: usize,
+}
+
+impl Cols {
+    pub fn of(width: u16) -> Self {
+        let whole = usize::from(width);
+        Self {
+            whole,
+            fact: if width > WIDEST { whole / 2 } else { whole },
+        }
+    }
+
+    /// The pane is below the rows: the facts take two columns.
+    pub fn two(self) -> bool {
+        self.fact < self.whole
+    }
 }
 
 /// What every view with a pane shares (founder, 2026-11-05): `p`'s
@@ -224,10 +284,11 @@ impl Key {
 #[derive(Debug, Clone, Default)]
 pub struct Top {
     /// In bold. `None`: the PR's title once it is read, or the commit's
-    /// headline; a blank row until then, so nothing moves.
+    /// headline; a blank row until then, so nothing moves (below the rows
+    /// `title_row`).
     pub title: Option<String>,
-    /// The muted ref line and the labelled facts, at the pane's width
-    /// (`padded`, `fact`).
+    /// The muted ref line (`Cols::whole`), a blank row, then the
+    /// labelled facts (`Cols::fact`), with `padded` and `fact`.
     pub lines: Vec<Line<'static>>,
     /// The PR's size the row holds: a `Size` fact under the lines until
     /// the PR is read, so the pane says it offline and before the dwell.
@@ -251,12 +312,36 @@ enum Read {
     Runs(Arc<LandingRuns>),
 }
 
+/// A PR's facts, in the three parts a layout places.
+struct PrFacts {
+    ci: Vec<Line<'static>>,
+    /// The checks that need a look.
+    checks: Vec<Line<'static>>,
+    review: Vec<Line<'static>>,
+    /// Open PRs only.
+    merge: Vec<Line<'static>>,
+    /// The size and the labels.
+    size: Vec<Line<'static>>,
+}
+
 /// The pane's lines as a frame builds them: lines, and rows shared with
 /// a cache (the description's), never copied (review of #433).
 #[derive(Default)]
 struct Parts {
     done: Vec<Rows>,
     open: Vec<Line<'static>>,
+    /// Where the text under the facts begins; `None`: none yet.
+    text_at: Option<usize>,
+    /// How old the data is, in the last row of a pane below the rows:
+    /// its rows are few, and the age must not scroll away (#642).
+    foot: Option<Line<'static>>,
+}
+
+/// What a frame of the pane shows.
+struct Sheet {
+    rows: Vec<Rows>,
+    text_at: usize,
+    foot: Option<Line<'static>>,
 }
 
 impl Parts {
@@ -274,15 +359,67 @@ impl Parts {
         self.done.push(rows);
     }
 
+    fn len(&self) -> usize {
+        self.done.iter().map(|p| p.len()).sum::<usize>() + self.open.len()
+    }
+
+    /// The text under the facts begins here.
+    fn text(&mut self) {
+        self.text_at = Some(self.len());
+    }
+
     fn close(&mut self) {
         if !self.open.is_empty() {
             self.done.push(Rc::new(std::mem::take(&mut self.open)));
         }
     }
 
-    fn finish(mut self) -> Vec<Rows> {
+    /// `words` in the pane's last row, `more` after them when both fit.
+    fn foot(&mut self, words: &str, more: &str, cols: usize, t: &Theme) {
+        let whole = Line::styled(format!(" {words}{more}"), t.faint);
+        self.foot = Some(if line_width(&whole) < cols {
+            whole
+        } else {
+            Line::styled(format!(" {words}"), t.faint)
+        });
+    }
+
+    fn finish(mut self) -> Sheet {
         self.close();
-        self.done
+        let len = self.len();
+        Sheet {
+            rows: self.done,
+            text_at: self.text_at.unwrap_or(len),
+            foot: self.foot,
+        }
+    }
+}
+
+/// What a scroll's row number counts in: another width wraps the same
+/// content in other rows (#642).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Shape {
+    cols: u16,
+    /// Where the text begins, under the facts.
+    text_at: u16,
+    len: u16,
+}
+
+impl Shape {
+    /// The row here that shows what `row` shows in `from`: the same
+    /// share of the facts, or of the text.
+    fn row_of(self, row: u16, from: Self) -> u16 {
+        if self.cols == from.cols || from.len == 0 {
+            return row;
+        }
+        let share = |at: u16, of: u16, here: u16| {
+            u16::try_from(u32::from(at) * u32::from(here) / u32::from(of.max(1)))
+                .unwrap_or(u16::MAX)
+        };
+        match row.checked_sub(from.text_at) {
+            Some(at) => self.text_at + share(at, from.len - from.text_at, self.len - self.text_at),
+            None => share(row, from.text_at, self.text_at),
+        }
     }
 }
 
@@ -307,10 +444,12 @@ pub struct Preview {
     chosen: RefCell<Option<(Key, i64)>>,
     /// The time of the last frame.
     now_ms: Cell<i64>,
-    /// The first row on screen.
+    /// The first row on screen, and the shape it counts in.
     scroll: Cell<u16>,
-    /// The last scroll that still shows content, from the last draw.
-    max_scroll: Cell<u16>,
+    scroll_in: Cell<Shape>,
+    /// The shape the last frame drew, and the last scroll there that
+    /// still shows content.
+    last: Cell<(Shape, u16)>,
     /// The description's rows for a PR and a width: wrapping a long body
     /// on every frame costs more than the frame budget (NEX-55).
     body: RefCell<Option<(PrId, usize, u32, Rows)>>,
@@ -510,7 +649,7 @@ impl Preview {
         self.reading = false;
         self.body.replace(None);
         self.checks.replace(None);
-        self.scroll.set(0);
+        self.to_top();
     }
 
     /// Read the selected row from the cache again after a feed update.
@@ -535,16 +674,22 @@ impl Preview {
     /// a view that draws its pane with `render_top` and no key).
     pub fn to_top(&self) {
         self.scroll.set(0);
+        self.scroll_in.set(Shape::default());
     }
 
     /// `J` and `K`: one row down or up, never past the end.
     pub fn scroll(&self, down: bool) {
-        let at = self.scroll.get();
-        self.scroll.set(if down {
-            at.saturating_add(1).min(self.max_scroll.get())
+        let (shape, max) = self.last.get();
+        let at = shape
+            .row_of(self.scroll.get(), self.scroll_in.get())
+            .min(max);
+        let to = if down {
+            at.saturating_add(1).min(max)
         } else {
             at.saturating_sub(1)
-        });
+        };
+        self.scroll.set(to);
+        self.scroll_in.set(shape);
     }
 
     /// The read the pane needs now for the selected row's `key` (`None`:
@@ -560,7 +705,7 @@ impl Preview {
         if self.refresh || self.sent.as_ref() != Some(&want) {
             self.refresh = false;
             if self.sent.as_ref().is_none_or(|(k, _)| *k != want.0) {
-                self.scroll.set(0);
+                self.to_top();
                 self.fetched = None;
             }
             let cmd = want.0.command();
@@ -671,14 +816,31 @@ impl Preview {
 
     /// Keep a refresh warning above the scrolling content. A frame
     /// copies only the content rows on screen, as it does without one.
+    /// The foot stays in the last row, under it.
     fn draw(
         &self,
         frame: &mut Frame,
         mut area: Rect,
-        parts: &[Rows],
+        sheet: &Sheet,
         key: Option<&Key>,
         ctx: &Ctx<'_>,
     ) {
+        let Sheet {
+            rows,
+            text_at,
+            foot,
+        } = sheet;
+        let mut text_at = *text_at;
+        let pane = area;
+        if let Some(foot) = foot.as_ref().filter(|_| area.height > 1) {
+            let last = Rect {
+                y: area.bottom() - 1,
+                height: 1,
+                ..area
+            };
+            frame.render_widget(foot, last);
+            area.height -= 1;
+        }
         if let Some(key) = key {
             let mut warning = self.refresh_warning(key, ctx, usize::from(area.width));
             // Keep one content row when there is room for both.
@@ -695,13 +857,55 @@ impl Preview {
                 area.height -= height;
             }
         }
+        let mut parts: Vec<&Rows> = rows.iter().collect();
+        // Below the rows, with room to spare, a blank row sets the text
+        // apart from the facts; on a short pane the text has that row.
+        let blank = Rc::new(vec![Line::raw("")]);
+        if foot.is_some() && area.height >= BELOW_LEAST {
+            let mut at = 0;
+            let facts = rows.iter().take_while(|p| {
+                at += p.len();
+                at <= text_at
+            });
+            let facts = facts.count();
+            if facts < parts.len() {
+                parts.insert(facts, &blank);
+                text_at += 1;
+            }
+        }
         let height = usize::from(area.height);
         let len: usize = parts.iter().map(|p| p.len()).sum();
-        let max = len.saturating_sub(height);
-        let max = u16::try_from(max).unwrap_or(u16::MAX);
-        self.max_scroll.set(max);
-        let top = self.scroll.get().min(max);
-        self.scroll.set(top);
+        let u = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let max = u(len.saturating_sub(height));
+        let shape = Shape {
+            cols: area.width,
+            text_at: u(text_at.min(len)),
+            len: u(len),
+        };
+        self.last.set((shape, max));
+        let from = self.scroll_in.get();
+        let top = shape.row_of(self.scroll.get(), from).min(max);
+        // Another width leaves the place as it was: back at the first
+        // width the pane shows the same rows again (#642).
+        if from.cols == shape.cols || from.len == 0 || self.scroll.get() == 0 {
+            self.scroll.set(top);
+            self.scroll_in.set(shape);
+        }
+        // More rows follow: one mark at the pane's edge, where no text is:
+        // the end of the foot's row, of the rule above the pane, or of the
+        // rule beside it.
+        if top < max {
+            let below = Cols::of(area.width).two();
+            let at = match (foot.is_some(), below) {
+                (true, _) => Some((area.right() - 1, area.bottom())),
+                (false, true) => pane.y.checked_sub(1).map(|y| (pane.right() - 1, y)),
+                (false, false) => pane.x.checked_sub(1).map(|x| (x, pane.bottom() - 1)),
+            };
+            let t = ctx.theme;
+            if let Some(cell) = at.and_then(|at| frame.buffer_mut().cell_mut(at)) {
+                cell.set_symbol(t.icons.more).set_style(t.faint);
+            }
+        }
         let shown: Vec<Line> = parts
             .iter()
             .flat_map(|p| p.iter())
@@ -726,41 +930,70 @@ impl Preview {
     pub fn render(&self, frame: &mut Frame, area: Rect, row: &PrSummary, ctx: &Ctx<'_>) {
         let key = Key::Id(row.id.clone());
         self.drawn(&key, ctx.now_ms);
-        let cols = usize::from(area.width);
+        let cols = Cols::of(area.width);
         let mut out = Parts::default();
-        out.extend(head(row, ctx, cols));
         let read = self.stored(&key);
-        self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
+        if cols.two() {
+            let mut top = Top {
+                title: Some(row.title.clone()),
+                lines: ref_line(row, ctx, cols.whole),
+                ..Top::default()
+            };
+            top.lines.push(Line::raw(""));
+            self.pr_below(&mut out, top, row, read, &key, ctx, cols, "CI");
+        } else {
+            out.extend(head(row, ctx, cols.whole));
+            self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
+        }
         self.draw(frame, area, &out.finish(), Some(&key), ctx);
+    }
+
+    /// The top block's title: its own, else the read's; a commit's is
+    /// always the read's.
+    fn title_of(top: &mut Top, read: Option<&Read>) -> Option<Title> {
+        let late = |text: &String| Title {
+            text: text.clone(),
+            late: true,
+        };
+        match read {
+            Some(Read::Runs(r)) if r.headline.is_some() => r.headline.as_ref().map(late),
+            _ => top
+                .title
+                .take()
+                .map(|text| Title { text, late: false })
+                .or_else(|| match read {
+                    Some(Read::Stored(v)) => Some(late(&v.summary.title)),
+                    _ => None,
+                }),
+        }
+    }
+
+    /// The row's size under the top block's facts until the PR is read.
+    fn top_size(top: &Top, read: Option<&Read>, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+        top.size
+            .filter(|_| !matches!(read, Some(Read::Stored(_))))
+            .map_or_else(Vec::new, |size| {
+                fact("Size", size_spans(size, top.size_later, t), cols, t)
+            })
     }
 
     /// The top block's lines: its title (else the read's), its lines,
     /// and the row's size until the PR is read.
     fn top_lines(
         &self,
-        top: Top,
+        mut top: Top,
         read: Option<&Read>,
         cols: usize,
         ctx: &Ctx<'_>,
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
-        let commit_title = match read {
-            Some(Read::Runs(r)) => r.headline.clone(),
-            _ => None,
-        };
-        let title = commit_title.or(top.title).or_else(|| match read {
-            Some(Read::Stored(v)) => Some(v.summary.title.clone()),
-            Some(Read::Runs(r)) => r.headline.clone(),
-            _ => None,
-        });
-        let mut lines = match title {
-            Some(title) => padded(&Line::styled(clean(&title), t.title), cols),
+        let mut lines = match Self::title_of(&mut top, read) {
+            Some(title) => padded(&Line::styled(clean(&title.text), t.title), cols),
             None => vec![Line::raw("")],
         };
+        let size = Self::top_size(&top, read, cols, t);
         lines.extend(top.lines);
-        if let Some(size) = top.size.filter(|_| !matches!(read, Some(Read::Stored(_)))) {
-            lines.extend(fact("Size", size_spans(size, top.size_later, t), cols, t));
-        }
+        lines.extend(size);
         lines
     }
 
@@ -780,13 +1013,17 @@ impl Preview {
     ) {
         let key = Key::Id(row.id.clone());
         self.drawn(&key, ctx.now_ms);
-        let cols = usize::from(area.width);
+        let cols = Cols::of(area.width);
         let read = self.stored(&key);
         top.title.get_or_insert_with(|| row.title.clone());
         let mut out = Parts::default();
-        out.extend(self.top_lines(top, read, cols, ctx));
-        out.push(Line::raw(""));
-        self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
+        if cols.two() {
+            self.pr_below(&mut out, top, row, read, &key, ctx, cols, "CI");
+        } else {
+            out.extend(self.top_lines(top, read, cols.whole, ctx));
+            out.push(Line::raw(""));
+            self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
+        }
         self.draw(frame, area, &out.finish(), Some(&key), ctx);
     }
 
@@ -800,46 +1037,203 @@ impl Preview {
         key: Option<&Key>,
         ctx: &Ctx<'_>,
     ) {
-        let t = ctx.theme;
-        let cols = usize::from(area.width);
+        let cols = Cols::of(area.width);
         let read = key.and_then(|k| self.stored(k));
-        let mut out = Parts::default();
-        out.extend(self.top_lines(top, read, cols, ctx));
         if let Some(key) = key {
             self.drawn(key, ctx.now_ms);
-            out.push(Line::raw(""));
-            match (key, read) {
-                (_, Some(Read::Stored(v))) => {
-                    let v = v.as_ref();
-                    // The row is an event or a landing: the PR's own
-                    // CI is its head's, not the row's (NEX-340).
-                    self.pr_part(&mut out, &v.summary, read, key, ctx, cols, "PR CI");
+        }
+        let mut out = Parts::default();
+        // The row is an event or a landing: the PR's own CI is its
+        // head's, not the row's (NEX-340).
+        match (key, read) {
+            (Some(key), Some(Read::Stored(v))) if cols.two() => {
+                let v = v.as_ref();
+                self.pr_below(&mut out, top, &v.summary, read, key, ctx, cols, "PR CI");
+            }
+            _ if cols.two() => {
+                let mut top = top;
+                let mut right = key.map_or_else(Vec::new, |k| self.key_lines(k, read, ctx, cols));
+                // Where the PR's own size is once it is read.
+                if matches!(key, Some(Key::Number(_))) {
+                    right.extend(Self::top_size(&top, read, cols.fact, ctx.theme));
+                    top.size = None;
                 }
-                (Key::Commit { .. }, _) => out.extend(self.commit_part(key, read, ctx, cols)),
-                (_, Some(Read::Failed(why))) => out.extend(padded(
-                    &Line::styled(
-                        format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
-                        t.alert,
-                    ),
-                    cols,
-                )),
-                (_, Some(Read::HostFailed(why))) => out.extend(padded(
-                    &Line::styled(
-                        format!(
-                            "{} cannot read the PR from GitHub: {}",
-                            t.icons.bad,
-                            clean(why)
-                        ),
-                        t.alert,
-                    ),
-                    cols,
-                )),
-                // Not read yet, or not in the cache: the host read
-                // follows after the dwell.
-                _ => out.push(Line::styled(self.wait_label(key, "the PR", ctx), t.muted)),
+                self.facts_below(&mut out, top, right, read, ctx, cols);
+                if let Some(age) = runs_age(read, ctx.now_ms) {
+                    out.foot(&age, "", cols.whole, ctx.theme);
+                }
+            }
+            _ => {
+                out.extend(self.top_lines(top, read, cols.whole, ctx));
+                if let Some(key) = key {
+                    out.push(Line::raw(""));
+                    match read {
+                        Some(Read::Stored(v)) => {
+                            let v = v.as_ref();
+                            self.pr_part(&mut out, &v.summary, read, key, ctx, cols, "PR CI");
+                        }
+                        _ => out.extend(self.key_lines(key, read, ctx, cols)),
+                    }
+                }
             }
         }
         self.draw(frame, area, &out.finish(), key, ctx);
+    }
+
+    /// Draw `top` alone, `age` in the last row of a pane below the rows.
+    fn render_aged(&self, frame: &mut Frame, area: Rect, top: Top, age: &str, ctx: &Ctx<'_>) {
+        let cols = Cols::of(area.width);
+        if !cols.two() {
+            return self.render_top(frame, area, top, None, ctx);
+        }
+        let mut out = Parts::default();
+        self.facts_below(&mut out, top, Vec::new(), None, ctx, cols);
+        out.foot(age, "", cols.whole, ctx.theme);
+        self.draw(frame, area, &out.finish(), None, ctx);
+    }
+
+    /// What a key with no stored PR shows under the top block: its
+    /// commit, why it cannot be read, or that it is being read. Below the
+    /// rows the age of a commit's runs is the foot.
+    fn key_lines(
+        &self,
+        key: &Key,
+        read: Option<&Read>,
+        ctx: &Ctx<'_>,
+        widths: Cols,
+    ) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let (cols, two) = (widths.fact, widths.two());
+        let failed = |what: &str, why: &str| {
+            padded(
+                &Line::styled(format!("{} {what}: {}", t.icons.bad, clean(why)), t.alert),
+                cols,
+            )
+        };
+        match (key, read) {
+            (Key::Commit { .. }, _) => {
+                let mut lines = self.commit_part(key, read, ctx, cols);
+                if let Some(age) = runs_age(read, ctx.now_ms).filter(|_| !two) {
+                    lines.extend(padded(&Line::styled(age, t.faint), cols));
+                }
+                lines
+            }
+            (_, Some(Read::Failed(why))) => failed("cannot read the cache", why),
+            (_, Some(Read::HostFailed(why))) => failed("cannot read the PR from GitHub", why),
+            // Not read yet, or not in the cache: the host read follows
+            // after the dwell.
+            _ => vec![Line::styled(self.wait_label(key, "the PR", ctx), t.muted)],
+        }
+    }
+
+    /// Draw `top`, how old it is (`age`), then `text` under its head
+    /// (`more`: what follows its name), in `area`: the issues view, which
+    /// reads its own text (#642).
+    pub fn render_text(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        top: Top,
+        (age, more): (String, String),
+        text: Rows,
+        ctx: &Ctx<'_>,
+    ) {
+        let t = ctx.theme;
+        let cols = Cols::of(area.width);
+        let mut out = Parts::default();
+        if cols.two() {
+            self.facts_below(&mut out, top, Vec::new(), None, ctx, cols);
+            out.foot(&age, &more, cols.whole, t);
+            out.text();
+        } else {
+            out.extend(self.top_lines(top, None, cols.whole, ctx));
+            out.extend(padded(&Line::styled(age, t.muted), cols.whole));
+            out.push(Line::raw(""));
+            out.text();
+            out.push(section_head("DESCRIPTION", &more, cols.whole, t));
+        }
+        out.share(text);
+        self.draw(frame, area, &out.finish(), None, ctx);
+    }
+
+    /// The top block below the rows (#642), without a PR: the title and
+    /// the ref in one row when they fit, then the facts in two columns,
+    /// `right` in the second when it holds any.
+    fn facts_below(
+        &self,
+        out: &mut Parts,
+        mut top: Top,
+        right: Vec<Line<'static>>,
+        read: Option<&Read>,
+        ctx: &Ctx<'_>,
+        cols: Cols,
+    ) {
+        let title = Self::title_of(&mut top, read);
+        let size = Self::top_size(&top, read, cols.fact, ctx.theme);
+        let (refs, mut left) = top.ref_and_facts();
+        left.extend(size);
+        let (left, right) = if right.is_empty() {
+            halves(left)
+        } else {
+            (left, right)
+        };
+        out.extend(title_row(title, refs, cols.whole, ctx.theme));
+        out.extend(columns(left, right, cols.fact));
+    }
+
+    /// The top block and PR `row` below the rows (#642): what the row
+    /// says at the left, CI and review at the right, so CI has one place
+    /// in every view; the merge state, then the size and the labels where
+    /// the column is shorter. A long merge state takes the whole width
+    /// under them. Then the description; how old the data is stays in the
+    /// last row.
+    #[allow(clippy::too_many_arguments)]
+    fn pr_below(
+        &self,
+        out: &mut Parts,
+        mut top: Top,
+        row: &PrSummary,
+        read: Option<&Read>,
+        key: &Key,
+        ctx: &Ctx<'_>,
+        cols: Cols,
+        ci_label: &str,
+    ) {
+        let t = ctx.theme;
+        let title = Self::title_of(&mut top, read);
+        let (refs, mut left) = top.ref_and_facts();
+        let PrFacts {
+            ci: mut right,
+            checks,
+            review,
+            merge,
+            size,
+        } = self.pr_facts(row, read, ctx, cols, ci_label);
+        // The checks by name last: Merge names what blocks it.
+        right.extend(review);
+        // Merge on the shorter side, so no long block of the row's own
+        // puts it under the last row; at the whole width when its column
+        // would make the facts higher.
+        let shorter = left.len().min(right.len());
+        let wide = if merge.len() > 1 && shorter + merge.len() > left.len().max(right.len()) {
+            let whole = Cols {
+                fact: cols.whole,
+                ..cols
+            };
+            self.pr_facts(row, read, ctx, whole, ci_label).merge
+        } else {
+            add_to_shorter(&mut left, &mut right, merge);
+            Vec::new()
+        };
+        right.extend(checks);
+        add_to_shorter(&mut left, &mut right, size);
+        out.extend(title_row(title, refs, cols.whole, t));
+        out.extend(columns(left, right, cols.fact));
+        out.extend(wide);
+        let (more, text) = self.description(row, read, key, ctx, cols.whole);
+        out.foot(&age_words(row, read, ctx.now_ms), &more, cols.whole, t);
+        out.text();
+        out.share(text);
     }
 
     /// The wait label for `key`'s read: its own clock (NEX-255).
@@ -960,11 +1354,6 @@ impl Preview {
                 t,
             ));
         }
-        let age = match runs.synced_at_ms {
-            Some(at) => format!("runs from {}", ago(ctx.now_ms, at)),
-            None => "runs age not known".to_owned(),
-        };
-        out.extend(padded(&Line::styled(age, t.faint), cols));
         out
     }
 
@@ -979,61 +1368,67 @@ impl Preview {
         read: Option<&Read>,
         key: &Key,
         ctx: &Ctx<'_>,
-        cols: usize,
+        widths: Cols,
         ci_label: &str,
     ) {
         let t = ctx.theme;
-        let now = ctx.now_ms;
-        let view = match read {
-            Some(Read::Stored(v)) => Some(v.as_ref()),
-            _ => None,
-        };
-        let detail = view.and_then(|v| v.detail.as_deref());
+        let cols = widths.whole;
+        let facts = self.pr_facts(row, read, ctx, widths, ci_label);
+        out.extend(facts.ci);
+        out.extend(facts.checks);
+        out.extend(facts.review);
+        out.extend(facts.merge);
+        out.extend(facts.size);
+        let age = age_words(row, read, ctx.now_ms);
+        out.extend(padded(&Line::styled(age, t.faint), cols));
+        out.push(Line::raw(""));
+        let (more, text) = self.description(row, read, key, ctx, cols);
+        out.text();
+        out.push(section_head("DESCRIPTION", &more, cols, t));
+        out.share(text);
+    }
+
+    /// The PR's facts at `widths`, its CI under `ci_label`.
+    fn pr_facts(
+        &self,
+        row: &PrSummary,
+        read: Option<&Read>,
+        ctx: &Ctx<'_>,
+        widths: Cols,
+        ci_label: &str,
+    ) -> PrFacts {
+        let t = ctx.theme;
+        // The rows of a pane below the list are few (#642).
+        let (cols, in_rows) = (widths.fact, !widths.two());
+        let detail = detail_in(read);
         let checks_now = current(row, detail);
         let sorted = checks_now.map(|d| (d, self.check_rows(d)));
         let sorted = sorted.as_ref().map(|(d, c)| (*d, c.as_slice()));
-        out.extend(fact(ci_label, self.ci(row, sorted, ctx), cols, t));
-        if let Some((_, checks)) = sorted {
-            out.extend(failing(checks, cols, t));
-        }
-        out.extend(fact("Review", review(row, detail, ctx), cols, t));
-        if row.state == PrState::Open {
-            out.extend(fact(
-                "Merge",
-                merge(row, detail, read.is_some(), ctx),
-                cols,
-                t,
-            ));
-        }
-        out.extend(fact("Size", size(row, detail, ctx), cols, t));
+        let ci = fact(ci_label, self.ci(row, sorted, ctx), cols, t);
+        let checks = sorted.map_or_else(Vec::new, |(_, checks)| failing(checks, cols, in_rows, t));
+        let review = fact("Review", review(row, detail, ctx), cols, t);
+        let merge = if row.state == PrState::Open {
+            fact("Merge", merge(row, detail, read.is_some(), ctx), cols, t)
+        } else {
+            Vec::new()
+        };
+        let mut size = fact("Size", size(row, detail, ctx), cols, t);
         if !row.labels.is_empty() {
             let names: Vec<String> = row.labels.iter().map(|l| clean(&l.name)).collect();
-            out.extend(fact(
+            size.extend(fact(
                 "Labels",
                 vec![Span::styled(names.join(" · "), t.muted)],
                 cols,
                 t,
             ));
         }
-        // The detail (checks, threads) can be older than the row.
-        let data = ago(now, row.fetched_at_ms);
-        let older = detail
-            .map(|d| ago(now, d.fetched_at_ms))
-            .filter(|d| *d != data)
-            .map_or(String::new(), |d| format!(" · detail from {d}"));
-        out.extend(padded(
-            &Line::styled(
-                format!(
-                    "updated {} · {} · data from {data}{older}",
-                    ago(now, row.updated_at_ms),
-                    count(row.comments_count, "comment", "comments"),
-                ),
-                t.faint,
-            ),
-            cols,
-        ));
-        out.push(Line::raw(""));
-        self.description(out, row, read, key, ctx, cols);
+        PrFacts {
+            ci,
+            checks,
+            review,
+            merge,
+            size,
+        }
     }
 
     /// The CI line: the row's state, as the list shows it, and when it
@@ -1111,61 +1506,53 @@ impl Preview {
         rows
     }
 
-    /// The description, folded, as the PR view shows it; or why it does
-    /// not show.
+    /// The description, folded, as the PR view shows it, or why it does
+    /// not show; before it, what its head says after its name.
     fn description(
         &self,
-        out: &mut Parts,
         row: &PrSummary,
         read: Option<&Read>,
         key: &Key,
         ctx: &Ctx<'_>,
         cols: usize,
-    ) {
+    ) -> (String, Rows) {
         let t = ctx.theme;
-        let head = |more: &str| section_head("DESCRIPTION", more, cols, t);
+        let none = |lines: Vec<Line<'static>>| (String::new(), Rc::new(lines));
         let view = match read {
             None => {
-                out.push(head(""));
-                out.push(Line::styled(
+                return none(vec![Line::styled(
                     self.wait_label(key, "the description", ctx),
                     t.muted,
-                ));
-                return;
+                )]);
             }
             Some(Read::Missing) => {
-                out.push(head(""));
-                out.extend(padded(
+                return none(padded(
                     &Line::styled(
                         "Not in this account's cache. Use :sync to sync the current section.",
                         t.warn,
                     ),
                     cols,
                 ));
-                return;
             }
             Some(Read::Failed(why) | Read::HostFailed(why)) => {
-                out.push(head(""));
-                out.extend(padded(
+                return none(padded(
                     &Line::styled(
                         format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
                         t.alert,
                     ),
                     cols,
                 ));
-                return;
             }
             Some(Read::Stored(v)) => v,
-            Some(Read::Runs(_)) => return,
+            Some(Read::Runs(_)) => return none(Vec::new()),
         };
         let tasks = match view.doc.tasks {
             Some(tasks) => format!(" · {} of {} tasks done", tasks.done, tasks.total),
             None => String::new(),
         };
-        out.push(head(&tasks));
         if view.doc.lines.is_empty() {
-            out.push(Line::styled(" No description.", t.muted));
-            return;
+            let line = Line::styled(" No description.", t.muted);
+            return (tasks, Rc::new(vec![line]));
         }
         let cached = self
             .body
@@ -1197,7 +1584,7 @@ impl Preview {
                 .replace(Some((row.id.clone(), cols, t.stamp(), rows.clone())));
             rows
         });
-        out.share(rows);
+        (tasks, rows)
     }
 }
 
@@ -1208,6 +1595,9 @@ pub enum Below<'a> {
     /// What a key names (`render_top`): a PR by number, a commit, or
     /// nothing more.
     Key(Option<Key>),
+    /// Nothing more to read; how old the row's data is, for the last row
+    /// of a pane below the rows (#642). Beside them the top block says it.
+    Aged(String),
 }
 
 impl Below<'_> {
@@ -1220,6 +1610,10 @@ impl Below<'_> {
             },
             Self::Key(key) => Want {
                 key: key.clone(),
+                stamp: 0,
+            },
+            Self::Aged(_) => Want {
+                key: None,
                 stamp: 0,
             },
         }
@@ -1330,21 +1724,22 @@ impl Pane {
         self.preview.next_frame_ms(&key, now_ms)
     }
 
-    /// Split `body` (`split`) and draw the selected row's pane: `top`
-    /// builds its top block at the pane's width. The rows' area.
+    /// Split `body` (`place`) and draw the selected row's pane: `top`
+    /// builds its top block at the pane's widths. The rows' area.
     pub fn render(
         &self,
         frame: &mut Frame,
         body: Rect,
-        top: impl FnOnce(usize) -> Top,
+        top: impl FnOnce(Cols) -> Top,
         below: Below<'_>,
         ctx: &Ctx<'_>,
     ) -> Rect {
-        let (list, area) = split(frame, body, ctx.theme);
-        let top = top(usize::from(area.width));
+        let (list, area) = place(frame, body, ctx.theme);
+        let top = top(Cols::of(area.width));
         match below {
             Below::Row(pr) => self.preview.render_row(frame, area, top, pr, ctx),
             Below::Key(key) => self.preview.render_top(frame, area, top, key.as_ref(), ctx),
+            Below::Aged(age) => self.preview.render_aged(frame, area, top, &age, ctx),
         }
         list
     }
@@ -1403,6 +1798,164 @@ pub(crate) fn section_head(
             t.rule,
         ),
     ])
+}
+
+impl Top {
+    /// The ref line (`lines` up to the first blank row), and the facts.
+    fn ref_and_facts(self) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+        let mut refs = self.lines;
+        let at = refs.iter().position(|l| line_width(l) == 0);
+        let mut facts = at.map_or_else(Vec::new, |at| refs.split_off(at));
+        if !facts.is_empty() {
+            facts.remove(0);
+        }
+        (refs, facts)
+    }
+}
+
+/// `line` begins a fact: it does not go on with the one above, as the
+/// wrapped rows and the empty labels of `fact` do.
+fn starts(line: &Line<'_>) -> bool {
+    line.spans
+        .first()
+        .is_none_or(|s| s.content.len() != LABEL + 1 || !s.content.trim().is_empty())
+}
+
+/// One list of facts in two columns, of the same height as near as whole
+/// facts allow. A blank row starts the second column (a check's streaks).
+fn halves(mut facts: Vec<Line<'static>>) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    if let Some(at) = facts.iter().position(|l| line_width(l) == 0) {
+        let mut right = facts.split_off(at);
+        right.remove(0);
+        return (facts, right);
+    }
+    let half = facts.len().div_ceil(2);
+    let at = (half..facts.len())
+        .find(|&i| starts(&facts[i]))
+        .unwrap_or(facts.len());
+    let right = facts.split_off(at);
+    (facts, right)
+}
+
+/// `left` and `right` beside each other, the second `cols` cells in.
+fn columns(left: Vec<Line<'static>>, right: Vec<Line<'static>>, cols: usize) -> Vec<Line<'static>> {
+    // A row holds two lines: each keeps its own style.
+    fn spans(line: Line<'static>) -> impl Iterator<Item = Span<'static>> {
+        let style = line.style;
+        line.spans
+            .into_iter()
+            .map(move |s| Span::styled(s.content, style.patch(s.style)))
+    }
+    let rows = left.len().max(right.len());
+    let (mut left, mut right) = (left.into_iter(), right.into_iter());
+    (0..rows)
+        .map(|_| {
+            let l = left.next().unwrap_or_default();
+            let Some(r) = right.next() else {
+                return l;
+            };
+            let gap = cols.saturating_sub(line_width(&l));
+            let mut out: Vec<Span<'static>> = spans(l).collect();
+            out.push(Span::raw(" ".repeat(gap)));
+            out.extend(spans(r));
+            Line::from(out)
+        })
+        .collect()
+}
+
+/// `lines` under the shorter of the two columns, the left of two equal
+/// ones.
+fn add_to_shorter(
+    left: &mut Vec<Line<'static>>,
+    right: &mut Vec<Line<'static>>,
+    lines: Vec<Line<'static>>,
+) {
+    if left.len() > right.len() {
+        right.extend(lines);
+    } else {
+        left.extend(lines);
+    }
+}
+
+/// A pane's title.
+struct Title {
+    text: String,
+    /// It came with the read, after the frames that drew the pane
+    /// without it.
+    late: bool,
+}
+
+/// The title, and the ref line after it when the row has room for both.
+/// Until a title is known the ref has that row alone, and one that comes
+/// late takes only the room beside the ref, cut: no fact moves.
+fn title_row(
+    title: Option<Title>,
+    refs: Vec<Line<'static>>,
+    cols: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let Some(title) = title else {
+        return refs;
+    };
+    let text = clean(&title.text);
+    let whole = padded(&Line::styled(text.clone(), t.title), cols);
+    let [r] = refs.as_slice() else {
+        // A ref of more than one row was there first.
+        return if title.late {
+            refs
+        } else {
+            whole.into_iter().chain(refs).collect()
+        };
+    };
+    let room = cols.saturating_sub(line_width(r) + 2);
+    if let [line] = whole.as_slice()
+        && line_width(line) <= room
+    {
+        let at = line_width(line) + 2;
+        return columns(whole, refs, at);
+    }
+    if !title.late {
+        return whole.into_iter().chain(refs).collect();
+    }
+    if room < LATE_LEAST {
+        return refs;
+    }
+    let text = super::text::fit(&text, room - 1, t.icons.ellipsis);
+    let line = Line::from(vec![Span::raw(" "), Span::styled(text, t.title)]);
+    columns(vec![line], refs, room + 2)
+}
+
+/// `updated 12m ago · 3 comments · data from 2m ago`; the detail
+/// (checks, threads) can be older than the row.
+fn age_words(row: &PrSummary, read: Option<&Read>, now: i64) -> String {
+    let data = ago(now, row.fetched_at_ms);
+    let older = detail_in(read)
+        .map(|d| ago(now, d.fetched_at_ms))
+        .filter(|d| *d != data)
+        .map_or(String::new(), |d| format!(" · detail from {d}"));
+    format!(
+        "updated {} · {} · data from {data}{older}",
+        ago(now, row.updated_at_ms),
+        count(row.comments_count, "comment", "comments"),
+    )
+}
+
+/// How old a commit's stored runs are.
+fn runs_age(read: Option<&Read>, now: i64) -> Option<String> {
+    match read {
+        Some(Read::Runs(r)) => Some(match r.synced_at_ms {
+            Some(at) => format!("runs from {}", ago(now, at)),
+            None => "runs age not known".to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+fn detail_in(read: Option<&Read>) -> Option<&Detail> {
+    match read {
+        Some(Read::Stored(v)) => v.detail.as_deref(),
+        _ => None,
+    }
 }
 
 /// `line` wrapped at `cols`, each row one cell in from the edge.
@@ -1485,41 +2038,39 @@ fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail
 
 /// The checks that need a look (`Outcome::needs_look`) by name, at
 /// most `CHECKS_SHOWN`, the rest counted. A cancelled one can be why CI
-/// fails (NEX-303).
-fn failing(checks: &[(Outcome, String)], cols: usize, t: &Theme) -> Vec<Line<'static>> {
+/// fails (NEX-303). `in_rows`: each in its own row, else one after
+/// another.
+fn failing(
+    checks: &[(Outcome, String)],
+    cols: usize,
+    in_rows: bool,
+    t: &Theme,
+) -> Vec<Line<'static>> {
     let worth: Vec<_> = checks.iter().filter(|(o, _)| o.needs_look()).collect();
-    let mut out = Vec::new();
-    for (o, name) in worth.iter().take(CHECKS_SHOWN) {
-        let (glyph, style) = checks::mark(*o, t);
-        out.extend(fact(
-            "",
+    let mut named: Vec<Vec<Span<'static>>> = worth
+        .iter()
+        .take(CHECKS_SHOWN)
+        .map(|(o, name)| {
+            let (glyph, style) = checks::mark(*o, t);
             vec![
                 Span::styled(glyph, style),
                 Span::styled(format!(" {}", clean(name)), t.muted),
-            ],
-            cols,
-            t,
-        ));
-    }
+            ]
+        })
+        .collect();
     if worth.len() > CHECKS_SHOWN {
-        out.extend(fact(
-            "",
-            vec![Span::styled(
-                format!(
-                    "+{} not shown",
-                    count(
-                        (worth.len() - CHECKS_SHOWN) as u64,
-                        "more check",
-                        "more checks"
-                    )
-                ),
-                t.faint,
-            )],
-            cols,
-            t,
-        ));
+        let more = (worth.len() - CHECKS_SHOWN) as u64;
+        let more = count(more, "more check", "more checks");
+        named.push(vec![Span::styled(format!("+{more} not shown"), t.faint)]);
     }
-    out
+    if !in_rows && !named.is_empty() {
+        let between = Span::styled(" · ", t.faint);
+        named = vec![named.join(&between)];
+    }
+    named
+        .into_iter()
+        .flat_map(|spans| fact("", spans, cols, t))
+        .collect()
 }
 
 /// The review line, in the PR view's words.

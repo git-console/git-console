@@ -2501,7 +2501,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
         "landed: arrival",
         timed_arrivals(&mut app, &mut term, &arrival),
     );
-    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
     assert!(screen.contains("org/repo-0"));
@@ -5287,8 +5287,12 @@ fn preview_times(
     times
 }
 
+/// The pane beside the rows, and below them (#642).
+const PREVIEW_SIZES: [(u16, u16); 2] = [(200, 50), (149, 60)];
+
 /// Founder 2026-11-05: landed and activity at their row limits with the
-/// preview at 200x50. Each `j` selects the next row, and its PR arrives
+/// preview beside the rows at 200x50, and below them at 149x60 (#642).
+/// Each `j` selects the next row, and its PR arrives
 /// with a 2,000-line description, or its commit's runs; `J` scrolls.
 /// Key, answer and frame stay within the budget.
 #[test]
@@ -5328,57 +5332,61 @@ fn the_feed_previews_repaint_within_budget() {
         ci_on: Some("e".repeat(40)),
     };
 
-    let (mut app, mut term) = queue::app_with_full_list();
-    open_full_landed(&mut app);
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let times = preview_times(&mut app, &mut term, &keys, |i| {
-        // The rows are newest first, as `open_full_landed` built them.
-        let repo = format!("org/repo-{}", i % 23);
-        match full_landed_pr(i) {
-            PrLink::Pr(number) => Update::PreviewNumber {
-                pr: PrNumber { repo, number },
-                view: Some(Box::new(long_pr(queue::pr(number)).into())),
-            },
-            PrLink::None | PrLink::Unknown => {
-                Update::LandingRuns(std::sync::Arc::new(runs(repo, format!("{:040x}", i))))
-            }
-        }
-    });
-    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
-    check.draw(|f| app.render(f)).unwrap();
-    let screen = check.backend().to_string();
-    assert!(
-        screen.contains("line 1: ") || screen.contains("Runs    "),
-        "the pane holds an answer: {screen}"
-    );
-    assert!(
-        screen.contains("Refresh failed"),
-        "the retained preview has a warning: {screen}"
-    );
-    within_budget("landed preview key to frame", times);
-
-    let (mut app, mut term) = queue::app_with_full_list();
-    open_full_activity(&mut app, |i| (i % 2 == 0).then_some(i as u64 + 1));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let times = preview_times(&mut app, &mut term, &keys, |i| {
-        let repo = format!("org/repo-{}", i % 23);
-        if i % 2 == 0 {
-            Update::PreviewNumber {
-                pr: PrNumber {
-                    repo,
-                    number: i as u64 + 1,
+    for (w, h) in PREVIEW_SIZES {
+        let (mut app, _) = queue::app_with_full_list();
+        let mut term = queue::sink(w, h);
+        open_full_landed(&mut app);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let times = preview_times(&mut app, &mut term, &keys, |i| {
+            // The rows are newest first, as `open_full_landed` built them.
+            let repo = format!("org/repo-{}", i % 23);
+            match full_landed_pr(i) {
+                PrLink::Pr(number) => Update::PreviewNumber {
+                    pr: PrNumber { repo, number },
+                    view: Some(Box::new(long_pr(queue::pr(number)).into())),
                 },
-                view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)).into())),
+                PrLink::None | PrLink::Unknown => {
+                    Update::LandingRuns(std::sync::Arc::new(runs(repo, format!("{:040x}", i))))
+                }
             }
-        } else {
-            Update::LandingRuns(std::sync::Arc::new(runs(repo, "b".repeat(40))))
-        }
-    });
-    within_budget("activity preview key to frame", times);
+        });
+        let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let screen = check.backend().to_string();
+        assert!(
+            screen.contains("line 1: ") || screen.contains("Runs    "),
+            "the pane holds an answer: {screen}"
+        );
+        assert!(
+            screen.contains("Refresh failed"),
+            "the retained preview has a warning: {screen}"
+        );
+        within_budget(&format!("landed preview {w}x{h} key to frame"), times);
+
+        let (mut app, _) = queue::app_with_full_list();
+        let mut term = queue::sink(w, h);
+        open_full_activity(&mut app, |i| (i % 2 == 0).then_some(i as u64 + 1));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let times = preview_times(&mut app, &mut term, &keys, |i| {
+            let repo = format!("org/repo-{}", i % 23);
+            if i % 2 == 0 {
+                Update::PreviewNumber {
+                    pr: PrNumber {
+                        repo,
+                        number: i as u64 + 1,
+                    },
+                    view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)).into())),
+                }
+            } else {
+                Update::LandingRuns(std::sync::Arc::new(runs(repo, "b".repeat(40))))
+            }
+        });
+        within_budget(&format!("activity preview {w}x{h} key to frame"), times);
+    }
 }
 
-/// Founder 2026-11-05, part 2: `:next` at its limit with the preview at
-/// 200x50. Each `j` selects the next row, and its PR arrives from the
+/// Founder 2026-11-05, part 2: `:next` at its limit with the preview
+/// beside the rows at 200x50, and below them at 149x60 (#642). Each `j` selects the next row, and its PR arrives from the
 /// cache with a 2,000-line description; `J` scrolls. Key, answer and
 /// frame stay within the budget.
 #[test]
@@ -5387,30 +5395,33 @@ fn the_next_preview_repaints_within_budget() {
     use ngt_core::session::Update;
     let _serial = serial();
     let keys = [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('J')];
-    let (mut app, mut term) = queue::app_with_full_list();
-    // No groups: each `j` is a row.
-    let shown = open_full_next(&mut app, false);
-    app.update(&Update::Next {
-        shown: std::sync::Arc::clone(&shown),
-        syncing: false,
-        problem: None,
-    });
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let times = preview_times(&mut app, &mut term, &keys, |i| {
-        let pr = &shown.queue.rows[i].pr;
-        Update::Preview {
-            id: pr.id.clone(),
-            pr: Some(Box::new(long_pr(pr.clone()).into())),
-        }
-    });
-    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
-    check.draw(|f| app.render(f)).unwrap();
-    let screen = check.backend().to_string();
-    assert!(
-        screen.contains("line 1: "),
-        "the pane holds an answer: {screen}"
-    );
-    within_budget("next preview key to frame", times);
+    for (w, h) in PREVIEW_SIZES {
+        let (mut app, _) = queue::app_with_full_list();
+        let mut term = queue::sink(w, h);
+        // No groups: each `j` is a row.
+        let shown = open_full_next(&mut app, false);
+        app.update(&Update::Next {
+            shown: std::sync::Arc::clone(&shown),
+            syncing: false,
+            problem: None,
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let times = preview_times(&mut app, &mut term, &keys, |i| {
+            let pr = &shown.queue.rows[i].pr;
+            Update::Preview {
+                id: pr.id.clone(),
+                pr: Some(Box::new(long_pr(pr.clone()).into())),
+            }
+        });
+        let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let screen = check.backend().to_string();
+        assert!(
+            screen.contains("line 1: "),
+            "the pane holds an answer: {screen}"
+        );
+        within_budget(&format!("next preview {w}x{h} key to frame"), times);
+    }
 }
 
 /// NEX-255: a full list while 8 changed rows fade, in the full colour

@@ -12815,7 +12815,8 @@ mod activity_view {
 
     #[test]
     fn heat_painted() {
-        let h = heated(Theme::new(IconSet::Unicode, true));
+        // The pane below the rows takes the heat's room (#642).
+        let h = heated(Theme::new(IconSet::Unicode, true)).no_preview();
         insta::assert_snapshot!(super::diff_view::painted(&h, 120, 40));
     }
 
@@ -12824,7 +12825,8 @@ mod activity_view {
     /// A screen under 40 rows keeps every row for events.
     #[test]
     fn the_heat_shows_unknown_apart_from_none() {
-        let h = heated(Theme::new(IconSet::Unicode, false));
+        // The pane below the rows takes the heat's room (#642).
+        let h = heated(Theme::new(IconSet::Unicode, false)).no_preview();
         let screen = h.screen(120, 40);
         let row = |day: &str| {
             let line = screen
@@ -15264,7 +15266,7 @@ mod landed_view {
     }
 
     /// `L`, the health feed, then `7`.
-    fn on_health(icons: IconSet) -> Harness {
+    pub(super) fn on_health(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         h.app.update(&Update::Landed(Box::new(health_feed())));
         h.press(KeyCode::Char('7'));
@@ -18604,7 +18606,7 @@ mod merge_line {
     use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
 
     /// `with_detail`'s PR, its detail read for the row's head.
-    fn view(facts: MergeFacts) -> PrView {
+    pub(super) fn view(facts: MergeFacts) -> PrView {
         let mut v = with_detail(MIN);
         let head = v.summary.details.as_ref().unwrap().head_sha.clone();
         let d = v.detail.as_mut().unwrap();
@@ -18613,7 +18615,7 @@ mod merge_line {
         v
     }
 
-    fn state(s: &str) -> MergeFacts {
+    pub(super) fn state(s: &str) -> MergeFacts {
         MergeFacts {
             below: None,
             state: Some(s.into()),
@@ -22961,7 +22963,7 @@ mod next_view {
         s
     }
 
-    fn with_returned(icons: IconSet) -> Harness {
+    pub(super) fn with_returned(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         answered(&mut h, returned_shown(), false, None);
         h
@@ -23059,7 +23061,7 @@ mod next_view {
         s
     }
 
-    fn with_asked(icons: IconSet) -> Harness {
+    pub(super) fn with_asked(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         answered(&mut h, asked_shown(), false, None);
         h
@@ -35226,7 +35228,7 @@ mod preview {
     }
 
     /// A list at `w`x`h` whose first PR's preview the cache answered.
-    fn answered(w: u16, h: u16, icons: IconSet) -> Harness {
+    pub(super) fn answered(w: u16, h: u16, icons: IconSet) -> Harness {
         let mut harness = Harness::new(icons).with(normal());
         harness.screen(w, h);
         assert_eq!(asked(&mut harness), [queue()[0].id.clone()]);
@@ -35633,7 +35635,7 @@ mod feed_preview {
     }
 
     /// cli/cli#14437 as the cache holds it: merged, approved, labelled.
-    fn merged() -> PrView {
+    pub(super) fn merged() -> PrView {
         let mut v = with_detail(MIN);
         let mut s = pr(
             "cli/cli",
@@ -35967,7 +35969,7 @@ mod feed_preview {
     /// 80 columns, the pane takes two fifths, at most 100.
     #[test]
     fn every_view_splits_at_the_same_column() {
-        for (w, rows) in [(120, 30), (160, 40), (200, 50)] {
+        for (w, rows) in [(150, 30), (160, 40), (200, 50)] {
             let list = Harness::new(IconSet::Unicode).with(normal());
             list.screen(w, rows);
             let at = rule_at(&list.screen(w, rows));
@@ -43195,10 +43197,9 @@ mod issues_view {
             "{screen}"
         );
         assert!(
-            screen.contains("auth, api · Start 2026-11-20 ·"),
+            screen.contains("auth, api · Start") && screen.contains("2026-11-20 · 1 more"),
             "{screen}"
         );
-        assert!(screen.contains("1 more"), "{screen}");
         // A wide row keeps every tag.
         let wide = h.screen(200, 50);
         let row = wide.lines().find(|l| l.contains("#4788")).unwrap();
@@ -45772,5 +45773,592 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
                     if full_name == "cli/cli")),
             "{sent:?}"
         );
+    }
+}
+
+/// #642: under 150 columns the preview is below the rows.
+mod pane_below {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Every view with the shared pane, its first PR read from the cache.
+    fn views(icons: IconSet, w: u16, rows: u16) -> Vec<(&'static str, Harness)> {
+        use super::row_preview::answered;
+        vec![
+            ("list", super::preview::answered(w, rows, icons)),
+            (
+                "next",
+                answered(super::next_view::with_queue, w, rows, icons),
+            ),
+            (
+                "search",
+                answered(super::row_preview::searching, w, rows, icons),
+            ),
+            (
+                "overlap",
+                answered(super::change_areas::shown, w, rows, icons),
+            ),
+            ("ci_board", answered(super::ci_board::shown, w, rows, icons)),
+            ("landed", super::feed_preview::landed(w, rows, icons)),
+            ("activity", super::feed_preview::activity(w, rows, icons)),
+            ("issues", super::issues_view::open(icons)),
+            ("health", super::landed_view::on_health(icons)),
+            ("by_pr", by_pr(icons, w, rows)),
+            ("next_issue", next_issue(icons, w, rows)),
+        ]
+    }
+
+    /// By PR, its first group's PR read from the cache.
+    fn by_pr(icons: IconSet, w: u16, rows: u16) -> Harness {
+        let mut h = super::activity_view::by_pr(icons);
+        h.screen(w, rows);
+        h.press(KeyCode::Char('j'));
+        h.screen(w, rows);
+        for cmd in super::feed_preview::asked(&mut h) {
+            if let Command::PreviewNumber(pr) = cmd {
+                let view = Some(Box::new(super::feed_preview::merged().into()));
+                h.app.update(&Update::PreviewNumber { pr, view });
+            }
+        }
+        h
+    }
+
+    /// `:next` with the cursor on an issue row.
+    fn next_issue(icons: IconSet, w: u16, rows: u16) -> Harness {
+        let mut h = super::next_view::with_issues(icons);
+        h.screen(w, rows);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    /// The pane's own rows, under its rule.
+    fn pane_rows(screen: &str, rows: u16) -> Vec<String> {
+        let at = rule_row(screen).unwrap_or_else(|| panic!("no pane\n{screen}"));
+        let end = usize::from(rows) - usize::from(rows < 35);
+        screen
+            .lines()
+            .take(end)
+            .skip(at + 1)
+            // Without the mark that more rows follow.
+            .map(|l| l.trim_matches('"').trim_end_matches('▾').trim().to_owned())
+            .collect()
+    }
+
+    /// The age of the data is on screen in every view, also when the
+    /// facts are more than the pane's rows, and stays while `J` scrolls.
+    /// Health and an issue row of `:next` name theirs elsewhere: the
+    /// header, and the Updated fact.
+    #[test]
+    fn the_age_is_always_on_screen() {
+        for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
+            for (name, mut h) in views(IconSet::Unicode, w, rows) {
+                if name == "health" {
+                    continue;
+                }
+                let screen = h.screen(w, rows);
+                let pane = pane_rows(&screen, rows);
+                assert!(
+                    pane.iter().any(|l| l.contains("data from ")),
+                    "{name} at {w}x{rows}\n{screen}"
+                );
+                if name == "next_issue" {
+                    continue;
+                }
+                let last = pane.last().unwrap().clone();
+                assert!(
+                    last.starts_with("updated "),
+                    "{name} at {w}x{rows}\n{screen}"
+                );
+                for _ in 0..3 {
+                    h.press(KeyCode::Char('J'));
+                }
+                let scrolled = h.screen(w, rows);
+                assert_eq!(
+                    pane_rows(&scrolled, rows).last(),
+                    Some(&last),
+                    "{name} at {w}x{rows}, scrolled\n{scrolled}"
+                );
+            }
+        }
+    }
+
+    /// The CI board's own facts are long: Merge shows before them all.
+    /// A CI state that takes two rows (#682: workflows that wait not
+    /// checked) changes neither.
+    #[test]
+    fn merge_and_the_age_fit_the_ci_board() {
+        for long_ci in [false, true] {
+            let mut h =
+                super::row_preview::answered(super::ci_board::shown, 120, 35, IconSet::Unicode);
+            if long_ci {
+                // Every count and a cut list make it three rows.
+                let mut v = for_the_head();
+                let d = v.detail.as_mut().unwrap();
+                let mut check = d.checks[0].clone();
+                check.key = "run:cancelled".into();
+                check.name = "cancelled".into();
+                check.conclusion = Some("CANCELLED".into());
+                d.checks.push(check);
+                d.checks_total = 1_000;
+                h.app.update(&Update::Preview {
+                    id: queue()[0].id.clone(),
+                    pr: Some(Box::new(v.into())),
+                });
+            }
+            let screen = h.screen(120, 35);
+            let pane = pane_rows(&screen, 35);
+            assert!(pane.iter().any(|l| l.contains("Merge   ")), "{screen}");
+            assert!(pane.last().unwrap().contains("data from "), "{screen}");
+        }
+    }
+
+    /// One mark says that more rows follow (founder, 2026-11-25), below
+    /// the rows and beside them, and none at the end or with all in sight.
+    #[test]
+    fn a_mark_says_that_more_rows_follow() {
+        for (icons, mark) in [(IconSet::Unicode, '▾'), (IconSet::Ascii, 'v')] {
+            for (w, rows) in [(120, 35), (160, 40)] {
+                let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
+                let mut h = Harness::new(icons).with(normal());
+                h.screen(w, rows);
+                let answer = |h: &mut Harness, text: &str| {
+                    h.app.ask_prefetch();
+                    let mut v = with_detail(MIN);
+                    v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(text));
+                    v.body = text.into();
+                    h.app.update(&Update::Preview {
+                        id: queue()[0].id.clone(),
+                        pr: Some(Box::new(v.into())),
+                    });
+                };
+                // The foot's last cell, or the rule's.
+                let at = |h: &Harness| -> char {
+                    let screen = h.screen(w, rows);
+                    let line = screen.lines().nth(usize::from(rows) - 1).unwrap();
+                    let line = line.trim_matches('"');
+                    let x = if w < 150 { w - 1 } else { w - w * 2 / 5 - 1 };
+                    line.chars().nth(usize::from(x)).unwrap()
+                };
+                answer(&mut h, &text);
+                assert_eq!(at(&h), mark, "{w}x{rows}");
+                for _ in 0..400 {
+                    h.press(KeyCode::Char('J'));
+                }
+                assert_ne!(at(&h), mark, "at its end, {w}x{rows}");
+                h.press(KeyCode::Char('K'));
+                assert_eq!(at(&h), mark, "one row back, {w}x{rows}");
+                if w >= 150 {
+                    answer(&mut h, "short");
+                    assert_ne!(at(&h), mark, "all in sight, {w}x{rows}");
+                }
+            }
+        }
+    }
+
+    /// The answer to the pane's read of the chosen event's PR.
+    fn answer_title(h: &mut Harness, title: &str) {
+        let asked = super::feed_preview::asked(h);
+        let pr = asked.into_iter().rev().find_map(|c| match c {
+            Command::PreviewNumber(pr) => Some(pr),
+            _ => None,
+        });
+        let mut view = super::feed_preview::merged();
+        view.summary.title = title.into();
+        h.app.update(&Update::PreviewNumber {
+            pr: pr.expect("a read"),
+            view: Some(Box::new(view.into())),
+        });
+    }
+
+    /// A title moves no fact when it comes: the row's stored one is there
+    /// from the first frame, and one that comes with the read takes only
+    /// the room beside the ref (review of #667).
+    #[test]
+    fn a_title_that_comes_moves_no_fact() {
+        let event = |screen: &str| {
+            pane_rows(screen, 35)
+                .iter()
+                .position(|l| l.starts_with("Event "))
+        };
+        for cells in [23, 67, 80, 130] {
+            let title: String = "Fix the lock in refresh "
+                .chars()
+                .cycle()
+                .take(cells)
+                .collect();
+            for stored in [true, false] {
+                for long_ref in [false, true] {
+                    let mut f = super::activity_view::feed();
+                    f.rows[1].pr_title = stored.then(|| title.clone());
+                    if long_ref {
+                        // The ref line takes 50 cells and more.
+                        f.rows[1].event.git_ref = format!("refs/heads/{}", "b".repeat(30));
+                    }
+                    let mut h = super::activity_view::opened(IconSet::Unicode);
+                    h.app.update(&Update::Activity(Box::new(f)));
+                    h.press(KeyCode::Char('j'));
+                    let before = h.screen(120, 35);
+                    answer_title(&mut h, &title);
+                    let after = h.screen(120, 35);
+                    let what = format!("{cells} cells, stored {stored}, long ref {long_ref}");
+                    assert_eq!(event(&before), event(&after), "{what}\n{before}\n{after}");
+                    assert!(event(&after).is_some(), "{what}\n{after}");
+                    let rows = pane_rows(&after, 35);
+                    assert!(rows[0].starts_with("Fix the lock"), "{what}\n{after}");
+                    let head = rows[..event(&after).unwrap()].join(" ");
+                    assert!(head.contains("cli/cli#14437 ·"), "{what}\n{after}");
+                    if stored {
+                        let first = &pane_rows(&before, 35)[0];
+                        assert!(first.starts_with("Fix the lock"), "{what}\n{before}");
+                    }
+                    if !stored {
+                        assert_eq!(event(&after), Some(1), "{what}\n{after}");
+                        assert!(pane_rows(&before, 35)[0].starts_with("cli/cli#14437 ·"));
+                    }
+                }
+            }
+        }
+        // A commit's headline comes with its runs.
+        let h = super::activity_view::opened(IconSet::Unicode);
+        let before = h.screen(120, 35);
+        assert!(
+            pane_rows(&before, 35)[0].starts_with("push · trunk   cli/cli ·"),
+            "{before}"
+        );
+    }
+
+    /// The pane shows its mark without a foot too (review of #667): a
+    /// check with three streaks has more rows than the pane.
+    #[test]
+    fn a_pane_without_an_age_marks_that_more_rows_follow() {
+        let mut f = super::landed_view::health_feed();
+        let health = Arc::make_mut(&mut f.facts.as_mut().unwrap().health);
+        for c in &mut health.checks {
+            let one = c.streaks.first().cloned();
+            while let Some(streak) = one.as_ref().filter(|_| c.streaks.len() < 3) {
+                c.streaks.push(streak.clone());
+            }
+        }
+        let mut h = super::landed_view::on_health(IconSet::Unicode);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let mark = |h: &Harness| h.screen(120, 35).matches('▾').count();
+        let screen = h.screen(120, 35);
+        let rule = screen
+            .lines()
+            .find(|l| l.contains(&"─".repeat(119)))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(rule.trim_matches('"').ends_with("─▾"), "{screen}");
+        for _ in 0..50 {
+            h.press(KeyCode::Char('J'));
+        }
+        assert_eq!(mark(&h), 0, "{}", h.screen(120, 35));
+    }
+
+    /// An issue row's age is the last row too, with many closing PRs and
+    /// while `J` scrolls (review of #667).
+    #[test]
+    fn an_issue_row_keeps_its_age() {
+        let mut s = super::next_view::issues_shown();
+        for row in &mut s.queue.issues {
+            if let Some(fixes) = &mut row.issue.record.fixes {
+                let one = fixes.prs.first().cloned();
+                while let Some(pr) = one.as_ref().filter(|_| fixes.prs.len() < 8) {
+                    let mut pr = pr.clone();
+                    pr.number += fixes.prs.len() as u64;
+                    fixes.prs.push(pr);
+                }
+                fixes.total = fixes.prs.len() as u64;
+            }
+        }
+        for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
+            let mut h = super::next_view::opened(IconSet::Unicode);
+            super::next_view::answered(&mut h, s.clone(), false, None);
+            h.screen(w, rows);
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            let screen = h.screen(w, rows);
+            let last = pane_rows(&screen, rows).last().unwrap().clone();
+            assert!(last.starts_with("updated "), "{w}x{rows}\n{screen}");
+            assert!(last.contains("data from "), "{w}x{rows}\n{screen}");
+            assert!(
+                screen.contains('▾'),
+                "more rows follow, {w}x{rows}\n{screen}"
+            );
+            for _ in 0..3 {
+                h.press(KeyCode::Char('J'));
+            }
+            let scrolled = h.screen(w, rows);
+            assert_eq!(pane_rows(&scrolled, rows).last(), Some(&last), "{scrolled}");
+            assert_ne!(scrolled, screen, "it scrolls");
+        }
+    }
+
+    /// The age of a commit's runs is the last row.
+    #[test]
+    fn a_commits_runs_age_is_the_last_row() {
+        let mut h = super::feed_preview::commit(IconSet::Unicode);
+        for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
+            let screen = h.screen(w, rows);
+            let pane = pane_rows(&screen, rows);
+            assert!(pane.last().unwrap().starts_with("runs from "), "{screen}");
+            assert_eq!(screen.matches("runs from").count(), 1, "{screen}");
+            h.press(KeyCode::Char('J'));
+            let scrolled = h.screen(w, rows);
+            assert_eq!(pane_rows(&scrolled, rows).last(), pane.last(), "{scrolled}");
+        }
+    }
+
+    /// Below the rows `:next` leaves the lane's name to the list, but the
+    /// waits it held show nowhere else (review of #667).
+    #[test]
+    fn the_waits_of_a_reply_and_of_a_word_stay() {
+        type Case = (fn(IconSet) -> Harness, &'static str);
+        let cases: [Case; 2] = [
+            (super::next_view::with_returned, "Waits   oldest reply "),
+            (super::next_view::with_asked, "Waits   asked you "),
+        ];
+        for (open, words) in cases {
+            let mut h = open(IconSet::Unicode);
+            let mut seen = false;
+            for _ in 0..12 {
+                let screen = h.screen(120, 35);
+                assert!(!screen.contains(" Lane "), "{screen}");
+                seen |= screen.contains(words);
+                h.press(KeyCode::Char('j'));
+            }
+            assert!(seen, "{words}");
+        }
+    }
+
+    /// The rows of the pane's rule in a screen, when it is below.
+    fn rule_row(screen: &str) -> Option<usize> {
+        screen.lines().position(|l| {
+            let l = l.trim_matches('"').trim_end_matches('▾');
+            l.chars().all(|c| c == '─')
+        })
+    }
+
+    /// The column of the rule beside the rows.
+    fn rule_col(screen: &str) -> Option<usize> {
+        super::feed_preview::rule_at(screen)
+    }
+
+    /// One rule for every view (founder, 2026-11-24): from 120 to 149
+    /// columns the pane is below the rows and takes a third of them, at
+    /// least 8 with its rule; the rows keep 8 or more. From 150 it is at
+    /// the right.
+    #[test]
+    fn every_view_places_the_pane_by_width() {
+        for (w, rows) in [(120, 30), (120, 35), (120, 50), (149, 40)] {
+            for (name, h) in views(IconSet::Unicode, w, rows) {
+                let screen = h.screen(w, rows);
+                let at = rule_row(&screen).unwrap_or_else(|| panic!("{name}\n{screen}"));
+                let lines: Vec<&str> = screen.lines().collect();
+                let first = lines.iter().position(|l| l.starts_with("\"›")).unwrap();
+                let pane = usize::from(rows) - usize::from(rows < 35) - at;
+                assert!(at - first >= 8, "{name} at {w}x{rows}: the rows\n{screen}");
+                assert!(
+                    (8..=usize::from(rows) / 3).contains(&pane),
+                    "{name} at {w}x{rows}: {pane} rows\n{screen}"
+                );
+                assert_eq!(rule_col(&screen), None, "{name} at {w}x{rows}\n{screen}");
+            }
+        }
+        for (w, rows) in [(150, 40), (200, 50)] {
+            for (name, h) in views(IconSet::Unicode, w, rows) {
+                let screen = h.screen(w, rows);
+                assert_eq!(rule_row(&screen), None, "{name} at {w}x{rows}\n{screen}");
+                let pane = (w * 2 / 5).min(w - 81).min(100);
+                assert_eq!(
+                    rule_col(&screen),
+                    Some(usize::from(w - pane - 1)),
+                    "{name} at {w}x{rows}\n{screen}"
+                );
+            }
+        }
+        for (name, h) in views(IconSet::Unicode, 120, 30) {
+            let small = h.screen(119, 40);
+            assert_eq!(rule_row(&small), None, "{name} under 120\n{small}");
+            let short = h.screen(120, 29);
+            assert_eq!(rule_row(&short), None, "{name} under 30 rows\n{short}");
+        }
+    }
+
+    #[test]
+    fn the_views_at_120x35() {
+        for (name, h) in views(IconSet::Unicode, 120, 35) {
+            insta::assert_snapshot!(format!("{name}_120x35"), h.screen(120, 35));
+        }
+    }
+
+    #[test]
+    fn the_views_at_149x40() {
+        for (name, h) in views(IconSet::Unicode, 149, 40) {
+            insta::assert_snapshot!(format!("{name}_149x40"), h.screen(149, 40));
+        }
+    }
+
+    #[test]
+    fn the_views_at_150x40() {
+        for (name, h) in views(IconSet::Unicode, 150, 40) {
+            insta::assert_snapshot!(format!("{name}_150x40"), h.screen(150, 40));
+        }
+    }
+
+    #[test]
+    fn next_ascii_120x35() {
+        let h = super::row_preview::answered(super::next_view::with_queue, 120, 35, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    #[test]
+    fn next_painted_120x35() {
+        let h = in_colour(|| {
+            super::row_preview::answered(super::next_view::with_queue, 120, 35, IconSet::Unicode)
+        });
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 35));
+    }
+
+    /// `p` hides the pane and gives the rows its room; `J` and `K` scroll
+    /// it and leave the rows.
+    #[test]
+    fn p_hides_it_and_j_k_scroll_it() {
+        for (name, mut h) in views(IconSet::Unicode, 120, 35) {
+            let before = h.screen(120, 35);
+            let at = rule_row(&before).unwrap();
+            let below = |s: &str| s.lines().skip(at + 1).collect::<Vec<_>>().join("\n");
+            let above = |s: &str| {
+                s.lines()
+                    .skip(8)
+                    .take(at - 8)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            h.press(KeyCode::Char('J'));
+            let scrolled = h.screen(120, 35);
+            // A short text has nothing more to show.
+            if name == "ci_board" || name == "overlap" || name == "landed" {
+                assert_ne!(below(&before), below(&scrolled), "{name}\n{scrolled}");
+            }
+            assert_eq!(above(&before), above(&scrolled), "{name}\n{scrolled}");
+            h.press(KeyCode::Char('K'));
+            assert_eq!(below(&before), below(&h.screen(120, 35)), "{name}");
+            let p = if name == "ci_board" { 'P' } else { 'p' };
+            h.press(KeyCode::Char(p));
+            let hidden = h.screen(120, 35);
+            assert_eq!(rule_row(&hidden), None, "{name}\n{hidden}");
+        }
+    }
+
+    /// A long merge state takes the whole width, so the age and the text
+    /// stay in sight; beside the rows it wraps.
+    #[test]
+    fn a_long_merge_state_leaves_room_for_the_text() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(120, 35);
+        h.app.ask_prefetch();
+        let mut v = super::merge_line::view(super::merge_line::state("BLOCKED"));
+        let d = v.detail.as_mut().unwrap();
+        d.checks.truncate(1);
+        d.checks_total = 1;
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse("The text."));
+        v.body = "The text.".into();
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(v.into())),
+        });
+        let screen = h.screen(120, 35);
+        let merge = screen
+            .lines()
+            .find(|l| l.contains(" Merge   ✗ blocked"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(
+            merge.contains("(test (linux), test (macos), +1 more), review required"),
+            "{screen}"
+        );
+        assert!(screen.contains("data from 2m ago"), "{screen}");
+        assert!(screen.contains("\n\" The text."), "{screen}");
+    }
+
+    /// The list with 60 PRs.
+    fn long_list() -> SectionView {
+        let mut view = normal();
+        view.prs = (0..60)
+            .map(|n| {
+                pr(
+                    "org/web-app",
+                    1000 + n,
+                    "A PR of a long list",
+                    Some("lena-s"),
+                    HOUR + i64::try_from(n).unwrap() * MIN,
+                    None,
+                )
+            })
+            .collect();
+        view
+    }
+
+    /// A resize over 150 columns and back shows the same rows of the list
+    /// and of the pane again, with the cursor on the same row.
+    #[test]
+    fn a_resize_keeps_the_cursor_and_both_scrolls() {
+        let mut h = Harness::new(IconSet::Unicode).with(long_list());
+        for _ in 0..50 {
+            h.press(KeyCode::Char('j'));
+            h.screen(160, 40);
+        }
+        // The row fits in the shorter list too: the list need not move.
+        for _ in 0..20 {
+            h.press(KeyCode::Char('k'));
+        }
+        h.screen(160, 40);
+        let id = {
+            h.app.ask_prefetch();
+            commands_of(&mut h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::Preview(id) => Some(id),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
+        let mut v = with_detail(MIN);
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text));
+        v.body = text;
+        h.app.update(&Update::Preview {
+            id,
+            pr: Some(Box::new(v.into())),
+        });
+        h.screen(160, 40);
+        for _ in 0..40 {
+            h.press(KeyCode::Char('J'));
+        }
+        let beside = h.screen(160, 40);
+        let below = h.screen(140, 40);
+        let cursor = |s: &str| {
+            let line = s.lines().find(|l| l.starts_with("\"›")).unwrap();
+            line.split('#').nth(1).unwrap()[..5].to_owned()
+        };
+        assert_eq!(cursor(&beside), cursor(&below), "{beside}\n{below}");
+        assert!(rule_row(&below).is_some(), "{below}");
+        let top = |s: &str| s.lines().nth(10).unwrap().split_once('#').unwrap().1[..5].to_owned();
+        assert_eq!(top(&beside), top(&below), "the list's first row");
+        // The same lines of the text, not the pane's top.
+        let shown = |s: &str| -> Vec<u32> {
+            s.split("line ")
+                .skip(1)
+                .filter_map(|l| l.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+                .collect()
+        };
+        let (a, b) = (shown(&beside), shown(&below));
+        assert!(b[0].abs_diff(a[0]) <= 1, "{a:?} {b:?}\n{below}");
+        assert_eq!(beside, h.screen(160, 40), "back at the first width");
+        // Narrower than the pane needs, and back.
+        h.screen(80, 24);
+        assert_eq!(cursor(&beside), cursor(&h.screen(160, 40)));
     }
 }

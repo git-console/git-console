@@ -223,17 +223,20 @@ actionable.
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from
-  `Component::wants_preview` after each frame). From 120x30 it narrows
-  the list: a test of the list's own columns at 200 columns uses
+  `Component::wants_preview` after each frame). From 150x30 it narrows
+  the list (from 120 to 149 columns it is below, #642): a test of the list's own columns at 200 columns uses
   `Harness::no_preview()`, and a test that reads a whole row cuts it at
   the `│` (the pane's text beside the row changes when the row moves).
   The list learns the terminal size only at its first frame: draw once
   before `p` in a test.
 - Every view with a preview (founder, 2026-11-05: the list, landed,
   activity, `:next`, search, overlap, the CI board) uses
-  `preview::Preview` and splits with `preview::split`. A view gives
-  `render_top` a `Top` (its title and lines, built with `preview::fact`
-  and `padded` at the pane's width) and a `Key`: `Number` (a PR by
+  `preview::Preview` and takes its place from `preview::place`. A view
+  gives `render_top` a `Top` (its title and lines: the ref line with
+  `padded` at `Cols::whole`, a blank row, then facts with
+  `preview::fact` at `Cols::fact`; below the rows the facts take two
+  columns, and a fact's later rows are known by its blank label; an age
+  goes to `Parts::foot`, the last row, never among them) and a `Key`: `Number` (a PR by
   repo and number), `Commit` (no PR: its stored runs) or none. It calls
   `Preview::wants` from `wants_preview`, `next_frame_ms` and
   `came_back`, and passes `PreviewNumber*` and `LandingRuns*` answers
@@ -904,7 +907,8 @@ actionable.
   a letter means; `LETTER_EXCEPTIONS` can only shrink. A
   state check names the view's own words (`View::empty`) and the status
   place: words found anywhere in the frame also sit in a header, and the
-  check cannot fail.
+  check cannot fail. A view with the shared preview is in `PANED` too:
+  the checks run again at 120x30 with the pane below (#642).
 - A view that keeps its cursor by key reads the chosen key before it
   takes new data: the rows still index the old data (overlap read them
   over the new map and panicked).

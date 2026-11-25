@@ -6,35 +6,35 @@ expression: "shot(&h, 120, 30)"
 ccccc
  1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort updated ▾ ──────────────────────────────
 ..................cc
- C R  REPO                # TI┌ keys ────────────────────────────────────────────────────┐n refresh race in session
-›✗ ◦  api-gateway     #4812 Fi│ ?                                                        │re
+ C R  REPO                # TI┌ keys ────────────────────────────────────────────────────┐              AUTHOR      UPD
+›✗ ◦  api-gateway     #4812 Fi│ ?                                                        │              mkoenig     12m
 cr
- ◉ ◦  web-app         #9921 [d│                                                          │gateway#4812 · mkoenig · open
+ ◉ ◦  web-app         #9921 [d│                                                          │              lena-s       1h
 .c
- ✓ ✓  api-gateway     #4807 Ad│ PR LIST · NAVIGATE                                       │ 5d ago
+ ✓ ✓  api-gateway     #4807 Ad│ PR LIST · NAVIGATE                                       │              jdoe         3h
 .g.g
- ✓ ◦  infra-terrafo⋯   #311 Bu│›  enter      open                                        │
+ ✓ ◦  infra-terrafo⋯   #311 Bu│›  enter      open                                        │              (renovate)   5h
 .g.............................c
- ! ◦  billing         #1204 Ha│   j/k        move                                        │✗ failing · 2m ago
-.r........................................................................................r
- - -  dotfiles-shar⋯    #57 Do│   g/G        first/last                                  │◦ review required
- ? ?  mobile-ios      #2210 Ca│   pgdn/pgup  page                                        │? reading the cache
-                              │   tab/1-9    section                                     │not known (not read for this
-                              │   J/K        scroll preview                              │head yet)
-                              │                                                          │12m ago · 3 comments · data
-                              │ PR LIST · ACT                                            │ago
+ ! ◦  billing         #1204 Ha│   j/k        move                                        │              akira       23h
+.r
+ - -  dotfiles-shar⋯    #57 Do│   g/G        first/last                                  │              (unknown)    4d
+ ? ?  mobile-ios      #2210 Ca│   pgdn/pgup  page                                        │              nina         2w
+                              │   tab/1-9    section                                     │
+                              │   J/K        scroll preview                              │
+                              │                                                          │
+                              │ PR LIST · ACT                                            │
                               │   o          open in browser                             │
-                              │   y/Y        copy menu / copy ref                        │IPTION ───────────────────────
+                              │   y/Y        copy menu / copy ref                        │
                               │   m          merge, when ready                           │
                               │                                                          │
                               │ PR LIST · VIEW                                           │
                               │   r          sync                                        │
-                              │   /          filter                                      │
-                              │   ctrl-d     hide/show drafts                            │
-                              │   f          filter by value                             │
-                              │   s          sort                                        │
+──────────────────────────────│   /          filter                                      │──────────────────────────────
+ Fix token refresh race in ses│   ctrl-d     hide/show drafts                            │ened 5d ago
+ Merge   ? reading the cache  │   f          filter by value                             │
+ Size    not known (not read f│   s          sort                                        │
                               │   p          preview                                     │
                               │                                                          │
                               │ PR LIST · GO TO                                          │
                               └ type to filter · enter run · esc clear, then close ──────┘
-                                                                                │
+ updated 12m ago · 3 comments · data from 2m ago

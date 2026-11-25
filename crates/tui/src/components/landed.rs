@@ -1676,8 +1676,14 @@ impl LandedView {
 
     /// The preview's top block (founder, 2026-11-05): the landing, from
     /// the row, at `cols`. The facts of the footer, labelled.
-    fn preview_top(&self, row: &LandedRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        row: &LandedRow,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::{fact, padded};
+        let cols = widths.fact;
         let t = ctx.theme;
         let short = |s: &str| s.chars().take(7).collect::<String>();
         let title = row
@@ -1702,7 +1708,7 @@ impl LandedView {
             ref_line.push(Span::styled(" · ", t.muted));
             ref_line.push(Span::styled("force push", t.notable));
         }
-        let mut lines = padded(&Line::from(ref_line), cols);
+        let mut lines = padded(&Line::from(ref_line), widths.whole);
         lines.push(Line::raw(""));
         // The CI on the landing in its tone, its time against the
         // window's median, the wait to start, a retry.
@@ -3203,20 +3209,25 @@ impl Component for LandedView {
             }
             _ => body,
         };
-        // The preview beside the rows takes the footer's place (founder,
+        // The preview takes the footer's place (founder,
         // 2026-11-05); without it, the footer shows.
         let (body, pane) = match (self.chosen(), self.chosen_check()) {
             (Some(row), _) if self.preview_on() => {
-                let (list, pane) = super::preview::split(frame, body, ctx.theme);
-                let top = self.preview_top(row, ctx, usize::from(pane.width));
+                let (list, pane) = super::preview::place(frame, body, ctx.theme);
+                let top = self.preview_top(row, ctx, super::preview::Cols::of(pane.width));
                 let key = Self::preview_key(row);
                 self.preview.render_top(frame, pane, top, key.as_ref(), ctx);
                 (list, true)
             }
             // NEX-316: a check's streaks, from the feed; nothing to read.
             (_, Some(check)) if self.preview_on() => {
-                let (list, pane) = super::preview::split(frame, body, ctx.theme);
-                let top = health::preview_top(check, feed.since_ms, ctx, usize::from(pane.width));
+                let (list, pane) = super::preview::place(frame, body, ctx.theme);
+                let top = health::preview_top(
+                    check,
+                    feed.since_ms,
+                    ctx,
+                    super::preview::Cols::of(pane.width),
+                );
                 self.preview.render_top(frame, pane, top, None, ctx);
                 (list, true)
             }

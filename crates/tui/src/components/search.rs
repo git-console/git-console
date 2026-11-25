@@ -351,12 +351,18 @@ impl SearchView {
 
     /// The preview's top block (founder, 2026-11-05): the match, with
     /// the terms marked as the hit's line marks them, at `cols`.
-    fn preview_top(&self, item: &Item<'_>, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        item: &Item<'_>,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::{fact, padded};
+        let cols = widths.fact;
         let t = ctx.theme;
         match item {
             Item::Pr(h) => {
-                let mut lines = super::preview::ref_line(&h.pr, ctx, cols);
+                let mut lines = super::preview::ref_line(&h.pr, ctx, widths.whole);
                 lines.push(Line::raw(""));
                 let label = match h.field {
                     // No term was asked for (`author:me`, #664): no place.
@@ -402,7 +408,7 @@ impl SearchView {
                 });
                 head.push(format!("landed {}", ago(ctx.now_ms, c.landed_at_ms)));
                 head.push(Self::commit_pr(c));
-                let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);
+                let mut lines = padded(&Line::styled(head.join(" · "), t.muted), widths.whole);
                 lines.push(Line::raw(""));
                 if !c.snippet.parts.is_empty() {
                     lines.extend(fact(
@@ -1118,7 +1124,7 @@ impl Component for SearchView {
             );
         }
         frame.render_widget(self.status(ctx), status);
-        // The preview beside the hits (founder, 2026-11-05).
+        // The preview of the chosen hit (founder, 2026-11-05).
         let body = match self.chosen() {
             Some(item) if self.pane.on() => self.pane.render(
                 frame,

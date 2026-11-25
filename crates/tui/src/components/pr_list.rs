@@ -1919,10 +1919,10 @@ impl Component for PrListView {
         }
 
         let terminal = body.width;
-        // NEX-254: the preview at the right; the list keeps 80 columns.
+        // NEX-254: the preview beside the list, or below it (#642).
         let (body, pane) = match self.selected() {
             Some(pr) if self.preview_on() => {
-                let (list, pane) = super::preview::split(frame, body, t);
+                let (list, pane) = super::preview::place(frame, body, t);
                 (list, Some((pane, pr)))
             }
             _ => (body, None),

@@ -40,6 +40,7 @@ contract where the two differ; the table says where.
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 | `landed-health.html` | Landed: main health over the window (options A, B, C) | NEX-316 | built: option B, the Health tab (founder 2026-11-12). A pass on retry ends a streak, not the frames' NEX-335 rule. `→` and `×` are East Asian Ambiguous: the rows count streaks with a number (`2`, not `2×`), the preview says `red 2 times`, and a streak reads `#16722 · fixed by #16729`. Enter lists the check's landings through a new `/` term, `check:` |
+| `launch-ux.html` | 1 The preview at 120 to 149 columns (real frames at 120x35) | #642 | built: option B, the pane below the rows, also in the issues view. The pane keeps two facts the frames leave out: the failing checks by name, and how old the data is, in its last row. The Merge words are the PR view's, at the whole width when long. From 120 columns, not 100 |
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -561,9 +562,49 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   list shows only what makes the list incomplete (and the account when
   narrow); the count is in the tab.
 - An empty list says why and names the keys that help.
+- Where the preview is (founder, 2026-11-24, #642): one rule for every
+  view with a pane (`preview::place`), by the terminal's width. From 150
+  columns it is at the right: the rows keep 80 columns, the pane takes
+  two fifths, at most 100, after a rule. From 120 to 149 columns it is
+  below the rows, after one rule line, so the titles keep their width:
+  ```
+  ────────────────────────────────────────────────────────────────────
+   Fix token refresh race   org/api-gateway#4812 · mkoenig · open · …
+   Why     re-review asked · 1 thread     CI      ✗ failing · 1 failing
+   Merge   ✗ blocked: 1 approval                  ✗ test (linux)
+   Size    +74 −16 · 5 files              Review  ◦ review required
+   Two requests that see an expired token at once both call the IdP.
+   updated 12m ago · 1 comment · data from 1m ago
+  ```
+  It takes a third of the rows, its rule too, at least 8; the rows keep
+  8. It takes no room under 30 terminal rows: measured on every view,
+  30 is the least at which a pane of 8 leaves the rows 10 or more
+  (Landed with all its notes), and at 28 Landed keeps 8. The title and
+  the ref line share a row when both fit. The facts take two columns: at
+  the left what the row says, at the right CI, the checks that need a
+  look in one line, and Review, so CI has one place in every view; then
+  Merge, and then Size and Labels, each under the shorter column, so a
+  long block of the row's own (the CI board) does not put Merge under
+  the last row. A merge state that would make the facts higher takes the
+  whole width under them. Until a title is known the ref has its
+  row, and one that comes with the read takes the room beside the ref,
+  cut: no fact moves. Activity's title is the row's stored one. `:next` leaves Lane out here: the lane's
+  head is in the list above, and AGE says how long my review waits; a
+  reply's and a word's wait stay, as Waits. A block with no PR below
+  it takes two columns of the same height. Then the description at the
+  whole width, with no head, after a blank row where the pane has 9 rows
+  or more. How old the data is stays in the pane's last row, faint: it
+  does not scroll (a commit's runs and an issue row of `:next` the same
+  way). When more rows follow
+  than the pane shows (founder, 2026-11-25), one faint `▾` (ascii `v`)
+  is at its edge, where no text is: the end of the foot's row, of the
+  rule above a pane with no foot (Health), or of the rule beside it. A resize over 150 columns keeps the cursor and the
+  list's first row (it moves only as far as the cursor needs), and the
+  pane's place: the same share of the facts or of the text, and the same
+  row again at the first width. The Triage tab builds its pane in one
+  column and keeps it at the right.
 - Preview pane on the PR list from 120 columns and 30 rows: the
-  selected PR beside the list, as in gh-dash. The list keeps 80
-  columns; the pane takes two fifths, at most 100, after a rule. The
+  selected PR beside the list or below it, as in gh-dash. The
   title in bold, then the ref, author, state and age (muted); facts
   with faint labels: CI with its counts and the failing, running, not
   known and cancelled checks by name (three, then a count), review, merge (open
@@ -594,8 +635,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
 - The preview in other views (founder, 2026-11-05: landed and activity,
   then `:next`, search, overlap and the CI board). One pane for all
   (`components/preview.rs`), with the list's rules: from 120x30, the
-  same split (the rows keep 80 columns, the pane takes two fifths, at
-  most 100, after a rule), `p` (one choice per account for every view),
+  same place, `p` (one choice per account for every view),
   `J` `K`, it follows the selected row and starts at its top, and the
   wait label. While it shows, it takes the place of the detail lines
   under the rows; below 120x30, or with `p` off, they come back. The
@@ -1100,7 +1140,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   no `i`. `i` sits below `o` in the footer: a key that works never
   gives way to `i`'s blank cell. The
   heatmap keeps its rule: it shows when the body has its rows with the
-  detail there, so the pane does not bring it to a 30-row terminal.
+  detail there, so the pane does not bring it to a 30-row terminal. A
+  pane below the rows takes its rows from that body, so there the heat
+  needs a taller terminal: the events come first.
 - Activity's tabs (NEX-314): under the summary, `1 Events 7   2 By PR
   6`, drawn by `tabs::line` as landed's. By PR's tab line goes on with
   muted `· counts in the last 7 days` (`since you looked` for that
@@ -2065,7 +2107,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   Tags end the title cell: `in v3.8.0` good, `not released`, `moved`
   and `blocked` notable, `not planned` and `duplicate` faint, `agent`
   muted; they give way, the last first, to a title under 12 cells. The
-  pane is the shared one (`preview::split`): the ref line, then Fix,
+  pane is the shared one (`preview::place`): the ref line, then Fix,
   Ship, Labels, Type, Assign, Reply, Blocked, Subs as labelled facts,
   the update line, and DESCRIPTION.
 

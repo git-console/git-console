@@ -61,6 +61,8 @@ pub struct Icons {
     /// An order with the smaller value first (NEX-159).
     pub sort_asc: &'static str,
     pub ellipsis: &'static str,
+    /// More rows follow (the preview's edge, #642).
+    pub more: &'static str,
     /// Between the parts of the breadcrumb.
     pub crumb: &'static str,
     /// After a pre-release's tag name (NEX-65). Not one cell in ascii.
@@ -140,6 +142,7 @@ impl Icons {
             sort_desc: "▾",
             sort_asc: "▴",
             ellipsis: "⋯",
+            more: "▾",
             crumb: "›",
             pre: "ᵖ",
             viewed: "V",
@@ -191,6 +194,7 @@ impl Icons {
                 sort_desc: "v",
                 sort_asc: "^",
                 ellipsis: "~",
+                more: "v",
                 crumb: ">",
                 pre: "+pre",
                 viewed: "V",
@@ -1337,6 +1341,7 @@ mod tests {
                 i.sort_desc,
                 i.sort_asc,
                 i.ellipsis,
+                i.more,
                 i.viewed,
                 i.not_yet,
                 i.folded,
@@ -1572,6 +1577,7 @@ mod tests {
                 i.sort_desc,
                 i.sort_asc,
                 i.ellipsis,
+                i.more,
                 i.crumb,
                 i.pre,
                 i.viewed,

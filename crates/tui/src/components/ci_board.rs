@@ -578,8 +578,14 @@ impl CiBoardView {
     /// that need a look with since when, workflows that wait. A branch:
     /// since when it is red or that it passed on a retry, what fails,
     /// and landings not settled yet. In a merge queue: its place.
-    fn preview_top(&self, row: Row, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        row: Row,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::{Top, fact, padded};
+        let cols = widths.fact;
         let t = ctx.theme;
         let now = ctx.now_ms;
         let Some(b) = &self.board else {
@@ -589,7 +595,7 @@ impl CiBoardView {
         match row {
             Row::Mine(i) => {
                 let r = &b.mine[i];
-                lines.extend(super::preview::ref_line(&r.pr, ctx, cols));
+                lines.extend(super::preview::ref_line(&r.pr, ctx, widths.whole));
                 lines.push(Line::raw(""));
                 // From the row's own facts, as the pane's CI line below
                 // reads them, so the two never disagree; none when they
@@ -666,7 +672,7 @@ impl CiBoardView {
             }
             Row::Queue(i) => {
                 let q = &b.queue[i];
-                lines.extend(super::preview::ref_line(&q.pr, ctx, cols));
+                lines.extend(super::preview::ref_line(&q.pr, ctx, widths.whole));
                 lines.push(Line::raw(""));
                 lines.extend(fact(
                     "Queue",
@@ -704,7 +710,10 @@ impl CiBoardView {
                 );
                 head.push(super::text::author_in_text(who, kind));
                 head.push(format!("landed {}", ago(now, tip.landed_at_ms)));
-                lines.extend(padded(&Line::styled(head.join(" · "), t.muted), cols));
+                lines.extend(padded(
+                    &Line::styled(head.join(" · "), t.muted),
+                    widths.whole,
+                ));
                 lines.push(Line::raw(""));
                 let (mark, mark_style, style) = if red {
                     (t.icons.bad, t.alert, t.alert)
@@ -1851,7 +1860,7 @@ impl Component for CiBoardView {
             }
             _ => body,
         };
-        // The preview beside the rows (founder, 2026-11-05); the column
+        // The preview of the chosen row (founder, 2026-11-05); the column
         // heads stay over the rows.
         let body = match self.chosen() {
             Some(row) if self.pane.on() => match self.below(row) {

@@ -540,8 +540,14 @@ impl ActivityView {
     /// The preview's top block (founder, 2026-11-05): the event, from
     /// the row, at `cols`. Its title is the PR's, or the commit's, once
     /// read.
-    fn preview_top(&self, row: &FeedRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        row: &FeedRow,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::{fact, padded};
+        let cols = widths.fact;
         let t = ctx.theme;
         let e = &row.event;
         let git_ref = ref_name(&e.git_ref);
@@ -551,7 +557,7 @@ impl ActivityView {
         }];
         head.push(clean(&git_ref));
         head.push(super::feed::when(e.occurred_at_ms, ctx.now_ms, &self.tz));
-        let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);
+        let mut lines = padded(&Line::styled(head.join(" · "), t.muted), widths.whole);
         lines.push(Line::raw(""));
         let (word, style) = kind_word(&e.kind, t);
         lines.extend(fact(
@@ -598,11 +604,12 @@ impl ActivityView {
                 t,
             ));
         }
-        // The event gives a useful title even when no commit is cached.
-        let title = row
-            .pr
-            .is_none()
-            .then(|| format!("{word} · {}", clean(&git_ref)));
+        // The PR's stored title, as the row shows it; the event gives a
+        // useful one even when no commit is cached.
+        let title = match row.pr {
+            Some(_) => title_of(row).map(str::to_owned),
+            None => Some(format!("{word} · {}", clean(&git_ref))),
+        };
         super::preview::Top {
             title,
             lines,
@@ -1282,9 +1289,10 @@ impl ActivityView {
         g: &PrGroup,
         newest: &FeedRow,
         ctx: &Ctx<'_>,
-        cols: usize,
+        widths: super::preview::Cols,
     ) -> super::preview::Top {
         use super::preview::{fact, padded};
+        let cols = widths.fact;
         let t = ctx.theme;
         let head = match &g.key {
             by_pr::Key::Pr { number, .. } => format!("{}#{number}", clean(g.repo())),
@@ -1296,7 +1304,7 @@ impl ActivityView {
             super::feed::when(g.newest_ms, ctx.now_ms, &self.tz),
         ]
         .join(" · ");
-        let mut lines = padded(&Line::styled(line, t.muted), cols);
+        let mut lines = padded(&Line::styled(line, t.muted), widths.whole);
         lines.push(Line::raw(""));
         let who: Vec<String> = g
             .actors
@@ -1358,7 +1366,7 @@ impl ActivityView {
             by_pr::Key::Ref { git_ref, .. } if Self::preview_key(newest).is_none() => {
                 Some(format!("{} · PR not known", clean(&ref_name(git_ref))))
             }
-            _ => None,
+            _ => g.title.clone().filter(|t| !t.is_empty()),
         };
         super::preview::Top {
             title,
@@ -2527,14 +2535,15 @@ impl Component for ActivityView {
             }
             _ => body,
         };
-        // The preview beside the rows takes the footer's place (founder,
+        // The preview takes the footer's place (founder,
         // 2026-11-05); without it, the footer shows.
         let (body, pane) = match self.chosen() {
             Some(row) if self.preview_on() => {
-                let (list, pane) = super::preview::split(frame, body, ctx.theme);
+                let (list, pane) = super::preview::place(frame, body, ctx.theme);
+                let widths = super::preview::Cols::of(pane.width);
                 let top = match self.chosen_group() {
-                    Some(g) => self.preview_top_group(g, row, ctx, usize::from(pane.width)),
-                    None => self.preview_top(row, ctx, usize::from(pane.width)),
+                    Some(g) => self.preview_top_group(g, row, ctx, widths),
+                    None => self.preview_top(row, ctx, widths),
                 };
                 let key = Self::preview_key(row);
                 self.preview.render_top(frame, pane, top, key.as_ref(), ctx);

@@ -378,7 +378,7 @@ Controls:
   1 s limit. The text is compared, never run, shown or stored; only the
   answer is stored, as the file's place among the base's files.
 - The PR list's preview (NEX-254) shows host text of the selected PR
-  beside the list: its title, author, labels, check names, reviewers'
+  beside the list or below it: its title, author, labels, check names, reviewers'
   logins and its description. It reads the cache only, and draws each
   through `text::clean` or the description's parsed `Doc` (folded,
   with the same hidden-character marks as the PR view)

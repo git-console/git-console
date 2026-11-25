@@ -209,7 +209,7 @@ each one.
 | Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). Each tab keeps its place: back from By PR, the event you left is chosen (NEX-441). On a tab's first visit the chosen event stays chosen, or its group |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
-| `p` | list, landed, activity, `:next`, search, overlap, `:ci`, issues | show or hide the preview beside the rows (from 120x30; where it cannot show, `p` says `no room for the preview here` and keeps the choice); one choice per account for every view with a preview; in search's input, a letter of the query |
+| `p` | list, landed, activity, `:next`, search, overlap, `:ci`, issues | show or hide the preview: beside the rows from 150 columns, below them from 120 (and 30 rows; where it cannot show, `p` says `no room for the preview here` and keeps the choice); one choice per account for every view with a preview; in search's input, a letter of the query |
 | `p` | checks | the PR view; from checks opened in that PR's view, back to it (NEX-271) |
 | `P` | `:ci` | deprecated (NEX-441): the preview, as `p`. It goes in the next release; `?` lists it, and it says so |
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |

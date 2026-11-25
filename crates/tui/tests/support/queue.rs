@@ -172,15 +172,20 @@ fn full_list_of(
         previous: None,
     });
     app.update(&review_queue((0..LIST_LIMIT as u64).map(pr).collect()));
-    let mut term = Terminal::with_options(
-        CrosstermBackend::new(io::sink()),
-        TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(0, 0, 200, 50)),
-        },
-    )
-    .unwrap();
+    let mut term = sink(200, 50);
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
+}
+
+/// A terminal of `w`x`h` whose bytes go nowhere.
+pub fn sink(w: u16, h: u16) -> Sink {
+    Terminal::with_options(
+        CrosstermBackend::new(io::sink()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, w, h)),
+        },
+    )
+    .unwrap()
 }
 
 /// The PR view of the first PR at its limit, with its first frame drawn:

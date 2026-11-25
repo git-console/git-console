@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::super::Ctx;
-use super::super::preview::{Top, fact, padded};
+use super::super::preview::{Cols, Top, fact, padded};
 use super::super::text::{cell, clean, right, width};
 use super::{LEAD, REPO_W};
 use crate::format::{age, duration};
@@ -377,9 +377,10 @@ fn retry_words(c: &Check, t: &Theme) -> String {
 
 /// The preview's top block for a check: where it stands, the window's
 /// sum, and each streak, newest first.
-pub(super) fn preview_top(c: &Check, since_ms: i64, ctx: &Ctx<'_>, cols: usize) -> Top {
+pub(super) fn preview_top(c: &Check, since_ms: i64, ctx: &Ctx<'_>, widths: Cols) -> Top {
     let t = ctx.theme;
-    let mut lines = padded(&Line::styled(kind(c), t.muted), cols);
+    let cols = widths.fact;
+    let mut lines = padded(&Line::styled(kind(c), t.muted), widths.whole);
     lines.push(Line::raw(""));
     lines.extend(fact("Now", now_spans(c, ctx), cols, t));
     lines.extend(fact(

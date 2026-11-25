@@ -282,13 +282,19 @@ impl OverlapView {
     /// of `row`, at `cols`: GitHub's conflict state, the other PRs of
     /// its group and the files they share; for a PR not known, why.
     /// Below it, the PR.
-    fn preview_top(&self, row: Row, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        row: Row,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::{Top, fact};
+        let cols = widths.fact;
         let t = ctx.theme;
         let (Some(map), Some(pr)) = (&self.map, self.chosen()) else {
             return Top::default();
         };
-        let mut lines = super::preview::ref_line(pr, ctx, cols);
+        let mut lines = super::preview::ref_line(pr, ctx, widths.whole);
         lines.push(Line::raw(""));
         let (base, files_at) = match row {
             Row::Member(g, m) => (
@@ -1024,7 +1030,7 @@ impl Component for OverlapView {
             }
             _ => body,
         };
-        // The preview beside the rows (founder, 2026-11-05).
+        // The preview of the chosen row (founder, 2026-11-05).
         let body = match (self.chosen_row(), self.chosen()) {
             (Some(row), Some(pr)) if self.pane.on() => self.pane.render(
                 frame,

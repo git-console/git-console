@@ -566,6 +566,16 @@ fn issue_ref(row: &IssueRow, w: usize, ell: &str) -> String {
     }
 }
 
+/// How old an issue row and its data are, for its preview.
+fn issue_age_words(row: &IssueRow, now_ms: i64) -> String {
+    let r = &row.issue.record;
+    format!(
+        "updated {} · data from {} · enter opens the issue",
+        crate::format::ago(now_ms, r.updated_at_ms),
+        crate::format::ago(now_ms, row.issue.fetched_at_ms)
+    )
+}
+
 /// An issue row's AGE (NEX-426): how long the first word that asked me
 /// waits, else the issue's age.
 fn issue_age(row: &IssueRow, now_ms: i64) -> String {
@@ -1317,12 +1327,18 @@ impl NextView {
 
     /// The preview's top block (founder, 2026-11-05): why the row is
     /// next, from the row, at `cols`. Below it, the row's PR.
-    fn preview_top(&self, row: &NextRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn preview_top(
+        &self,
+        row: &NextRow,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::fact;
+        let cols = widths.fact;
         let t = ctx.theme;
         let now = ctx.now_ms;
         let lane = row.lane();
-        let mut lines = super::preview::ref_line(&row.pr, ctx, cols);
+        let mut lines = super::preview::ref_line(&row.pr, ctx, widths.whole);
         lines.push(Line::raw(""));
         let lane_style = lane_style(row, t);
         let mut why: Vec<Span<'static>> = Vec::new();
@@ -1340,28 +1356,33 @@ impl NextView {
             why.push(Span::styled(clean(&text), style));
         }
         lines.extend(fact("Why", why, cols, t));
-        let mut queue = vec![Span::styled(lane_name(lane).to_lowercase(), t.muted)];
-        if let Some(at) = row.asked_at_ms() {
-            queue.push(Span::styled(
-                format!(" · your review asked {}", crate::format::ago(now, at)),
-                t.muted,
-            ));
-        }
+        let mut waits = Vec::new();
         // NEX-343: how long the oldest reply waits on me.
         if let Some(w) = row.replies() {
-            queue.push(Span::styled(
-                format!(" · oldest reply {}", crate::format::ago(now, w.since_ms)),
-                t.muted,
+            waits.push(format!(
+                "oldest reply {}",
+                crate::format::ago(now, w.since_ms)
             ));
         }
         // NEX-372: since when a word asks me.
         if let Some(a) = row.asked() {
-            queue.push(Span::styled(
-                format!(" · asked you {}", crate::format::ago(now, a.first_ms)),
-                t.muted,
-            ));
+            waits.push(format!("asked you {}", crate::format::ago(now, a.first_ms)));
         }
-        lines.extend(fact("Lane", queue, cols, t));
+        let mut queue = Vec::new();
+        if !widths.two() {
+            queue.push(lane_name(lane).to_lowercase());
+            if let Some(at) = row.asked_at_ms() {
+                queue.push(format!("your review asked {}", crate::format::ago(now, at)));
+            }
+        }
+        // Below the rows the lane's head is in sight, and AGE says how
+        // long my review waits: only the other waits show (#642).
+        let label = if widths.two() { "Waits" } else { "Lane" };
+        queue.extend(waits);
+        if !queue.is_empty() {
+            let text = Span::styled(queue.join(" · "), t.muted);
+            lines.extend(fact(label, vec![text], cols, t));
+        }
         if self.snoozed {
             lines.extend(fact(
                 "Snoozed",
@@ -1638,8 +1659,14 @@ impl NextView {
     /// why it is here, its lane, and the issue's Fix and Ship from the
     /// row, as the issues view's preview says them. No read: the issue
     /// view (Enter) has the rest.
-    fn issue_preview_top(&self, row: &IssueRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+    fn issue_preview_top(
+        &self,
+        row: &IssueRow,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> super::preview::Top {
         use super::preview::fact;
+        let cols = widths.fact;
         let t = ctx.theme;
         let r = &row.issue.record;
         let mut parts = vec![
@@ -1653,7 +1680,8 @@ impl NextView {
         if let Some(Some(kind)) = &r.issue_type {
             parts.push(clean(kind));
         }
-        let mut lines = super::preview::padded(&Line::styled(parts.join(" · "), t.muted), cols);
+        let mut lines =
+            super::preview::padded(&Line::styled(parts.join(" · "), t.muted), widths.whole);
         lines.push(Line::raw(""));
         let mut why: Vec<Span<'static>> = Vec::new();
         for (i, (text, tone)) in issue_why(row).into_iter().enumerate() {
@@ -1667,17 +1695,18 @@ impl NextView {
             why.push(Span::styled(text, style));
         }
         lines.extend(fact("Why", why, cols, t));
-        let mut lane = vec![Span::styled(
-            lane_name(Lane::YourIssues).to_lowercase(),
-            t.muted,
-        )];
-        if let Some(at) = row.waits_since_ms() {
-            lane.push(Span::styled(
-                format!(" · asked you {}", crate::format::ago(ctx.now_ms, at)),
-                t.muted,
-            ));
+        let mut lane = Vec::new();
+        if !widths.two() {
+            lane.push(lane_name(Lane::YourIssues).to_lowercase());
         }
-        lines.extend(fact("Lane", lane, cols, t));
+        if let Some(at) = row.waits_since_ms() {
+            lane.push(format!("asked you {}", crate::format::ago(ctx.now_ms, at)));
+        }
+        let label = if widths.two() { "Waits" } else { "Lane" };
+        if !lane.is_empty() {
+            let text = Span::styled(lane.join(" · "), t.muted);
+            lines.extend(fact(label, vec![text], cols, t));
+        }
         if self.snoozed {
             lines.extend(fact(
                 "Snoozed",
@@ -1693,19 +1722,11 @@ impl NextView {
         if let Some(ship) = super::issues::ship_words(&row.issue, t) {
             lines.extend(fact("Ship", ship, cols, t));
         }
-        lines.extend(fact(
-            "Updated",
-            vec![Span::styled(
-                format!(
-                    "{} · data from {} · enter opens the issue",
-                    crate::format::ago(ctx.now_ms, r.updated_at_ms),
-                    crate::format::ago(ctx.now_ms, row.issue.fetched_at_ms)
-                ),
-                t.muted,
-            )],
-            cols,
-            t,
-        ));
+        if !widths.two() {
+            let words = issue_age_words(row, ctx.now_ms);
+            let words = words.strip_prefix("updated ").unwrap_or(&words).to_owned();
+            lines.extend(fact("Updated", vec![Span::styled(words, t.muted)], cols, t));
+        }
         super::preview::Top {
             title: Some(clean(&r.title)),
             lines,
@@ -2740,7 +2761,7 @@ impl Component for NextView {
         if let Some(line) = outside {
             frame.render_widget(line, below);
         }
-        // The preview beside the rows (founder, 2026-11-05); an issue
+        // The preview of the chosen row (founder, 2026-11-05); an issue
         // row's top block alone (NEX-426).
         let body = match (self.chosen(), self.chosen_issue()) {
             (Some(row), _) if self.pane.on() => self.pane.render(
@@ -2754,7 +2775,7 @@ impl Component for NextView {
                 frame,
                 body,
                 |w| self.issue_preview_top(row, ctx, w),
-                super::preview::Below::Key(None),
+                super::preview::Below::Aged(issue_age_words(row, ctx.now_ms)),
                 ctx,
             ),
             _ => body,

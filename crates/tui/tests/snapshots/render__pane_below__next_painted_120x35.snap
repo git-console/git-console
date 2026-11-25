@@ -1,0 +1,50 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 35)"
+---
+ ngt · next                                                                                               synced 3m ago
+ccccc
+
+  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE
+  account  torben@github.com    j/k   move            z snooze/wake   r       sync     : command       d diff
+  showing  6 waiting, 1 snoozed enter open            o browser       /       filter   A activity      C checks
+  oldest   not known            J/K   scroll preview                  tab/1-2 tabs     L landed        p preview
+  filter   none                 esc   back                            f       values   ? all keys      T x-ray
+
+ 1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
+................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+
+       PR                      TITLE                    WHY IT IS HERE                          WHO                 AGE
+  WAITING ON ME  2
+...............ccc
+› ✗ ◦  api-gateway#4812        [new activity] Fix tok⋯  2 workflows wait for approval · re-re⋯  mkoenig             12m
+c.r.....................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+  ! ◦  billing#1204            Handle Stripe webhook ⋯  3 commits since your review             akira               23h
+c.r
+  YOUR MOVE  2
+  ◉ ◦  web-app#9921            [draft] Migrate settin⋯  changes requested · CI failing          lena-s               1h
+c.c.....................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+  ✓ ✓  api-gateway#4807        Add rate-limit headers⋯  blocked: conflicts, behind base         jdoe                 3h
+c.g.g...................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+  MERGING  1
+  ✓ ◦  infra-terraform-m⋯#311  Bump aws provider to 6⋯  in merge queue #2                       (renovate)           5h
+c.g
+  READY TO MERGE  1
+  ✓ ✓  mobile-ios#2210         Cache avatar images on⋯  ready to merge                          nina                 2w
+c.g.g...................................................gggggggggggggg
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Fix token refresh race in session middleware   org/api-gateway#4812 · mkoenig · open · opened 5d ago
+ Why     2 workflows wait for approval · re-review asked     CI      ✗ failing · 2m ago
+.........yyyyyyyyyyyyyyyyyyyyyyyyyyyyy...............................r
+ New     activity you have not read                          Review  ◦ review required · asked: org/platform
+.........cccccccccccccccccccccccccc
+ Merge   ? not known (not read for this head yet)            Size    not known (not read for this head yet) · 1 open
+                                                                     thread
+ The refresh held the lock across the await, so a second refresh waited for the first.
+ updated 12m ago · 3 comments · data from 2m ago · detail from 1m ago
