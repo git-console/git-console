@@ -1827,7 +1827,7 @@ impl DiffView {
     /// one viewed on GitHub, `V` takes that mark off. All are sent when
     /// the diff leaves, after one question.
     fn mark_file(&mut self) {
-        let (Some(i), Some(d)) = (self.file_at(self.top.get()), self.diff.clone()) else {
+        let (Some(i), Some(d)) = (self.file_here(), self.diff.clone()) else {
             return self.note("no file on screen");
         };
         let head = &d.diff.head_oid;
@@ -2435,6 +2435,18 @@ impl DiffView {
             return None;
         }
         s.files.partition_point(|&f| f <= at).checked_sub(1)
+    }
+
+    /// The file a key acts on (#664): the one on top; above the first
+    /// file, the first whose header is on screen.
+    fn file_here(&self) -> Option<usize> {
+        let top = self.top.get();
+        self.file_at(top).or_else(|| {
+            let s = self.shown();
+            let end = top + self.page.get();
+            let seen = |i: &usize| s.files[*i] > top && s.files[*i] <= end;
+            (0..s.files.len()).find(|i| seen(i) && !self.search_folds_file(*i))
+        })
     }
 
     /// Where `/` matched in the rows on screen (NEX-296): the last answer
@@ -3457,7 +3469,7 @@ impl DiffView {
 
     /// `E` (NEX-206): the whole file on top, or only its hunks again.
     fn toggle_whole(&mut self) -> Option<Command> {
-        let Some(i) = self.file_at(self.top.get()) else {
+        let Some(i) = self.file_here() else {
             self.note("no file on screen");
             return None;
         };
@@ -6978,9 +6990,7 @@ impl Component for DiffView {
                     && self.node_id.is_some()
                     && self.current
                     && !self.files().is_empty()
-                    && self
-                        .file_at(self.top.get())
-                        .is_none_or(|i| self.markable(i))
+                    && self.file_here().is_none_or(|i| self.markable(i))
             }
             ACT => self.node_id.is_some() && self.shown().threads > 0,
             _ => true,
@@ -7230,7 +7240,7 @@ impl Component for DiffView {
             // GitHub's compare of the two versions: a link to one file in
             // it needs a SHA-256 of its path, which ngt has no crate for.
             (PATH, _) => {
-                let Some(i) = self.file_at(self.top.get()) else {
+                let Some(i) = self.file_here() else {
                     self.note("no file on screen");
                     return Action::Consumed;
                 };
@@ -8833,6 +8843,42 @@ mod tests {
         // A new diff for the same head keeps the marks.
         v.set_diff(view().diff.unwrap(), true);
         assert_eq!(v.file_viewed, [Some(Seen), None, Some(Seen)]);
+    }
+
+    /// #664: above the first file (the generated files' row), `T`, `E` and
+    /// `V` act on the first file on screen; a file `/` folds is not it.
+    #[test]
+    fn keys_at_the_top_of_a_diff_act_on_the_first_file_on_screen() {
+        let mut v = view();
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![
+                    file("Cargo.lock", "@@ -1 +1 @@\n-a\n+b"),
+                    file("src/a.rs", "@@ -1 +1 @@\n-m\n+n"),
+                ],
+                files_total: 2,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        v.page.set(20);
+        v.top.set(0);
+        assert_eq!((v.file_at(0), v.file_here()), (None, Some(0)));
+        let action = v.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        assert!(matches!(action, Action::Push(_)), "the path view opens");
+        press(&mut v, KeyCode::Char('E'));
+        assert_ne!(said(&v), Some("no file on screen"));
+        v.node_id = Some("PR_1".into());
+        press(&mut v, KeyCode::Char('V'));
+        assert_ne!(said(&v), Some("no file on screen"));
+        // No file header on screen: no file.
+        v.top.set(0);
+        v.page.set(0);
+        assert_eq!(v.file_here(), None);
     }
 
     /// NEX-156: generated files are folded; `z` shows them and keeps the

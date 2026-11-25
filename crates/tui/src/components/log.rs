@@ -445,7 +445,7 @@ impl LogView {
         // (NEX-157); what to do about a running job stays here.
         if self.not_ready {
             out.push(Line::styled(
-                " The job still runs: GitHub writes its log when it ends. r reads again.",
+                " The job still runs: GitHub writes its log when it ends. r syncs.",
                 t.warn,
             ));
         } else if let Some(e) = &self.error {

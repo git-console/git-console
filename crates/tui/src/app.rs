@@ -1975,7 +1975,7 @@ impl App {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).
                 self.handle_action(Action::Top(Box::new(
-                    crate::components::next::NextView::new(),
+                    crate::components::next::NextView::new().with_viewer(self.account.as_deref()),
                 )));
                 return Ok(());
             }

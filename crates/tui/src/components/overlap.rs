@@ -722,11 +722,11 @@ impl OverlapView {
                 form::no_match("PR", query, "", &[], t)
             }
             Row::NoGroup => match (map.prs, map.not_known.len()) {
-                (0, _) => form::says("No open PR in your sections", &[("r", "reads again")], t),
+                (0, _) => form::says("No open PR in your sections", &[("r", "syncs")], t),
                 (_, 0) => form::says("No two open PRs on one base change the same file", &[], t),
                 _ => form::says(
                     "No two open PRs whose files are known change the same file",
-                    &[("r", "reads again")],
+                    &[("r", "syncs")],
                     t,
                 ),
             },

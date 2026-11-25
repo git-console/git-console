@@ -253,6 +253,8 @@ pub struct SearchView {
     queries: Arc<AtomicU64>,
     /// The query the results are for.
     shown: String,
+    /// It has terms, not only qualifiers (`author:me`).
+    terms: bool,
     found: Option<Arc<Found>>,
     error: Option<String>,
     /// The error is the query's: it does not parse.
@@ -305,6 +307,7 @@ impl SearchView {
             sent: Cell::new(0),
             queries,
             shown: String::new(),
+            terms: false,
             found: None,
             error: None,
             usage: false,
@@ -356,6 +359,15 @@ impl SearchView {
                 let mut lines = super::preview::ref_line(&h.pr, ctx, cols);
                 lines.push(Line::raw(""));
                 let label = match h.field {
+                    // No term was asked for (`author:me`, #664): no place.
+                    None if !self.terms => {
+                        return super::preview::Top {
+                            title: None,
+                            lines,
+                            size: None,
+                            size_later: false,
+                        };
+                    }
                     Some(Field::Title) => "in the title",
                     Some(Field::Body) => "in the description",
                     Some(Field::Comment) => "in a comment",
@@ -392,12 +404,14 @@ impl SearchView {
                 head.push(Self::commit_pr(c));
                 let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);
                 lines.push(Line::raw(""));
-                lines.extend(fact(
-                    "Match",
-                    Self::snippet_spans("in the commit's first line", None, &c.snippet, t),
-                    cols,
-                    t,
-                ));
+                if !c.snippet.parts.is_empty() {
+                    lines.extend(fact(
+                        "Match",
+                        Self::snippet_spans("in the commit's first line", None, &c.snippet, t),
+                        cols,
+                        t,
+                    ));
+                }
                 super::preview::Top {
                     title: Some(c.headline.clone()),
                     lines,
@@ -745,6 +759,10 @@ impl SearchView {
         ctx: &Ctx<'_>,
     ) -> Line<'static> {
         let t = ctx.theme;
+        // Nothing to show: no label either (#664).
+        if s.parts.is_empty() {
+            return Line::default();
+        }
         let mut runs: Vec<(String, bool)> = Vec::new();
         if s.cut_start {
             runs.push((t.icons.ellipsis.to_owned(), false));
@@ -1066,9 +1084,9 @@ impl Component for SearchView {
                 // Core's grammar names the repos asked for; the time
                 // does not change them. A query that does not parse has
                 // no answer, only an error.
-                self.asked = ngt_core::search::Query::parse(&self.shown, 0)
-                    .map(|q| q.full_repos().map(str::to_owned).collect())
-                    .unwrap_or_default();
+                let asked = ngt_core::search::Query::parse(&self.shown, 0).unwrap_or_default();
+                self.asked = asked.full_repos().map(str::to_owned).collect();
+                self.terms = !asked.terms.is_empty();
                 self.error = None;
                 let at = self.list.placed(gone, self.len(), hit, |key| {
                     (0..self.len()).find(|&i| self.item(i).is_some_and(|i| Self::is(&i, key)))

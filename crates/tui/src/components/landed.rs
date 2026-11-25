@@ -1688,13 +1688,8 @@ impl LandedView {
                 format!("{} {}", clean(&row.repo), short(&row.oid))
             }
         }];
-        let who = row
-            .pr_facts
-            .as_ref()
-            .map_or(row.author_login.as_deref(), |facts| {
-                facts.author_login.as_deref()
-            });
-        head.push(super::text::author(who));
+        let (who, kind) = author_of(row);
+        head.push(super::text::author_in_text(who, kind));
         if let Some(actor) = self.merged_by(row, who) {
             head.push(format!("merged by {}", clean(actor)));
         }
@@ -1924,13 +1919,13 @@ impl LandedView {
         // day heads name it.
         let when = super::feed::when(row.landed_at_ms, ctx.now_ms, &self.tz);
         let mut details = vec![when, clean(&row.repo), short(&row.oid)];
-        let who = row
-            .pr_facts
-            .as_ref()
-            .map_or(row.author_login.as_deref(), |facts| {
-                facts.author_login.as_deref()
-            });
-        details.push(format!("by {}", super::text::author(who)));
+        let (who, kind) = author_of(row);
+        let (by, bare) = (
+            super::text::author_in_text(who, kind),
+            super::text::author(who),
+        );
+        let at = details.len();
+        details.push(format!("by {by}"));
         // Who merged it, when not the author.
         if let Some(actor) = self.merged_by(row, who) {
             details.push(format!("merged by {}", clean(actor)));
@@ -1964,6 +1959,18 @@ impl LandedView {
         if row.kind == "force_push" {
             first.push(Span::styled(" · ", t.muted));
             first.push(Span::styled("force push", t.notable));
+        }
+        // The bot mark gives way when it alone takes one more row: a short
+        // screen needs the rows for why the commit is red (#664).
+        if by != bare {
+            details[at] = format!("by {bare}");
+            let mut without = first.clone();
+            without[0] = Span::styled(format!(" {}", details.join(" · ")), t.muted);
+            let rows =
+                |spans: &[Span<'static>]| wrap_indented(&Line::from(spans.to_vec()), cols).len();
+            if rows(&without) < rows(&first) {
+                first = without;
+            }
         }
         // CI and what came of the change: its state in its tone, the
         // time against the window's median, a revert in the notable tone.

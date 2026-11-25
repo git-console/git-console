@@ -857,16 +857,28 @@ impl XrayView {
             let Some(c) = self.list().map(|l| &l.commits[i]) else {
                 continue;
             };
-            w.author = w.author.max(width(&Self::author(c)));
+            w.author = w.author.max(width(&self.author(c)));
             w.size = w.size.max(width(&Self::size(c, "-")));
             w.files = w.files.max(width(&Self::files(c, "?")));
         }
         w
     }
 
-    /// Who wrote a commit.
-    fn author(c: &ngt_core::xray::Commit) -> String {
-        super::text::author(c.author_login.as_deref().or(c.author_name.as_deref()))
+    /// Who wrote a commit. GitHub gives a bot's commit no account: its git
+    /// name is the app's, `dependabot[bot]`. The PR's author that GitHub
+    /// types as that bot is shown as its other rows show it (#664); a
+    /// name alone makes no bot.
+    fn author(&self, c: &ngt_core::xray::Commit) -> String {
+        let name = c.author_name.as_deref();
+        let app = name.and_then(|n| n.strip_suffix("[bot]"));
+        if c.author_login.is_none()
+            && self.pr.author_kind == ngt_proto::AuthorKind::Bot
+            && app.is_some()
+            && app == self.pr.author_login.as_deref()
+        {
+            return super::text::author_label(app, self.pr.author_kind).0;
+        }
+        super::text::author(c.author_login.as_deref().or(name))
     }
 
     /// `+12 −3`; `minus`: the theme's minus sign.
@@ -977,7 +989,7 @@ impl XrayView {
         match &self.tree.groups[g].kind {
             Kind::Commit(i) => self.list().map_or_else(Vec::new, |l| {
                 let c = &l.commits[*i];
-                vec![short(&c.oid), clean(&c.headline), Self::author(c)]
+                vec![short(&c.oid), clean(&c.headline), self.author(c)]
             }),
             Kind::Gone(oid) => vec![short(oid)],
             Kind::NotKnown(_) => Vec::new(),
@@ -1709,7 +1721,7 @@ impl XrayView {
                 if self.reading {
                     said.push_str(&format!(", reading again{}", t.icons.ellipsis));
                 } else {
-                    said.push_str(": r reads them again");
+                    said.push_str(": r syncs them");
                 }
                 out.push(Line::styled(said, t.warn));
             } else {
@@ -1720,7 +1732,7 @@ impl XrayView {
         if self.list().is_some() {
             match self.stored.as_ref().and_then(|s| s.versions.as_ref()) {
                 None if self.reading => {}
-                None => out.push(Line::styled(" versions not read · r reads them", t.muted)),
+                None => out.push(Line::styled(" versions not read · r syncs them", t.muted)),
                 Some(v) if !v.unplaced_reviews.is_empty() => out.push(Line::styled(
                     format!(
                         " {} on commits not known",
@@ -2166,7 +2178,7 @@ impl XrayView {
                             lead.push(Span::raw(cell(&c.headline, w.title, ell)));
                         }
                         for (cells, text) in [
-                            (w.author, Self::author(c)),
+                            (w.author, self.author(c)),
                             (w.age, ago(ctx.now_ms, at)),
                             (w.size, Self::size(c, t.icons.minus)),
                             (w.files, Self::files(c, t.icons.unknown)),

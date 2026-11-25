@@ -2223,6 +2223,16 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Above the first file of a diff (the row of generated files), `T`, `E`
+  and `V` act on the first file on screen; before, they said "no file on
+  screen" (#664).
+- The overlap map, a running job's log and the x-ray views say "r syncs",
+  as `r` reads from GitHub there (#664).
+- Landed's preview and detail say that a bot wrote a landing, and the
+  x-ray of a bot's PR shows its commits as it shows the bot (#664).
+- A search with only qualifiers (`author:lena`) no longer says "each term
+  in another place", and no line shows a label alone (#664).
+- `:next`'s preview of your own issue says "you" (#664).
 - Agent records say how old a PR's `ci` state is. GitHub deletes old CI
   history, and ngt then keeps the state it saw for that head. The TUI
   showed that state with its own age (`as of 3 months ago`), but the

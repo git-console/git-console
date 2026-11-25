@@ -630,6 +630,8 @@ fn issue_who(row: &IssueRow) -> String {
 }
 
 pub struct NextView {
+    /// The viewer's login.
+    me: Option<String>,
     shown: Option<Arc<Shown>>,
     syncing: bool,
     problem: Option<String>,
@@ -972,8 +974,16 @@ impl NextView {
         crate::fx::tint(*change, start, ctx.now_ms, under, ctx.theme).colour
     }
 
+    /// The account (`login@host`): the issue preview says "you" for the
+    /// viewer's own issues, as the issues view does (#664).
+    pub fn with_viewer(mut self, account: Option<&str>) -> Self {
+        self.me = account.and_then(|a| a.split('@').next()).map(str::to_owned);
+        self
+    }
+
     pub fn new() -> Self {
         Self {
+            me: None,
             shown: None,
             syncing: false,
             problem: None,
@@ -1631,7 +1641,10 @@ impl NextView {
         let r = &row.issue.record;
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
-            super::issues::who(r.author_login.as_deref(), r.author_kind),
+            match r.author_login.as_deref() {
+                Some(a) if Some(a) == self.me.as_deref() => "you".to_owned(),
+                login => super::issues::who(login, r.author_kind),
+            },
             row.issue.standing().words().to_owned(),
         ];
         if let Some(Some(kind)) = &r.issue_type {
@@ -2533,6 +2546,9 @@ impl Component for NextView {
         if let Update::Values(values) = event {
             self.values = values.clone();
         }
+        if let Update::Account { label, .. } = event {
+            self.me = label.split('@').next().map(str::to_owned);
+        }
         if let Update::Next {
             shown,
             syncing,
@@ -2831,5 +2847,23 @@ impl Component for NextView {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+
+    /// #664: the first account can come after the view opened. (Another
+    /// account closes the view.)
+    #[test]
+    fn the_first_account_can_come_after_the_view() {
+        let mut v = NextView::new().with_viewer(None);
+        assert_eq!(v.me, None);
+        v.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        assert_eq!(v.me.as_deref(), Some("torben"));
     }
 }

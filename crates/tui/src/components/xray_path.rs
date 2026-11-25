@@ -591,7 +591,7 @@ impl PathView {
         });
         match state {
             State::Complete => (age, false),
-            State::NotRead => (" · not read: r reads it".to_owned(), true),
+            State::NotRead => (" · not read: r syncs it".to_owned(), true),
             State::Partial => (format!("{age} · not whole"), true),
             State::Cut => (format!("{age} · cut"), true),
             State::Unknown => (format!("{age} · unknown"), true),
@@ -924,7 +924,7 @@ impl PathView {
                 },
                 Tone::Warn,
             ),
-            Verdict::NotRead => ("not read: r reads it".into(), Tone::Warn),
+            Verdict::NotRead => ("not read: r syncs it".into(), Tone::Warn),
         }
     }
 
@@ -1053,7 +1053,7 @@ impl PathView {
                     }
                     Sec::Open => "no open PR whose files are known touches it",
                     Sec::Merged | Sec::Hands | Sec::Co if v.merged.state == State::NotRead => {
-                        "not read: r reads the merged PRs"
+                        "not read: r syncs the merged PRs"
                     }
                     Sec::Merged => "no merged PR touched it in the window",
                     Sec::Hands => "no merged PR on it, so no hands",

@@ -15943,6 +15943,23 @@ mod landed_view {
         assert!(!screen.contains("history not complete yet"), "{screen}");
     }
 
+    /// #664: the preview and the detail say that a bot wrote a landing, as
+    /// its author column does.
+    #[test]
+    fn a_bots_landing_says_so_in_every_place() {
+        for preview in [true, false] {
+            let mut h = opened(IconSet::Unicode);
+            if !preview {
+                h = h.no_preview();
+            }
+            let mut f = feed();
+            f.rows[0].pr_facts = f.rows[1].pr_facts.clone();
+            h.app.update(&Update::Landed(Box::new(f)));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("renovate (bot)"), "{screen}");
+        }
+    }
+
     /// Each state reads as itself: unknown is never shown as passing or
     /// as a direct push; a failing commit names its workflows.
     #[test]
@@ -20610,6 +20627,38 @@ mod ci_board_scroll {
 mod search_view {
     use super::*;
 
+    /// #664: a query with only qualifiers (`author:`) asks for no term: no
+    /// hit says where its terms are, and no line is a label alone.
+    #[test]
+    fn a_query_without_terms_names_no_place() {
+        use ngt_core::search::Snippet;
+        let shown = |query: &str| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            search_for(&mut h, query);
+            searches(&mut h);
+            let mut f = found();
+            f.hits.truncate(1);
+            (f.hits[0].field, f.hits[0].snippet) = (None, Snippet::default());
+            f.commits.truncate(1);
+            f.commits[0].snippet = Snippet::default();
+            answered(&mut h, 1, f);
+            h.press(KeyCode::Esc);
+            let pr = h.screen(200, 50);
+            h.press(KeyCode::Down);
+            (pr, h.screen(200, 50))
+        };
+        let (pr, commit) = shown("author:lena");
+        for screen in [&pr, &commit] {
+            assert!(!screen.contains("each term in another place"), "{screen}");
+            assert!(!screen.contains(" Match "), "{screen}");
+            let label = |l: &str| l.split('│').next().unwrap().trim_matches(['"', ' ']) == "commit";
+            assert!(!screen.lines().any(label), "{screen}");
+        }
+        // With terms no index holds together, the pane says so.
+        let (pr, _) = shown("token refresh");
+        assert!(pr.contains("each term in another place"), "{pr}");
+    }
+
     #[test]
     fn commit_search_shows_unknown_pr_links_as_unknown() {
         use ngt_core::landed::PrLink;
@@ -22417,6 +22466,34 @@ mod next_view {
         let mut h = opened(icons);
         answered(&mut h, issues_shown(), false, None);
         h
+    }
+
+    /// #664: the preview of an issue says "you" for its viewer's own, as
+    /// the issues view does.
+    #[test]
+    fn the_preview_of_my_issue_says_you() {
+        let shown = |account: Option<&str>| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            if let Some(label) = account {
+                h.app.update(&Update::Account {
+                    label: label.into(),
+                    previous: None,
+                });
+            }
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "next");
+            h.press(KeyCode::Enter);
+            answered(&mut h, issues_shown(), false, None);
+            h.screen(200, 50);
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.screen(200, 50)
+        };
+        let mine = shown(Some("torben@github.com"));
+        assert!(mine.contains("#4788 · you · open"), "{mine}");
+        let other = shown(Some("ana-oc@github.com"));
+        assert!(other.contains("#4788 · torben · open"), "{other}");
     }
 
     #[test]
@@ -27416,7 +27493,21 @@ mod change_areas {
         })));
         let screen = h.screen(100, 12);
         assert!(screen.contains("No two open PRs whose files are known change the same file"));
+        // #664: `r` reads from GitHub there (`keys.md`).
+        assert!(screen.contains("r syncs"), "{screen}");
         assert!(screen.contains("NOT KNOWN  2"), "{screen}");
+        h.app.update(&Update::Overlap(std::sync::Arc::new(Map {
+            groups: vec![],
+            problems: vec![],
+            not_known: vec![],
+            prs: 0,
+            ..map()
+        })));
+        let screen = h.screen(100, 12);
+        assert!(
+            screen.contains("No open PR in your sections · r syncs"),
+            "{screen}"
+        );
     }
 
     /// Enter opens the chosen PR, a member or one not known; `j` moves
@@ -28355,6 +28446,45 @@ mod xray_view {
         }
     }
 
+    /// #664: GitHub gives a bot's commit no account, and its git name is
+    /// the app's. In its own PR it shows as the PR's author does; a
+    /// name alone makes no bot.
+    #[test]
+    fn a_bots_commit_shows_as_its_prs_author() {
+        let shown = |kind, login: &str| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Enter);
+            let mut v = pr();
+            v.summary.author_login = Some(login.into());
+            v.summary.author_kind = kind;
+            h.app.update(&Update::Pr(Box::new(v)));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('T'));
+            let mut s = stored();
+            for c in &mut s.commits.as_mut().unwrap().commits {
+                c.author_login = None;
+                c.author_name = Some("dependabot[bot]".into());
+            }
+            h.app.update(&Update::Xray {
+                id: pr().summary.id,
+                stored: std::sync::Arc::new(s),
+                reading: false,
+                files_of: None,
+            });
+            h.screen(200, 50)
+        };
+        let own = shown(ngt_proto::AuthorKind::Bot, "dependabot");
+        assert!(own.contains("(dependabot)"), "{own}");
+        assert!(!own.contains("dependabot[bot]"), "{own}");
+        for (kind, login) in [
+            (ngt_proto::AuthorKind::User, "dependabot"),
+            (ngt_proto::AuthorKind::Bot, "renovate"),
+        ] {
+            let other = shown(kind, login);
+            assert!(other.contains("dependabot[bot]"), "{other}");
+        }
+    }
+
     /// The PR view, `T`, and the session's answer.
     pub(super) fn tree(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
@@ -28479,7 +28609,7 @@ mod xray_view {
         assert!(top.contains("2h ago"), "{screen}");
         assert!(!top.contains("1m ago"), "{screen}");
         assert!(
-            screen.contains("commits read 2h ago · for an older base: r reads them again"),
+            screen.contains("commits read 2h ago · for an older base: r syncs them"),
             "{screen}"
         );
         assert!(!screen.contains("versions not read"), "{screen}");
@@ -28498,7 +28628,7 @@ mod xray_view {
             "{screen}"
         );
         assert!(!screen.contains("older base"), "{screen}");
-        assert!(!screen.contains("r reads them again"), "{screen}");
+        assert!(!screen.contains("r syncs them"), "{screen}");
     }
 
     /// Commit b, the gone commit and the unknown threads unfolded.
@@ -30013,7 +30143,7 @@ mod xray_view {
     fn a_list_without_versions_says_so() {
         let screen = tree(IconSet::Unicode).screen(120, 24);
         assert!(
-            screen.contains("versions not read · r reads them"),
+            screen.contains("versions not read · r syncs them"),
             "{screen}"
         );
     }
@@ -32604,7 +32734,7 @@ mod xray_path_view {
             "{screen}"
         );
         assert!(
-            screen.contains("not read: r reads the merged PRs"),
+            screen.contains("not read: r syncs the merged PRs"),
             "{screen}"
         );
         assert!(
