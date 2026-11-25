@@ -10890,6 +10890,12 @@ mod issues {
     /// the account; the next good read recovers.
     #[tokio::test]
     async fn a_failed_tab_read_changes_nothing() {
+        // Its own clock: the one above moves with every other test, and a
+        // backoff can be 1 s long (#710).
+        static NOW: AtomicI64 = AtomicI64::new(1_800_000_000_000);
+        fn clock() -> i64 {
+            NOW.fetch_add(1, Ordering::SeqCst)
+        }
         let cases = [
             (
                 "forbidden",
@@ -10964,6 +10970,7 @@ mod issues {
                 )
                 .unwrap(),
             );
+            NOW.fetch_add(60_000, Ordering::SeqCst);
             let failure = sync_tab(&fault, &cache, &tab(), clock, 0, Asked::user(), None)
                 .await
                 .unwrap_err();
