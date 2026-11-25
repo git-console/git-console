@@ -24821,6 +24821,9 @@ async fn back_on_an_account_its_dropped_walk_holds_no_claim() {
         .await;
     run.until(|u| issue_tab(u, &assigned).is_some_and(|(n, _)| n == [103, 102, 101]))
         .await;
+    // Bob's scheduled sync is refused too. An `r` at that very moment
+    // counts as that sync, so wait for its end first.
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
     // `r` syncs at most once per 5 s.
     tokio::time::sleep(schedule::MANUAL_GAP).await;
     run.send(Command::Refresh).await;
