@@ -1888,6 +1888,30 @@ async fn a_rebuild_keeps_the_viewers_triage_decisions() {
     wait_until_closed(&path);
     assert_eq!(rows(&path), before, "other scopes");
 
+    // `leaves` in another shape: the decision stays, with none.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        r#"INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, fingerprint, writes_json)
+           VALUES ('issue:gh:5:8', 'staged', 98, 50, 'seen',
+                   '[{"write":"lock","leaves":{"v":2}}]')"#,
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(c.rebuilt(), Some(Rebuilt::Owner));
+    let read = c.triage_staged().await.unwrap();
+    assert_eq!(read.len(), 2, "{read:?}");
+    assert_eq!(read[1].writes, [Write::Lock]);
+    assert!(read[1].leaves().is_empty());
+    c.unstage_triage(vec![(issue(8), None)]).await.unwrap();
+    drop(c);
+    wait_until_closed(&path);
+    let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    assert_eq!(rows(&path), before, "as before that row");
+    drop(c);
+    wait_until_closed(&path);
+
     // A newer ngt's cache, with a kind of write this build does not know.
     let conn = Connection::open(&path).unwrap();
     conn.execute(
@@ -26370,10 +26394,333 @@ mod triage {
         }
     }
 
-    /// Review of #679: an issue of another host names a repo. The words go
+    /// #747: what a staged inverse does not take back is stored with it: it
+    /// outlives a restart, a claim and a release, a comment added, a write
+    /// dropped and a restore, and goes with the inverse's last write. A
+    /// decision stored before reads as before, and an ngt from before reads
+    /// the new one.
+    #[tokio::test]
+    async fn what_an_inverse_leaves_is_stored() {
+        let dir = Dir::new("triage-leaves");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 7,
+            number: 1,
+        };
+        let comment = Write::Comment {
+            body: "Sorry".into(),
+            asks_info: false,
+        };
+        let label = Write::RemoveLabels {
+            names: vec!["bug".into()],
+        };
+        let inverse = vec![label.clone(), Write::Reopen, Write::Unlock];
+        let stage = crate::triage::Stage {
+            id: id.clone(),
+            seen_updated: "t".into(),
+            writes: inverse.clone(),
+            leaves: vec!["the comment".into(), "the type".into()],
+        };
+        cache
+            .stage_decisions(vec![stage.clone()], NOW)
+            .await
+            .unwrap();
+        // As an ngt from before #747 reads it.
+        let json: String = Connection::open(cache.path())
+            .unwrap()
+            .query_row("SELECT writes_json FROM issue_triage", [], |r| r.get(0))
+            .unwrap();
+        let old: Vec<Write> = serde_json::from_str(&json).unwrap();
+        assert_eq!(old, inverse);
+        drop(cache);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let now = || async {
+            let s = cache.triage_staged().await.unwrap().remove(0);
+            (s.writes.clone(), s.leaves())
+        };
+        let says = stage.leaves.clone();
+        assert_eq!(now().await, (inverse.clone(), says.clone()), "restarted");
+        let s = cache.triage_staged().await.unwrap().remove(0);
+        assert!(
+            cache
+                .claim_triage(id.clone(), s.seq, s.decided_at_ms)
+                .await
+                .unwrap()
+        );
+        cache
+            .release_triage(id.clone(), s.seq, false)
+            .await
+            .unwrap();
+        assert_eq!(now().await, (inverse.clone(), says.clone()), "released");
+        let set =
+            |writes: &[Write]| cache.stage_triage(id.clone(), "t".into(), writes.to_vec(), NOW);
+        for writes in [
+            vec![comment.clone(), label.clone(), Write::Reopen, Write::Unlock],
+            vec![label.clone(), Write::Unlock],
+            vec![label.clone()],
+        ] {
+            set(&writes).await.unwrap();
+            assert_eq!(now().await, (writes, says.clone()));
+        }
+        // Another decision; `u` takes it back.
+        let before = set(std::slice::from_ref(&comment)).await.unwrap().unwrap();
+        assert_eq!(now().await, (vec![comment.clone()], vec![]));
+        // The label alone, decided again: not that inverse.
+        set(std::slice::from_ref(&label)).await.unwrap();
+        assert_eq!(now().await, (vec![label.clone()], vec![]));
+        cache
+            .unstage_triage(vec![(id.clone(), Some(before))])
+            .await
+            .unwrap();
+        assert_eq!(now().await, (vec![label], says), "restored");
+        // Stored before #747.
+        cache
+            .call(|conn| {
+                conn.execute(
+                    "UPDATE issue_triage SET writes_json = '[{\"write\":\"reopen\"}]'",
+                    [],
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(now().await, (vec![Write::Reopen], vec![]));
+    }
+
+    /// #747: the prune keeps a repo the Triage tab read in the last 30 days,
+    /// also with no stored issue: else the tab says that it can triage no
+    /// repo. One it read before that leaves.
+    #[tokio::test]
+    async fn the_prune_keeps_a_triage_repo_with_no_issue() {
+        let dir = Dir::new("triage-prune-repo");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW)
+            .await
+            .unwrap();
+        for (day, kept) in [(0, true), (30, true), (31, false)] {
+            cache.prune(NOW + day * DAY, Vec::new()).await.unwrap();
+            let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+            assert_eq!(q.triaged() == 1, kept, "day {day}");
+        }
+    }
+
+    /// #645: the transactions that stage, claim, take back and settle a
+    /// decision commit with `synchronous = FULL` (2) and `fullfsync`; after
+    /// each, also after a failed one, the connection is as before (1, 0).
+    /// Inside an open transaction the change is refused, and nothing runs.
+    #[tokio::test]
+    async fn the_decisions_commits_are_durable() {
+        let dir = Dir::new("triage-durable");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 7,
+            number: 1,
+        };
+        // What each commit runs with, seen from inside its transaction: no
+        // pragma changes there.
+        let on = |table: &'static str, ops: &'static [&'static str]| {
+            cache.call(move |conn| {
+                conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS seen (op, sync, full)")
+                    .unwrap();
+                for op in ops {
+                    conn.execute_batch(&format!(
+                        "CREATE TEMP TRIGGER {table}_{op} AFTER {op} ON main.{table} BEGIN
+                           INSERT INTO seen SELECT '{op}', s.synchronous, f.fullfsync
+                           FROM pragma_synchronous s, pragma_fullfsync f;
+                         END"
+                    ))
+                    .unwrap();
+                }
+                Ok(())
+            })
+        };
+        on("issue_triage", &["INSERT", "UPDATE", "DELETE"])
+            .await
+            .unwrap();
+        on("issue_triage_asked", &["INSERT"]).await.unwrap();
+        // The writes seen since the last look, and the state between jobs.
+        let seen = || async {
+            cache
+                .call(|conn| {
+                    let mut s = conn
+                        .prepare("SELECT op, sync, full FROM seen ORDER BY rowid")
+                        .unwrap();
+                    let rows: Vec<(String, i64, i64)> = s
+                        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                        .unwrap()
+                        .map(|r| r.unwrap())
+                        .collect();
+                    drop(s);
+                    conn.execute_batch("DELETE FROM seen").unwrap();
+                    let after = |p| conn.pragma_query_value(None, p, |r| r.get::<_, i64>(0));
+                    let after = (after("synchronous").unwrap(), after("fullfsync").unwrap());
+                    Ok((rows, after))
+                })
+                .await
+                .unwrap()
+        };
+        let durable = |ops: &[&str]| {
+            let rows = ops
+                .iter()
+                .map(|o| ((*o).to_owned(), 2, 1))
+                .collect::<Vec<_>>();
+            (rows, (1, 0))
+        };
+        let stage = || cache.stage_triage(id.clone(), "t".into(), vec![Write::Lock], NOW);
+        assert_eq!(seen().await, durable(&[]), "as opened");
+        stage().await.unwrap();
+        assert_eq!(seen().await, durable(&["INSERT"]), "staged");
+        let before = stage().await.unwrap().unwrap();
+        assert_eq!(seen().await, durable(&["UPDATE"]), "staged again");
+        cache
+            .unstage_triage(vec![(id.clone(), Some(before.clone()))])
+            .await
+            .unwrap();
+        assert_eq!(seen().await, durable(&["DELETE", "INSERT"]), "taken back");
+        let (seq, at) = (before.seq, before.decided_at_ms);
+        assert!(cache.claim_triage(id.clone(), seq, at).await.unwrap());
+        assert_eq!(seen().await, durable(&["UPDATE"]), "claimed");
+        cache.release_triage(id.clone(), seq, false).await.unwrap();
+        assert_eq!(seen().await, durable(&["UPDATE"]), "staged after the send");
+        assert!(cache.claim_triage(id.clone(), seq, at).await.unwrap());
+        cache.release_triage(id.clone(), seq, true).await.unwrap();
+        assert_eq!(seen().await, durable(&["UPDATE", "DELETE"]), "sent");
+        cache.record_triage_ask(id.clone(), NOW).await.unwrap();
+        assert_eq!(seen().await, durable(&["INSERT"]), "asked");
+        // A failed claim.
+        let staged = || async {
+            stage().await.unwrap();
+            seen().await;
+            cache.triage_staged().await.unwrap().remove(0).seq
+        };
+        let seq = staged().await;
+        cache
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TEMP TRIGGER fails BEFORE UPDATE ON main.issue_triage
+                     BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(cache.claim_triage(id.clone(), seq, NOW).await.is_err());
+        assert_eq!(seen().await, durable(&[]), "after an error");
+        // A panic in the job.
+        let panics = cache
+            .call(|conn| {
+                let run = std::panic::AssertUnwindSafe(|| {
+                    super::super::triage::durable(conn, |_| -> crate::Result<()> { panic!("x") })
+                });
+                Ok(std::panic::catch_unwind(run).is_err())
+            })
+            .await
+            .unwrap();
+        assert!(panics);
+        assert_eq!(seen().await, durable(&[]), "after a panic");
+        // Inside a transaction: refused before the write.
+        let ran = cache
+            .call(|conn| {
+                conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                let mut ran = false;
+                let got = super::super::triage::durable(conn, |_| {
+                    ran = true;
+                    Ok(())
+                });
+                conn.execute_batch("ROLLBACK").unwrap();
+                Ok((got.is_err(), ran))
+            })
+            .await
+            .unwrap();
+        assert_eq!(ran, (true, false));
+        assert_eq!(seen().await, durable(&[]), "after a refusal");
+        // Checkpoints: every connection that can run one.
+        let full = |conn: &mut Connection| {
+            let on = conn.pragma_query_value(None, "checkpoint_fullfsync", |r| r.get::<_, i64>(0));
+            Ok(on.unwrap())
+        };
+        assert_eq!(cache.call(full).await.unwrap(), 1, "the writer");
+        assert_eq!(cache.read(full).await.unwrap(), 1, "the reader");
+    }
+
+    /// Review of #754: a batch is one commit, all or none, and so is its
+    /// undo.
+    #[tokio::test]
+    async fn a_batch_of_decisions_is_one_commit() {
+        let dir = Dir::new("triage-batch");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let id = |n| IssueId {
+            host: Host::github_com(),
+            repo_db_id: 7,
+            number: n,
+        };
+        let batch = |writes: fn(u64) -> Vec<Write>| {
+            (1..=3)
+                .map(|n| crate::triage::Stage {
+                    id: id(n),
+                    seen_updated: "t".into(),
+                    writes: writes(n),
+                    leaves: Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let staged = || async {
+            let s = cache.triage_staged().await.unwrap();
+            s.iter().map(|s| s.issue.number).collect::<Vec<_>>()
+        };
+        // Commits in the WAL: its frames that say the file's size after
+        // (a fresh cache; no checkpoint runs here).
+        let commits = || {
+            let wal = std::fs::read(cache.path().with_extension("db-wal")).unwrap();
+            let page = u32::from_be_bytes(wal[8..12].try_into().unwrap()) as usize;
+            (wal[32..].chunks_exact(24 + page))
+                .filter(|f| f[4..8] != [0; 4])
+                .count()
+        };
+        // The open empties the WAL: one write first.
+        cache.record_triage_ask(id(9), NOW).await.unwrap();
+        let before = commits();
+        cache
+            .stage_decisions(batch(|_| vec![Write::Lock]), NOW)
+            .await
+            .unwrap();
+        assert_eq!(staged().await, [1, 2, 3]);
+        assert_eq!(commits(), before + 1, "staged");
+        // One that cannot be staged: none is.
+        let replaced = cache
+            .stage_decisions(batch(|_| vec![Write::Unlock]), NOW)
+            .await
+            .unwrap();
+        assert!(
+            replaced
+                .iter()
+                .zip(1..)
+                .all(|(s, n)| s.as_ref().unwrap().issue == id(n))
+        );
+        let bad = batch(|n| if n == 2 { vec![] } else { vec![Write::Reopen] });
+        assert!(cache.stage_decisions(bad, NOW).await.is_err());
+        let writes = || async {
+            let s = cache.triage_staged().await.unwrap();
+            s.into_iter().map(|s| s.writes).collect::<Vec<_>>()
+        };
+        assert_eq!(writes().await, vec![vec![Write::Unlock]; 3], "none");
+        // Its undo.
+        let items: Vec<_> = (1..=3).map(id).zip(replaced).collect();
+        let before = commits();
+        cache.unstage_triage(items).await.unwrap();
+        assert_eq!(commits(), before + 1, "taken back");
+        assert_eq!(writes().await, vec![vec![Write::Lock]; 3], "taken back");
+    }
+
+    /// Review of #679: a target of another host names a repo. The words go
     /// to the screen, never to the log.
     #[tokio::test]
-    async fn an_issue_of_another_host_stays_out_of_the_log() {
+    async fn a_target_of_another_host_stays_out_of_the_log() {
         let dir = Dir::new("locate-log");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         for target in [
@@ -26384,6 +26731,17 @@ mod triage {
             let e = crate::issue_writes::locate(&cache, &target)
                 .await
                 .unwrap_err();
+            assert_eq!(e.code(), crate::ErrorCode::Usage);
+            assert!(e.to_string().contains("acme-leak"), "{e}");
+            assert!(!e.log_text().contains("acme-leak"), "{}", e.log_text());
+        }
+        // #747: the same for a PR.
+        for target in [
+            "https://ghe.acme.test/acme-leak/secret/pull/1",
+            "pr:gh@ghe.acme-leak.test:7:1",
+        ] {
+            let target = crate::grammar::PrTarget::parse(target).unwrap();
+            let e = crate::agent::find_pr(&cache, &target).await.unwrap_err();
             assert_eq!(e.code(), crate::ErrorCode::Usage);
             assert!(e.to_string().contains("acme-leak"), "{e}");
             assert!(!e.log_text().contains("acme-leak"), "{}", e.log_text());
@@ -26504,11 +26862,11 @@ mod triage {
         // undo of the drop never stages it again: `w` would send it a
         // second time (review of #610).
         cache
-            .unstage_triage(id(1), Some(left.clone()))
+            .unstage_triage(vec![(id(1), Some(left.clone()))])
             .await
             .unwrap();
         assert_eq!(staged_at(&cache, 1).await, None, "never staged again");
-        cache.unstage_triage(id(1), None).await.unwrap();
+        cache.unstage_triage(vec![(id(1), None)]).await.unwrap();
         let q = cache.triage_queue(ask(vec![7])).await.unwrap();
         assert!(numbers(&q, Lane::Sending).is_empty());
         let two = staged_at(&cache, 2).await.unwrap();
@@ -26583,7 +26941,10 @@ mod triage {
                 .unwrap()
                 .unwrap();
             assert_eq!(replaced.writes, [Write::Reopen]);
-            cache.unstage_triage(id(1), Some(replaced)).await.unwrap();
+            cache
+                .unstage_triage(vec![(id(1), Some(replaced))])
+                .await
+                .unwrap();
             cache
                 .snooze_triage(id(3), Some((NOW + DAY, "open|-|0".into())), NOW)
                 .await
@@ -26596,7 +26957,7 @@ mod triage {
         assert_eq!(staged[1].writes, [Write::Reopen], "undo restored it");
         assert_eq!(q.snoozed.len(), 1);
         assert!(numbers(&q, Lane::New).is_empty());
-        cache.unstage_triage(id(2), None).await.unwrap();
+        cache.unstage_triage(vec![(id(2), None)]).await.unwrap();
         cache.snooze_triage(id(3), None, NOW).await.unwrap();
         let q = cache.triage_queue(ask(vec![7])).await.unwrap();
         assert_eq!(numbers(&q, Lane::New), [2, 3]);

@@ -6446,6 +6446,7 @@ fn a_full_triage_queue_repaints_within_budget() {
                     decided_at_ms: queue::NOW,
                     seen_updated: String::new(),
                     writes: vec![Write::Lock],
+                    leaves: Vec::new(),
                     sending: false,
                 }),
                 issue,

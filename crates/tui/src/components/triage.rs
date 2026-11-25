@@ -560,9 +560,6 @@ pub struct TriageTab {
     /// Why the last inverse was not staged: the banner says it until `u`
     /// is tried again.
     not_staged: Option<(IssueId, String)>,
-    /// The inverses staged, for what they leave: the confirm says it while
-    /// the decision still holds one of their writes.
-    stays: HashMap<IssueId, Inverse>,
     /// The first tab's title, when it is another tab: where the empty
     /// queue points.
     first_tab: Option<String>,
@@ -645,7 +642,6 @@ impl TriageTab {
             inverse: Vec::new(),
             staging: None,
             not_staged: None,
-            stays: HashMap::new(),
             first_tab: None,
             note: None,
             edit: None,
@@ -1044,6 +1040,7 @@ impl TriageTab {
                     id: inverse.id,
                     seen_updated: inverse.updated,
                     writes: inverse.writes,
+                    leaves: inverse.stays.iter().map(|s| (*s).to_owned()).collect(),
                 }],
             });
         }
@@ -1381,6 +1378,7 @@ impl TriageTab {
                         id: id.clone(),
                         seen_updated: row.issue.record.host_updated_at.clone(),
                         writes: all,
+                        leaves: Vec::new(),
                     });
                 }
                 Err(why) => refused.push(format!("{}: {why}", short_ref(row))),
@@ -1716,6 +1714,7 @@ impl TriageTab {
                 id,
                 seen_updated,
                 writes,
+                leaves: Vec::new(),
             }],
         })
     }
@@ -2180,12 +2179,9 @@ impl TriageTab {
                     )));
                     self.follow = Some(x.id);
                 }
-                match inverse {
-                    // The other sent decisions keep their inverses.
-                    Some(x) => {
-                        self.stays.insert(x.id.clone(), x);
-                    }
-                    None => self.inverse.clear(),
+                // The other sent decisions keep their inverses.
+                if inverse.is_none() {
+                    self.inverse.clear();
                 }
                 if self
                     .only
@@ -2222,12 +2218,6 @@ impl TriageTab {
             Update::TriageSent(sent) => {
                 if sent.done {
                     for i in &sent.issues {
-                        if i.steps
-                            .iter()
-                            .any(|(_, o)| !matches!(o, Outcome::NotSent(_)))
-                        {
-                            self.stays.remove(&i.id);
-                        }
                         if !i.inverse.is_empty() {
                             self.not_staged = None;
                             self.inverse.push(Inverse {
@@ -2239,11 +2229,17 @@ impl TriageTab {
                         }
                     }
                     self.undo.clear();
-                    self.dialog = Some(Dialog::Send(Send::Done(sent.clone())));
-                } else if let Some(Dialog::Send(Send::Sending { batch, .. })) = self.dialog.take() {
-                    self.dialog = Some(Dialog::Send(Send::Sending {
-                        batch,
-                        sent: Some(sent.clone()),
+                }
+                // The send of this view: another one on the stack shows its
+                // own dialog (#747).
+                if let Some(Dialog::Send(Send::Sending { batch, .. })) = &self.dialog {
+                    self.dialog = Some(Dialog::Send(if sent.done {
+                        Send::Done(sent.clone())
+                    } else {
+                        Send::Sending {
+                            batch: batch.clone(),
+                            sent: Some(sent.clone()),
+                        }
                     }));
                 }
             }
@@ -3232,12 +3228,9 @@ impl TriageTab {
                     for note in &i.notes {
                         wrap_into(&format!("       {note}"), t.notable, &mut lines);
                     }
-                    let held = |x: &&Inverse| x.writes.iter().any(|w| i.writes.contains(w));
-                    if let Some(x) = (self.stays.get(&i.id)).filter(held)
-                        && !x.stays.is_empty()
-                    {
+                    if !i.leaves.is_empty() {
                         wrap_into(
-                            &format!("       not taken back: {}", x.stays.join(", ")),
+                            &format!("       not taken back: {}", clean(&i.leaves.join(", "))),
                             t.notable,
                             &mut lines,
                         );

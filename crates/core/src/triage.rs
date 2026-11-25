@@ -1241,6 +1241,8 @@ pub struct Stage {
     pub id: IssueId,
     pub seen_updated: String,
     pub writes: Vec<Write>,
+    /// An inverse: what it does not take back (`send::taken_back`).
+    pub leaves: Vec<String>,
 }
 
 /// A decision the session staged: the one it replaced, and what it staged,
@@ -1265,10 +1267,26 @@ pub struct Staged {
     /// holds it when GitHub's is newer.
     pub seen_updated: String,
     pub writes: Vec<Write>,
+    /// The writes of an inverse among them, each with what that inverse
+    /// does not take back: it holds while one of them is there (#747).
+    pub leaves: Vec<(Write, Vec<String>)>,
     /// A send claimed it and has not given it back (kind `sending`): being
     /// sent now, or left by a send that stopped after a write may have
     /// gone out. Shown apart, never sent again by itself.
     pub sending: bool,
+}
+
+impl Staged {
+    /// What the decision does not take back, each once.
+    pub fn leaves(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for words in self.leaves.iter().flat_map(|(_, l)| l) {
+            if !out.contains(words) {
+                out.push(words.clone());
+            }
+        }
+        out
+    }
 }
 
 /// A snooze as stored (`issue_triage`, kind `snooze`).
@@ -1972,6 +1990,8 @@ pub struct BatchIssue {
     pub lines: Vec<String>,
     /// What else happens (who can read a moved issue, a locked issue).
     pub notes: Vec<String>,
+    /// What an undo among the writes does not take back.
+    pub leaves: Vec<String>,
     pub writes: Vec<Write>,
     /// What changed on GitHub since the user decided: held unless the
     /// user keeps it.

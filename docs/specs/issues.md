@@ -820,11 +820,11 @@ the evidence:
   never the close it takes back. When that read failed, it carries the one before the
   send, and `w` holds it. `u` again takes the staged inverse back and
   keeps it. One that could not be staged is kept, and the tab says so and
-  why while `u` would try it again. The inverses live in memory only: a
-  new decision drops those that are not staged, and so does a quit. The
-  confirm names what a staged inverse leaves while the decision still
-  holds one of its writes, also in the Triage tab when the issue view
-  staged it; after a quit it does not.
+  why while `u` would try it again. The inverses that are not
+  staged live in memory only: a new decision drops them, and so does a
+  quit. What a staged inverse leaves is stored with it (`leaves` beside
+  each of its writes in `writes_json`, #747): the confirm names it while
+  the decision still holds one of them, also after a restart.
 - **The empty queue** points to the first tab by its name in the config.
 - **Local state.** "Needs info" sent from `i` is stored
   (`issue_triage_asked`), so rule 2 holds without the repo's label.

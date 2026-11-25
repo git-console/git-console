@@ -277,6 +277,16 @@ impl Cache {
         self.run(f, true).await
     }
 
+    /// `call` for a job whose commit must outlast a power loss: GitHub or
+    /// the user acts on it at once, and nothing can read it again (#645).
+    async fn durable<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        self.call(move |conn| triage::durable(conn, f)).await
+    }
+
     /// Hold the reader for a session test until its explicit gate opens.
     #[cfg(test)]
     pub(crate) async fn hold_reader(
@@ -485,18 +495,35 @@ impl Cache {
         writes: Vec<crate::triage::Write>,
         now_ms: i64,
     ) -> Result<Option<crate::triage::Staged>> {
+        let item = crate::triage::Stage {
+            id,
+            seen_updated,
+            writes,
+            leaves: Vec::new(),
+        };
+        let mut replaced = self.stage_decisions(vec![item], now_ms).await?;
+        Ok(replaced.pop().flatten())
+    }
+
+    /// Stage decisions, all or none, in one commit; returns the one each
+    /// replaced.
+    pub async fn stage_decisions(
+        &self,
+        items: Vec<crate::triage::Stage>,
+        now_ms: i64,
+    ) -> Result<Vec<Option<crate::triage::Staged>>> {
         let host = self.account.host.clone();
-        self.call(move |conn| triage::stage(conn, &host, &id, &seen_updated, &writes, now_ms))
+        self.durable(move |conn| triage::stage(conn, &host, &items, now_ms))
             .await
     }
 
-    /// Take back an issue's staged decision, and restore `restore`.
+    /// Take back issues' staged decisions, and restore each one's, all or
+    /// none, in one commit.
     pub async fn unstage_triage(
         &self,
-        id: ngt_proto::IssueId,
-        restore: Option<crate::triage::Staged>,
+        items: Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>,
     ) -> Result<()> {
-        self.call(move |conn| triage::unstage(conn, &id, restore.as_ref()))
+        self.durable(move |conn| triage::unstage(conn, &items))
             .await
     }
 
@@ -509,7 +536,7 @@ impl Cache {
         seq: i64,
         decided_at_ms: i64,
     ) -> Result<bool> {
-        self.call(move |conn| triage::claim(conn, &id, seq, decided_at_ms))
+        self.durable(move |conn| triage::claim(conn, &id, seq, decided_at_ms))
             .await
     }
 
@@ -520,7 +547,7 @@ impl Cache {
         seq: i64,
         applied: bool,
     ) -> Result<()> {
-        self.call(move |conn| triage::release(conn, &id, seq, applied))
+        self.durable(move |conn| triage::release(conn, &id, seq, applied))
             .await
     }
 
@@ -537,7 +564,8 @@ impl Cache {
 
     /// ngt sent a "needs info" decision on an issue.
     pub async fn record_triage_ask(&self, id: ngt_proto::IssueId, at_ms: i64) -> Result<()> {
-        self.call(move |conn| triage::asked(conn, &id, at_ms)).await
+        self.durable(move |conn| triage::asked(conn, &id, at_ms))
+            .await
     }
 
     /// Repos by ID with their node IDs and names, those the cache holds.
@@ -2328,6 +2356,16 @@ pub const WAL_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 /// How long a write waits for another process's lock.
 pub(super) const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(5_000);
 
+/// Every commit but `triage::durable`'s: a sync can read it again.
+/// `fullfsync` first: where the second fails, the first still holds.
+const USUAL_DURABILITY: &str = "PRAGMA fullfsync = OFF; PRAGMA synchronous = NORMAL;";
+
+/// A checkpoint moves what a durable commit stored into the file, and then
+/// the WAL is restarted, truncated or deleted (#645): on macOS the drive
+/// must write both out before that. On every connection that can
+/// checkpoint, also by closing last.
+const DURABLE_CHECKPOINTS: &str = "PRAGMA checkpoint_fullfsync = ON;";
+
 fn connect(path: &Path) -> Result<Connection> {
     create_private_file(path)?;
     let conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
@@ -2335,7 +2373,8 @@ fn connect(path: &Path) -> Result<Connection> {
     // free pages; the cache holds private-repo text (NEX-83).
     conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
+         {USUAL_DURABILITY}
+         {DURABLE_CHECKPOINTS}
          PRAGMA foreign_keys = ON;
          PRAGMA busy_timeout = {};
          PRAGMA temp_store = MEMORY;
@@ -2354,6 +2393,7 @@ fn connect_reader(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).map_err(|e| Error::cache("open the reader", e))?;
     conn.execute_batch(&format!(
         "PRAGMA query_only = ON;
+         {DURABLE_CHECKPOINTS}
          PRAGMA busy_timeout = {};
          PRAGMA temp_store = MEMORY;",
         BUSY_WAIT.as_millis()

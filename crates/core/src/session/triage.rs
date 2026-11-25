@@ -87,34 +87,31 @@ impl<P: Provider + Send + Sync> Session<P> {
         // A new decision makes an earlier prepared batch stale.
         self.triage.prepared = None;
         let now = (self.clock)();
-        let mut done = Vec::with_capacity(items.len());
-        for item in items {
-            let writes = crate::triage::ordered(item.writes);
-            match cache
-                .stage_triage(
-                    item.id.clone(),
-                    item.seen_updated.clone(),
-                    writes.clone(),
-                    now,
-                )
-                .await
-            {
-                Ok(before) => done.push(crate::triage::StagedNow {
-                    id: item.id,
-                    before,
-                    seen_updated: item.seen_updated,
-                    writes,
-                }),
-                Err(e) => {
-                    let message = super::logged("cannot stage the decision", &e);
-                    let told = self.send(Update::TriageStaged(done)).await;
-                    return told
-                        && self.send(Update::TriageFailed(message)).await
-                        && self.send_triage().await;
-                }
+        let items: Vec<_> = (items.into_iter())
+            .map(|s| crate::triage::Stage {
+                writes: crate::triage::ordered(s.writes),
+                ..s
+            })
+            .collect();
+        match cache.stage_decisions(items.clone(), now).await {
+            Ok(replaced) => {
+                let done = (items.into_iter().zip(replaced))
+                    .map(|(s, before)| crate::triage::StagedNow {
+                        id: s.id,
+                        before,
+                        seen_updated: s.seen_updated,
+                        writes: s.writes,
+                    })
+                    .collect();
+                self.send(Update::TriageStaged(done)).await && self.send_triage().await
+            }
+            Err(e) => {
+                let message = super::logged("cannot stage the decision", &e);
+                self.send(Update::TriageStaged(Vec::new())).await
+                    && self.send(Update::TriageFailed(message)).await
+                    && self.send_triage().await
             }
         }
-        self.send(Update::TriageStaged(done)).await && self.send_triage().await
     }
 
     /// Take back staged decisions, and restore the ones they replaced.
@@ -126,11 +123,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             return true;
         };
         self.triage.prepared = None;
-        for (id, restore) in items {
-            if let Err(e) = cache.unstage_triage(id, restore).await {
-                let message = super::logged("cannot take back the decision", &e);
-                return self.send(Update::TriageFailed(message)).await && self.send_triage().await;
-            }
+        if let Err(e) = cache.unstage_triage(items).await {
+            let message = super::logged("cannot take back the decision", &e);
+            return self.send(Update::TriageFailed(message)).await && self.send_triage().await;
         }
         self.send_triage().await
     }

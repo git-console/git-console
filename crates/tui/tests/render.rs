@@ -46960,6 +46960,7 @@ mod triage_view {
                 decided_at_ms: NOW - MIN,
                 seen_updated: issue.record.host_updated_at.clone(),
                 writes,
+                leaves: Vec::new(),
                 sending: false,
             }),
             issue,
@@ -47426,6 +47427,7 @@ mod triage_view {
             title: r.issue.record.title.clone(),
             lines: lines.iter().map(|l| (*l).to_owned()).collect(),
             notes: Vec::new(),
+            leaves: Vec::new(),
             writes: r.staged.as_ref().unwrap().writes.clone(),
             changed: changed.map(Into::into),
             refused: None,
@@ -47519,6 +47521,29 @@ mod triage_view {
         }))
     }
 
+    /// `w` and `y` in the tab, then the send's end.
+    fn send_ends(h: &mut Harness, end: &Update) {
+        h.app.update(&Update::TriageQueue(Arc::new(queue(&[(
+            1219,
+            vec![Write::Lock],
+        )]))));
+        let row = queue(&[]).rows().next().unwrap().issue.id.clone();
+        h.press(KeyCode::Char('w'));
+        confirmed(h, &close_of(&row), end);
+    }
+
+    /// The prepare step's answer, `y`, then the send's end.
+    fn confirmed(h: &mut Harness, s: &ngt_core::triage::Stage, end: &Update) {
+        prepared(h, s);
+        h.press(KeyCode::Char('y'));
+        let got = sent(h);
+        assert!(
+            got.iter().any(|c| matches!(c, Command::TriageSend { .. })),
+            "{got:?}"
+        );
+        h.app.update(end);
+    }
+
     /// The session staged it.
     fn answered(s: &ngt_core::triage::Stage) -> Update {
         Update::TriageStaged(vec![ngt_core::triage::StagedNow {
@@ -47537,6 +47562,7 @@ mod triage_view {
                 why: CloseWhy::NotPlanned,
                 duplicate_of: None,
             }],
+            leaves: Vec::new(),
         }
     }
 
@@ -47555,14 +47581,14 @@ mod triage_view {
     fn u_in_the_sent_dialog_stages_the_inverse() {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[51, 52]));
+        send_ends(&mut h, &closed_and_locked(&[51, 52]));
         let dialog = h.screen(120, 34);
         assert!(dialog.contains("u stages the inverse"), "{dialog}");
         for n in [52, 51] {
             if n == 51 {
                 // The dialog is gone: `u` in the tab, once the inverse of
                 // #52 is not the last decision here any more.
-                h.app.update(&closed_and_locked(&[]));
+                send_ends(&mut h, &closed_and_locked(&[]));
                 h.press(KeyCode::Esc);
                 h.press(KeyCode::Char('u'));
             } else {
@@ -47584,8 +47610,11 @@ mod triage_view {
         // Nothing to take back: the dialog offers no `u`, and it is none.
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[]));
-        assert!(!h.screen(120, 34).contains("undo"));
+        send_ends(&mut h, &closed_and_locked(&[]));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("esc close"), "{screen}");
+        assert!(!screen.contains("u undo \u{b7}"), "{screen}");
+        assert!(!screen.contains("u stages the inverse"), "{screen}");
         h.press(KeyCode::Char('u'));
         assert!(staged_now(&mut h).is_none());
     }
@@ -47596,7 +47625,7 @@ mod triage_view {
     fn an_inverse_that_was_not_staged_is_kept() {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[51]));
+        send_ends(&mut h, &closed_and_locked(&[51]));
         h.press(KeyCode::Char('u'));
         let first = staged_now(&mut h).expect("staged");
         // As the session answers: none staged, why, and the queue again.
@@ -47622,7 +47651,7 @@ mod triage_view {
     #[test]
     fn the_not_staged_banner_goes_when_u_does_another_thing() {
         let fail = |h: &mut Harness| {
-            h.app.update(&closed_and_locked(&[51]));
+            send_ends(h, &closed_and_locked(&[51]));
             h.press(KeyCode::Char('u'));
             staged_now(h).expect("staged");
             h.app.update(&Update::TriageStaged(Vec::new()));
@@ -47657,7 +47686,7 @@ mod triage_view {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
         fail(&mut h);
-        h.app.update(&closed_and_locked(&[52]));
+        send_ends(&mut h, &closed_and_locked(&[52]));
         h.press(KeyCode::Esc);
         let screen = h.screen(120, 34);
         assert!(!screen.contains("was not staged"), "{screen}");
@@ -47683,7 +47712,7 @@ mod triage_view {
     fn u_u_u_loses_no_inverse() {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[51]));
+        send_ends(&mut h, &closed_and_locked(&[51]));
         h.press(KeyCode::Char('u'));
         let first = staged_now(&mut h).expect("staged");
         h.app.update(&answered(&first));
@@ -47707,7 +47736,7 @@ mod triage_view {
         ] {
             let mut h = open(IconSet::Unicode);
             sent(&mut h);
-            h.app.update(&closed_and_locked(&[51]));
+            send_ends(&mut h, &closed_and_locked(&[51]));
             h.press(KeyCode::Esc);
             h.app.update(&answered(&other));
             h.press(KeyCode::Char('u'));
@@ -47723,7 +47752,7 @@ mod triage_view {
     fn an_undo_of_a_part_says_what_stays() {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[51]));
+        send_ends(&mut h, &closed_and_locked(&[51]));
         let screen = h.screen(120, 34);
         assert!(
             screen.contains("not taken back on o/r#51: the comment"),
@@ -47731,30 +47760,17 @@ mod triage_view {
         );
         h.press(KeyCode::Char('u'));
         let s = staged_now(&mut h).expect("staged");
+        assert_eq!(s.leaves, ["the comment"]);
         h.app.update(&answered(&s));
         h.app.update(&Update::TriageQueue(Arc::new(queue(&[(
             1219,
             s.writes.clone(),
         )]))));
-        // While the decision holds one of its writes, whatever changes it:
-        // a comment added, one write dropped, the inverse restored.
-        let comment = Write::Comment {
-            body: "Sorry".into(),
-            asks_info: false,
-        };
-        let close = close_of(&s.id).writes.remove(0);
-        for (writes, says) in [
-            (s.writes.clone(), true),
-            (vec![comment.clone(), Write::Reopen, Write::Unlock], true),
-            (vec![Write::Unlock], true),
-            (vec![comment, close], false),
-            (s.writes.clone(), true),
-        ] {
+        for says in [true, false] {
             let s = ngt_core::triage::Stage {
-                writes: writes.clone(),
+                leaves: s.leaves.iter().filter(|_| says).cloned().collect(),
                 ..s.clone()
             };
-            h.app.update(&answered(&s));
             let screen = confirm(&mut h, &s);
             assert_eq!(
                 screen.contains("not taken back: the comment"),
@@ -47768,6 +47784,11 @@ mod triage_view {
     /// `w`, and what the prepare step read.
     fn confirm(h: &mut Harness, s: &ngt_core::triage::Stage) -> String {
         h.press(KeyCode::Char('w'));
+        prepared(h, s);
+        h.screen(120, 34)
+    }
+
+    fn prepared(h: &mut Harness, s: &ngt_core::triage::Stage) {
         h.app.update(&Update::TriagePrepared(Arc::new(Batch {
             read_at_ms: NOW,
             viewer: "torben".into(),
@@ -47777,12 +47798,12 @@ mod triage_view {
                 title: "Crash".into(),
                 lines: vec!["reopen o/r#51".into()],
                 notes: Vec::new(),
+                leaves: s.leaves.clone(),
                 writes: s.writes.clone(),
                 changed: None,
                 refused: None,
             }],
         })));
-        h.screen(120, 34)
     }
 
     /// Review of #734: the issue view above the tab stages the inverse.
@@ -47809,7 +47830,7 @@ mod triage_view {
         h.press(KeyCode::Enter);
         let decided = staged_now(&mut h).expect("decided");
         h.app.update(&answered(&decided));
-        h.app.update(&Update::TriageSent(Arc::new(Sent {
+        let end = Update::TriageSent(Arc::new(Sent {
             issues: [(51, None), (1219, Some(row.issue.id.clone()))]
                 .map(|(n, id)| SentIssue {
                     id: id.unwrap_or(IssueId {
@@ -47827,7 +47848,8 @@ mod triage_view {
                 .into(),
             done: true,
             stopped: None,
-        })));
+        }));
+        confirmed(&mut h, &decided, &end);
         h.press(KeyCode::Char('u'));
         let s = staged_now(&mut h).expect("staged");
         h.app.update(&answered(&s));
@@ -47836,11 +47858,13 @@ mod triage_view {
             s.writes.clone(),
         )]))));
         // Its confirm in the issue view: not now, and back to the tab.
-        confirm(&mut h, &s);
+        prepared(&mut h, &s);
         h.press(KeyCode::Esc);
-        // The tab's own "Sent" dialog.
         h.press(KeyCode::Esc);
-        assert!(h.screen(120, 34).contains("[4 Triage"));
+        // No "Sent" dialog of its own here (#747).
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("[4 Triage"), "{screen}");
+        assert!(!screen.contains("Sent"), "{screen}");
         sent(&mut h);
         let screen = confirm(&mut h, &s);
         assert!(screen.contains("not taken back: the comment"), "{screen}");
@@ -47855,7 +47879,7 @@ mod triage_view {
         assert_eq!(staged_now(&mut h), Some(s.clone()), "not nothing to undo");
         // The other sent decision's inverse is still here.
         h.app.update(&answered(&s));
-        h.app.update(&closed_and_locked(&[]));
+        send_ends(&mut h, &closed_and_locked(&[]));
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('u'));
         assert_eq!(staged_now(&mut h).expect("staged").id.number, 51);
@@ -47867,9 +47891,9 @@ mod triage_view {
     fn the_sent_dialog_offers_only_its_own_inverse() {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
-        h.app.update(&closed_and_locked(&[51]));
+        send_ends(&mut h, &closed_and_locked(&[51]));
         h.press(KeyCode::Esc);
-        h.app.update(&closed_and_locked(&[]));
+        send_ends(&mut h, &closed_and_locked(&[]));
         let screen = h.screen(120, 34);
         assert!(screen.contains("esc close"), "{screen}");
         assert!(!screen.contains("u stages the inverse"), "{screen}");
@@ -47881,7 +47905,8 @@ mod triage_view {
         };
         let mut none = (*sent).clone();
         none.issues[0].inverse = Vec::new();
-        h.app.update(&Update::TriageSent(Arc::new(none)));
+        h.press(KeyCode::Esc);
+        send_ends(&mut h, &Update::TriageSent(Arc::new(none)));
         let screen = h.screen(120, 34);
         assert!(!screen.contains("u stages the inverse"), "{screen}");
         // Closed, `u` in the tab still has it.
@@ -47969,6 +47994,7 @@ mod triage_view {
             title: r.issue.record.title.clone(),
             lines: vec![line.to_owned()],
             notes: Vec::new(),
+            leaves: Vec::new(),
             writes: Vec::new(),
             changed: None,
             refused: None,
@@ -48009,9 +48035,14 @@ mod triage_view {
         assert!(!done.contains("#4834"), "{done}");
         assert!(!done.contains("held"), "{done}");
 
+        h.press(KeyCode::Esc);
         // An undo that cannot be staged: `u` is no key here, so the view
         // does not say that it tries again (review of #734).
-        h.app.update(&Update::TriageSent(Arc::new(Sent {
+        h.press(KeyCode::Char('='));
+        h.press(KeyCode::Enter);
+        let s = staged_now(&mut h).expect("decided");
+        h.app.update(&answered(&s));
+        let end = Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: row.issue.id.clone(),
                 reference: "ochre-labs/billing#1219".into(),
@@ -48023,7 +48054,8 @@ mod triage_view {
             }],
             done: true,
             stopped: None,
-        })));
+        }));
+        confirmed(&mut h, &s, &end);
         h.press(KeyCode::Char('u'));
         assert_eq!(staged_now(&mut h).expect("staged").writes, [Write::Reopen]);
         h.app.update(&Update::TriageStaged(Vec::new()));
@@ -48039,7 +48071,11 @@ mod triage_view {
         assert!(!screen.contains("the inverse was not"), "{screen}");
         h.press(KeyCode::Esc);
         // Staged: its confirm is next, so no `w` is named.
-        h.app.update(&Update::TriageSent(Arc::new(Sent {
+        h.press(KeyCode::Char('='));
+        h.press(KeyCode::Enter);
+        let s = staged_now(&mut h).expect("decided");
+        h.app.update(&answered(&s));
+        let end = Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: row.issue.id.clone(),
                 reference: "ochre-labs/billing#1219".into(),
@@ -48051,7 +48087,8 @@ mod triage_view {
             }],
             done: true,
             stopped: None,
-        })));
+        }));
+        confirmed(&mut h, &s, &end);
         h.press(KeyCode::Char('u'));
         let s = staged_now(&mut h).expect("staged");
         h.app.update(&answered(&s));

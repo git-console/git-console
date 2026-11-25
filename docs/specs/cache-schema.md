@@ -144,7 +144,9 @@ Design rules that keep the later step open:
   once: the second waits for the first one's lock, then finds the steps
   applied and runs none again (review of #434).
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
-  `busy_timeout=5000`, `temp_store=MEMORY`. After the version and owner
+  `busy_timeout=5000`, `temp_store=MEMORY`. Only the commits that stage,
+  claim, take back or settle a triage decision are durable ("The viewer's
+  decisions" below). After the version and owner
   check, `optimize=0x10002` runs only when the statistics are due: after
   a rebuild or a migration, when the last run (`meta.optimized_at_ms`) is
   a day old or later than a backward clock step allows, when the file
@@ -207,6 +209,35 @@ Design rules that keep the later step open:
   decisions, which no sync can read again. A row this build cannot read
   (a newer ngt's kind of write) is left out, and the log says so. An ngt
   from before #645 drops both tables when it rebuilds a newer cache.
+- **The viewer's decisions** (#645). `issue_triage` and
+  `issue_triage_asked` are local-only state in the cache, not a
+  per-account state file, on purpose:
+  - One claim across processes is one SQL statement (`triage::claim`: one
+    `UPDATE` matched on `seq` and `decided_at_ms`), with SQLite's own
+    lock. A state file is written whole; it would need a lock of its own
+    that a crash must release, and the cache's lock besides.
+  - The queue reads the decisions and the rows in one read, and the prune
+    and `forget_unseen` keep a row that holds a decision. Across two files
+    neither is one transaction (WAL commits per file).
+  - A rebuild for the same host and user keeps both tables.
+  No sync can read them again. The commits that stage, claim, take back or
+  settle a decision (`Cache::durable`) therefore run with
+  `synchronous=FULL`, and with `fullfsync` (macOS: without it `fsync` does
+  not make the drive write), and go back to `NORMAL` after it in every
+  path. A batch is one commit. `checkpoint_fullfsync` is on for every
+  connection that can run a checkpoint: it moves those commits into the
+  file and then restarts, truncates or deletes the WAL. A checkpoint of
+  500 pages took 1.9 ms (p95 2.8 ms) without it and 6.9 ms (p95 8.7 ms)
+  with it (median of 60, same disk). With `NORMAL` a power loss could drop the last commits: the write
+  is on GitHub, and the `sending` claim that says so is gone. A claim took
+  24 µs (p99 38 µs) with `NORMAL`, 49 µs (p99 75 µs) with `FULL` and
+  2.8 ms (p99 6.4 ms) with both (median of 300, Apple SSD, macOS,
+  2026-11-25; under load the p99 was 14 ms). It runs on the cache thread; a
+  batch of 300 took 14 ms.
+  A snooze is not durable: the user sees the row again. If the file itself
+  is lost or damaged, the staged decisions with their typed comments, the
+  snoozes, the asks and the signs that a write may have gone out are lost;
+  GitHub has what was sent.
 - A handle belongs to what it opened the cache for: host, user, token
   scopes, `cache_version` and `user_version` (NEX-125). Before each job
   each cache thread reads these again (one short read). When another
@@ -2767,7 +2798,8 @@ only when the stored field of its own direction is 0.
       PRs are stored as a list read stores them.
     - Retention: the daily prune deletes an issue in no tab that no read
       or open touched for 30 days, with its body, fixes, comments and
-      search terms, as for PRs (rule 5). A repo with a stored issue stays.
+      search terms, as for PRs (rule 5). A repo with a stored issue stays, and one whose
+      `triage_repos` row is at most 30 days old (#747).
       Members of a tab that the config no longer has are not forgotten
       yet: the TUI's tabs come with NEX-420 step 2.
     - `issue_triage`: the viewer's own decisions, by the issue's stable
@@ -2840,7 +2872,9 @@ only when the stored field of its own direction is 0.
       viewer may do, and the lock. Facts of a read that started before
       the stored ones never replace them.
     - `issue_triage` (step 74) holds the viewer's staged decisions
-      (`writes_json`, the issue's `updatedAt` as the user saw it in
+      (`writes_json`: per write its own fields, and for an undo's writes
+      `leaves`, what it does not take back, which an older ngt does not
+      read (#747); the issue's `updatedAt` as the user saw it in
       `fingerprint`, `seq` for the order) and snoozes (`until_ms`, the
       issue's activity in `fingerprint`); `issue_triage_asked` when ngt
       sent a "needs info" decision. All are keyed by the stable issue

@@ -348,6 +348,7 @@ fn snoozes_and_lanes() {
                 decided_at_ms: 0,
                 seen_updated: String::new(),
                 writes: vec![Write::Lock],
+                leaves: Vec::new(),
                 sending: false,
             }),
             facts_at_ms: 0,
@@ -637,6 +638,7 @@ fn a_staged_write_to_another_repo_takes_its_label() {
                 decided_at_ms: 0,
                 seen_updated: String::new(),
                 writes,
+                leaves: Vec::new(),
                 sending: false,
             }),
             facts_at_ms: 0,
@@ -745,6 +747,7 @@ fn records_say_what_was_not_read_again() {
         decided_at_ms: 0,
         seen_updated: String::new(),
         writes: vec![Write::Lock],
+        leaves: Vec::new(),
         sending: false,
     });
     let left = Queue {

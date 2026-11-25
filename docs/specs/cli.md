@@ -47,7 +47,8 @@ additive-only after 1.0.
   `"untrusted_fields":["message"]` (#690): `host`, `host_refused`, a
   `not_found` in GitHub's words (not one that says ngt has not read the
   thing yet), and the `usage` error of a write that the PR or the issue
-  does not allow now (it names labels, logins and repos, #645). The text
+  does not allow now, or of a target on another host (it names labels,
+  logins and repos, #645, #747). The text
   is cleaned, GitHub's own message is cut at 200 characters, and it is
   still data: a required check's name or a pre-receive hook's output can
   stand in it. The field is left out when the message is ngt's own. The

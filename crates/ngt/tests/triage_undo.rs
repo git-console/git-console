@@ -261,6 +261,17 @@ impl Tui {
     }
 }
 
+fn owner() -> Owner {
+    Owner {
+        account: AccountId {
+            host: Host::github_com(),
+            user_db_id: 4242,
+        },
+        login: "ngt-viewer".into(),
+        scopes: "read:org,repo".into(),
+    }
+}
+
 /// A cache that knows the repo, and a client of the fake GitHub.
 async fn github(
     test: &str,
@@ -274,18 +285,7 @@ async fn github(
     let root = std::env::temp_dir().join(format!("ngt-triage-undo-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let owner = Owner {
-        account: AccountId {
-            host: Host::github_com(),
-            user_db_id: 4242,
-        },
-        login: "ngt-viewer".into(),
-        scopes: "read:org,repo".into(),
-    };
-    let cache = Cache::open(&root, &owner).unwrap();
-    // The day's prune, done: it would take the repo below while it has no
-    // issue stored yet.
-    cache.prune_if_due(clock(), Vec::new()).await.unwrap();
+    let cache = Cache::open(&root, &owner()).unwrap();
     // The repo, so its name is known without a lookup.
     let repo = TriageRepo {
         repo: RepoRecord {
@@ -324,6 +324,12 @@ async fn github(
             });
         })
         .await;
+    let provider = client(&server);
+    (root, cache, provider, host, server)
+}
+
+/// A client of the fake GitHub.
+fn client(server: &MockServer) -> Guarded<GitHub> {
     let client = Client::for_local_test(
         &format!("{}/graphql", server.base_url()),
         secrecy::SecretString::from("ngt-test-not-a-token".to_owned()),
@@ -335,8 +341,7 @@ async fn github(
         },
     )
     .unwrap();
-    let provider = Guarded::new(GitHub::new(client), false);
-    (root, cache, provider, host, server)
+    Guarded::new(GitHub::new(client), false)
 }
 
 /// The session and the app on them, as `ngt` wires them.
@@ -558,4 +563,58 @@ async fn only_a_close_after_the_decision_is_a_change() {
         drop(cache);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// #747: after a restart the confirm of a staged undo still names what it
+/// leaves: the comment sent with the close.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_undo_names_what_it_leaves_after_a_restart() {
+    let (root, cache, gh, host, server) = github("restart").await;
+    let mut tui_1 = tui(&cache, gh);
+    tui_1.press(KeyCode::Char('I')).await;
+    tui_1.press(KeyCode::Char('2')).await;
+    tui_1.until("#23275").await;
+    let id = IssueId {
+        host: Host::github_com(),
+        repo_db_id: REPO,
+        number: NUMBER,
+    };
+    let seen = host.lock().unwrap().updated();
+    let comment = Write::Comment {
+        body: "Thanks".into(),
+        asks_info: false,
+    };
+    let close = Write::Close {
+        why: ngt_core::triage::CloseWhy::NotPlanned,
+        duplicate_of: None,
+    };
+    cache
+        .stage_triage(id, seen, vec![comment, close], clock())
+        .await
+        .unwrap();
+    // The tab reads the decision.
+    tui_1.press(KeyCode::Char('1')).await;
+    tui_1.press(KeyCode::Char('2')).await;
+    tui_1.until("STAGED").await;
+    tui_1.press(KeyCode::Char('w')).await;
+    tui_1.until("y sends 2 writes").await;
+    tui_1.press(KeyCode::Char('y')).await;
+    tui_1.until("u stages the inverse").await;
+    tui_1.press(KeyCode::Char('u')).await;
+    tui_1.until("staged the inverse").await;
+    drop(tui_1);
+    drop(cache);
+
+    let cache = Cache::open(&root, &owner()).unwrap();
+    let mut tui_2 = tui(&cache, client(&server));
+    tui_2.press(KeyCode::Char('I')).await;
+    tui_2.press(KeyCode::Char('2')).await;
+    tui_2.until("STAGED").await;
+    tui_2.press(KeyCode::Char('w')).await;
+    tui_2.until("y sends 1 write").await;
+    let screen = tui_2.screen();
+    assert!(screen.contains("not taken back: the comment"), "{screen}");
+    assert_eq!(host.lock().unwrap().writes, ["addComment", "closeIssue"]);
+    drop(tui_2);
+    let _ = std::fs::remove_dir_all(&root);
 }

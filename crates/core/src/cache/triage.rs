@@ -751,12 +751,17 @@ fn decisions(conn: &Connection, host: &Host, kind: &str) -> Result<Vec<Staged>> 
         if issue.host != *host {
             continue;
         }
+        let stored: Vec<StoredWrite> = parse(&writes, "staged writes")?;
         out.push(Staged {
             issue,
             seq,
             decided_at_ms: at,
             seen_updated: seen.unwrap_or_default(),
-            writes: parse::<Vec<Write>>(&writes, "staged writes")?,
+            leaves: (stored.iter())
+                .filter(|w| !w.leaves.is_empty())
+                .map(|w| (w.write.clone(), w.leaves.clone()))
+                .collect(),
+            writes: stored.into_iter().map(|w| w.write).collect(),
             sending: kind == "sending",
         });
     }
@@ -1170,60 +1175,161 @@ pub(super) fn similar(
     Ok(out)
 }
 
-/// Stage `writes` on issue `id` as one decision: it replaces the
-/// issue's staged decision, if any, and takes the next place. Returns
-/// the decision it replaced, for undo.
+/// Run `write` so that what it commits outlasts a power loss (#645): with
+/// `synchronous = NORMAL` a commit in WAL mode is not synced, and the last
+/// ones can be lost. `FULL` syncs the WAL at each commit (and with it every
+/// commit before); on macOS only `fullfsync` makes the drive write it out.
+/// Both go back to the connection's own values in every path.
+pub(super) fn durable<T>(
+    conn: &mut Connection,
+    write: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    let full = Full(conn);
+    // SQLite refuses the change inside a transaction. Read back too: a
+    // write that is not durable must not run as if it were.
+    full.0
+        .execute_batch("PRAGMA fullfsync = ON; PRAGMA synchronous = FULL;")
+        .map_err(|e| Error::cache("set durable writes", e))?;
+    let level: i64 = full
+        .0
+        .pragma_query_value(None, "synchronous", |r| r.get(0))
+        .map_err(|e| Error::cache("read the durability", e))?;
+    if level != 2 {
+        return Err(Error::Internal(format!(
+            "durable writes are not on: synchronous is {level}"
+        )));
+    }
+    write(full.0)
+}
+
+/// A connection whose commits are durable until it is dropped.
+struct Full<'a>(&'a mut Connection);
+
+impl Drop for Full<'_> {
+    fn drop(&mut self) {
+        // A failure leaves the safe side: slower, never less durable.
+        if let Err(e) = (self.0).execute_batch(super::USUAL_DURABILITY) {
+            tracing::warn!(
+                "cannot end durable writes: {}",
+                Error::cache("end durable writes", e).log_text()
+            );
+        }
+    }
+}
+
+/// One write of `writes_json`: the write's own fields, and `leaves` beside
+/// them, which an ngt from before #747 does not read.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct StoredWrite {
+    #[serde(flatten)]
+    write: Write,
+    #[serde(
+        default,
+        deserialize_with = "leaves_or_none",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    leaves: Vec<String>,
+}
+
+/// Another shape (a newer ngt's) is no `leaves`: it must not make the
+/// decision unreadable.
+fn leaves_or_none<'de, D>(d: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let any = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(any).unwrap_or_default())
+}
+
+fn stored_writes(writes: &[Write], leaves: &[(Write, Vec<String>)]) -> String {
+    let stored: Vec<StoredWrite> = (writes.iter())
+        .map(|w| StoredWrite {
+            write: w.clone(),
+            leaves: (leaves.iter())
+                .find(|(of, _)| of == w)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_default(),
+        })
+        .collect();
+    json(&stored)
+}
+
+/// Stage each of `items` as one decision, all in one transaction (a batch
+/// of 300 marked rows is one synced commit): it replaces the issue's staged
+/// decision, if any, and takes the next place. With `leaves` the writes are
+/// an inverse. A write the replaced decision held keeps what it leaves.
+/// Returns the decision each replaced, for undo, in the order given.
 pub(super) fn stage(
     conn: &mut Connection,
     host: &Host,
-    id: &IssueId,
-    seen_updated: &str,
-    writes: &[Write],
+    items: &[crate::triage::Stage],
     now_ms: i64,
-) -> Result<Option<Staged>> {
-    if writes.is_empty() {
-        return Err(Error::Internal("a staged decision without a write".into()));
-    }
+) -> Result<Vec<Option<Staged>>> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
-    let before = staged(&tx, host)?.into_iter().find(|s| s.issue == *id);
-    tx.execute(
-        "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, fingerprint, writes_json)
-         VALUES (?1, 'staged', (SELECT coalesce(max(seq), 0) + 1 FROM issue_triage), ?2, ?3, ?4)
-         ON CONFLICT (issue_id, kind) DO UPDATE SET
-           seq = excluded.seq, decided_at_ms = excluded.decided_at_ms,
-           fingerprint = excluded.fingerprint, writes_json = excluded.writes_json",
-        params![id.to_string(), now_ms, seen_updated, json(&writes)],
-    )
-    .map_err(|e| Error::cache("stage a decision", e))?;
-    // A staged issue is not snoozed: the user decided on it. A new
-    // decision also replaces one a send left behind (`sending`): the user
-    // saw it may have gone out, and decided again.
-    tx.execute(
-        "DELETE FROM issue_triage WHERE issue_id = ?1 AND kind IN ('snooze', 'sending')",
-        [id.to_string()],
-    )
-    .map_err(|e| Error::cache("end a snooze", e))?;
+    let mut staged: HashMap<IssueId, Staged> = (staged(&tx, host)?.into_iter())
+        .map(|s| (s.issue.clone(), s))
+        .collect();
+    let mut replaced = Vec::with_capacity(items.len());
+    for item in items {
+        if item.writes.is_empty() {
+            return Err(Error::Internal("a staged decision without a write".into()));
+        }
+        let before = staged.remove(&item.id);
+        let leaves: Vec<(Write, Vec<String>)> = match &item.leaves[..] {
+            [] => before.iter().flat_map(|s| s.leaves.clone()).collect(),
+            leaves => (item.writes.iter())
+                .map(|w| (w.clone(), leaves.to_vec()))
+                .collect(),
+        };
+        let id = item.id.to_string();
+        tx.execute(
+            "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, fingerprint, writes_json)
+             VALUES (?1, 'staged', (SELECT coalesce(max(seq), 0) + 1 FROM issue_triage), ?2, ?3, ?4)
+             ON CONFLICT (issue_id, kind) DO UPDATE SET
+               seq = excluded.seq, decided_at_ms = excluded.decided_at_ms,
+               fingerprint = excluded.fingerprint, writes_json = excluded.writes_json",
+            params![
+                id,
+                now_ms,
+                item.seen_updated,
+                stored_writes(&item.writes, &leaves)
+            ],
+        )
+        .map_err(|e| Error::cache("stage a decision", e))?;
+        // A staged issue is not snoozed: the user decided on it. A new
+        // decision also replaces one a send left behind (`sending`): the
+        // user saw it may have gone out, and decided again.
+        tx.execute(
+            "DELETE FROM issue_triage WHERE issue_id = ?1 AND kind IN ('snooze', 'sending')",
+            [id],
+        )
+        .map_err(|e| Error::cache("end a snooze", e))?;
+        replaced.push(before);
+    }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
-    Ok(before)
+    Ok(replaced)
 }
 
-/// Take back issue `id`'s staged decision (or drop one a send left
-/// behind), and put `restore` back in its place as staged (undo of a
-/// replace or a drop), in one transaction. A decision a send claimed
-/// (`sending`) is never put back as staged: some of it may have gone out,
-/// and a send would repeat it (review of #610).
-pub(super) fn unstage(conn: &mut Connection, id: &IssueId, restore: Option<&Staged>) -> Result<()> {
+/// Take back each issue's staged decision (or drop one a send left behind),
+/// and put its `restore` back in its place as staged (undo of a replace or
+/// a drop), all in one transaction. A decision a send claimed (`sending`)
+/// is never put back as staged: some of it may have gone out, and a send
+/// would repeat it (review of #610).
+pub(super) fn unstage(conn: &mut Connection, items: &[(IssueId, Option<Staged>)]) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
-    tx.execute(
-        "DELETE FROM issue_triage WHERE issue_id = ?1 AND kind IN ('staged', 'sending')",
-        [id.to_string()],
-    )
-    .map_err(|e| Error::cache("take back a decision", e))?;
-    if let Some(s) = restore.filter(|s| !s.sending) {
+    for (id, restore) in items {
+        tx.execute(
+            "DELETE FROM issue_triage WHERE issue_id = ?1 AND kind IN ('staged', 'sending')",
+            [id.to_string()],
+        )
+        .map_err(|e| Error::cache("take back a decision", e))?;
+        let Some(s) = restore.as_ref().filter(|s| !s.sending) else {
+            continue;
+        };
         tx.execute(
             "INSERT INTO issue_triage (issue_id, kind, seq, decided_at_ms, fingerprint, writes_json)
              VALUES (?1, 'staged', ?2, ?3, ?4, ?5)",
@@ -1232,7 +1338,7 @@ pub(super) fn unstage(conn: &mut Connection, id: &IssueId, restore: Option<&Stag
                 s.seq,
                 s.decided_at_ms,
                 s.seen_updated,
-                json(&s.writes)
+                stored_writes(&s.writes, &s.leaves)
             ],
         )
         .map_err(|e| Error::cache("restore a decision", e))?;

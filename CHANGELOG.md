@@ -2319,6 +2319,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The confirm of a staged undo says what it does not take back also after
+  a restart (#747).
+- After a send from the issue view, the Triage tab below shows no "Sent"
+  dialog of its own (#747).
+- The Triage tab no longer says "No repo here that you can triage" for
+  one poll after the daily prune, when no issue of the repo is stored
+  (#747).
+- A power loss no longer loses a staged triage decision, or the sign that
+  a send took it (#645): these commits reach the disk before ngt goes on.
 - A change reverted before its release no longer reads as released
   (#662). The PR's journey, its Landed line, `pr status`, Landed, its
   release heads and `:xray path` give the answer the issue view gives: its

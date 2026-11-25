@@ -2404,6 +2404,10 @@ mod agent {
             json_error(&out)["error"]["message"],
             "cli/cli is on ghe.corp; this account is on github.com"
         );
+        // #747: the repo's name is not in the log.
+        let log = sb.log_text();
+        assert!(log.contains("refused; its words are not logged"), "{log}");
+        assert!(!log.contains("cli/cli is on"), "{log}");
     }
 
     /// NEX-173: open PRs that change the same files, from real file
@@ -7389,7 +7393,7 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         );
         // Review of #679: the repo's name is not in the log.
         let log = sb.log_text();
-        assert!(log.contains("refused; nothing was sent"), "{log}");
+        assert!(log.contains("refused; its words are not logged"), "{log}");
         assert!(!log.contains("astral-sh/uv is on"), "{log}");
         assert!(gh.issue_mutations().is_empty(), "sent");
     }

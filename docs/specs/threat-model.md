@@ -867,8 +867,11 @@ Limits:
   The files in it are 0600, so a loose directory shows only file names.
 - Power loss: WAL with `synchronous=NORMAL` can lose the last committed
   writes but never corrupts the file. Synced data is fetched again.
-  Snoozes are in their own state file. "Opened" marks are in the cache,
-  so the last ones can be lost. A state file is flushed to the disk
+  The viewer's triage decisions (staged, claimed, sent, the asks) are
+  durable: their commits and every checkpoint reach the drive first (#645).
+  PR snoozes are in their own state file. Issue snoozes and "opened" marks
+  are in the cache and not durable, so the last ones can be lost. A state
+  file is flushed to the disk
   before its rename, and the directory after it on Unix, so it is the
   old file or the new one, never empty. A crash between the two can
   leave a `<file>.<pid>.<random>.tmp`; ngt does not remove it.

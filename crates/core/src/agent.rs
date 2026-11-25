@@ -813,8 +813,8 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
-/// not in it. A target on another host is a usage error: the account's
-/// token is never sent there.
+/// not in it. A target on another host is refused: the account's token is
+/// never sent there, and the log does not get its repo's name (#747).
 pub async fn find_pr(
     cache: &crate::cache::Cache,
     target: &crate::grammar::PrTarget,
@@ -822,7 +822,7 @@ pub async fn find_pr(
     use crate::grammar::PrTarget;
     let host = &cache.account().host;
     match target {
-        PrTarget::Id(id) if id.host != *host => Err(Error::Usage(format!(
+        PrTarget::Id(id) if id.host != *host => Err(Error::WriteRefused(format!(
             "{} is on another host than this account ({host})",
             clean(&id.to_string())
         ))),
@@ -831,7 +831,7 @@ pub async fn find_pr(
             host: Some(h),
             full_name,
             ..
-        } if h != host => Err(Error::Usage(format!(
+        } if h != host => Err(Error::WriteRefused(format!(
             "{} is on {h}; this account is on {host}",
             clean(full_name)
         ))),
