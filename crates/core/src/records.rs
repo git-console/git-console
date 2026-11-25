@@ -3468,10 +3468,11 @@ pub struct TriageMeta {
     /// With `--repo`: `read` (its queue was read; the other fields say how
     /// fresh), `queued` (looked at, or in `[issues.triage] repos`, and not
     /// read yet), `not_triaged` (read: you cannot triage it, it is
-    /// archived, or its issues are off), `skipped` (in `[issues.triage]
-    /// skip`) or `not_read` (not among the repos the queue looks at). Only
-    /// `read` means that 0 rows say "nothing waits". `null` without
-    /// `--repo`.
+    /// archived, or its issues are off), `not_found` (the last sync: GitHub
+    /// has no such repo for this account), `skipped` (in `[issues.triage]
+    /// skip`) or `not_read` (not among the repos the queue looks at). 0
+    /// rows say "nothing waits" only with `read`, and only while
+    /// `meta.repos[].complete` is true. `null` without `--repo`.
     pub repo_status: Option<&'static str>,
     /// With a `repo_status` other than `read`: why, and what to do, in one
     /// sentence. `null` otherwise.

@@ -23953,6 +23953,107 @@ mod triage {
         }
     }
 
+    /// Review of #679: a repo that GitHub did not find says so until a sync
+    /// finds it; a repo with nothing to forget gets no mark, and its facts
+    /// leave by their own age when it is not looked at.
+    #[tokio::test]
+    async fn a_repo_not_found_is_marked_and_one_without_rows_is_not() {
+        let dir = Dir::new("triage-not-found");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE"), repo(8, "READ")], NOW)
+            .await
+            .unwrap();
+        cache
+            .record_triage_read(7, NOW, NOW, read(vec![open(7, 1, "x")], true))
+            .await
+            .unwrap();
+        let marks = || {
+            let conn = Connection::open(cache.path()).unwrap();
+            let mut s = conn
+                .prepare("SELECT key FROM meta WHERE key GLOB 'triage_*' ORDER BY key")
+                .unwrap();
+            let keys = s.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            keys.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        let state = |id: u64| {
+            let cache = cache.clone();
+            async move {
+                let mut q = cache.triage_queue(ask(vec![id])).await.unwrap();
+                let r = q.repos.remove(0);
+                (r.gone, r.permission.is_some())
+            }
+        };
+        let gone = |ids: &[u64]| Looked {
+            gone: ids.to_vec(),
+            ..Looked::default()
+        };
+        cache.forget_triage_repos(NOW, gone(&[7, 8])).await.unwrap();
+        assert_eq!(
+            marks(),
+            ["triage_gone:7", "triage_gone:8", "triage_lost:7"],
+            "8 has nothing to forget later"
+        );
+        assert_eq!(
+            (state(7).await, state(8).await),
+            ((true, false), (true, false))
+        );
+        // Found again.
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW + 1)
+            .await
+            .unwrap();
+        let found = Looked {
+            gone: vec![8],
+            triaged: vec![7],
+            ..Looked::default()
+        };
+        cache.forget_triage_repos(NOW + 1, found).await.unwrap();
+        assert_eq!(marks(), ["triage_gone:8"]);
+        assert_eq!(
+            (state(7).await, state(8).await),
+            ((false, true), (true, false))
+        );
+        // Not looked at, with facts only.
+        cache
+            .record_triage_repos(vec![repo(8, "READ")], NOW)
+            .await
+            .unwrap();
+        for (day, kept) in [(30, true), (31, false)] {
+            let other = Looked {
+                triaged: vec![7],
+                all: Some(vec![7]),
+                ..Looked::default()
+            };
+            cache
+                .forget_triage_repos(NOW + day * DAY, other)
+                .await
+                .unwrap();
+            assert_eq!(state(8).await, (false, kept), "day {day}");
+            assert!(marks().is_empty());
+        }
+    }
+
+    /// Review of #679: an issue of another host names a repo. The words go
+    /// to the screen, never to the log.
+    #[tokio::test]
+    async fn an_issue_of_another_host_stays_out_of_the_log() {
+        let dir = Dir::new("locate-log");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        for target in [
+            "https://ghe.acme.test/acme-leak/secret/issues/1",
+            "issue:gh@ghe.acme-leak.test:7:1",
+        ] {
+            let target = crate::grammar::IssueTarget::parse(target).unwrap();
+            let e = crate::issue_writes::locate(&cache, &target)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), crate::ErrorCode::Usage);
+            assert!(e.to_string().contains("acme-leak"), "{e}");
+            assert!(!e.log_text().contains("acme-leak"), "{}", e.log_text());
+        }
+    }
+
     /// A send claims a decision before its first write (review of #610):
     /// only one claim of a decision holds. A send that stopped between a
     /// write and its end (a crash, a quit) leaves the claim: after a

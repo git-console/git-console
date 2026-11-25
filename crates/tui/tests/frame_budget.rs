@@ -6018,6 +6018,7 @@ fn a_full_triage_queue_repaints_within_budget() {
             repo_db_id: r,
             private: false,
             permission: Some("WRITE".into()),
+            gone: false,
             triaged: true,
             creation_policy: Some("ALL".into()),
             sync: None,

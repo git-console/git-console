@@ -43929,6 +43929,7 @@ mod triage_view {
             repo_db_id: r.db_id,
             private: false,
             permission: Some("WRITE".into()),
+            gone: false,
             triaged: true,
             creation_policy: Some("ALL".into()),
             sync: Some(synced(MIN, None)),

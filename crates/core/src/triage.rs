@@ -1286,8 +1286,11 @@ pub struct RepoState {
     pub full_name: String,
     pub repo_db_id: u64,
     pub private: bool,
-    /// What GitHub said of the viewer's permission; `None`: not read yet.
+    /// What GitHub said of the viewer's permission; `None`: not read yet,
+    /// or `gone`.
     pub permission: Option<String>,
+    /// The last whole sync found no such repo for the token.
+    pub gone: bool,
     pub triaged: bool,
     pub creation_policy: Option<String>,
     pub sync: Option<crate::cache::SyncStatus>,

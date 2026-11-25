@@ -717,6 +717,7 @@ fn records_say_what_was_not_read_again() {
         repo_db_id: 7,
         private: false,
         permission: None,
+        gone: false,
         triaged: true,
         creation_policy: None,
         sync: None,
@@ -956,6 +957,16 @@ fn a_repo_the_queue_did_not_read_says_so() {
         ),
         (
             "o/open",
+            vec![RepoState {
+                gone: true,
+                ..looked(None, false, None)
+            }],
+            "not_found",
+            "did not find o/open",
+            Public,
+        ),
+        (
+            "o/open",
             vec![looked(Some("WRITE"), true, None)],
             "queued",
             "--sync",
@@ -992,6 +1003,7 @@ fn repo_state() -> RepoState {
         repo_db_id: 7,
         private: false,
         permission: Some("WRITE".into()),
+        gone: false,
         triaged: true,
         creation_policy: None,
         sync: None,
@@ -1003,5 +1015,21 @@ fn repo_state() -> RepoState {
         labels: Vec::new(),
         labels_total: 0,
         issue_types: None,
+    }
+}
+
+/// Review of #679: the issue a staged decision duplicates names a repo:
+/// it is in no log.
+#[test]
+fn a_bad_duplicate_stays_out_of_the_log() {
+    for of in ["acme-leak", "issue:github.com:7:1:acme-leak"] {
+        let close = Write::Close {
+            why: CloseWhy::Duplicate,
+            duplicate_of: Some(of.into()),
+        };
+        let e = super::send::ask_of("o/r", 1, &[close]).unwrap_err();
+        assert_eq!(e.code(), crate::ErrorCode::Usage);
+        assert!(e.to_string().contains("acme-leak"), "{e}");
+        assert!(!e.log_text().contains("acme-leak"), "{}", e.log_text());
     }
 }

@@ -2276,6 +2276,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt issue triage --repo R` says `not_found` when the last sync found no
+  such repo for the account, not `queued` (#645). The log no longer names
+  the repo of an issue of another host, or of a bad duplicate.
 - `u` after a send in the Triage tab stages the inverse of a close and a
   lock (#684): the closed issue is not in the queue any more, and the
   inverse was lost without a word. The dialog after a send takes `u`

@@ -805,11 +805,15 @@ only when the stored field of its own direction is 0.
    one the tab looks at no more (not in my world or the config, or
    skipped; not while a config repo was not found), gets a mark in `meta`
    (`triage_lost:<repo_db_id>`: since when). A sync that finds it triaged
-   removes the mark. Its members and `sync_state` row go when the mark
+   removes the mark; a repo with no members and no sync gets none. Another
+   mark (`triage_gone:<repo_db_id>`: since when) names the repos that the
+   last whole sync did not find, for `issue triage --repo`. A lost repo's
+   members and `sync_state` row go when the mark
    and its last good read are both older than 30 days (review of #679:
    one wrong moment lost rows that a cut read never gives back). Its
    `triage_repos` row goes at once only when it is gone, and with the
-   members when it is not looked at; a lost repo keeps it. A failed read,
+   members, or by its own age, when it is not looked at; a lost repo keeps
+   it. A failed read,
    a denial, a permission GitHub did not give and an empty list mark
    nothing. Triage members that no read returned and no state read found
    open in the 30 days before their repo's last good read leave too,

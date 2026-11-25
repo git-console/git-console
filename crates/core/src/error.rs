@@ -143,8 +143,8 @@ pub enum Error {
     #[error("{0}")]
     Usage(String),
 
-    /// A write ngt refuses before it sends it: the PR or the issue does
-    /// not allow it now. Code `usage`. Its words name repos, logins and
+    /// What ngt refuses before it sends anything: a write the PR or the
+    /// issue does not allow now, or an issue of another host. Code `usage`. Its words name repos, logins and
     /// labels (host text), so the log never gets them (#645); a bad
     /// argument stays `Usage`, whose words are the command's own.
     #[error("{0}")]
@@ -342,7 +342,7 @@ impl Error {
             Self::Network { host, .. } => format!("cannot reach {host}"),
             Self::HostRefused { host, .. } => format!("{host} refused the write"),
             Self::NotFound { .. } => "not found".into(),
-            Self::WriteRefused(_) => "the write was refused; nothing was sent".into(),
+            Self::WriteRefused(_) => "refused; nothing was sent".into(),
             other => other.to_string(),
         }
     }
@@ -851,10 +851,7 @@ mod log_tests {
         // #645: a refused write names the repo, the login and the label.
         let words = "org/secret has no label `acme-leak`; nothing was sent";
         let refused = Error::WriteRefused(words.into());
-        assert_eq!(
-            refused.log_text(),
-            "the write was refused; nothing was sent"
-        );
+        assert_eq!(refused.log_text(), "refused; nothing was sent");
         assert_eq!(refused.to_string(), words, "the screen keeps the words");
         assert_eq!(refused.code(), ErrorCode::Usage);
         assert_eq!(refused.untrusted_fields(), ["message"]);

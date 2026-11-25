@@ -7386,6 +7386,10 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             json_error(&out)["error"]["message"],
             "astral-sh/uv is on ghe.corp; this account is on github.com"
         );
+        // Review of #679: the repo's name is not in the log.
+        let log = sb.log_text();
+        assert!(log.contains("refused; nothing was sent"), "{log}");
+        assert!(!log.contains("astral-sh/uv is on"), "{log}");
         assert!(gh.issue_mutations().is_empty(), "sent");
     }
 

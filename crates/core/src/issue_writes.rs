@@ -955,11 +955,12 @@ pub fn check(given: &str, now: &str) -> Result<()> {
 }
 
 /// The issue a command names: `owner/name` and number. A stable ID must
-/// be in the cache, for its repo's name.
+/// be in the cache, for its repo's name. An issue of another host is
+/// refused with words the log never gets (#645).
 pub async fn locate(cache: &Cache, target: &IssueTarget) -> Result<(String, u64)> {
     let host = &cache.account().host;
     match target {
-        IssueTarget::Id(id) if id.host != *host => Err(Error::Usage(format!(
+        IssueTarget::Id(id) if id.host != *host => Err(Error::WriteRefused(format!(
             "{} is on another host than this account ({host})",
             crate::text::clean(&id.to_string())
         ))),
@@ -973,7 +974,7 @@ pub async fn locate(cache: &Cache, target: &IssueTarget) -> Result<(String, u64)
             host: Some(h),
             full_name,
             ..
-        } if h != host => Err(Error::Usage(format!(
+        } if h != host => Err(Error::WriteRefused(format!(
             "{} is on {h}; this account is on {host}",
             crate::text::clean(full_name)
         ))),

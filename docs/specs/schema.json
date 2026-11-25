@@ -6705,7 +6705,7 @@
               ]
             },
             "repo_status": {
-              "description": "With `--repo`: `read` (its queue was read; the other fields say how\nfresh), `queued` (looked at, or in `[issues.triage] repos`, and not\nread yet), `not_triaged` (read: you cannot triage it, it is\narchived, or its issues are off), `skipped` (in `[issues.triage]\nskip`) or `not_read` (not among the repos the queue looks at). Only\n`read` means that 0 rows say \"nothing waits\". `null` without\n`--repo`.",
+              "description": "With `--repo`: `read` (its queue was read; the other fields say how\nfresh), `queued` (looked at, or in `[issues.triage] repos`, and not\nread yet), `not_triaged` (read: you cannot triage it, it is\narchived, or its issues are off), `not_found` (the last sync: GitHub\nhas no such repo for this account), `skipped` (in `[issues.triage]\nskip`) or `not_read` (not among the repos the queue looks at). 0\nrows say \"nothing waits\" only with `read`, and only while\n`meta.repos[].complete` is true. `null` without `--repo`.",
               "type": [
                 "string",
                 "null"

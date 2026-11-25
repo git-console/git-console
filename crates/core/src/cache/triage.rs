@@ -329,7 +329,8 @@ pub struct Looked {
 /// Its members and its sync go only when the mark and its last good read
 /// are both older than `retention`. Until then the queue shows none of its
 /// rows: it is not among the repos asked for, or its stored facts say that
-/// the viewer cannot triage it. The stored facts of a repo that is gone
+/// the viewer cannot triage it. A repo with no members and no sync gets no
+/// mark. The stored facts of a repo that is gone
 /// leave at once (nothing is known of it now), those of one not looked at
 /// with its rows; those of a lost one stay, the sync just read them. The
 /// issues stay until the daily prune finds them in no tab; the viewer's
@@ -347,6 +348,24 @@ pub(super) fn forget(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
+    // Which repos GitHub did not find at this sync (`RepoState::gone`).
+    let gone: Vec<String> = (looked.gone.iter())
+        .map(|id| format!("triage_gone:{id}"))
+        .collect();
+    let gone = serde_json::to_string(&gone).map_err(|e| Error::Internal(e.to_string()))?;
+    tx.execute(
+        "DELETE FROM meta WHERE key GLOB 'triage_gone:*'
+           AND key NOT IN (SELECT value FROM json_each(?1))",
+        [&gone],
+    )
+    .and_then(|_| {
+        tx.execute(
+            "INSERT OR IGNORE INTO meta (key, value)
+             SELECT value, CAST(?2 AS TEXT) FROM json_each(?1)",
+            params![gone, now_ms],
+        )
+    })
+    .map_err(fail("mark the repos not found"))?;
     let stored: Vec<i64> = tx
         .prepare_cached(
             "SELECT CAST(substr(tab_key, 8) AS INTEGER) FROM issue_members
@@ -376,17 +395,6 @@ pub(super) fn forget(
             tx.execute("DELETE FROM triage_repos WHERE repo_db_id = ?1", [id])
                 .map_err(fail("forget a gone repo's triage facts"))?;
         }
-        // A mark after now is from before a clock step: it counts again.
-        let since: i64 = tx
-            .query_row(
-                "INSERT INTO meta (key, value) VALUES (?1, CAST(?2 AS TEXT))
-                 ON CONFLICT (key) DO UPDATE SET value =
-                   CAST(min(CAST(value AS INTEGER), ?2) AS TEXT)
-                 RETURNING CAST(value AS INTEGER)",
-                params![mark, now_ms],
-                |r| r.get(0),
-            )
-            .map_err(fail("mark a lost triage repo"))?;
         let key = format!("triage:{id}");
         let scope = super::issues::tab_scope(&key);
         let synced: Option<i64> = tx
@@ -399,6 +407,41 @@ pub(super) fn forget(
             .map_err(fail("read the triage repo's state"))?
             .flatten();
         let old = |at: i64| now_ms - at > retention_ms;
+        // Nothing to forget later: no mark. The facts of a repo that is not
+        // looked at leave by their own age.
+        let rows: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM issue_members WHERE tab_key = ?1)
+                     OR EXISTS (SELECT 1 FROM sync_state WHERE scope = ?2)",
+                [&key, &scope],
+                |r| r.get(0),
+            )
+            .map_err(fail("read whether a triage repo has rows"))?;
+        if !rows {
+            if unlooked {
+                tx.execute(
+                    "DELETE FROM triage_repos WHERE repo_db_id = ?1 AND fetched_at_ms < ?2",
+                    params![id, now_ms - retention_ms],
+                )
+                .map_err(fail("forget old triage facts"))?;
+            }
+            continue;
+        }
+        // A mark after now is from before a clock step: it counts again.
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, CAST(?2 AS TEXT))
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value
+               WHERE CAST(value AS INTEGER) > ?2",
+            params![mark, now_ms],
+        )
+        .map_err(fail("mark a lost triage repo"))?;
+        let since: i64 = tx
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1",
+                [&mark],
+                |r| r.get(0),
+            )
+            .map_err(fail("read since when a triage repo is lost"))?;
         if !old(since) || synced.is_some_and(|at| !old(at)) {
             continue;
         }
@@ -429,7 +472,8 @@ fn repo_states(
         .prepare_cached(
             "SELECT r.full_name, r.is_private, r.node_id, t.permission, t.has_issues, t.archived,
                     t.creation_policy, t.labels_json, t.labels_total, t.types_json,
-                    (SELECT count(*) FROM issue_members m WHERE m.tab_key = 'triage:' || r.repo_db_id)
+                    (SELECT count(*) FROM issue_members m WHERE m.tab_key = 'triage:' || r.repo_db_id),
+                    EXISTS (SELECT 1 FROM meta WHERE key = 'triage_gone:' || r.repo_db_id)
              FROM repos r LEFT JOIN triage_repos t ON t.repo_db_id = r.repo_db_id
              WHERE r.repo_db_id = ?1",
         )
@@ -446,6 +490,7 @@ fn repo_states(
         Option<i64>,
         Option<String>,
         i64,
+        bool,
     );
     for &id in ids {
         let raw: Option<RawRepo> = stmt
@@ -462,6 +507,7 @@ fn repo_states(
                     r.get(8)?,
                     r.get(9)?,
                     r.get(10)?,
+                    r.get(11)?,
                 ))
             })
             .optional()
@@ -478,6 +524,7 @@ fn repo_states(
             total,
             types,
             stored,
+            gone,
         )) = raw
         else {
             continue;
@@ -511,6 +558,7 @@ fn repo_states(
                 repo_db_id: id,
                 private,
                 permission,
+                gone,
                 triaged: read.as_ref().is_some_and(TriageRepo::triaged),
                 creation_policy: policy,
                 sync,

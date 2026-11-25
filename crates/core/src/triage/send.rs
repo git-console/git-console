@@ -50,7 +50,7 @@ pub struct Prepared {
 }
 
 /// What the prepare step asks the host for one decision's writes.
-fn ask_of(full_name: &str, number: u64, writes: &[Write]) -> Result<issue_writes::Ask> {
+pub(super) fn ask_of(full_name: &str, number: u64, writes: &[Write]) -> Result<issue_writes::Ask> {
     let mut ask = issue_writes::Ask {
         full_name: full_name.to_owned(),
         number,
@@ -81,12 +81,12 @@ fn ask_of(full_name: &str, number: u64, writes: &[Write]) -> Result<issue_writes
                 duplicate_of: Some(d),
                 ..
             } => {
-                let target = crate::grammar::IssueTarget::parse(d)?;
-                let crate::grammar::IssueTarget::Ref {
+                // It names a repo: never in the log (#645).
+                let Ok(crate::grammar::IssueTarget::Ref {
                     full_name, number, ..
-                } = target
+                }) = crate::grammar::IssueTarget::parse(d)
                 else {
-                    return Err(Error::Usage(format!(
+                    return Err(Error::WriteRefused(format!(
                         "`{}` is not owner/repo#123",
                         crate::text::clean(d)
                     )));

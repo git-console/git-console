@@ -317,8 +317,8 @@ pub fn triage_records(
 }
 
 /// What `issue triage --repo` says of a repo: whether its queue was read,
-/// and when not, what to do (as NEX-362 for `activity`). Only `read` means
-/// that no row says "nothing waits". `looked_at`: the repo's state, when
+/// and when not, what to do (as NEX-362 for `activity`). Only `read` with
+/// a complete read of the repo means that no row says "nothing waits". `looked_at`: the repo's state, when
 /// the queue looks at it.
 fn triage_repo_status(
     repo: &str,
@@ -367,6 +367,13 @@ fn triage_repo_status(
                 "ngt reads no triage queue of {name}: GitHub gives you `{}` there, the repo is \
                  archived, or its issues are off",
                 clean(p).to_lowercase()
+            )),
+        ),
+        None if s.gone => (
+            "not_found",
+            Some(format!(
+                "GitHub did not find {name} for this account at the last sync: it was deleted, \
+                 or it is kept from the token"
             )),
         ),
         _ => (
