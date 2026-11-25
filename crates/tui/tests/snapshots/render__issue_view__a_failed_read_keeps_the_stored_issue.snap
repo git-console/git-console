@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com · Needs my review › #4788                                     ✗ data from 1m ago · sync failed "
+" ngt · torben@github.com · Needs my review › issue #4788                               ✗ data from 1m ago · sync failed "
 " Sessions drop after token refresh under load                                                                           "
 " ochre-labs/api-gateway#4788 · open · bug · by you · opened 6d ago                                                      "
 " Sync    ✗ sync failed: github.com: timed out · data from 1m ago                                                        "

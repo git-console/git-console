@@ -1902,6 +1902,11 @@ fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
 /// that passes must leave this list.
 const KNOWN: &[(&str, &str, &str)] = &[];
 
+/// The views' names.
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    VIEWS.iter().map(|v| v.name)
+}
+
 /// The breaks of `views`, each in its own thread; `pane`: with the
 /// preview below the rows.
 fn breaks(views: Vec<&'static View>, pane: bool) -> Vec<(&'static str, &'static str, String)> {

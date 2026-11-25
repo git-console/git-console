@@ -1478,6 +1478,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The breadcrumb says that an issue is an issue: `issue #4788` (NEX-441).
+  It said `#4788`, as it does for a PR.
 - `:next` starts on the first row of the first read, also when that is an
   issue (NEX-441). It started on the first PR, below YOUR ISSUES.
 - From 120 to 149 columns the preview is below the rows, with one rule

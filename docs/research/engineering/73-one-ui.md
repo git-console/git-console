@@ -15,19 +15,20 @@ offset, and nine of those clamp it wrong** (V). 89 match arms move a
 cursor; 12 `Columns` structs. What is shared well does not drift: the key
 registry, ages, crumbs, the filter line.
 
-`every_view()` in the tests leaves out next, issues, triage, checks, CI
-board, search, log and doctor (V): the tiny-terminal and random-key
-tests never start in them.
+`every_view()` in the tests left out next, issues, triage, checks, CI
+board, search, log and doctor (V): the tiny-terminal and random-key tests
+never started in them. Slice 0 added them. A test now fails when a view
+of the contract is not there.
 
 ## 2. The contract
 
 | # | Rule | Broken today |
 | --- | --- | --- |
-| 1 | New data: the cursor keeps its item | compare |
-| 2 | Item gone: the same place; while typing in `/`: the first match | search, checks; landed, next, activity |
-| 3 | No blank rows below while rows are hidden above | nine views |
+| 1 | New data: the cursor keeps its item | – (slice 1) |
+| 2 | Item gone: the same place; while typing in `/`: the first match | – (slices 1 to 3) |
+| 3 | No blank rows below while rows are hidden above | – (slices 1 to 3) |
 | 4 | Back restores item, scroll, tab, filter | – |
-| 5 | Tab away and back is exact | all five tabbed views |
+| 5 | Tab away and back is exact | – (slice 4) |
 | 6 | Enter opens the main thing, in ngt | – |
 | 7 | A letter means one thing in row views; a write letter is never a toggle | `i`, `x`, `m`, `s` |
 | 8 | `d` `C` `T` on every row with a PR | – (slice 5) |
@@ -36,7 +37,7 @@ tests never start in them.
 | 11 | Every view has an age | – (slice 6) |
 | 12 | Writes ask; only `y` sends | – |
 | 13 | `?` and the footer come from one table | – |
-| 14 | Resize keeps the cursor on screen and leaves no hole | rule 3 |
+| 14 | Resize keeps the cursor on screen and leaves no hole | – (slices 1 to 3) |
 
 Slice 6 moved what a list says in place of its rows to `components/form.rs`.
 These still write their own lines: Triage's facts under its empty text,
@@ -46,10 +47,10 @@ check their words.
 
 Slice 0 measured it (`crates/tui/tests/support/contract.rs`, its list
 `KNOWN`): overlap broke rule 1 too, and a map with fewer groups ended
-ngt (fixed with slice 0); issues breaks rule 2; rule 9 is broken in the
-list and the issues once `/` is applied, not in the x-ray; the CI board
-breaks rule 10 (held: no word). Triage did not place the screen reader's
-cursor (fixed).
+ngt (fixed with slice 0); issues broke rule 2; rule 9 was broken in the
+list and the issues once `/` was applied, not in the x-ray; the CI board
+broke rule 10 (held: no word). Triage did not place the screen reader's
+cursor (fixed). All are fixed; `KNOWN` can only shrink.
 
 ## 3. The shared part
 

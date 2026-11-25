@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 100, 34)"
 ---
- ngt · Needs my review › #4788                                                        synced 1m ago
+ ngt · Needs my review › issue #4788                                                  synced 1m ago
 ccccc
  Sessions drop after token refresh under load
  ochre-labs/api-gateway#4788 · open · bug · by you · opened 6d ago

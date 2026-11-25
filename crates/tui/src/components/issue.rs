@@ -2138,7 +2138,7 @@ impl Component for IssueView {
             IssueTarget::Id(id) => id.number,
             IssueTarget::Ref { number, .. } => *number,
         };
-        Some(super::Crumb::new(format!("#{number}")))
+        Some(super::Crumb::new(format!("issue #{number}")))
     }
 
     fn reopen(&self) -> Option<Command> {

@@ -265,6 +265,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the list's step is its section's title. A step that shows a PR adds
   the PR's number before its noun (`#4812 checks`), unless the step
   before it shows the same PR; the PR view's step is the number alone.
+  The issue view's step is `issue #4788`: a number alone is a PR's.
   A step names what it shows when the noun does not (`log Tests`,
   `path src/a.rs`, `compare v1..v5`), once: after `compare v1..v5` the
   diff is `diff`. A top-level view starts the breadcrumb, without the

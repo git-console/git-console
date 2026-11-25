@@ -17871,7 +17871,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ),
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
-        ("activity by PR", activity_view::by_pr(IconSet::Unicode)),
+        ("by PR", activity_view::by_pr(IconSet::Unicode)),
         ("runs", runs_view::shown(IconSet::Unicode)),
         (
             "activity facets",
@@ -17896,6 +17896,12 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             with_keys(ci_board::shown(IconSet::Unicode), &[KeyCode::Char('f')]),
         ),
         ("landed", landed_view::opened(IconSet::Unicode)),
+        ("health", {
+            let mut h = landed_view::opened(IconSet::Unicode);
+            h.app
+                .update(&Update::Landed(Box::new(landed_view::health_feed())));
+            with_keys(h, &[KeyCode::Char('7')])
+        }),
         (
             "issue",
             issue_view::opened(IconSet::Unicode, issue_view::sessions()),
@@ -17924,7 +17930,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ci_view::with_log(IconSet::Unicode, ci_view::job_log(0)),
         ),
         ("doctor", doctor_view::harness(IconSet::Unicode)),
-        ("tree", xray_view::unfolded(IconSet::Unicode)),
+        ("x-ray", xray_view::unfolded(IconSet::Unicode)),
         ("path", xray_path_view::shown(IconSet::Unicode)),
         (
             "compare",
@@ -18121,6 +18127,15 @@ fn the_cursor_glyph_is_in_the_first_cell() {
         };
         assert!(row.starts_with(start), "{name}: {row:?}");
     }
+}
+
+/// NEX-441: the size, key and cursor tests start in every view with rows
+/// that the contract names; a new view cannot be left out.
+#[test]
+fn every_view_holds_each_view_of_the_contract() {
+    let here: Vec<&str> = every_view().iter().map(|(name, _)| *name).collect();
+    let missing: Vec<&str> = contract::names().filter(|n| !here.contains(n)).collect();
+    assert!(missing.is_empty(), "not in every_view(): {missing:?}");
 }
 
 /// NEX-73: every view and overlay draws on a tiny terminal without a panic;
@@ -27004,7 +27019,7 @@ mod status_row {
                     "activity" => ("· activity ", "· activity "),
                     "landed" => ("· landed ", "· landed "),
                     "issues" => ("· issues ", "· issues "),
-                    "issue" => ("· issues › #4788 ", "· issues › #4788 "),
+                    "issue" => ("· issues › issue #4788 ", "· issues › issue #4788 "),
                     "runs" => ("· landed › ccccccc runs ", "· landed › ccccccc runs "),
                     ":next" => ("· next ", "· next "),
                     ":ci" => ("· ci ", "· ci "),
