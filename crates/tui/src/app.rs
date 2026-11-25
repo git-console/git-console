@@ -307,7 +307,14 @@ enum Flow {
     /// `Prepare` sent; waiting for what the write depends on. The dialog
     /// opens at once from what the view shows; `y` waits for the answer
     /// (NEX-154). `true`: `y` was pressed too early, and the dialog says so.
-    Preparing(WriteTarget, WriteKind, bool),
+    /// An approve names the PR's Viewed marks that wait, from its first
+    /// frame on (`App::marks_with`).
+    Preparing(
+        WriteTarget,
+        WriteKind,
+        bool,
+        Option<Box<ngt_core::viewed::Plan>>,
+    ),
     /// The prepare refused the write, failed, or found new commits: the
     /// dialog says why. Nothing can be sent from it.
     Stopped(WriteTarget, WriteKind, String),
@@ -315,10 +322,12 @@ enum Flow {
     Editing(Box<Write>),
     /// Choosing whom to ask again for a review.
     Picking(Box<Write>, Choice),
-    /// Asking; the default is No.
-    Confirming(Box<Write>),
-    /// Sent; waiting for the host.
-    Sending(WriteTarget, WriteKind),
+    /// Asking; the default is No. `y` sends what the last frame showed
+    /// (`App::question`): the write, with its marks or alone.
+    Confirming(Box<Write>, Option<Box<ngt_core::viewed::Plan>>),
+    /// Sent; waiting for the host. The marks go out after it, only once
+    /// the host has it.
+    Sending(WriteTarget, WriteKind, Option<Box<ngt_core::viewed::Plan>>),
     /// A re-run of failed jobs (NEX-31, ADR 0024): waiting for the run,
     /// asking (default No), then sent. The dialog opens at once with the
     /// PR's ref; `true`: `y` was pressed too early (NEX-169).
@@ -331,7 +340,10 @@ enum Flow {
     /// too early.
     PreparingViewed(Box<ngt_core::viewed::Plan>, bool),
     ConfirmingViewed(Box<ngt_core::viewed::Plan>),
-    SendingViewed(Box<ngt_core::viewed::Plan>),
+    SendingViewed(Box<ngt_core::viewed::Plan>, Option<Approved>),
+    /// The approve is done: the head of the marks asked with it is read
+    /// again. No dialog: `y` was for both.
+    CheckingMarks(Box<ngt_core::viewed::Plan>, Approved),
     /// What was not marked and why, file by file: a title and lines.
     ViewedReport(String, Vec<String>),
 }
@@ -405,6 +417,43 @@ impl ThemeLook {
             background: differs(self.mode, before.mode),
             transparent: differs(self.transparent, before.transparent),
         }
+    }
+}
+
+/// `2 Viewed marks wait`.
+fn marks_wait(n: u64) -> String {
+    let wait = if n == 1 { "waits" } else { "wait" };
+    let marks = crate::components::status::count(n, "Viewed mark", "Viewed marks");
+    format!("{marks} {wait}")
+}
+
+/// A write the host has, while its Viewed marks follow.
+struct Approved {
+    /// `done: approve o/r#7`.
+    done: String,
+    /// Fetching the PR again failed: why (NEX-105).
+    stale: Option<String>,
+}
+
+impl Approved {
+    /// What was done, `also`, and whether the PR below is fresh: only
+    /// when it was fetched again.
+    fn message(&self, also: &str) -> Message {
+        let done = &self.done;
+        match &self.stale {
+            None => Message::success(format!("{done}{also}; the PR below is fresh")),
+            Some(why) => Message::failure(format!(
+                "{done}{also}; fetching the PR again failed ({why}): \
+                 the PR below is from before the write"
+            )),
+        }
+    }
+
+    fn stale_line(&self) -> Option<String> {
+        let why = self.stale.as_ref()?;
+        Some(format!(
+            "Fetching the PR again failed ({why}): the PR below is from before the write."
+        ))
     }
 }
 
@@ -625,6 +674,9 @@ pub struct App {
     /// when the open question was asked (NEX-297).
     marks_asks: std::collections::VecDeque<ngt_proto::PrId>,
     marks_asked_ms: i64,
+    /// The question of a write as a frame drew it: with its marks, or
+    /// alone. `None`: no frame showed it yet, and `y` sends nothing.
+    question: std::cell::Cell<Option<bool>>,
     /// The `f` picker's last choice per kind of view (NEX-270), shared
     /// with each view of that kind, so one opened again finds it.
     facet_memory: std::collections::HashMap<&'static str, crate::components::facets::Shared>,
@@ -879,6 +931,7 @@ impl App {
             waiting_marks: crate::components::diff::WaitingMarks::default(),
             marks_asks: std::collections::VecDeque::new(),
             marks_asked_ms: 0,
+            question: std::cell::Cell::new(None),
             facet_memory: std::collections::HashMap::new(),
             issue_tabs: ngt_core::issues::Tab::defaults(),
             bar: None,
@@ -1289,7 +1342,7 @@ impl App {
             Ok(body) => {
                 w.body = Some(body.text);
                 w.spaces_replaced = body.spaces_replaced;
-                self.flow = Some(Flow::Confirming(w));
+                self.confirm(w, None);
             }
             Err(e) => self.notify(e, true),
         }
@@ -1311,7 +1364,7 @@ impl App {
                 Flow::Preparing(..)
                     | Flow::Stopped(..)
                     | Flow::Picking(..)
-                    | Flow::Confirming(_)
+                    | Flow::Confirming(..)
                     | Flow::PreparingRerun(..)
                     | Flow::ConfirmingRerun(_)
                     | Flow::PreparingViewed(..)
@@ -1414,7 +1467,12 @@ impl App {
 
     /// A bar write's context arrived: fill in `--body` and the login,
     /// then ask as the keys do. What the bar did not give, the dialog asks.
-    fn bar_advance(&mut self, mut w: Box<Write>, bw: BarWrite) {
+    fn bar_advance(
+        &mut self,
+        mut w: Box<Write>,
+        bw: BarWrite,
+        marks: Option<Box<ngt_core::viewed::Plan>>,
+    ) {
         if let Some(text) = &bw.body {
             match review::check_body(text) {
                 Ok(body) => {
@@ -1453,14 +1511,14 @@ impl App {
             }
         }
         if w.body.is_some() || w.reviewer.is_some() {
-            self.flow = Some(Flow::Confirming(w));
+            self.confirm(w, marks);
         } else {
-            self.advance(w);
+            self.advance(w, marks);
         }
     }
 
     /// A write's context arrived: the text, the reviewer, then the question.
-    fn advance(&mut self, w: Box<Write>) {
+    fn advance(&mut self, w: Box<Write>, marks: Option<Box<ngt_core::viewed::Plan>>) {
         if w.kind.needs_body() {
             self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
             self.flow = Some(Flow::Editing(w));
@@ -1474,8 +1532,46 @@ impl App {
                 .unwrap_or(0);
             self.flow = Some(Flow::Picking(w, Choice::at(at)));
         } else {
-            self.flow = Some(Flow::Confirming(w));
+            self.confirm(w, marks);
         }
+    }
+
+    /// Ask about a write whose text and reviewer are known.
+    fn confirm(&mut self, w: Box<Write>, marks: Option<Box<ngt_core::viewed::Plan>>) {
+        self.question.set(None);
+        self.flow = Some(Flow::Confirming(w, marks));
+    }
+
+    /// The Viewed marks an approve's dialog names (doc 73): those of its
+    /// PR that wait, for the head the user saw. They stay as they are now
+    /// until the answer (`ngt_core::viewed::goes_with` may take them out).
+    fn marks_with(
+        &self,
+        target: &WriteTarget,
+        kind: WriteKind,
+    ) -> Option<Box<ngt_core::viewed::Plan>> {
+        if kind != WriteKind::Approve || self.read_only {
+            return None;
+        }
+        let waiting = self.waiting_marks.borrow();
+        let m = waiting.get(&target.pr)?;
+        (!m.sending
+            && !m.marks.is_empty()
+            && Some(&m.head_oid) == target.seen_head.as_ref()
+            && m.node_id == target.node_id)
+            .then(|| Box::new(m.plan(&target.pr)))
+    }
+
+    /// How many marks of `plan` still wait as they are in it.
+    fn marks_kept(&self, plan: &ngt_core::viewed::Plan) -> u64 {
+        let waiting = self.waiting_marks.borrow();
+        let w = waiting
+            .get(&plan.pr)
+            .filter(|w| w.head_oid == plan.head_oid);
+        w.map_or(0, |w| {
+            let kept = |m: &&ngt_core::viewed::Mark| w.marks.get(&m.path) == Some(&m.viewed);
+            plan.marks.iter().filter(kept).count() as u64
+        })
     }
 
     /// Keys in the reviewer choice and the confirmation. Only `y` sends;
@@ -1487,19 +1583,19 @@ impl App {
         match self.flow.take() {
             // The dialog is open, but the head is not checked yet: `y`
             // sends nothing (NEX-154).
-            Some(Flow::Preparing(target, kind, early)) => match key.code {
+            Some(Flow::Preparing(target, kind, early, marks)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
-                    self.flow = Some(Flow::Preparing(target, kind, true));
+                    self.flow = Some(Flow::Preparing(target, kind, true, marks));
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
                     self.bar_write = None;
-                    self.notify("cancelled; nothing was sent".into(), false);
+                    self.cancelled(marks.as_deref());
                 }
                 KeyCode::Char('c') if !plain => {
                     self.bar_write = None;
-                    self.notify("cancelled; nothing was sent".into(), false);
+                    self.cancelled(marks.as_deref());
                 }
-                _ => self.flow = Some(Flow::Preparing(target, kind, early)),
+                _ => self.flow = Some(Flow::Preparing(target, kind, early, marks)),
             },
             Some(Flow::Stopped(target, kind, why)) => match key.code {
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {}
@@ -1521,9 +1617,9 @@ impl App {
                         w.reviewer = choice
                             .of(n)
                             .and_then(|i| w.context.askable().nth(i).cloned());
-                        self.flow = Some(Flow::Confirming(w));
+                        self.confirm(w, None);
                     }
-                    KeyCode::Esc | KeyCode::Char('q') => self.cancelled(),
+                    KeyCode::Esc | KeyCode::Char('q') => self.cancelled(None),
                     _ => self.flow = Some(Flow::Picking(w, choice)),
                 }
             }
@@ -1560,7 +1656,7 @@ impl App {
                     );
                     let pr = plan.pr.clone();
                     self.marks_sending(&pr, true);
-                    self.flow = Some(Flow::SendingViewed(plan.clone()));
+                    self.flow = Some(Flow::SendingViewed(plan.clone(), None));
                     self.send_write(Command::SendViewed(plan));
                     // The session did not take it.
                     if self.flow.is_none() {
@@ -1595,8 +1691,14 @@ impl App {
                 }
                 _ => self.flow = Some(Flow::ConfirmingRerun(plan)),
             },
-            Some(Flow::Confirming(w)) => match key.code {
+            Some(Flow::Confirming(w, marks)) => match key.code {
+                // No frame showed the question: an update is not drawn at
+                // once, a key comes at once.
+                KeyCode::Char('y' | 'Y') if plain && self.question.get().is_none() => {
+                    self.flow = Some(Flow::Confirming(w, marks));
+                }
                 KeyCode::Char('y' | 'Y') if plain => {
+                    let marks = marks.filter(|_| self.question.get() == Some(true));
                     self.notify(
                         format!(
                             "sending: {} {}{}",
@@ -1609,12 +1711,22 @@ impl App {
                     self.merge_sent = (w.kind == WriteKind::Merge)
                         .then(|| review::merge_how(&w.context).ok())
                         .flatten();
-                    self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
+                    let pr = marks.as_ref().map(|plan| plan.pr.clone());
+                    if let Some(pr) = &pr {
+                        self.marks_sending(pr, true);
+                    }
+                    self.flow = Some(Flow::Sending(w.target.clone(), w.kind, marks));
                     self.send_write(Command::Write(w));
+                    // The session did not take it.
+                    if let Some(pr) = pr.filter(|_| self.flow.is_none()) {
+                        self.marks_sending(&pr, false);
+                    }
                 }
-                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => self.cancelled(),
-                KeyCode::Char('c') if !plain => self.cancelled(),
-                _ => self.flow = Some(Flow::Confirming(w)),
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.cancelled(marks.as_deref());
+                }
+                KeyCode::Char('c') if !plain => self.cancelled(marks.as_deref()),
+                _ => self.flow = Some(Flow::Confirming(w, marks)),
             },
             other => self.flow = other,
         }
@@ -1640,7 +1752,11 @@ impl App {
             self.flow = Some(Flow::Stopped(target.clone(), kind, why));
             return;
         }
-        self.flow = None;
+        let marks = match self.flow.take() {
+            Some(Flow::Preparing(.., marks)) => marks,
+            _ => None,
+        };
+        let marks = marks.filter(|plan| ngt_core::viewed::goes_with(plan, context));
         let w = Box::new(Write {
             target: target.clone(),
             kind,
@@ -1651,17 +1767,21 @@ impl App {
         });
         match self.bar_write.take() {
             Some(bw) if bw.pr.as_ref() == Some(&target.pr) && bw.kind == kind => {
-                self.bar_advance(w, bw);
+                self.bar_advance(w, bw, marks);
             }
             other => {
                 self.bar_write = other;
-                self.advance(w);
+                self.advance(w, marks);
             }
         }
     }
 
-    fn cancelled(&mut self) {
-        self.notify("cancelled; nothing was sent".into(), false);
+    fn cancelled(&mut self, marks: Option<&ngt_core::viewed::Plan>) {
+        let wait = match marks.map_or(0, |plan| self.marks_kept(plan)) {
+            0 => String::new(),
+            n => format!(" · {} here", marks_wait(n)),
+        };
+        self.notify(format!("cancelled; nothing was sent{wait}"), false);
     }
 
     /// Whether the command bar is open.
@@ -2360,10 +2480,12 @@ impl App {
         }
         for id in left.iter().filter_map(|v| v.marks_to_send()) {
             // On their way: what stays after the answer waits for the next
-            // leave.
+            // leave. With an approve that can still fail, they are asked
+            // about when it did.
             let sending = |w: &crate::components::diff::Waiting| w.sending;
             let on_the_way = self.waiting_marks.borrow().get(&id).is_some_and(sending);
-            if !on_the_way && !self.marks_asks.contains(&id) {
+            let approving = matches!(&self.flow, Some(Flow::Sending(t, _, Some(_))) if t.pr == id);
+            if (!on_the_way || approving) && !self.marks_asks.contains(&id) {
                 self.marks_asks.push_back(id);
             }
         }
@@ -2373,6 +2495,14 @@ impl App {
     /// or text is on its way. The dialog opens at once; the PR's head is
     /// read meanwhile.
     fn next_marks_ask(&mut self) {
+        // `:pr approve` in the diff opens the PR view and reads the PR:
+        // its own question comes first, and an approve's has the marks.
+        let write = (self.bar_write.as_ref())
+            .filter(|w| !w.sent)
+            .and_then(|w| w.pr.as_ref());
+        if write.is_some() && self.top().chosen_pr().map(|pr| &pr.id) == write {
+            return;
+        }
         while self.flow.is_none() && self.edit.is_none() {
             let Some(id) = self.marks_asks.pop_front() else {
                 return;
@@ -2399,8 +2529,12 @@ impl App {
     /// The PR got new commits while the question is open: the marks are
     /// for the files the user read, so nothing is sent.
     fn marks_moved(&mut self, event: &AppEvent) {
+        let with = match &self.flow {
+            Some(Flow::Preparing(.., marks) | Flow::Confirming(_, marks)) => marks.as_deref(),
+            _ => None,
+        };
         let (Some(plan), head) = (
-            self.marks_asked(),
+            self.marks_asked().or(with),
             match event {
                 Update::Diff {
                     id,
@@ -2423,6 +2557,19 @@ impl App {
             && *id == plan.pr
             && head != plan.head_oid
         {
+            // An approve names its own commit: only the marks go.
+            if with.is_some() {
+                if let Some(Flow::Preparing(.., marks) | Flow::Confirming(_, marks)) =
+                    &mut self.flow
+                {
+                    *marks = None;
+                }
+                self.question.set(None);
+                return self.notify(
+                    "the PR has new commits: its Viewed marks are not part of this approve".into(),
+                    true,
+                );
+            }
             self.flow = Some(Flow::ViewedReport(
                 format!("No Viewed mark was sent ({})", plan.pr_ref),
                 vec![ngt_core::viewed::moved(plan, head)],
@@ -2453,6 +2600,7 @@ impl App {
         plan: &ngt_core::viewed::Plan,
         sent: &ngt_core::viewed::Sent,
         refresh_failed: Option<&str>,
+        approved: Option<Approved>,
     ) {
         use ngt_core::viewed::Outcome;
         {
@@ -2510,17 +2658,65 @@ impl App {
                 "Reading the marks again failed ({why}): those on screen are from before."
             ));
         }
-        if lines.is_empty() {
-            return self.say(Message::success(format!(
-                "Viewed marks sent for {files} ({})",
-                plan.pr_ref
-            )));
+        // Left meanwhile: what was not sent waits for the next leave.
+        if approved.is_some() {
+            self.marks_asks.retain(|pr| *pr != plan.pr);
         }
+        if lines.is_empty() {
+            return match approved {
+                Some(a) => self.say(a.message(&format!("; Viewed marks sent for {files}"))),
+                None => self.say(Message::success(format!(
+                    "Viewed marks sent for {files} ({})",
+                    plan.pr_ref
+                ))),
+            };
+        }
+        let set = format!("Viewed marks set on {done} of {files}");
+        let title = match &approved {
+            Some(a) => format!("{} · {set}", a.done),
+            None => format!("{set} of {}", plan.pr_ref),
+        };
+        lines.extend(approved.and_then(|a| a.stale_line()));
         self.message = None;
-        self.flow = Some(Flow::ViewedReport(
-            format!("Viewed marks set on {done} of {files} of {}", plan.pr_ref),
-            lines,
-        ));
+        self.flow = Some(Flow::ViewedReport(title, lines));
+    }
+
+    /// No mark of `plan` was sent: why. They wait for the diff's next
+    /// leave.
+    fn marks_not_sent(
+        &mut self,
+        plan: &ngt_core::viewed::Plan,
+        why: String,
+        approved: Option<Approved>,
+    ) {
+        self.marks_sending(&plan.pr, false);
+        let mut lines = vec![why];
+        let title = match approved {
+            Some(a) => {
+                self.marks_asks.retain(|pr| *pr != plan.pr);
+                lines.extend(a.stale_line());
+                format!("{} · no Viewed mark was sent", a.done)
+            }
+            None => format!("No Viewed mark was sent ({})", plan.pr_ref),
+        };
+        self.message = None;
+        self.flow = Some(Flow::ViewedReport(title, lines));
+    }
+
+    /// The host has the approve: the marks asked with it are prepared, as
+    /// any marks are, and sent with no second question.
+    fn marks_after(&mut self, plan: Box<ngt_core::viewed::Plan>, approved: Approved) {
+        self.notify(
+            format!(
+                "{}; sending: Viewed marks{}",
+                approved.done, self.theme.icons.ellipsis
+            ),
+            false,
+        );
+        match self.offer(Command::PrepareViewed(plan.clone())) {
+            Ok(()) => self.flow = Some(Flow::CheckingMarks(plan, approved)),
+            Err(why) => self.marks_not_sent(&plan, why.to_owned(), Some(approved)),
+        }
     }
 
     /// The PR the session keeps fresh, and the read that keeps it so: the
@@ -3458,7 +3654,11 @@ impl App {
                         true,
                     );
                 }
-                self.flow = Some(Flow::Preparing(target.clone(), kind, false));
+                let marks = self.marks_with(&target, kind);
+                if marks.is_some() {
+                    self.marks_asked_ms = self.now_ms;
+                }
+                self.flow = Some(Flow::Preparing(target.clone(), kind, false, marks));
                 self.send_write(Command::Prepare { target, kind });
             }
             Action::Ci(pr) => {
@@ -3846,7 +4046,7 @@ impl App {
                 target,
                 kind,
                 context,
-            } if matches!(&self.flow, Some(Flow::Preparing(t, k, _)) if t == target && k == kind) =>
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k, ..)) if t == target && k == kind) =>
             {
                 self.prepared(target, *kind, context);
             }
@@ -3854,8 +4054,11 @@ impl App {
                 target,
                 kind,
                 refresh_failed,
-            } if matches!(&self.flow, Some(Flow::Sending(t, k)) if t == target && k == kind) => {
-                self.flow = None;
+            } if matches!(&self.flow, Some(Flow::Sending(t, k, _)) if t == target && k == kind) => {
+                let marks = match self.flow.take() {
+                    Some(Flow::Sending(_, _, marks)) => marks,
+                    _ => None,
+                };
                 self.drafts
                     .remove(&(target.pr.clone(), *kind, target.thread.clone()));
                 // A merge says how it went (NEX-167): queued and
@@ -3870,16 +4073,13 @@ impl App {
                     Some(review::MergeHow::Now(_)) => format!("merged {pr}"),
                     None => format!("done: {} {pr}", kind.verb()),
                 };
-                // "Fresh" only when the PR was fetched again (NEX-105).
-                match refresh_failed {
-                    None => self.say(Message::success(format!("{done}; the PR below is fresh"))),
-                    Some(why) => self.notify(
-                        format!(
-                            "{done}; fetching the PR again failed ({why}): \
-                             the PR below is from before the write"
-                        ),
-                        true,
-                    ),
+                let approved = Approved {
+                    done,
+                    stale: refresh_failed.clone(),
+                };
+                match marks {
+                    Some(plan) => self.marks_after(plan, approved),
+                    None => self.say(approved.message("")),
                 }
             }
             Update::WriteFailed {
@@ -3888,11 +4088,14 @@ impl App {
                 message,
                 unknown,
                 refresh_failed,
-            } if matches!(&self.flow, Some(Flow::Preparing(t, k, _) | Flow::Sending(t, k)) if t == target && k == kind) =>
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k, ..) | Flow::Sending(t, k, _)) if t == target && k == kind) =>
             {
                 // A refused or failed prepare: its dialog says why.
                 let preparing = matches!(&self.flow, Some(Flow::Preparing(..)));
-                self.flow = None;
+                let marks = match self.flow.take() {
+                    Some(Flow::Sending(_, _, marks)) => marks,
+                    _ => None,
+                };
                 self.bar_write = None;
                 let text = match (unknown, refresh_failed) {
                     (false, _) => message.clone(),
@@ -3906,9 +4109,29 @@ impl App {
                          before you try again"
                     ),
                 };
+                // The host may not have the approve: its marks wait. Left
+                // meanwhile: their own question comes now.
+                let kept = marks.map_or(0, |plan| {
+                    self.marks_sending(&plan.pr, false);
+                    if self.marks_asks.contains(&plan.pr) {
+                        return 0;
+                    }
+                    self.marks_kept(&plan)
+                });
+                let said = match (kept, unknown) {
+                    (0, _) => text.clone(),
+                    // First: a narrow header cuts the end of a long text.
+                    (n, true) => format!("{} here · {text}", marks_wait(n)),
+                    (n, false) => {
+                        format!(
+                            "{text} · {} here: the diff asks when it leaves",
+                            marks_wait(n)
+                        )
+                    }
+                };
                 // The header names the PR (NEX-200), after the reason: a
                 // narrow header cuts the end. The dialog's heading names it.
-                self.notify(format!("{text} ({})", target.pr_ref), true);
+                self.notify(format!("{said} ({})", target.pr_ref), true);
                 if preparing {
                     self.flow = Some(Flow::Stopped(
                         target.clone(),
@@ -3921,27 +4144,33 @@ impl App {
             {
                 self.flow = Some(Flow::ConfirmingViewed(plan.clone()));
             }
-            Update::ViewedRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingViewed(p, _) | Flow::SendingViewed(p)) if p.pr == *pr) =>
-            {
-                let pr_ref = match self.flow.take() {
-                    Some(Flow::PreparingViewed(p, _) | Flow::SendingViewed(p)) => {
-                        self.marks_sending(&p.pr, false);
-                        p.pr_ref.to_string()
+            Update::ViewedPrepared(plan) if matches!(&self.flow, Some(Flow::CheckingMarks(p, _)) if p == plan) => {
+                if let Some(Flow::CheckingMarks(plan, approved)) = self.flow.take() {
+                    match self.offer(Command::SendViewed(plan.clone())) {
+                        Ok(()) => self.flow = Some(Flow::SendingViewed(plan, Some(approved))),
+                        Err(why) => self.marks_not_sent(&plan, why.to_owned(), Some(approved)),
                     }
-                    _ => String::new(),
+                }
+            }
+            Update::ViewedRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingViewed(p, _) | Flow::SendingViewed(p, _) | Flow::CheckingMarks(p, _)) if p.pr == *pr) =>
+            {
+                let asked = match self.flow.take() {
+                    Some(Flow::PreparingViewed(p, _)) => Some((p, None)),
+                    Some(Flow::SendingViewed(p, approved)) => Some((p, approved)),
+                    Some(Flow::CheckingMarks(p, approved)) => Some((p, Some(approved))),
+                    _ => None,
                 };
-                self.flow = Some(Flow::ViewedReport(
-                    format!("No Viewed mark was sent ({pr_ref})"),
-                    vec![message.clone()],
-                ));
+                if let Some((plan, approved)) = asked {
+                    self.marks_not_sent(&plan, message.clone(), approved);
+                }
             }
             Update::ViewedSent {
                 pr,
                 sent,
                 refresh_failed,
-            } if matches!(&self.flow, Some(Flow::SendingViewed(p)) if p.pr == *pr) => {
-                if let Some(Flow::SendingViewed(plan)) = self.flow.take() {
-                    self.marks_sent(&plan, sent, refresh_failed.as_deref());
+            } if matches!(&self.flow, Some(Flow::SendingViewed(p, _)) if p.pr == *pr) => {
+                if let Some(Flow::SendingViewed(plan, approved)) = self.flow.take() {
+                    self.marks_sent(&plan, sent, refresh_failed.as_deref(), approved);
                 }
             }
             Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr, ..)) if *pr == plan.pr) =>
@@ -4306,6 +4535,64 @@ impl App {
         lines
     }
 
+    /// The marks in an approve's question: what else `y` sends, after the
+    /// `title` rows, and the files in the rows its text leaves. All of it shows,
+    /// with the keys, or none of it does: then the question is the
+    /// approve's alone (NEX-123: no unseen text goes out).
+    fn draw_marks(
+        &self,
+        lines: &mut Vec<Line<'static>>,
+        title: usize,
+        plan: &ngt_core::viewed::Plan,
+        area: Rect,
+        keys: &[(&str, &str)],
+    ) -> bool {
+        let t = &self.theme;
+        let width = usize::from(area.width.saturating_sub(4).min(72));
+        let room = width.saturating_sub(4);
+        // As `Theme::popup` draws them: ` y send · n cancel `.
+        let keys_w = keys
+            .iter()
+            .map(|(k, does)| crate::components::text::width(k) + 1 + does.len() + 3)
+            .sum::<usize>()
+            - 1;
+        let what = wrap(&ngt_core::viewed::also(plan), room);
+        let free = usize::from(area.height)
+            .checked_sub(2 + lines.len() + what.len())
+            .filter(|_| keys_w <= width.saturating_sub(2));
+        let all = plan.marks.len();
+        // Each file takes one row, and the rest of them one.
+        let fits = |free: usize| {
+            (1..=all.min(ngt_core::viewed::SHOWN))
+                .rev()
+                .find(|n| n + usize::from(*n < all) <= free)
+        };
+        let Some(shown) = free.and_then(fits) else {
+            return false;
+        };
+        let what = what.into_iter();
+        lines.splice(
+            title..title,
+            what.map(|part| Line::styled(format!(" {part}"), t.body)),
+        );
+        for m in &plan.marks[..shown] {
+            let off = if m.viewed { "" } else { " (not Viewed)" };
+            let path = fit_middle(
+                &clean(&m.path),
+                room.saturating_sub(2 + off.len()),
+                t.icons.ellipsis,
+            );
+            lines.push(Line::styled(format!("   {path}{off}"), t.muted));
+        }
+        if shown < all {
+            lines.push(Line::styled(
+                format!("   and {} more", all - shown),
+                t.muted,
+            ));
+        }
+        true
+    }
+
     /// The reviewer choice or the confirmation of a write, over the view.
     fn render_dialog(&self, frame: &mut Frame, area: Rect) {
         let t = &self.theme;
@@ -4318,9 +4605,11 @@ impl App {
         // The keys go on the bottom border (NEX-259, founder 2026-11-02).
         let (title, keys, lines): (&str, &[(&str, &str)], Vec<Line<'static>>) = match &self.flow {
             // Opened at once, from what the view shows (NEX-154).
-            Some(Flow::Preparing(target, kind, early)) => {
+            Some(Flow::Preparing(target, kind, early, marks)) => {
                 let short = |oid: &str| oid.chars().take(12).collect::<String>();
                 let mut lines = self.write_heading(target, *kind, room);
+                let title = format!("{} {}", kind.verb(), target.pr_ref);
+                let title = wrap(&clean(&title), room).len();
                 lines.push(Line::raw(match &target.seen_head {
                     Some(head) => format!(" head commit {}", short(head)),
                     None => " head commit not known yet".to_owned(),
@@ -4345,11 +4634,19 @@ impl App {
                         t.muted,
                     )
                 });
-                (
-                    "confirm · nothing is sent without y",
-                    &[("y", "send, once checked"), ("n/q/esc/enter", "cancel")],
-                    lines,
-                )
+                let both: &[(&str, &str)] = &[
+                    ("y", "send both, once checked"),
+                    ("n/q/esc/enter", "cancel both"),
+                ];
+                let with = marks
+                    .as_ref()
+                    .is_some_and(|plan| self.draw_marks(&mut lines, title, plan, area, both));
+                let keys = if with {
+                    both
+                } else {
+                    &[("y", "send, once checked"), ("n/q/esc/enter", "cancel")]
+                };
+                ("confirm · nothing is sent without y", keys, lines)
             }
             Some(Flow::Stopped(target, kind, why)) => {
                 let mut lines = self.write_heading(target, *kind, room);
@@ -4527,7 +4824,7 @@ impl App {
                     lines,
                 )
             }
-            Some(Flow::Confirming(w)) => {
+            Some(Flow::Confirming(w, marks)) => {
                 let described = review::describe(w);
                 // The account goes after the whole title, however it wraps.
                 let title_rows = described
@@ -4590,11 +4887,17 @@ impl App {
                         ));
                     }
                 }
-                (
-                    "confirm · nothing is sent without y",
-                    &[("y", "send"), ("n/q/esc/enter", "cancel")],
-                    lines,
-                )
+                let both: &[(&str, &str)] = &[("y", "send both"), ("n/q/esc/enter", "cancel both")];
+                let with = marks
+                    .as_ref()
+                    .is_some_and(|plan| self.draw_marks(&mut lines, title_rows, plan, area, both));
+                self.question.set(Some(with));
+                let keys = if with {
+                    both
+                } else {
+                    &[("y", "send"), ("n/q/esc/enter", "cancel")]
+                };
+                ("confirm · nothing is sent without y", keys, lines)
             }
             _ => return,
         };

@@ -1483,6 +1483,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The approve dialog names the Viewed marks that wait for the same commit
+  (NEX-441): `y` sends the approve, then the marks, once GitHub has the
+  approve. Before, the diff asked a second time when it left.
 - The breadcrumb says that an issue is an issue: `issue #4788` (NEX-441).
   It said `#4788`, as it does for a PR.
 - `:next` starts on the first row of the first read, also when that is an

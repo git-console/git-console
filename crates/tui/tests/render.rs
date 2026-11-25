@@ -5934,6 +5934,8 @@ mod writes {
             kind,
             context,
         });
+        // `y` waits for a frame that shows the question.
+        h.screen(120, 35);
         kind
     }
 
@@ -6293,6 +6295,7 @@ mod writes {
             h.app.handle_paste("zz");
             h.press(KeyCode::Down);
             h.press(KeyCode::Enter);
+            h.screen(80, 24);
             h.press(KeyCode::Char('y'));
             let w = writes(&mut h).pop().expect("sent");
             assert_eq!(
@@ -6361,6 +6364,7 @@ mod writes {
             a.press(KeyCode::Enter);
             a.screen(80, 24)
         });
+        h.screen(80, 24);
         h.press(KeyCode::Char('y'));
         let w = writes(&mut h).pop().expect("sent");
         assert_eq!(w.reviewer.map(|r| r.login).as_deref(), Some("jdoe"));
@@ -6560,6 +6564,9 @@ mod writes {
             kind: WriteKind::Approve,
             context: context(vec![]),
         });
+        h.press(KeyCode::Char('y'));
+        assert!(writes(&mut h).is_empty(), "no frame showed the question");
+        h.screen(80, 24);
         h.press(KeyCode::Char('y'));
         let sent = writes(&mut h);
         assert_eq!(sent.len(), 1);
@@ -7383,6 +7390,7 @@ mod diff_view {
     /// The `V` marks (NEX-297).
     pub(super) mod marks {
         use super::*;
+        use ngt_core::review::WriteKind;
         use ngt_core::viewed::{Mark, Outcome, Plan, Sent};
 
         /// The diff with GitHub's marks, the files pane shown.
@@ -7599,6 +7607,779 @@ mod diff_view {
             assert!(!screen.contains("to send"), "{screen}");
             h.press(KeyCode::Esc);
             assert_eq!(writes(&mut h), [], "nothing waits");
+        }
+
+        /// A diff of `files` files, all marked with `V`.
+        fn many(files: &[String]) -> Harness {
+            use ngt_core::diff::{Viewed, ViewedFiles};
+            let mut d = generated_sample();
+            let one = d.files[0].clone();
+            d.files = files
+                .iter()
+                .map(|path| ngt_core::diff::FileDiff {
+                    path: path.clone(),
+                    ..one.clone()
+                })
+                .collect();
+            d.files_total = files.len() as u64;
+            let head = d.head_oid.clone();
+            let mut h = open_pane(Theme::new(IconSet::Unicode, false), d, true);
+            h.app.update(&Update::Viewed {
+                id: queue()[0].id.clone(),
+                viewed: std::sync::Arc::new(ViewedFiles {
+                    head_oid: head,
+                    files: files
+                        .iter()
+                        .map(|p| (p.clone(), Viewed::Unviewed))
+                        .collect(),
+                    complete: true,
+                    fetched_at_ms: NOW,
+                }),
+            });
+            let _ = h.screen(140, 35);
+            h.press(KeyCode::Char('u'));
+            for _ in files {
+                h.press(KeyCode::Char('V'));
+                let _ = h.screen(140, 35);
+            }
+            let _ = commands_of(&mut h);
+            h
+        }
+
+        /// The approve's context: the PR at the head of the marks.
+        fn at_head() -> ngt_core::review::WriteContext {
+            let mut c = crate::writes::context(vec![]);
+            c.head_oid = generated_sample().head_oid;
+            c
+        }
+
+        fn pending(commit: Option<&str>) -> ngt_core::review::PendingReview {
+            ngt_core::review::PendingReview {
+                id: "R_1".into(),
+                comments: 1,
+                commit_oid: commit.map(str::to_owned),
+            }
+        }
+
+        /// `v` in the diff with two marks; the head is checked and no
+        /// frame showed the answer yet.
+        fn answered_unseen(
+            icons: IconSet,
+            pending: Option<ngt_core::review::PendingReview>,
+        ) -> Harness {
+            let mut h = two_marked(Theme::new(icons, false));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('v'));
+            answer(&mut h, pending);
+            h
+        }
+
+        /// What the prepare on its way asks about.
+        fn prepare_of(h: &mut Harness) -> ngt_core::review::WriteTarget {
+            let sent = commands_of(h);
+            let target = sent.iter().find_map(|c| match c {
+                Command::Prepare { target, kind } => {
+                    assert_eq!(*kind, WriteKind::Approve);
+                    Some(target.clone())
+                }
+                _ => None,
+            });
+            target.unwrap_or_else(|| panic!("no prepare: {sent:?}\n{}", h.screen(160, 30)))
+        }
+
+        fn answer_to(
+            h: &mut Harness,
+            target: ngt_core::review::WriteTarget,
+            pending: Option<ngt_core::review::PendingReview>,
+        ) {
+            let mut context = at_head();
+            context.pending = pending;
+            h.app.update(&Update::Prepared {
+                target,
+                kind: WriteKind::Approve,
+                context,
+            });
+        }
+
+        /// The answer of the prepare.
+        fn answer(h: &mut Harness, pending: Option<ngt_core::review::PendingReview>) {
+            let target = prepare_of(h);
+            answer_to(h, target, pending);
+        }
+
+        pub(crate) fn approving(icons: IconSet) -> Harness {
+            let h = answered_unseen(icons, None);
+            h.screen(120, 30);
+            h
+        }
+
+        /// Every write that went out.
+        fn sends(h: &mut Harness) -> Vec<Command> {
+            commands_of(h)
+                .into_iter()
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Command::Write(_) | Command::PrepareViewed(_) | Command::SendViewed(_)
+                    )
+                })
+                .collect()
+        }
+
+        /// `y`: the approve goes out, alone.
+        fn approve(h: &mut Harness) -> ngt_core::review::WriteTarget {
+            h.press(KeyCode::Char('y'));
+            let sent = sends(h);
+            let [Command::Write(w)] = &sent[..] else {
+                panic!("{sent:?}");
+            };
+            assert_eq!(w.kind, WriteKind::Approve);
+            w.target.clone()
+        }
+
+        fn confirmed(h: &mut Harness, target: ngt_core::review::WriteTarget) {
+            h.app.update(&Update::Written {
+                target,
+                kind: WriteKind::Approve,
+                refresh_failed: None,
+            });
+        }
+
+        fn refused(h: &mut Harness, target: ngt_core::review::WriteTarget, unknown: bool) {
+            h.app.update(&Update::WriteFailed {
+                target,
+                kind: WriteKind::Approve,
+                message: "GitHub said no".into(),
+                unknown,
+                refresh_failed: None,
+            });
+        }
+
+        /// The words of the dialog, without its border, on one line.
+        fn dialog(screen: &str) -> String {
+            let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+            let of = |l: &[char], c: char| l.iter().position(|x| *x == c);
+            let top = lines.iter().find(|l| of(l, '┌').is_some());
+            let top = top.unwrap_or_else(|| panic!("no dialog\n{screen}"));
+            let (from, to) = (of(top, '┌').unwrap(), of(top, '┐').unwrap_or(top.len()));
+            let inner: Vec<String> = lines
+                .iter()
+                .filter(|l| l.get(from).is_some_and(|c| "│└".contains(*c)))
+                .map(|l| l[from + 1..to.min(l.len())].iter().collect())
+                .collect();
+            let words = inner.join(" ");
+            words.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+
+        const ALSO: &str = "Then, once GitHub has the approval: mark 2 files Viewed.";
+
+        /// Doc 73: one dialog names the approve and the marks that wait.
+        /// `y` sends the approve alone; the marks are prepared again and
+        /// sent only after GitHub confirmed it, once, with no second
+        /// question. Then the diff's leave asks nothing.
+        #[test]
+        fn an_approve_sends_the_marks_after_it() {
+            let mut h = approving(IconSet::Unicode);
+            let screen = h.screen(120, 30);
+            for words in [
+                "Approve org/api-gateway#4812",
+                ALSO,
+                "Cargo.lock",
+                "docs/SESSION.md",
+                "y send both",
+                "cancel both",
+            ] {
+                assert!(screen.contains(words), "{words}\n{screen}");
+            }
+            let target = approve(&mut h);
+            // A second `y` sends nothing more.
+            h.press(KeyCode::Char('y'));
+            h.press(KeyCode::Esc);
+            assert_eq!(sends(&mut h), []);
+            confirmed(&mut h, target);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            assert!(!h.app.dialog_open());
+            // Another plan's answer is not this one's.
+            h.app
+                .update(&Update::ViewedPrepared(plan(&[("a.rs", true)])));
+            assert_eq!(sends(&mut h), []);
+            h.app.update(&Update::ViewedPrepared(two()));
+            assert_eq!(sends(&mut h), [Command::SendViewed(two())]);
+            assert!(!h.app.dialog_open());
+            h.app
+                .update(&sent(&two(), vec![Outcome::Done, Outcome::Done]));
+            let head = h.screen(200, 30);
+            assert!(
+                head.contains("approve org/api-gateway#4812; Viewed marks sent for 2 files"),
+                "{head}"
+            );
+            assert!(!head.contains("to send"), "{head}");
+            h.press(KeyCode::Esc);
+            assert_eq!(sends(&mut h), [], "nothing waits");
+        }
+
+        /// The marks are in the dialog from its first frame, and stay as
+        /// they are there. `y` arms with the first frame that shows the
+        /// whole question: one pressed before sends nothing (M1).
+        #[test]
+        fn y_waits_for_a_frame_that_shows_both_writes() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('v'));
+            let first = h.screen(120, 30);
+            assert!(first.contains(ALSO), "{first}");
+            assert!(first.contains("docs/SESSION.md"), "{first}");
+            assert!(first.contains("send both, once checked"), "{first}");
+            answer(&mut h, None);
+            // Held down: no frame came between.
+            for _ in 0..3 {
+                h.press(KeyCode::Char('y'));
+            }
+            assert_eq!(sends(&mut h), []);
+            assert!(h.app.dialog_open());
+            let shown = h.screen(120, 30);
+            assert!(shown.contains("send both"), "{shown}");
+            approve(&mut h);
+            // The text that came with the answer, too: a pending review.
+            let mut h = answered_unseen(IconSet::Unicode, Some(pending(None)));
+            h.press(KeyCode::Char('y'));
+            assert_eq!(sends(&mut h), []);
+            let shown = h.screen(120, 30);
+            assert!(shown.contains("submits your pending review"), "{shown}");
+            assert!(!shown.contains(ALSO), "{shown}");
+            let target = approve(&mut h);
+            confirmed(&mut h, target);
+            assert_eq!(sends(&mut h), [], "the marks were taken out");
+        }
+
+        /// At each size, `y` sends the marks exactly when the last frame
+        /// named them, with a file, the keys and all of the approve's own
+        /// text (M2, M3).
+        #[test]
+        fn no_size_sends_marks_it_does_not_show() {
+            let head = generated_sample().head_oid;
+            for with_pending in [false, true] {
+                let mut seen = [false, false];
+                for w in [30, 40, 44, 50, 60, 80, 120] {
+                    for rows in 5..=24 {
+                        let review = with_pending.then(|| pending(Some(&head)));
+                        let mut h = answered_unseen(IconSet::Unicode, review);
+                        let screen = h.screen(w, rows);
+                        let text = dialog(&screen);
+                        let keys = text.contains("y send both · n/q/esc/enter cancel both");
+                        let both = text.contains("send both");
+                        seen[usize::from(both)] = true;
+                        if both {
+                            let own = with_pending.then_some("submits your pending review");
+                            let words = [Some(ALSO), Some("Cargo.lock"), own];
+                            for words in words.into_iter().flatten() {
+                                assert!(text.contains(words), "{w}x{rows}: {words}\n{screen}");
+                            }
+                            assert!(keys, "{w}x{rows}\n{screen}");
+                        }
+                        let target = approve(&mut h);
+                        confirmed(&mut h, target);
+                        let marks = sends(&mut h).len();
+                        assert_eq!(marks, usize::from(both), "{w}x{rows}\n{screen}");
+                    }
+                }
+                assert_eq!(seen, [true, true], "both kinds of size");
+            }
+        }
+
+        /// The approve's text comes first: the marks take only the rows it
+        /// leaves, and as many files as fit (M2). `:pr approve` takes the
+        /// marks too.
+        #[test]
+        fn the_marks_take_no_row_of_the_approves_text() {
+            let names: Vec<String> = (0..8).map(|i| format!("src/file_{i}.rs")).collect();
+            let body = (0..6)
+                .map(|i| format!("line {i} of it"))
+                .collect::<Vec<_>>();
+            for rows in 8..=30 {
+                let mut h = many(&names);
+                h.press(KeyCode::Char(':'));
+                let line = format!(
+                    "pr approve org/api-gateway#4812 --body \"{}\"",
+                    body.join(" ")
+                );
+                type_text(&mut h, &line);
+                h.press(KeyCode::Enter);
+                // The bar looks the PR up, then reads it.
+                let found = commands_of(&mut h).into_iter().find_map(|c| match c {
+                    Command::Find(t) => Some(t),
+                    _ => None,
+                });
+                h.app.update(&Update::Found {
+                    target: found.expect("a lookup"),
+                    pr: Box::new(queue()[0].clone()),
+                });
+                let mut view = with_detail(MIN);
+                let details = view.summary.details.as_mut().unwrap();
+                details.head_sha = Some(generated_sample().head_oid);
+                h.app.update(&Update::Pr(Box::new(view)));
+                answer(&mut h, None);
+                let screen = h.screen(80, rows);
+                let text = dialog(&screen);
+                let both = text.contains("send both");
+                if rows >= 24 {
+                    assert!(both, "{rows}\n{screen}");
+                }
+                if both {
+                    assert!(text.contains("line 5 of it"), "{rows}\n{screen}");
+                    assert!(text.contains("mark 8 files Viewed."), "{rows}\n{screen}");
+                    let shown = names.iter().filter(|n| text.contains(n.as_str())).count();
+                    let more = format!("and {} more", 8 - shown);
+                    assert!(shown == 8 || text.contains(&more), "{rows}\n{screen}");
+                }
+            }
+        }
+
+        /// `:pr approve` in the diff leaves it for the PR view: the marks
+        /// go into the approve's question, and after a cancel their own
+        /// comes. Without that write it comes at once, as before.
+        #[test]
+        fn the_bars_approve_comes_before_the_marks_question() {
+            let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "pr approve org/api-gateway#4812");
+            h.press(KeyCode::Enter);
+            let found = commands_of(&mut h).into_iter().find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            });
+            h.app.update(&Update::Found {
+                target: found.expect("a lookup"),
+                pr: Box::new(queue()[0].clone()),
+            });
+            assert_eq!(sends(&mut h), [], "the approve's question comes first");
+            let mut view = with_detail(MIN);
+            let details = view.summary.details.as_mut().unwrap();
+            details.head_sha = Some(generated_sample().head_oid);
+            h.app.update(&Update::Pr(Box::new(view)));
+            answer(&mut h, None);
+            let screen = h.screen(120, 30);
+            assert!(screen.contains(ALSO), "{screen}");
+            h.press(KeyCode::Char('n'));
+            h.app.update(&Update::Syncing(false));
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+        }
+
+        /// More than 8 files: 8 names and a count. Hidden characters show,
+        /// and a long path is cut to its row, so it hides no other name.
+        #[test]
+        fn the_files_are_named_in_one_row_each() {
+            let mut names: Vec<String> = (0..10).map(|i| format!("src/file_{i}.rs")).collect();
+            names[0] = format!("a/{}/end.rs", "long".repeat(60));
+            names[1] = "b/hid\u{202e}den.rs".into();
+            let mut h = many(&names);
+            h.press(KeyCode::Char('v'));
+            answer(&mut h, None);
+            let screen = h.screen(80, 24);
+            assert!(screen.contains("mark 10 files Viewed."), "{screen}");
+            assert!(dialog(&screen).contains("long/end.rs"), "{screen}");
+            assert!(!screen.contains('\u{202e}'), "{screen}");
+            let text = dialog(&screen);
+            assert!(text.contains("src/file_7.rs and 2 more"), "{screen}");
+            // A few rows: the long path stays, and the rest is counted.
+            let small = h.screen(80, 11);
+            if small.contains("send both") {
+                assert!(small.contains("/end.rs"), "{small}");
+                assert!(small.contains(" more"), "{small}");
+            }
+        }
+
+        /// From the PR view with marks that were kept: the same dialog.
+        #[test]
+        fn the_pr_views_approve_takes_the_marks() {
+            let mut h = asked(Theme::new(IconSet::Unicode, false), true);
+            h.press(KeyCode::Char('n'));
+            let mut view = with_detail(MIN);
+            let details = view.summary.details.as_mut().unwrap();
+            details.head_sha = Some(generated_sample().head_oid);
+            h.app.update(&Update::Pr(Box::new(view)));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('v'));
+            answer(&mut h, None);
+            let screen = h.screen(120, 30);
+            assert!(screen.contains(ALSO), "{screen}");
+            let target = approve(&mut h);
+            confirmed(&mut h, target);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+        }
+
+        /// An approve that GitHub refused, or whose answer was lost, sends
+        /// no mark: they wait for the diff's next leave, and the message
+        /// says so. With a lost answer it says it first.
+        #[test]
+        fn an_approve_that_failed_sends_no_mark() {
+            for unknown in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                refused(&mut h, target, unknown);
+                assert_eq!(sends(&mut h), [], "{unknown}");
+                let screen = h.screen(200, 30);
+                assert!(screen.contains("2 to send"), "{unknown}: {screen}");
+                let words = if unknown {
+                    "2 Viewed marks wait here · GitHub said no"
+                } else {
+                    "GitHub said no · 2 Viewed marks wait here: the diff asks when it leaves"
+                };
+                assert!(screen.contains(words), "{unknown}: {screen}");
+                // A late confirmation sends nothing.
+                h.press(KeyCode::Esc);
+                assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            }
+        }
+
+        /// The marks say that they wait only when they do: new commits
+        /// dropped them while the approve ran.
+        #[test]
+        fn dropped_marks_are_not_called_kept() {
+            let mut h = approving(IconSet::Unicode);
+            let target = approve(&mut h);
+            h.app.update(&moved_diff());
+            refused(&mut h, target, false);
+            let screen = h.screen(200, 30);
+            assert!(screen.contains("GitHub said no"), "{screen}");
+            assert!(!screen.contains("wait here"), "{screen}");
+            h.press(KeyCode::Esc);
+            assert_eq!(sends(&mut h), []);
+        }
+
+        /// The diff left while the approve ran, and the approve failed:
+        /// the marks' own question comes then. After a success it does not.
+        #[test]
+        fn a_diff_that_left_meanwhile_asks_after_a_refusal() {
+            for unknown in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                h.press(KeyCode::Esc);
+                assert_eq!(sends(&mut h), [], "not while the approve runs");
+                refused(&mut h, target, unknown);
+                assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+                let screen = h.screen(120, 30);
+                assert!(
+                    screen.contains("Mark 2 files Viewed on GitHub?"),
+                    "{screen}"
+                );
+            }
+            let mut h = approving(IconSet::Unicode);
+            let target = approve(&mut h);
+            h.press(KeyCode::Esc);
+            confirmed(&mut h, target);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            h.app.update(&Update::ViewedRefused {
+                pr: two().pr,
+                message: "the PR has new commits".into(),
+            });
+            h.press(KeyCode::Enter);
+            assert_eq!(sends(&mut h), []);
+            assert!(!h.app.dialog_open(), "one report, no second question");
+        }
+
+        /// The diff at another head, as the session sends it after a push.
+        fn moved_diff() -> Update {
+            let mut d = generated_sample();
+            d.head_oid = "c".repeat(40);
+            Update::Diff {
+                id: queue()[0].id.clone(),
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                current: true,
+            }
+        }
+
+        /// New commits while the question is open take the marks out: the
+        /// approve names its own commit. Then `y` waits for a frame again.
+        /// While the approve runs, the marks' own check finds them.
+        #[test]
+        fn new_commits_take_the_marks_out() {
+            for checked in [false, true] {
+                let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+                let _ = commands_of(&mut h);
+                h.press(KeyCode::Char('v'));
+                let asked = prepare_of(&mut h);
+                if checked {
+                    answer_to(&mut h, asked.clone(), None);
+                    assert!(h.screen(120, 30).contains(ALSO));
+                }
+                h.app.update(&moved_diff());
+                h.press(KeyCode::Char('y'));
+                assert_eq!(sends(&mut h), [], "{checked}");
+                let screen = h.screen(160, 30);
+                assert!(!screen.contains(ALSO), "{checked}: {screen}");
+                if !checked {
+                    answer_to(&mut h, asked, None);
+                    h.screen(120, 30);
+                }
+                let target = approve(&mut h);
+                confirmed(&mut h, target);
+                assert_eq!(sends(&mut h), [], "{checked}");
+            }
+            let mut h = approving(IconSet::Unicode);
+            let target = approve(&mut h);
+            h.app.update(&moved_diff());
+            confirmed(&mut h, target);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            h.app.update(&Update::ViewedRefused {
+                pr: two().pr,
+                message: ngt_core::viewed::moved(&two(), &"c".repeat(40)),
+            });
+            assert_eq!(sends(&mut h), []);
+            let screen = h.screen(120, 30);
+            let text = dialog(&screen);
+            for words in [
+                "done: approve org/api-gateway#4812 · no Viewed mark was sent",
+                "new commits (3f7d57f then, ccccccc now)",
+            ] {
+                assert!(text.contains(words), "{words}\n{screen}");
+            }
+        }
+
+        /// The session refused the marks after the approve: none is sent,
+        /// and the report names both writes.
+        #[test]
+        fn marks_the_session_refuses_are_in_the_report() {
+            for sending in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                h.app.update(&Update::Written {
+                    target,
+                    kind: WriteKind::Approve,
+                    refresh_failed: Some("timed out".into()),
+                });
+                if sending {
+                    h.app.update(&Update::ViewedPrepared(two()));
+                }
+                let _ = sends(&mut h);
+                h.app.update(&Update::ViewedRefused {
+                    pr: two().pr,
+                    message: "not connected to the host".into(),
+                });
+                assert_eq!(sends(&mut h), []);
+                let screen = h.screen(120, 30);
+                let text = dialog(&screen);
+                for words in [
+                    "done: approve org/api-gateway#4812 · no Viewed mark was sent",
+                    "not connected to the host",
+                    "Fetching the PR again failed (timed out)",
+                ] {
+                    assert!(text.contains(words), "{words}\n{screen}");
+                }
+                h.press(KeyCode::Esc);
+                assert!(h.screen(140, 35).contains("2 to send"));
+                // They wait again: the leave asks.
+                h.press(KeyCode::Esc);
+                assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
+            }
+        }
+
+        /// Some marks went out, and the PR moved: the report says both.
+        #[test]
+        fn partial_marks_after_the_approve_say_both() {
+            let mut h = approving(IconSet::Unicode);
+            let target = approve(&mut h);
+            confirmed(&mut h, target);
+            h.app.update(&Update::ViewedPrepared(two()));
+            let not = Outcome::NotSent("the PR got new commits".into());
+            let Update::ViewedSent {
+                pr,
+                mut sent,
+                refresh_failed,
+            } = sent(&two(), vec![Outcome::Done, not])
+            else {
+                unreachable!();
+            };
+            sent.moved_to = Some("c".repeat(40));
+            h.app.update(&Update::ViewedSent {
+                pr,
+                sent,
+                refresh_failed,
+            });
+            let screen = h.screen(120, 30);
+            let text = dialog(&screen);
+            for words in [
+                "done: approve org/api-gateway#4812 · Viewed marks set on 1 of 2 files",
+                "docs/SESSION.md: not sent: the PR got new commits",
+                "new commits while the marks were sent (now ccccccc)",
+            ] {
+                assert!(text.contains(words), "{words}\n{screen}");
+            }
+        }
+
+        /// Cancel sends neither, and says that the marks wait; before the
+        /// check too. Ctrl-C and `q` too.
+        #[test]
+        fn cancel_sends_neither() {
+            for checked in [false, true] {
+                for key in [
+                    KeyEvent::from(KeyCode::Char('n')),
+                    KeyEvent::from(KeyCode::Char('q')),
+                    KeyEvent::from(KeyCode::Esc),
+                    KeyEvent::from(KeyCode::Enter),
+                    KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
+                ] {
+                    let mut h = two_marked(Theme::new(IconSet::Unicode, false));
+                    let _ = commands_of(&mut h);
+                    h.press(KeyCode::Char('v'));
+                    if checked {
+                        answer(&mut h, None);
+                        h.screen(120, 30);
+                    }
+                    h.app.handle_key(key);
+                    assert_eq!(sends(&mut h), [], "{key:?}");
+                    assert!(!h.app.dialog_open());
+                    let screen = h.screen(160, 35);
+                    assert!(
+                        screen.contains("nothing was sent · 2 Viewed marks wait here"),
+                        "{key:?}: {screen}"
+                    );
+                    assert!(screen.contains("2 to send"), "{key:?}");
+                }
+            }
+        }
+
+        /// Marks go with an approve of their own commit only: GitHub's
+        /// head is theirs, and a pending review is for it too.
+        #[test]
+        fn marks_go_with_an_approve_of_their_commit() {
+            let head = generated_sample().head_oid;
+            let cases = [
+                (Some(head.as_str()), true),
+                (Some("1111111111111111"), false),
+                (None, false),
+            ];
+            for (commit, with) in cases {
+                let mut h = answered_unseen(IconSet::Unicode, Some(pending(commit)));
+                let screen = h.screen(120, 30);
+                assert_eq!(screen.contains(ALSO), with, "{screen}");
+                assert_eq!(screen.contains("send both"), with, "{screen}");
+                let target = approve(&mut h);
+                confirmed(&mut h, target);
+                assert_eq!(sends(&mut h).len(), usize::from(with), "{commit:?}");
+            }
+            // The pending review is for the marks' commit, GitHub's head
+            // is another one.
+            let plan = two();
+            let mut context = at_head();
+            context.pending = Some(pending(Some(&head)));
+            assert!(ngt_core::viewed::goes_with(&plan, &context));
+            context.head_oid = "c".repeat(40);
+            assert!(!ngt_core::viewed::goes_with(&plan, &context));
+            // The PR view saw that head: it offers no marks of the other.
+            let mut h = asked(Theme::new(IconSet::Unicode, false), true);
+            h.press(KeyCode::Char('n'));
+            let mut view = with_detail(MIN);
+            view.summary.details.as_mut().unwrap().head_sha = Some("c".repeat(40));
+            h.app.update(&Update::Pr(Box::new(view)));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('v'));
+            let screen = h.screen(120, 30);
+            assert!(!screen.contains(ALSO), "{screen}");
+        }
+
+        /// Another account in the middle: its answers end nothing and
+        /// send nothing, and the marks are gone.
+        #[test]
+        fn another_account_in_the_middle_sends_no_mark() {
+            for checking in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                if checking {
+                    confirmed(&mut h, target.clone());
+                    let _ = sends(&mut h);
+                }
+                h.app.update(&Update::Account {
+                    label: "ana@github.com".into(),
+                    previous: None,
+                });
+                confirmed(&mut h, target);
+                h.app.update(&Update::ViewedPrepared(two()));
+                assert_eq!(sends(&mut h), [], "{checking}");
+                assert!(!h.app.dialog_open());
+            }
+        }
+
+        /// Quitting in the middle sends nothing more.
+        #[test]
+        fn quit_in_the_middle_sends_nothing_more() {
+            for checking in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                if checking {
+                    confirmed(&mut h, target);
+                    let _ = sends(&mut h);
+                }
+                h.app.handle_key(KeyEvent::new(
+                    KeyCode::Char('c'),
+                    crossterm::event::KeyModifiers::CONTROL,
+                ));
+                assert!(h.app.should_quit(), "{checking}");
+                h.app.leave_views();
+                assert_eq!(sends(&mut h), [], "{checking}");
+            }
+        }
+
+        /// The session's queue is full at each step: the step was not
+        /// sent, and what did go out is said.
+        #[test]
+        fn a_full_queue_at_each_step_says_what_was_sent() {
+            let queue_full = |h: &mut Harness| {
+                for _ in 0..16 {
+                    h.app
+                        .handle_action(ngt_tui::action::Action::Send(Command::Active));
+                }
+            };
+            // The approve.
+            let mut h = approving(IconSet::Unicode);
+            queue_full(&mut h);
+            h.press(KeyCode::Char('y'));
+            let screen = h.screen(160, 35);
+            assert!(screen.contains("ngt is busy; nothing was sent"), "{screen}");
+            assert_eq!(sends(&mut h), []);
+            h.press(KeyCode::Esc);
+            assert_eq!(sends(&mut h), [Command::PrepareViewed(two())], "they wait");
+            // The marks' check, and their send.
+            for checked in [false, true] {
+                let mut h = approving(IconSet::Unicode);
+                let target = approve(&mut h);
+                if checked {
+                    confirmed(&mut h, target);
+                    let _ = sends(&mut h);
+                    queue_full(&mut h);
+                    h.app.update(&Update::ViewedPrepared(two()));
+                } else {
+                    queue_full(&mut h);
+                    confirmed(&mut h, target);
+                }
+                assert_eq!(sends(&mut h), [], "{checked}");
+                let screen = h.screen(120, 30);
+                let text = dialog(&screen);
+                for words in [
+                    "done: approve org/api-gateway#4812 · no Viewed mark was sent",
+                    "ngt is busy",
+                ] {
+                    assert!(text.contains(words), "{checked}: {words}\n{screen}");
+                }
+                h.press(KeyCode::Esc);
+                assert!(h.screen(140, 35).contains("2 to send"), "{checked}");
+            }
+        }
+
+        #[test]
+        fn approve_with_marks_80x24() {
+            insta::assert_snapshot!(approving(IconSet::Unicode).screen(80, 24));
+        }
+
+        #[test]
+        fn approve_with_marks_200x50() {
+            insta::assert_snapshot!(approving(IconSet::Unicode).screen(200, 50));
+        }
+
+        #[test]
+        fn approve_with_marks_ascii_80x24() {
+            insta::assert_snapshot!(approving(IconSet::Ascii).screen(80, 24));
         }
 
         /// `n`, Esc, `q`, Enter and Ctrl-C keep the marks local: nothing
@@ -29126,6 +29907,7 @@ mod merge_writes {
         );
         h.press(KeyCode::Down);
         h.press(KeyCode::Enter);
+        h.screen(80, 24);
         h.press(KeyCode::Char('y'));
         let w = sent(&mut h).pop().expect("sent");
         assert_eq!(w.kind, WriteKind::RequestReview);

@@ -17649,6 +17649,73 @@ mod viewed_marks {
         assert_eq!(state.marked.lock().unwrap().len(), 1);
     }
 
+    /// NEX-441: the marks of an approve are prepared after it. GitHub
+    /// refuses the token between (#728): the approve stays done, no mark
+    /// is sent, and a send without a good prepare sends none either.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_refused_after_an_approve_sends_no_mark() {
+        use crate::review::{Write, WriteKind, WriteTarget};
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("marks-approve-token").await;
+        let plan = plan(&[("a.rs", true)]);
+        let target = WriteTarget {
+            pr: plan.pr.clone(),
+            pr_ref: plan.pr_ref.clone(),
+            node_id: plan.node_id.clone(),
+            thread: None,
+            seen_head: Some(HEAD.into()),
+        };
+        let kind = WriteKind::Approve;
+        let is_answer = |u: &Update| {
+            matches!(
+                u,
+                Update::Prepared { .. } | Update::Written { .. } | Update::WriteFailed { .. }
+            )
+        };
+        let refused = || Error::Auth {
+            message: "github.com rejected the token".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        };
+        // The read of the PR after the approve is refused, too.
+        state.contexts.lock().unwrap().push_back(Ok(context(HEAD)));
+        state.details.lock().unwrap().push_back(Err(refused()));
+        run.send(Command::Prepare {
+            target: target.clone(),
+            kind,
+        })
+        .await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        run.send(Command::Write(Box::new(Write {
+            target,
+            kind,
+            context: context(HEAD),
+            body: None,
+            spaces_replaced: 0,
+            reviewer: None,
+        })))
+        .await;
+        let u = run.until(is_answer).await;
+        assert!(
+            matches!(&u, Update::Written { refresh_failed, .. } if refresh_failed.is_some()),
+            "{u:?}"
+        );
+        assert_eq!(*state.writes.lock().unwrap(), [kind]);
+        state.contexts.lock().unwrap().push_back(Err(refused()));
+        for cmd in [
+            Command::PrepareViewed(plan.clone()),
+            Command::SendViewed(plan),
+        ] {
+            run.send(cmd).await;
+            let u = run
+                .until(|u| matches!(u, Update::ViewedPrepared(_) | Update::ViewedRefused { .. }))
+                .await;
+            assert!(matches!(u, Update::ViewedRefused { .. }), "{u:?}");
+        }
+        assert!(state.marked.lock().unwrap().is_empty());
+        assert_eq!(*state.writes.lock().unwrap(), [kind], "not sent again");
+    }
+
     /// A refused file says why; the others are done. The marks stored are
     /// those read after it: the refused file keeps its old mark.
     #[tokio::test(start_paused = true)]

@@ -723,6 +723,25 @@ Controls:
   `a_mark_the_host_shows_is_set`, `a_missing_permission_stops_the_send`,
   `new_commits_close_the_question`,
   `read_only_sends_no_mark`, `every_leave_asks_and_quit_sends_nothing`.
+  An approve of the same commit asks for the marks that wait in its own
+  dialog (NEX-441): one `y` for the two writes it names. The marks are
+  frozen at the dialog's first frame. `y` sends what the last frame
+  showed: nothing before one showed the checked question, and the approve
+  alone when the marks did not fit. New commits while it is open take the
+  marks out. They are prepared after GitHub confirmed the
+  approve, by the same step as above, which reads the head again; a
+  refused or lost approve, or a moved head, sends none. The session still
+  sends only the plan it prepared, for its account. A pending review on
+  another commit, or on one that is not known, takes no marks with it, nor
+  does an approve while GitHub's head is another one.
+  Tests `an_approve_sends_the_marks_after_it`,
+  `an_approve_that_failed_sends_no_mark`,
+  `marks_the_session_refuses_are_in_the_report`,
+  `marks_go_with_an_approve_of_their_commit`, `cancel_sends_neither`,
+  `y_waits_for_a_frame_that_shows_both_writes`,
+  `no_size_sends_marks_it_does_not_show`, `new_commits_take_the_marks_out`,
+  `another_account_in_the_middle_sends_no_mark`,
+  `a_token_refused_after_an_approve_sends_no_mark`.
 - Triage writes (NEX-424): the Triage tab stages decisions in the
   cache (no host write), and `w` sends them through the same write
   core (`issue_writes`): the prepare step reads every staged issue

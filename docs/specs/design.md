@@ -2100,7 +2100,17 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   groups the files not marked by why, with the first five names of each
   and at most five whys (3,000 refused files are one line). A refused
   mark goes back to the old one; a file not sent, or not known, waits for
-  the next leave. In the change since my review the header says `· 1 to
+  the next leave. An approve of the same commit names the marks that wait
+  in its own dialog (NEX-441, doc 73), from its first frame: after the
+  title `Then, once GitHub has the approval: mark 2 files Viewed.`, and
+  the files, a row each, below the approve's own text. Its keys: `y send
+  both · n/q/esc/enter cancel both`. Where that line, a file, the text or
+  the keys do not fit, the dialog is the approve's alone. The approve goes
+  first; a refused or lost approve sends no mark: they wait, and if the
+  diff left meanwhile their own question comes. New commits while the
+  question is open take the marks out. The report names both writes. `y`
+  in any write's dialog waits for a frame that showed the question. In
+  the change since my review the header says `· 1 to
   send` too, and `V` keeps its cell, blank, on a file that is not the
   PR's.
 - The diff's links, gap steps and thread text (NEX-301). A hunk's

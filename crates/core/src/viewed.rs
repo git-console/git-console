@@ -109,6 +109,9 @@ impl Sent {
     }
 }
 
+/// Files a confirmation names at most.
+pub const SHOWN: usize = 8;
+
 /// `2 files Viewed and 1 file not Viewed`.
 fn words(marks: &[Mark]) -> String {
     let on = marks.iter().filter(|m| m.viewed).count();
@@ -126,7 +129,6 @@ fn words(marks: &[Mark]) -> String {
 /// The lines of the confirmation: the question, the PR and the commit,
 /// and the files. Host text (paths) is cleaned.
 pub fn describe(plan: &Plan) -> Vec<String> {
-    const SHOWN: usize = 8;
     let short: String = plan.head_oid.chars().take(12).collect();
     let mut lines = vec![
         format!("Mark {} on GitHub?", words(&plan.marks)),
@@ -145,6 +147,25 @@ pub fn describe(plan: &Plan) -> Vec<String> {
     }
     lines.push("Only you see Viewed marks.".into());
     lines
+}
+
+/// What an approve's confirmation says of the marks sent after it.
+pub fn also(plan: &Plan) -> String {
+    format!(
+        "Then, once GitHub has the approval: mark {}.",
+        words(&plan.marks)
+    )
+}
+
+/// Whether the marks go with an approve: GitHub's head is the one the
+/// user read, and it is the commit that is approved. GitHub keeps the
+/// commit a pending review was started on.
+pub fn goes_with(plan: &Plan, context: &crate::review::WriteContext) -> bool {
+    let approved = match &context.pending {
+        Some(p) => p.commit_oid.as_deref(),
+        None => Some(context.head_oid.as_str()),
+    };
+    context.head_oid == plan.head_oid && approved == Some(plan.head_oid.as_str())
 }
 
 /// Read what the marks depend on: the PR's head. `Some`: why they are not

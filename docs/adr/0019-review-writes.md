@@ -142,3 +142,17 @@ same three steps:
 
 A refused file keeps its old mark and says why, file by file. The
 success answer was not seen live: no test writes to a real repo.
+
+## Amended 2026-11-25 (NEX-441): an approve asks for the marks too
+Doc 73, founder 2026-11-24: one dialog that names both writes. An approve
+of the commit the marks are for lists them in its question. `y` sends the
+approve alone. When GitHub confirmed it, the marks of that question are
+prepared (the head is read again) and sent once, with no second question.
+A refused approve, a lost answer or a moved head sends no mark; they wait
+for the diff's next leave, and the report names both writes. No key sends
+the approve alone: the dialog stays a yes or a no. Where the marks do not
+fit on the screen, the dialog is the approve's alone.
+
+`y` in the dialog of any write waits for a frame that showed the question
+after the check: an update is drawn at the frame limit, a key is taken at
+once, and a `y` between them approved a text nobody saw.
