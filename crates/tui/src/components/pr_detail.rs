@@ -2157,27 +2157,26 @@ impl PrDetailView {
         let words = t.icons.ascii;
         let ci_name = format!("CI on {branch}");
         let ci = j.stage(Kind::CiOnBase);
+        // Actions' time, never the end of all CI (#663).
+        let took = match (ci.wait, j.ci_no_time.and_then(|n| n.text())) {
+            (Some(w), _) => format!(" · Actions +{}", span(w.ms)),
+            (None, why) => why.map_or(String::new(), |why| format!(" · {why}")),
+        };
         match (ci.state, j.ci) {
             _ if !merged_pr => {}
             (State::Done, Some(Ci::Fail)) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
-                Span::styled(
-                    format!(
-                        "{}{}",
-                        if words { "failed" } else { t.icons.bad },
-                        plus(ci.wait)
-                    ),
-                    t.alert,
-                ),
+                Span::styled(if words { "failed" } else { t.icons.bad }, t.alert),
+                Span::styled(took.clone(), t.alert),
             ])),
             (State::Done, Some(Ci::Cancelled)) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} cancelled"), t.muted),
-                Span::raw(plus(ci.wait)),
+                Span::raw(took.clone()),
             ])),
             (State::Done, _) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
                 Span::styled(if words { "passed" } else { t.icons.ok }, t.good),
-                Span::raw(plus(ci.wait)),
+                Span::raw(took.clone()),
             ])),
             (State::None, Some(Ci::Running)) => parts.push(Part::Said(vec![
                 Span::styled(format!("{ci_name} "), t.muted),

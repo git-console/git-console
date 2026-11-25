@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::checks::Outcome;
-use ngt_core::landed::{Ci, LandingRuns, RunJobs, WorkflowRun};
+use ngt_core::landed::{Ci, LandingRuns, RUNS_APPEAR_MS, RunJobs, WorkflowRun};
 use ngt_core::rerun::{JobInfo, JobList};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -645,7 +645,14 @@ impl RunsView {
             (_, Ci::NoRuns) => "   Not known: this commit's CI history may have expired.",
             // The list holds them all; other checks can still have run
             // (NEX-333).
-            _ if d.complete => "   No workflow ran on this commit.",
+            _ if d.complete && d.settled => "   No workflow ran on this commit.",
+            // Both were read, but its runs can have appeared since (#663).
+            _ if d.complete => match d.landed_at_ms {
+                Some(at) if now_ms - at < RUNS_APPEAR_MS => {
+                    "   No run yet · runs can start for 10 minutes after the landing"
+                }
+                _ => "   No run when last read · not read since · r syncs",
+            },
             _ if d.beyond_list() => "   The runs list does not reach this commit · o opens it",
             _ => "   Runs not read yet · r syncs",
         }

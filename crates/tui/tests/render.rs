@@ -442,6 +442,24 @@ fn list_ascii_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// The Actions time that a landed commit of this CI can have (#663).
+fn timing_of(ci: ngt_core::landed::Ci) -> ngt_core::landed::CiTiming {
+    use ngt_core::landed::{Actions, Ci, CiTiming};
+    let (actions, took) = match ci {
+        Ci::Pass => (Actions::Green, Some(6 * MIN)),
+        Ci::Fail => (Actions::Failed, Some(9 * MIN)),
+        Ci::Running => (Actions::Running, None),
+        Ci::Cancelled => (Actions::Cancelled, None),
+        Ci::NoRuns => (Actions::None, None),
+        Ci::Unknown => (Actions::NotReached, None),
+    };
+    CiTiming {
+        took_ms: took,
+        actions,
+        ..Default::default()
+    }
+}
+
 /// NEX-315: rows GitHub says the user has not read: `:next`'s rule.
 fn unread() -> SectionView {
     let mut view = normal();
@@ -1402,7 +1420,7 @@ mod merged_pr {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
-            timing: Default::default(),
+            timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
     }
@@ -2145,11 +2163,41 @@ mod journey_line {
     #[test]
     fn ascii_says_ci_on_main_in_words() {
         let words = words_in(IconSet::Ascii, &released(), 120);
-        assert!(words.contains("· CI on main passed +18m ·"), "{words}");
+        assert!(
+            words.contains("· CI on main passed · Actions +18m ·"),
+            "{words}"
+        );
         let words = words_in(IconSet::Ascii, &merged_red(), 120);
-        assert!(words.contains("· CI on main failed +22m ·"), "{words}");
+        assert!(
+            words.contains("· CI on main failed · Actions +22m ·"),
+            "{words}"
+        );
         let words = self::words(&released(), 120);
-        assert!(words.contains("· CI on main ✓ +18m ·"), "{words}");
+        assert!(words.contains("· CI on main ✓ · Actions +18m ·"), "{words}");
+    }
+
+    /// Re-check of #711, C: CI on main with no Actions time says why.
+    #[test]
+    fn ci_on_main_with_no_time_says_why() {
+        use ngt_core::landed::{Actions, CiTiming};
+        for (actions, why) in [
+            (Actions::ReRun, "re-run"),
+            (Actions::Cancelled, "cancelled"),
+            (Actions::NotReached, "not read that far back"),
+            (Actions::None, "no Actions run"),
+        ] {
+            for (mut v, state) in [(released(), "✓"), (merged_red(), "✗")] {
+                let tip = &mut v.landing.as_mut().unwrap().commits[0];
+                tip.retention = ngt_core::ci::Retention { days: Some(90) };
+                tip.timing = CiTiming {
+                    actions,
+                    ..Default::default()
+                };
+                let words = words(&v, 120);
+                let want = format!("· CI on main {state} · Actions time not known: {why} ·");
+                assert!(words.contains(&want), "{want}\n{words}");
+            }
+        }
     }
 
     #[test]
@@ -15069,6 +15117,7 @@ mod runs_view {
             retention: ngt_core::ci::Retention { days: Some(90) },
             synced_at_ms: Some(NOW - 10_000),
             complete: true,
+            settled: true,
             sync_failed: false,
             failed_checks: Vec::new(),
             ci_on: None,
@@ -15081,6 +15130,7 @@ mod runs_view {
         Arc::new(LandingRuns {
             synced_at_ms: None,
             complete: false,
+            settled: true,
             ..(*landing(vec![], Ci::Unknown)).clone()
         })
     }
@@ -16134,6 +16184,36 @@ mod runs_view {
         );
     }
 
+    /// Re-check of #711, B: both lists were read, but not since the commit's
+    /// runs could appear: "not read" is false, and `r` cannot help before
+    /// the 10 minutes end. After them it can, and says so.
+    #[test]
+    fn a_fresh_landing_says_that_its_runs_can_start() {
+        let fresh = |ago: i64| {
+            let data = LandingRuns {
+                landed_at_ms: Some(NOW - ago),
+                synced_at_ms: Some(NOW - ago + MIN),
+                settled: false,
+                ..(*landing(vec![], Ci::Unknown)).clone()
+            };
+            with(Arc::new(data)).screen(80, 24)
+        };
+        let soon = "No run yet · runs can start for 10 minutes after the landing";
+        let late = "No run when last read · not read since · r syncs";
+        for (ago, want, not) in [
+            (2 * MIN, soon, late),
+            (10 * MIN - 1, soon, late),
+            (10 * MIN, late, soon),
+            (DAY, late, soon),
+        ] {
+            let screen = fresh(ago);
+            assert!(screen.contains(want), "{ago}: {screen}");
+            for not in [not, "Runs not read yet", "No workflow ran"] {
+                assert!(!screen.contains(not), "{ago}: {screen}");
+            }
+        }
+    }
+
     /// A sync newer than the landing did not reach it, and the walk
     /// stops at its page cap: `r` would change nothing, so it says so,
     /// offers no `r`, and `o` opens the commit.
@@ -16141,6 +16221,7 @@ mod runs_view {
     fn a_list_that_does_not_reach_the_landing_says_so() {
         let beyond = LandingRuns {
             complete: false,
+            settled: true,
             ..(*landing(vec![], Ci::Unknown)).clone()
         };
         let mut h = with(Arc::new(beyond));
@@ -16168,6 +16249,7 @@ mod runs_view {
     fn an_incomplete_list_counts_nothing_as_fact() {
         let part = LandingRuns {
             complete: false,
+            settled: true,
             ..(*landing(vec![run(4, "Build", Some("success"), MIN)], Ci::Unknown)).clone()
         };
         let h = with(Arc::new(part));
@@ -16849,6 +16931,16 @@ mod runs_view {
 
 mod landed_view {
     use super::*;
+
+    /// How long Actions took on green first attempts.
+    fn took_of(times: impl Iterator<Item = i64>) -> ngt_core::landed::Took {
+        let green = |ms| ngt_core::landed::CiTiming {
+            took_ms: Some(ms),
+            actions: ngt_core::landed::Actions::Green,
+            ..Default::default()
+        };
+        ngt_core::landed::Took::of(&times.map(green).collect::<Vec<_>>())
+    }
     use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 
     fn tag(name: &str, prerelease: bool) -> Release {
@@ -16905,7 +16997,7 @@ mod landed_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
-            timing: Default::default(),
+            timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
     }
@@ -17007,11 +17099,17 @@ mod landed_view {
             deletions: 30,
             changed_files: 4,
         });
-        f.rows[0].passed_on_retry = vec!["Tests".into()];
+        // Run again: it has no time of its own (#663).
+        f.rows[1].passed_on_retry = vec!["Build".into()];
+        f.rows[1].timing = ngt_core::landed::CiTiming {
+            actions: ngt_core::landed::Actions::ReRun,
+            ..Default::default()
+        };
         f.rows[0].timing = ngt_core::landed::CiTiming {
             took_ms: Some(12 * MIN),
             queued_ms: Some(2 * MIN),
             ended_at_ms: None,
+            actions: ngt_core::landed::Actions::Green,
         };
         f.rows[1].pr_facts = Some(ngt_core::landed::PrFacts {
             title: "Bump the TLS crate to 0.24".into(),
@@ -17030,7 +17128,7 @@ mod landed_view {
         // landing reverted; CI times; org/api-gateway's main red for 2h.
         let mut facts = ngt_core::landed::WindowFacts {
             reverted: 1,
-            took: ngt_core::landed::Took::of((1..=12).map(|m| m * MIN).collect()),
+            took: [("cli/cli".to_owned(), took_of((1..=12).map(|m| m * MIN)))].into(),
             hours: hours(),
             ..Default::default()
         };
@@ -17672,7 +17770,7 @@ mod landed_view {
                 head.find("SIZE").map(|at| at + "SIZE".len() - 8),
                 "the counts stay aligned at {width}: {screen}"
             );
-            assert!(screen.contains("CI took"), "{width}: {screen}");
+            assert!(screen.contains("Actions took"), "{width}: {screen}");
         }
     }
 
@@ -17776,6 +17874,185 @@ mod landed_view {
         }
     }
 
+    /// #663: a row's time is against its own repo's median, never another
+    /// repo's, in the pane and in the detail. A repo without one shows none.
+    #[test]
+    fn a_rows_median_is_its_own_repos() {
+        let said = |repos: &[&str], preview: bool| {
+            let mut h = opened(IconSet::Unicode);
+            if !preview {
+                h = h.no_preview();
+            }
+            let mut f = feed();
+            let took = &mut f.facts.as_mut().unwrap().took;
+            let own = took.remove("cli/cli").unwrap();
+            for repo in repos {
+                let other = took_of((1..=12).map(|m| m * 10 * MIN));
+                took.insert((*repo).to_owned(), other);
+            }
+            if repos.len() == 2 {
+                took.insert("cli/cli".to_owned(), own);
+            }
+            h.app.update(&Update::Landed(Box::new(f)));
+            h.screen(200, 50)
+        };
+        for preview in [true, false] {
+            // Before and after cli/cli by name.
+            let screen = said(&["a/first", "z/last"], preview);
+            let time = if preview {
+                "Actions 12m"
+            } else {
+                "Actions took 12m"
+            };
+            assert!(screen.contains(&format!("{time} (median 6m)")), "{screen}");
+            let screen = said(&["a/first"], preview);
+            assert!(screen.contains(time), "{screen}");
+            assert!(!screen.contains("(median"), "{screen}");
+        }
+    }
+
+    /// Re-check of #711, C: a landing with no Actions time says why, in the
+    /// pane and in the detail line, and once: not where its CI state says the
+    /// same. Its row stays without.
+    #[test]
+    fn a_landing_with_no_actions_time_says_why() {
+        use ngt_core::landed::{Actions, CiTiming};
+        let said = |ci: Ci, actions: Actions, ago: i64, days: Option<u32>, preview: bool| {
+            let mut h = opened(IconSet::Unicode);
+            if !preview {
+                h = h.no_preview();
+            }
+            let mut f = feed();
+            f.rows[0].ci = ci;
+            f.rows[0].landed_at_ms = NOW - ago;
+            f.rows[0].retention = ngt_core::ci::Retention { days };
+            f.rows[0].timing = CiTiming {
+                actions,
+                ..Default::default()
+            };
+            h.app.update(&Update::Landed(Box::new(f)));
+            let screen = h.screen(200, 50);
+            let row = screen.lines().find(|l| l.contains("#14437")).unwrap();
+            let list: String = row.chars().take(110).collect();
+            assert!(!list.contains("not known"), "{list}");
+            screen
+        };
+        for (ci, actions, ago, days, why) in [
+            (Ci::Pass, Actions::ReRun, HOUR, None, Some("re-run")),
+            (Ci::Pass, Actions::Cancelled, HOUR, None, Some("cancelled")),
+            (Ci::Fail, Actions::Cancelled, HOUR, None, Some("cancelled")),
+            (Ci::Cancelled, Actions::Cancelled, HOUR, None, None),
+            (
+                Ci::Pass,
+                Actions::NotSettled,
+                2 * MIN,
+                None,
+                Some("runs may still start"),
+            ),
+            (
+                Ci::Pass,
+                Actions::NotSettled,
+                HOUR,
+                None,
+                Some("not read since it landed"),
+            ),
+            (Ci::Pass, Actions::None, HOUR, None, Some("no Actions run")),
+            (Ci::NoRuns, Actions::None, HOUR, None, None),
+            (
+                Ci::Pass,
+                Actions::NotReached,
+                HOUR,
+                None,
+                Some("not read that far back"),
+            ),
+            (
+                Ci::Pass,
+                Actions::Green,
+                2 * DAY,
+                Some(1),
+                Some("runs may be deleted"),
+            ),
+            (Ci::Pass, Actions::Skipped, HOUR, None, Some("skipped")),
+            (
+                Ci::Pass,
+                Actions::Queue,
+                HOUR,
+                None,
+                Some("ran in the merge queue only"),
+            ),
+            (Ci::Pass, Actions::Running, HOUR, None, Some("running")),
+            (Ci::Running, Actions::Running, HOUR, None, None),
+            (
+                Ci::Pass,
+                Actions::NoTime,
+                HOUR,
+                None,
+                Some("not given by the host"),
+            ),
+        ] {
+            for preview in [true, false] {
+                let screen = said(ci, actions, ago, days, preview);
+                let told = match preview {
+                    true => super::feed_preview::pane(&screen),
+                    false => screen.clone(),
+                };
+                let told = told.split_whitespace().collect::<Vec<_>>().join(" ");
+                let words = "Actions time not known";
+                match why {
+                    Some(why) => {
+                        let want = format!("· {words}: {why}");
+                        assert!(told.contains(&want), "{want}: {preview}\n{screen}");
+                    }
+                    None => assert!(!told.contains(words), "{preview}\n{screen}"),
+                }
+            }
+        }
+    }
+
+    /// #663: a median whose runs do not reach the window's start names its
+    /// range, in the header, the pane and the detail. One that reaches it,
+    /// or a list that was read further back, names none.
+    #[test]
+    fn a_median_names_the_range_it_covers() {
+        let said = |from_ms: Option<i64>, preview: bool| {
+            let mut h = opened(IconSet::Unicode);
+            if !preview {
+                h = h.no_preview();
+            }
+            let mut f = feed();
+            (f.repos, f.unsynced) = (1, 0);
+            f.since_ms = NOW - 30 * DAY;
+            let took = &mut f.facts.as_mut().unwrap().took;
+            took.get_mut("cli/cli").unwrap().from_ms = from_ms;
+            h.app.update(&Update::Landed(Box::new(f)));
+            h.screen(200, 50)
+        };
+        for (from_ms, range) in [
+            (None, ""),
+            (Some(NOW - 30 * DAY), ""),
+            (Some(NOW - 31 * DAY), ""),
+            (Some(NOW - 30 * DAY + 1), "of 29 days "),
+            (Some(NOW - 5 * DAY - 23 * HOUR), "of 5 days "),
+            (Some(NOW - 2 * DAY), "of 2 days "),
+            (Some(NOW - 2 * DAY + 1), "of 47 hours "),
+            (Some(NOW - HOUR), "of 1 hour "),
+            (Some(NOW - HOUR + 1), "of under 1 hour "),
+        ] {
+            for preview in [true, false] {
+                let screen = said(from_ms, preview);
+                let header = format!("Actions median {range}6m · p90 11m (12 commits)");
+                assert!(screen.contains(&header), "{header}: {screen}");
+                let time = if preview {
+                    "Actions 12m"
+                } else {
+                    "Actions took 12m"
+                };
+                let row = format!("{time} (median {range}6m)");
+                assert!(screen.contains(&row), "{row}: {screen}");
+            }
+        }
+    }
+
     /// NEX-262: the large header with the landed view's facts.
     #[test]
     fn landed_120x35() {
@@ -17802,13 +18079,19 @@ mod landed_view {
         assert!(!a.contains("Merge pull request"), "{a}");
         assert!(a.contains("sam-k"), "the PR's author: {a}");
         assert!(a.contains("+120") && a.contains("−30"), "{a}");
-        assert!(wide.contains("passed on retry (Tests)"), "{wide}");
         // NEX-262: against the window's median.
         assert!(
-            wide.contains("CI took 12m (median 6m), waited 2m to start"),
+            wide.contains("Actions took 12m (median 6m), waited 2m to start"),
             "{wide}"
         );
-        assert!(!wide.contains("flaky"));
+        let mut on_b = opened(IconSet::Unicode).no_preview();
+        on_b.press(KeyCode::Char('j'));
+        let retried = on_b.screen(200, 50);
+        assert!(
+            retried.contains("Actions time not known: re-run · passed on retry (Build)"),
+            "{retried}"
+        );
+        assert!(!wide.contains("flaky") && !retried.contains("flaky"));
         assert!(line(&wide, 'c').contains("no PR"), "a direct push");
         assert!(line(&wide, 'e').contains("no PR"), "a force push");
         assert!(!line(&wide, 'b').contains("no PR"));
@@ -18079,12 +18362,12 @@ mod landed_view {
                 .lines()
                 .find(|l| l.contains("Fix the lock"))
                 .unwrap();
-            assert!(row.contains("[retry; ? reverted]"), "{row}");
+            assert!(row.contains("[? reverted]"), "{row}");
             assert_eq!(row.matches("? reverted").count(), 2, "{row}");
             // One reverted after its release: the column says the release.
             let after = shown(RevertState::AfterRelease, false, icons, 200);
             let row = after.lines().find(|l| l.contains("Fix the lock")).unwrap();
-            assert!(row.contains("[retry; reverted]"), "{row}");
+            assert!(row.contains("[reverted]"), "{row}");
             assert!(row.contains("v2.0.0"), "{row}");
             let pane = shown(RevertState::RevertReverted, true, icons, 200);
             assert!(
@@ -18582,6 +18865,8 @@ mod landed_view {
         let mut f = feed();
         let long = &mut f.rows[1];
         long.repo = "kubernetes-sigs/cluster-api-ops".into();
+        // The title is measured without a badge.
+        long.passed_on_retry.clear();
         long.author_login = Some("dependabot-preview".into());
         long.pr_facts = None;
         long.headline = long_title();
@@ -19244,7 +19529,7 @@ mod landed_view {
             base_seq: Some(base),
         };
         let facts = WindowFacts {
-            took: ngt_core::landed::Took::of((1..=12).map(|m| m * MIN).collect()),
+            took: [("cli/cli".to_owned(), took_of((1..=12).map(|m| m * MIN)))].into(),
             hours: hours(),
             releases: vec![RepoReleases {
                 repo: "cli/cli".into(),
@@ -22204,7 +22489,13 @@ mod ci_board {
             } else {
                 vec![]
             },
-            timing: Default::default(),
+            timing: match ci {
+                Ci::Pass => ngt_core::landed::CiTiming {
+                    actions: ngt_core::landed::Actions::ReRun,
+                    ..Default::default()
+                },
+                ci => timing_of(ci),
+            },
             failed_checks: Vec::new(),
         }
     }
@@ -23753,7 +24044,7 @@ mod search_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
-            timing: Default::default(),
+            timing: timing_of(Ci::Pass),
             failed_checks: Vec::new(),
         };
         h.app.update(&Update::Landed(Box::new(Feed {
@@ -34834,7 +35125,7 @@ mod xray_path_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
-            timing: Default::default(),
+            timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
     }
@@ -38050,8 +38341,7 @@ mod feed_preview {
         for text in [
             " Fix the lock in refresh",
             " cli/cli#14437 · sam-k · merged by lena-s · Today 11:51",
-            " Landed  ✓ passing · CI 12m (median 6m) · waited 2m",
-            "         passed on retry (Tests)",
+            " Landed  ✓ passing · Actions 12m (median 6m) · waited 2m",
             " Release not yet",
             " Reverted by #14462",
             // The PR's head checks, apart from the landing's (NEX-340).
@@ -39094,6 +39384,31 @@ mod feed_preview {
             assert!(screen.contains("Last sync failed"), "{screen}");
             assert!(!screen.contains("No workflow ran"), "{screen}");
         }
+    }
+
+    /// Re-check of #711, B: the preview says the same words as the runs view.
+    #[test]
+    fn a_commit_preview_says_that_its_runs_can_start() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        let data = ngt_core::landed::LandingRuns {
+            repo: "cli/cli".into(),
+            oid: "a".repeat(40),
+            runs: vec![],
+            ci: ngt_core::landed::Ci::Unknown,
+            landed_at_ms: Some(NOW - 2 * MIN),
+            settled: false,
+            ..(*super::runs_view::red()).clone()
+        };
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(data)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("No run yet · runs can start for 10 minutes after the landing"),
+            "{screen}"
+        );
+        assert!(!screen.contains("not read yet"), "{screen}");
     }
 
     #[test]
@@ -49852,6 +50167,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
                 took_ms: Some(9 * MIN),
                 queued_ms: None,
                 ended_at_ms: Some(at + 9 * MIN),
+                actions: ngt_core::landed::Actions::Green,
             },
             failed_checks: Vec::new(),
         }
@@ -50053,6 +50369,20 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         insta::assert_snapshot!(super::diff_view::painted(&h, 100, 34));
     }
 
+    /// Re-check of #711, C: the issue's journey says why, as the PR's.
+    #[test]
+    fn ci_on_main_with_no_time_says_why() {
+        let mut page = released();
+        let tip = &mut page.landing.as_mut().unwrap().commits[0];
+        tip.timing = ngt_core::landed::CiTiming {
+            actions: ngt_core::landed::Actions::ReRun,
+            ..Default::default()
+        };
+        let words = journey_words(&opened(IconSet::Unicode, page).screen(120, 34));
+        let want = "CI on main ✓ · Actions time not known: re-run";
+        assert!(words.contains(want), "{words}");
+    }
+
     /// The shipped issue: closed by its PR, CI on main, the release and
     /// report to release.
     #[test]
@@ -50070,7 +50400,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         for part in [
             "first reply +40m (jo-ochre, member)",
             "merged +4d",
-            "CI on main ✓ +11m",
+            "CI on main ✓ · Actions +11m",
             "v3.8.0 +2d",
         ] {
             assert!(words.contains(part), "{part}: {screen}");
@@ -50080,6 +50410,34 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             "{screen}"
         );
         insta::assert_snapshot!(screen);
+    }
+
+    /// The time of a red CI on main is in the alert colour, as its mark.
+    #[test]
+    fn a_red_actions_time_is_in_the_alert_colour() {
+        let theme = Theme::new(IconSet::Unicode, true);
+        let alert = theme.alert.fg;
+        let mut p = released();
+        p.issue.ship = Ship::NotReleased;
+        let landing = p.landing.as_mut().expect("a landing");
+        landing.commits[0].ci = Ci::Fail;
+        landing.commits[0].release = Release::NotYet;
+        let h = open_on(Harness::themed(theme).with(normal()), p);
+        let backend = h.drawn(120, 34);
+        let buf = backend.buffer();
+        let line = (0..34)
+            .map(|y| {
+                (
+                    y,
+                    (0..120).map(|x| buf[(x, y)].symbol()).collect::<String>(),
+                )
+            })
+            .find(|(_, l)| l.contains("CI on main ✗ · Actions +"));
+        let (y, line) = line.expect("the journey");
+        let at = line.chars().position(|c| c == '✗').unwrap() as u16;
+        for x in [at, at + 4, at + 12] {
+            assert_eq!(buf[(x, y)].style().fg, alert, "{x}: {line}");
+        }
     }
 
     /// A reverted fix ships in no release: the Ship line and the Journey

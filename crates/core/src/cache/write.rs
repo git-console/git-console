@@ -4192,6 +4192,51 @@ pub(super) fn to_i64(value: u64, what: &str) -> Result<i64> {
         .map_err(|_| Error::Internal(format!("{what} {value} is too large to store")))
 }
 
+/// Where a runs list starts after this read (`*_kept_ms`, #663). A read is whole from
+/// now back to its own start. One that holds a run of the stored list is one
+/// list with it, so the stored start holds: between the two no run is
+/// removed. But not below a run that had not ended: no read brings it
+/// again, so how it ended is not known. A read that holds none leaves a gap:
+/// the list starts at its own start. Run it before the runs are stored.
+fn list_start(
+    tx: &Connection,
+    repo: i64,
+    event: &str,
+    l: &crate::landed::RepoLanded,
+) -> Result<Option<i64>> {
+    let read = if event == "push" { &l.push } else { &l.queue };
+    let Some(own) = read.as_ref().and_then(|r| r.since_ms) else {
+        return Ok(None);
+    };
+    let ids: Vec<u64> = (l.runs.iter())
+        .filter(|r| r.event == event)
+        .map(|r| r.run_id)
+        .collect();
+    let ids = serde_json::to_string(&ids).expect("numbers serialize");
+    let stored: Option<(i64, Option<i64>)> = tx
+        .query_row(
+            "SELECT s.since, (SELECT max(u.created_at_ms) FROM workflow_runs u
+                              WHERE u.repo_db_id = ?1 AND u.event = ?2
+                                AND u.status <> 'completed' AND u.created_at_ms < ?4)
+             FROM (SELECT CASE ?2 WHEN 'push' THEN coalesce(push_kept_ms, push_since_ms)
+                                  ELSE coalesce(queue_kept_ms, queue_since_ms) END AS since
+                   FROM landed_sync WHERE repo_db_id = ?1) s
+             WHERE s.since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM json_each(?3) j
+                             JOIN workflow_runs w ON w.run_id = j.value
+                           WHERE w.repo_db_id = ?1 AND w.event = ?2
+                             AND w.created_at_ms >= s.since)",
+            params![repo, event, ids, own],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("compare the runs lists", e))?;
+    Ok(Some(match stored {
+        Some((since, unended)) => own.min(unended.map_or(since, |u| u.max(since))),
+        None => own,
+    }))
+}
+
 /// Store one repo's landed sync in one transaction (NEX-50): the mapped
 /// events, the landed commits, the runs, and where the runs lists stand.
 /// Runs older than the reach go. Returns the commit, size and run rows
@@ -4210,6 +4255,9 @@ pub(super) fn record_landed(
     let push_old = old_copy(&tx, repo, "push", l)?;
     let queue_old = old_copy(&tx, repo, "merge_group", l)?;
     let old = push_old || queue_old;
+    // Before the runs are stored: what the last read held.
+    let push_kept = list_start(&tx, repo, "push", l)?;
+    let queue_kept = list_start(&tx, repo, "merge_group", l)?;
     if old {
         tracing::warn!(
             repo = l.repo_db_id,
@@ -4609,20 +4657,29 @@ pub(super) fn record_landed(
         .queue
         .as_ref()
         .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
+    // A list answered: with pages, or that it did not change.
+    let read = |list: &Option<crate::landed::RunsRead>, old: bool| {
+        ((list.is_some() || l.run_facts.answered) && !old).then_some(started_ms)
+    };
     // An old copy is no read: its ETag and reach are not stored, the
     // runs are not complete, and the repo shows as not synced now. The
     // next sync reads the list again with the stored ETag.
     tx.execute(
         "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
-           queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms)
+           queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms,
+           push_kept_ms, queue_kept_ms, push_read_ms, queue_read_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?11 IS NULL THEN ?7 END, ?11,
-                 CASE WHEN ?10 THEN ?7 END)
+                 CASE WHEN ?10 THEN ?7 END, ?12, ?13, ?14, ?15)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            branch = coalesce(excluded.branch, landed_sync.branch),
            push_etag = CASE WHEN ?8 THEN excluded.push_etag ELSE landed_sync.push_etag END,
            push_since_ms = CASE WHEN ?8 THEN excluded.push_since_ms ELSE landed_sync.push_since_ms END,
            queue_etag = CASE WHEN ?9 THEN excluded.queue_etag ELSE landed_sync.queue_etag END,
            queue_since_ms = CASE WHEN ?9 THEN excluded.queue_since_ms ELSE landed_sync.queue_since_ms END,
+           push_kept_ms = CASE WHEN ?8 THEN excluded.push_kept_ms ELSE landed_sync.push_kept_ms END,
+           queue_kept_ms = CASE WHEN ?9 THEN excluded.queue_kept_ms ELSE landed_sync.queue_kept_ms END,
+           push_read_ms = coalesce(excluded.push_read_ms, landed_sync.push_read_ms),
+           queue_read_ms = coalesce(excluded.queue_read_ms, landed_sync.queue_read_ms),
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
            last_success_ms = CASE WHEN ?11 IS NULL THEN excluded.last_success_ms
                                   ELSE landed_sync.last_success_ms END,
@@ -4640,7 +4697,11 @@ pub(super) fn record_landed(
             l.push.is_some() && !push_old,
             l.queue.is_some() && !queue_old,
             l.runs_full && !old,
-            old.then_some(OLD_COPY)
+            old.then_some(OLD_COPY),
+            push_kept,
+            queue_kept,
+            read(&l.push, push_old),
+            read(&l.queue, queue_old)
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
@@ -4748,7 +4809,8 @@ pub(super) fn record_landed(
     .map_err(|e| Error::cache("remove old runs", e))?;
     tx.execute(
         "UPDATE landed_sync SET push_since_ms = max(push_since_ms, ?2),
-           queue_since_ms = max(queue_since_ms, ?2)
+           queue_since_ms = max(queue_since_ms, ?2), push_kept_ms = max(push_kept_ms, ?2),
+           queue_kept_ms = max(queue_kept_ms, ?2)
          WHERE repo_db_id = ?1",
         params![repo, oldest],
     )

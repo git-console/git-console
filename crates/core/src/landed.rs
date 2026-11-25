@@ -539,6 +539,9 @@ pub struct AttemptJobs {
 pub struct RunFacts {
     pub earlier: Vec<EarlierAttempt>,
     pub jobs: Vec<AttemptJobs>,
+    /// Both runs lists answered: with pages, or that they did not change
+    /// (304). A list that did not change is the list as of this read.
+    pub answered: bool,
 }
 
 /// One page of the runs list.
@@ -1153,37 +1156,209 @@ pub struct LandedRow {
     pub closes: Vec<(String, u64)>,
 }
 
-/// How long a landed commit's CI took, over the newest run of each
-/// workflow (NEX-162).
+/// What the Actions runs of a landed commit say of their time (#663).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Actions {
+    /// No run is stored.
+    #[default]
+    None,
+    /// Each workflow's first attempt ended, none failed or was cancelled
+    /// (also before a job started), and one passed: a time for the medians.
+    Green,
+    Failed,
+    /// A run was cancelled, before a job started or after: its CI did not
+    /// run whole, whatever else ended. No time.
+    Cancelled,
+    /// Every run was skipped: nothing ran.
+    Skipped,
+    /// A workflow was run again: its end can be days after the merge.
+    ReRun,
+    Running,
+    /// Only the merge queue ran it, before the merge.
+    Queue,
+    /// The runs list does not reach back to its landing (`Covered`).
+    NotReached,
+    /// The list was not read when its runs had appeared (`Covered`).
+    NotSettled,
+    /// The host can have deleted some of its runs (`CiTiming::kept`).
+    Expired,
+    /// The host gave no time, or a conclusion ngt does not know.
+    NoTime,
+}
+
+/// Why a landed commit has no Actions time (#663).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoTime {
+    /// In JSON (`Actions::key`).
+    pub key: &'static str,
+    /// `None`: the CI state beside it says the same.
+    pub words: Option<&'static str>,
+}
+
+impl NoTime {
+    /// As the commit preview and the journeys say it.
+    pub fn text(self) -> Option<String> {
+        self.words
+            .map(|why| format!("Actions time not known: {why}"))
+    }
+}
+
+/// How long after a landing its runs can still appear in the host's list.
+/// Measured 2026-11-25 on 9 public repos (review of #711): 2 to 25 s after
+/// the push event, and once 252 s (cli/cli). Twice that, and room for the
+/// two clocks: the landing's time is the host's, the read's is ngt's.
+pub const RUNS_APPEAR_MS: i64 = 10 * 60 * 1000;
+
+/// A repo's stored runs list of one event (`landed_sync`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunList {
+    /// Where it starts. `None`: never read.
+    pub start_ms: Option<i64>,
+    /// When it last answered, also that it did not change.
+    pub read_ms: Option<i64>,
+}
+
+impl RunList {
+    /// The commit landed above the start. A run is created after the
+    /// landing; a commit at the start can have runs below it.
+    fn reaches(&self, landed_ms: i64) -> bool {
+        self.start_ms.is_some_and(|s| landed_ms > s)
+    }
+
+    /// It was read when every run of the commit had appeared. An old copy
+    /// is no read, so it says nothing of a later landing. A 304 is one: the
+    /// list then is the one stored, with no run newer than it holds.
+    fn settled(&self, landed_ms: i64) -> bool {
+        self.read_ms
+            .is_some_and(|r| r - landed_ms >= RUNS_APPEAR_MS)
+    }
+}
+
+/// Whether a repo's stored runs hold all of one commit's: the one rule of
+/// its CI's "no runs" and its Actions time (#663).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Covered {
+    /// The push list reaches back to its landing.
+    pub push: bool,
+    /// And was read when its runs had appeared.
+    pub settled: bool,
+    /// The same of the merge queue's list.
+    pub queue: bool,
+    pub queue_settled: bool,
+}
+
+impl Covered {
+    pub fn at(landed_ms: i64, push: RunList, queue: RunList) -> Self {
+        Self {
+            push: push.reaches(landed_ms),
+            settled: push.settled(landed_ms),
+            queue: queue.reaches(landed_ms),
+            queue_settled: queue.settled(landed_ms),
+        }
+    }
+
+    /// Both lists reach back to it.
+    pub fn reached(self) -> bool {
+        self.push && self.queue
+    }
+
+    /// Both were read when its runs had appeared.
+    pub fn read_after(self) -> bool {
+        self.settled && self.queue_settled
+    }
+
+    /// No stored run then means that none exists, while the host keeps its
+    /// CI history (`Retention::may_have_expired`).
+    pub fn whole(self) -> bool {
+        self.reached() && self.read_after()
+    }
+}
+
+impl Actions {
+    /// Its key in JSON's `ci_took_unknown` and `ci_took[].excluded`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::None => "no_runs",
+            Self::Green => "green",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+            Self::ReRun => "rerun",
+            Self::Running => "running",
+            Self::Queue => "queue",
+            Self::NotReached => "not_reached",
+            Self::NotSettled => "not_settled",
+            Self::Expired => "expired",
+            Self::NoTime => "not_known",
+        }
+    }
+
+    /// Why there is no time, in words, as of `now_ms`. `None`: there is one.
+    pub fn why(self, landed_ms: i64, now_ms: i64) -> Option<&'static str> {
+        Some(match self {
+            Self::Green | Self::Failed => return None,
+            Self::None => "no Actions run",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+            Self::ReRun => "re-run",
+            Self::Running => "running",
+            Self::Queue => "ran in the merge queue only",
+            Self::NotReached => "not read that far back",
+            Self::NotSettled if now_ms - landed_ms < RUNS_APPEAR_MS => "runs may still start",
+            Self::NotSettled => "not read since it landed",
+            Self::Expired => "runs may be deleted",
+            Self::NoTime => "not given by the host",
+        })
+    }
+
+    /// Whether the commit's own row has a time: with its outcome beside.
+    fn timed(self) -> bool {
+        matches!(self, Self::Green | Self::Failed)
+    }
+}
+
+/// How long a landed commit's GitHub Actions push runs took, over the
+/// newest run of each workflow (NEX-162). Never "all CI" (#663): other
+/// apps' checks and commit statuses are not in it, and a merge queue's
+/// runs are from before the merge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CiTiming {
-    /// From the first run's creation to the last run's end. `None` while a
-    /// run goes on, or when the host did not give a time.
+    /// From the first run's creation, never before the landing, to the
+    /// last run's end. `None`: `actions` says why (`timed`).
     pub took_ms: Option<i64>,
     /// The longest a first attempt waited from its creation to its start.
     /// A re-run's start is its new attempt's: it is not counted.
     pub queued_ms: Option<i64>,
     /// When the last run ended, as `took_ms` counts it (NEX-384): the
-    /// journey's "CI on the default branch". `None` when `took_ms` is.
+    /// journey's Actions time. `None` when `took_ms` is.
     pub ended_at_ms: Option<i64>,
+    pub actions: Actions,
 }
 
 impl CiTiming {
-    /// From the runs on one commit.
-    pub fn of(runs: &[&WorkflowRun]) -> Self {
-        let newest = newest_runs(runs);
-        let span = (!newest.is_empty() && newest.iter().all(|r| r.status == "completed"))
-            .then(|| {
-                let start = newest.iter().map(|r| r.created_at_ms).min()?;
-                let end = newest
-                    .iter()
-                    .map(|r| r.updated_at_ms)
-                    .collect::<Option<Vec<_>>>()?
-                    .into_iter()
-                    .max()?;
-                (end >= start).then_some((start, end))
-            })
-            .flatten();
+    /// From the runs on one commit that landed at `landed_ms`, and whether
+    /// they are all of its runs. `cut`: its runs cancelled before a job
+    /// started. They are no result (NEX-335) and have no time, but its CI
+    /// did not run whole: such a commit is never green.
+    pub fn of(
+        runs: &[&WorkflowRun],
+        cut: &[&WorkflowRun],
+        landed_ms: i64,
+        covered: Covered,
+    ) -> Self {
+        if !covered.push {
+            return Self {
+                actions: Actions::NotReached,
+                ..Self::default()
+            };
+        }
+        let pushed: Vec<&WorkflowRun> = runs
+            .iter()
+            .filter(|r| r.event != "merge_group")
+            .copied()
+            .collect();
+        let newest = newest_runs(&pushed);
+        let cut_push = || cut.iter().filter(|r| r.event != "merge_group");
         let queued_ms = newest
             .iter()
             .filter(|r| r.attempt == 1)
@@ -1192,10 +1367,85 @@ impl CiTiming {
                 (waited >= 0).then_some(waited)
             })
             .max();
+        let ended = |words: &[&str]| {
+            newest
+                .iter()
+                .any(|r| r.conclusion.as_deref().is_some_and(|c| words.contains(&c)))
+        };
+        let known = newest.iter().all(|r| {
+            matches!(
+                r.conclusion.as_deref(),
+                Some(
+                    "success"
+                        | "neutral"
+                        | "skipped"
+                        | "cancelled"
+                        | "failure"
+                        | "timed_out"
+                        | "startup_failure"
+                )
+            )
+        });
+        let span = || {
+            let start = newest.iter().map(|r| r.created_at_ms).min()?.max(landed_ms);
+            let ends: Option<Vec<i64>> = newest.iter().map(|r| r.updated_at_ms).collect();
+            let end = ends?.into_iter().max()?;
+            (end >= start).then_some((start, end))
+        };
+        let actions = if newest.is_empty() && cut_push().next().is_none() {
+            match runs.is_empty() && cut.is_empty() {
+                // Its runs can still appear, or it ran in the queue alone.
+                _ if !covered.settled => Actions::NotSettled,
+                true if !covered.queue => Actions::NotReached,
+                true if !covered.queue_settled => Actions::NotSettled,
+                true => Actions::None,
+                false => Actions::Queue,
+            }
+        } else if newest.iter().any(|r| r.status != "completed") {
+            Actions::Running
+        } else if (newest.iter().copied().chain(cut_push().copied())).any(|r| r.attempt > 1) {
+            Actions::ReRun
+        } else if ended(&["cancelled"]) || cut_push().next().is_some() {
+            Actions::Cancelled
+        } else if !covered.settled {
+            // Another of its runs can still appear.
+            Actions::NotSettled
+        } else if !known || span().is_none() {
+            Actions::NoTime
+        } else if ended(&["failure", "timed_out", "startup_failure"]) {
+            Actions::Failed
+        } else if ended(&["success", "neutral"]) {
+            Actions::Green
+        } else {
+            Actions::Skipped
+        };
+        let span = span().filter(|_| actions.timed());
         Self {
             took_ms: span.map(|(start, end)| end - start),
             queued_ms,
             ended_at_ms: span.map(|(_, end)| end),
+            actions,
+        }
+    }
+
+    /// As of `now_ms`, with what the host keeps: the one rule of a commit's
+    /// row, its window and its journey (#663). Past the host's own retention
+    /// there is no time, also from the runs that are stored: a list read
+    /// after some of the commit's runs were deleted holds only the rest, and
+    /// nothing stored tells such a read apart. Past an unread one (a day at
+    /// the least) a time stands, but "no runs" does not.
+    pub fn kept(self, landed_ms: i64, retention: crate::ci::Retention, now_ms: i64) -> Self {
+        let gone = retention.may_have_expired(Some(landed_ms), now_ms);
+        match self.actions {
+            _ if gone && retention.days.is_some() => Self {
+                actions: Actions::Expired,
+                ..Self::default()
+            },
+            Actions::None if gone => Self {
+                actions: Actions::Expired,
+                ..self
+            },
+            _ => self,
         }
     }
 }
@@ -1270,6 +1520,9 @@ pub struct LandingRuns {
     /// The runs lists reach back to the landing: `runs` holds all of
     /// them. Else a count is only what was read.
     pub complete: bool,
+    /// Both lists were read when the commit's runs had appeared (#663):
+    /// with `complete`, they are all of them.
+    pub settled: bool,
     /// The repo's last landed sync failed: the rows may be old.
     pub sync_failed: bool,
     /// Checks beyond these runs that failed (NEX-333), as on its row.
@@ -1331,15 +1584,41 @@ impl LandedRow {
     /// keeps CI history is unknown (NEX-75). Show this, not `ci`.
     pub fn ci_at(&self, now_ms: i64) -> Ci {
         match self.ci {
-            Ci::NoRuns
-                if self
-                    .retention
-                    .may_have_expired(Some(self.landed_at_ms), now_ms) =>
-            {
-                Ci::Unknown
-            }
+            Ci::NoRuns if self.may_have_expired(now_ms) => Ci::Unknown,
             ci => ci,
         }
+    }
+
+    /// Its Actions time as of `now_ms`, as `ci_at` (#663). Show this, not
+    /// `timing`.
+    pub fn timing_at(&self, now_ms: i64) -> CiTiming {
+        self.timing.kept(self.landed_at_ms, self.retention, now_ms)
+    }
+
+    /// Why it has no Actions time. `None`: it has one.
+    pub fn no_time(&self, now_ms: i64) -> Option<NoTime> {
+        let timing = self.timing_at(now_ms);
+        if timing.took_ms.is_some() {
+            return None;
+        }
+        let said = matches!(
+            (self.ci_at(now_ms), timing.actions),
+            (Ci::Running, Actions::Running)
+                | (Ci::NoRuns, Actions::None)
+                | (Ci::Cancelled, Actions::Cancelled)
+        );
+        Some(NoTime {
+            key: timing.actions.key(),
+            words: timing
+                .actions
+                .why(self.landed_at_ms, now_ms)
+                .filter(|_| !said),
+        })
+    }
+
+    fn may_have_expired(&self, now_ms: i64) -> bool {
+        let at = Some(self.landed_at_ms);
+        self.retention.may_have_expired(at, now_ms)
     }
 }
 
@@ -1472,8 +1751,8 @@ pub struct PrLanding {
 pub struct WindowFacts {
     /// Landings a stored landed commit reverts.
     pub reverted: u64,
-    /// How long CI took on them.
-    pub took: Took,
+    /// How long Actions took on them, by repo name (#663).
+    pub took: BTreeMap<String, Took>,
     /// Each default branch in scope now, by the `:ci` board's rule
     /// (`ci::branches`), from its newest landings in `REACH`.
     pub main: MainState,
@@ -1545,17 +1824,26 @@ impl Hours {
     }
 }
 
-/// How long CI took on the landings of a window (NEX-262): `took_ms`
-/// (`CiTiming`) of each commit whose CI finished with a time, by nearest
-/// rank. Too few commits give no figure rather than a noisy one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// How long Actions took on one repo's landings of a window (NEX-262,
+/// #663): `took_ms` (`CiTiming`) of the commits that are `Green`, by
+/// nearest rank. Too few of them give no figure rather than a noisy one.
+/// Every other commit with runs is counted by its reason: a failed or
+/// cancelled run ends early, and a re-run late.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Took {
-    /// Commits with a CI time.
+    /// Green first attempts.
     pub n: u64,
     /// From `TOOK_MEDIAN_FROM` commits.
     pub median_ms: Option<i64>,
     /// From `TOOK_P90_FROM` commits.
     pub p90_ms: Option<i64>,
+    /// The commits with runs that are no time, by reason.
+    pub excluded: BTreeMap<&'static str, u64>,
+    /// From when the commits are covered: the window's start, or later,
+    /// where the runs list as read starts. Below it they are `not_reached`,
+    /// or `expired`.
+    /// `None`: no list was read.
+    pub from_ms: Option<i64>,
 }
 
 /// Commits a median needs, and a 90th percentile (founder, NEX-262).
@@ -1563,8 +1851,17 @@ pub const TOOK_MEDIAN_FROM: u64 = 3;
 pub const TOOK_P90_FROM: u64 = 10;
 
 impl Took {
-    /// From each commit's CI time, in any order.
-    pub fn of(mut took: Vec<i64>) -> Self {
+    /// From each commit's timing, in any order.
+    pub fn of(timings: &[CiTiming]) -> Self {
+        let mut took = Vec::new();
+        let mut excluded = BTreeMap::new();
+        for t in timings {
+            match (t.actions, t.took_ms) {
+                (Actions::Green, Some(ms)) => took.push(ms),
+                (Actions::None, _) => {}
+                (reason, _) => *excluded.entry(reason.key()).or_default() += 1,
+            }
+        }
         took.sort_unstable();
         let n = took.len() as u64;
         // Nearest rank: the smallest value with at least p of them at or
@@ -1574,6 +1871,8 @@ impl Took {
             n,
             median_ms: (n >= TOOK_MEDIAN_FROM).then(|| rank(50)),
             p90_ms: (n >= TOOK_P90_FROM).then(|| rank(90)),
+            excluded,
+            from_ms: None,
         }
     }
 }
@@ -1680,6 +1979,14 @@ pub struct Feed {
 }
 
 impl Feed {
+    /// How long Actions took, when the window is of one repo (#663): one
+    /// repo's time says nothing of another's.
+    pub fn took(&self) -> Option<&Took> {
+        let one = self.filter.repo.is_some() || self.repos + self.unsynced == 1;
+        let facts = self.facts.as_ref().filter(|_| one)?;
+        facts.took.values().next()
+    }
+
     /// The marks that leaving this feed moves (NEX-380), by activity's
     /// rule (`events::Feed::looked`): each repo it showed, up to the
     /// store's mapping cursor at the read, never past a new landing the
@@ -2761,6 +3068,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     if !needs_history && !needs_deep && !work.active {
         return Ok(out);
     }
+    let mut answered = false;
     let mut reader = None;
     let mut pages = 0;
     // The chain of a walk from the tip that left events behind.
@@ -2871,6 +3179,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
                 }) = Some(read);
             }
         }
+        answered = true;
         out.runs_full = out.push.is_some() && out.queue.is_some();
         steps.mark("runs");
         let due = !out.commits.is_empty()
@@ -3002,7 +3311,10 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     steps.mark("sizes");
     out.closes = closes(provider, repo_db_id, &work, &out.commits, now_ms).await?;
     steps.mark("closes");
-    out.run_facts = run_facts(provider, repo_db_id, &work).await?;
+    out.run_facts = RunFacts {
+        answered,
+        ..run_facts(provider, repo_db_id, &work).await?
+    };
     steps.mark("facts");
     out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs).await?;
     steps.mark("rollups");

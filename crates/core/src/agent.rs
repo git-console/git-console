@@ -227,6 +227,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "no_pr",
             "passed_on_retry",
             "ci_took_ms",
+            "ci_took_unknown",
             "ci_queued_ms",
             "released_after_ms",
             "new",
@@ -385,9 +386,30 @@ pub fn landed_meta(
         landings: feed.total,
         landings_failed: feed.failed,
         landings_reverted: feed.facts.as_ref().map(|w| w.reverted),
-        ci_took_count: feed.facts.as_ref().map(|w| w.took.n),
-        ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
-        ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
+        ci_took_count: feed
+            .facts
+            .as_ref()
+            .map(|w| w.took.values().map(|t| t.n).sum()),
+        ci_took_median_ms: feed.took().and_then(|t| t.median_ms),
+        ci_took_p90_ms: feed.took().and_then(|t| t.p90_ms),
+        ci_took: feed.facts.as_ref().map(|w| {
+            w.took
+                .iter()
+                .map(|(repo, t)| r::RepoTook {
+                    repo: clean(repo),
+                    source: "actions",
+                    count: t.n,
+                    from_ms: t.from_ms,
+                    median_ms: t.median_ms,
+                    p90_ms: t.p90_ms,
+                    excluded: t
+                        .excluded
+                        .iter()
+                        .map(|(k, n)| ((*k).to_owned(), *n))
+                        .collect(),
+                })
+                .collect()
+        }),
         red_streaks,
         new_count: feed.new_count,
         looked_at_ms: feed.looked_at_ms,
@@ -482,6 +504,7 @@ fn red(w: &RedWorkflow) -> r::Red {
 /// `now_ms`: "no runs" on a commit older than its repo keeps CI history is
 /// "unknown" (NEX-75).
 pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
+    let timing = row.timing_at(now_ms);
     value(LandedRecord::Landed(Box::new(r::Landed {
         repo: clean(&row.repo),
         oid: row.oid.clone(),
@@ -521,8 +544,9 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         }),
         no_pr: row.no_pr(),
         passed_on_retry: row.passed_on_retry.iter().map(|n| clean(n)).collect(),
-        ci_took_ms: row.timing.took_ms,
-        ci_queued_ms: row.timing.queued_ms,
+        ci_took_ms: timing.took_ms,
+        ci_took_unknown: row.no_time(now_ms).map(|n| n.key),
+        ci_queued_ms: timing.queued_ms,
         released_after_ms: row.released_after_ms,
         new: row.new,
         trust: Trust::host_text(vis.of_name(&row.repo)),
@@ -1864,6 +1888,8 @@ fn journey_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Journey {
         ci_on_base: r::CiStage {
             stage: stage(Kind::CiOnBase),
             ci: j.ci.map(ci),
+            source: j.stage(Kind::CiOnBase).at_ms.map(|_| "actions"),
+            time_unknown: j.ci_no_time.map(|n| n.key),
         },
         release: r::ReleaseStage {
             stage: stage(Kind::Release),
@@ -2012,6 +2038,7 @@ mod tests {
                 took_ms: Some(600_000),
                 queued_ms: Some(5_000),
                 ended_at_ms: None,
+                actions: crate::landed::Actions::Green,
             },
             // Host text, cleaned as the workflow names are.
             failed_checks: vec![crate::landed::FailedCheck {
@@ -2045,7 +2072,7 @@ mod tests {
                 "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
-                "ci_took_ms": 600_000, "ci_queued_ms": 5_000,
+                "ci_took_ms": 600_000, "ci_took_unknown": null, "ci_queued_ms": 5_000,
                 "released_after_ms": 7_380_000,
                 "new": false,
                 "trust": { "integrity": "untrusted", "confidentiality": "private" },
@@ -6562,7 +6589,20 @@ mod golden {
             failed: 1,
             facts: Some(crate::landed::WindowFacts {
                 reverted: 1,
-                took: crate::landed::Took::of(vec![60_000, 120_000, 540_000]),
+                took: [(
+                    "o/r".to_owned(),
+                    crate::landed::Took {
+                        from_ms: Some(3),
+                        ..crate::landed::Took::of(&[60_000, 120_000, 540_000].map(|ms| {
+                            crate::landed::CiTiming {
+                                took_ms: Some(ms),
+                                actions: crate::landed::Actions::Green,
+                                ..Default::default()
+                            }
+                        }))
+                    },
+                )]
+                .into(),
                 health: golden_health().into(),
                 ..Default::default()
             }),
@@ -7145,13 +7185,24 @@ mod golden {
                 crate::landed::RevertLink::None,
             );
             tip.landed_at_ms = 1_000;
-            tip.timing.ended_at_ms = Some(1_200);
+            tip.timing = crate::landed::CiTiming {
+                took_ms: Some(200),
+                queued_ms: None,
+                ended_at_ms: Some(1_200),
+                actions: crate::landed::Actions::Green,
+            };
             tip.released_after_ms = Some(2_000);
             journey.landing = Some(crate::landed::PrLanding {
                 commits: vec![tip],
                 branch: Some("main".into()),
                 synced: true,
             });
+            out.push(pr_status(&journey, 5_000, &vis));
+            // Run again: CI's stage is done, with no time (#663).
+            journey.landing.as_mut().unwrap().commits[0].timing = crate::landed::CiTiming {
+                actions: crate::landed::Actions::ReRun,
+                ..Default::default()
+            };
             out.push(pr_status(&journey, 5_000, &vis));
         }
         out.push(pr_status_end());

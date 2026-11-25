@@ -5,6 +5,7 @@ expression: all
 {
   "not_found": {
     "account": "speed@github.com",
+    "ci_took": [],
     "ci_took_count": 0,
     "ci_took_median_ms": null,
     "ci_took_p90_ms": null,
@@ -60,6 +61,7 @@ expression: all
   },
   "not_read": {
     "account": "speed@github.com",
+    "ci_took": [],
     "ci_took_count": 0,
     "ci_took_median_ms": null,
     "ci_took_p90_ms": null,
@@ -115,6 +117,7 @@ expression: all
   },
   "queued": {
     "account": "speed@github.com",
+    "ci_took": [],
     "ci_took_count": 0,
     "ci_took_median_ms": null,
     "ci_took_p90_ms": null,
@@ -170,6 +173,7 @@ expression: all
   },
   "read": {
     "account": "speed@github.com",
+    "ci_took": [],
     "ci_took_count": 0,
     "ci_took_median_ms": null,
     "ci_took_p90_ms": null,

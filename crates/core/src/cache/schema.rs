@@ -2579,6 +2579,21 @@ CREATE INDEX main_chain_reverts ON main_chain (repo_db_id, reverts_oid)
 CREATE INDEX landed_reverts_unread ON landed_commits (repo_db_id)
   WHERE reverts_known = 0;
 "#,
+    // Step 91 (#663): what the two stored runs lists say. `*_since_ms` is
+    // the newest read's own start; `*_kept_ms` where the list as stored
+    // starts, when that read is one list with the older runs (never above
+    // its own start); `*_read_ms` when the list last answered, also that
+    // it did not change.
+    r#"
+ALTER TABLE landed_sync ADD COLUMN push_kept_ms INTEGER
+  CHECK (push_kept_ms IS NULL
+         OR (push_since_ms IS NOT NULL AND push_kept_ms <= push_since_ms));
+ALTER TABLE landed_sync ADD COLUMN queue_kept_ms INTEGER
+  CHECK (queue_kept_ms IS NULL
+         OR (queue_since_ms IS NOT NULL AND queue_kept_ms <= queue_since_ms));
+ALTER TABLE landed_sync ADD COLUMN push_read_ms INTEGER;
+ALTER TABLE landed_sync ADD COLUMN queue_read_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

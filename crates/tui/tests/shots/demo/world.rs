@@ -1730,6 +1730,7 @@ fn landed_row(landing: usize) -> LandedRow {
             took_ms: Some(last - first),
             queued_ms: Some(15_000),
             ended_at_ms: Some(last),
+            actions: ngt_core::landed::Actions::Green,
         },
         failed_checks: vec![],
         repo_db_id: repo_id(p.repo),
@@ -1802,7 +1803,16 @@ pub(super) fn landed() -> Feed {
     let tip = rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
     let facts = ngt_core::landed::WindowFacts {
         reverted: 0,
-        took: Took::of(rows.iter().filter_map(|r| r.timing.took_ms).collect()),
+        took: {
+            let mut by_repo: std::collections::BTreeMap<String, Vec<_>> = Default::default();
+            for r in &rows {
+                by_repo.entry(r.repo.clone()).or_default().push(r.timing);
+            }
+            by_repo
+                .into_iter()
+                .map(|(repo, t)| (repo, Took::of(&t)))
+                .collect()
+        },
         main: ngt_core::landed::MainState {
             red: vec![ngt_core::ci::BranchRow {
                 tip,
@@ -1870,6 +1880,7 @@ pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
         retention: ngt_core::ci::Retention { days: Some(90) },
         synced_at_ms: Some(NOW - 40_000),
         complete: true,
+        settled: true,
         sync_failed: false,
         failed_checks: vec![],
         ci_on: None,

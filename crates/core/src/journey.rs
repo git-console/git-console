@@ -35,7 +35,7 @@
 
 use ngt_proto::PrState;
 
-use crate::landed::{Ci, Placement, PrLanding, PrLink, Release, RevertLink};
+use crate::landed::{Ci, NoTime, Placement, PrLanding, PrLink, Release, RevertLink};
 use crate::life::{self, ItemKind, Life};
 
 /// The stages, in order.
@@ -220,6 +220,9 @@ pub struct Journey {
     /// The landed commit's CI on the default branch. `None`: not merged,
     /// or no landed commit.
     pub ci: Option<Ci>,
+    /// Why CI's stage, `done`, has no time (#663). `None`: it has one, or is
+    /// not done.
+    pub ci_no_time: Option<NoTime>,
     /// The first release that holds it, when it is a release or a tag.
     pub release: Option<(String, bool)>,
     /// The commit that reverts it, or one of a rebase merge's commits, and
@@ -513,6 +516,7 @@ pub fn of(input: &Input<'_>) -> Journey {
 
     // CI on the default branch and the first release, from Landed.
     let mut ci = None;
+    let mut ci_no_time = None;
     let mut release = None;
     let reverted_by = input.landing.and_then(|l| {
         l.commits.iter().find_map(|c| match &c.reverted_by {
@@ -543,7 +547,10 @@ pub fn of(input: &Input<'_>) -> Journey {
                 let now = tip.ci_at(input.now_ms);
                 ci = Some(now);
                 let ci_stage = match now {
-                    Ci::Pass | Ci::Fail | Ci::Cancelled => done(tip.timing.ended_at_ms),
+                    Ci::Pass | Ci::Fail | Ci::Cancelled => {
+                        ci_no_time = tip.no_time(input.now_ms);
+                        done(tip.timing_at(input.now_ms).ended_at_ms)
+                    }
                     Ci::Running | Ci::NoRuns => NONE,
                     Ci::Unknown => (State::Unknown(Why::LandedUnknown), None),
                 };
@@ -607,6 +614,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         in_queue_since_ms,
         merged_by,
         ci,
+        ci_no_time,
         release,
         reverted_by,
         reverted_by_unknown,
@@ -692,6 +700,7 @@ fn draft_periods(
 mod tests {
     use super::*;
     use crate::cache::ReviewRecord;
+    use crate::landed::{Actions, CiTiming};
     use crate::life::{Actor, Item, JourneyFacts};
     use ngt_proto::AuthorKind;
 
@@ -1074,7 +1083,12 @@ mod tests {
 
         let mut tip = landed_row(10 * H);
         tip.ci = Ci::Pass;
-        tip.timing.ended_at_ms = Some(11 * H);
+        tip.timing = CiTiming {
+            took_ms: Some(H),
+            queued_ms: None,
+            ended_at_ms: Some(11 * H),
+            actions: Actions::Green,
+        };
         tip.release = Release::Tag {
             name: "v1.2.0".into(),
             prerelease: false,
@@ -1095,11 +1109,41 @@ mod tests {
             (j.ci, j.release),
             (Some(Ci::Pass), Some(("v1.2.0".into(), false)))
         );
+        assert_eq!(j.ci_no_time, None);
+
+        // Done with no Actions time: why, also in JSON (re-check of #711, C).
+        // Past the host's retention it has none, as its row (D).
+        let timed = tip.clone();
+        for (timing, days, key, words) in [
+            (Actions::ReRun, None, "rerun", "re-run"),
+            (Actions::Cancelled, None, "cancelled", "cancelled"),
+            (Actions::Green, Some(1), "expired", "runs may be deleted"),
+        ] {
+            tip.timing = CiTiming {
+                actions: timing,
+                ..Default::default()
+            };
+            if timing == Actions::Green {
+                tip.timing = timed.timing;
+            }
+            tip.retention = crate::ci::Retention { days };
+            let landed = landing(vec![tip.clone()], "main", true);
+            let mut i = input(PrState::Merged, Some(&life));
+            i.landing = Some(&landed);
+            let j = of(&i);
+            assert_eq!(shape(&j)[6], ("ci_on_base", "done", None, None), "{key}");
+            let why = j.ci_no_time.unwrap();
+            assert_eq!((why.key, why.words), (key, Some(words)));
+        }
+        tip = timed;
 
         // A tag has no publish time; CI that runs is not done yet.
         tip.released_after_ms = None;
         tip.ci = Ci::Running;
-        tip.timing.ended_at_ms = None;
+        tip.timing = CiTiming {
+            actions: Actions::Running,
+            ..Default::default()
+        };
         let landed = landing(vec![tip.clone()], "main", true);
         i.landing = Some(&landed);
         let j = of(&i);

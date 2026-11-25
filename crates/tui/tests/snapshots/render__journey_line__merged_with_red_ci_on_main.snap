@@ -5,14 +5,14 @@ expression: journey(&merged_red())
 80x24:
  Journey ◦────────◉─☑✓✗╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌◦
          first review +1d · approved +3h · merged +10m by lena-s
-         · CI on main ✗ +22m · not released yet
+         · CI on main ✗ · Actions +22m · not released yet
 
 200x50:
  Journey ◦────────◉─☑✓✗╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌◦
          first review +1d · approved +3h · merged +10m by lena-s
-         · CI on main ✗ +22m · not released yet
+         · CI on main ✗ · Actions +22m · not released yet
 
 ascii 80x24:
  Journey o--------*-a+x.................................o
          first review +1d · approved +3h · merged +10m by lena-s
-         · CI on main failed +22m · not released yet
+         · CI on main failed · Actions +22m · not released yet

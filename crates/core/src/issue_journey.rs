@@ -124,6 +124,9 @@ pub struct Journey {
     pub fix: Option<usize>,
     /// The landed commit's CI on the default branch.
     pub ci: Option<Ci>,
+    /// Why CI's stage, `done`, has no time (#663). `None`: it has one, or is
+    /// not done.
+    pub ci_no_time: Option<crate::landed::NoTime>,
     /// The default branch, once a landed sync learned it.
     pub branch: Option<String>,
     /// The release that ships the fix, and whether it is a pre-release.
@@ -298,6 +301,7 @@ pub fn of(input: &Input<'_>) -> Journey {
     // CI on the default branch, from the fix's landing (as the PR's).
     let tip = input.landing.and_then(|l| l.commits.first());
     let mut ci = None;
+    let mut ci_no_time = None;
     let ci_stage = match (fix_merged && !not_fixed, input.landing) {
         (false, _) => NONE,
         (true, None) => NOT_READ,
@@ -308,7 +312,10 @@ pub fn of(input: &Input<'_>) -> Journey {
                 let now = tip.ci_at(input.now_ms);
                 ci = Some(now);
                 match now {
-                    Ci::Pass | Ci::Fail | Ci::Cancelled => done(tip.timing.ended_at_ms),
+                    Ci::Pass | Ci::Fail | Ci::Cancelled => {
+                        ci_no_time = tip.no_time(input.now_ms);
+                        done(tip.timing_at(input.now_ms).ended_at_ms)
+                    }
                     Ci::Running | Ci::NoRuns => NONE,
                     Ci::Unknown => unknown(Why::Landed(crate::journey::Why::LandedUnknown)),
                 }
@@ -382,6 +389,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         triaged_by,
         fix: fix.filter(|_| !not_fixed),
         ci,
+        ci_no_time,
         branch: input.landing.and_then(|l| l.branch.clone()),
         release,
         closed_at_ms: r
@@ -560,6 +568,7 @@ mod tests {
                     took_ms: Some(H),
                     queued_ms: None,
                     ended_at_ms: Some(ended),
+                    actions: crate::landed::Actions::Green,
                 },
                 failed_checks: Vec::new(),
             }],

@@ -11,7 +11,7 @@ ccccc...........................................................................
   main     1 red, 2 green, 1 ?          n/N   next red                                  m older                 d diff                  p       preview
   filter   none                         esc   back                                      f filter by value       ? all keys              J/K     scroll preview
 
- Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted · CI median 6m · p90 11m (12 commits)
+ Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted
 .................................................rrrrrrrrrrrrr...mmmmmmmmmm
  per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour
 ........................r....r............................r
@@ -26,19 +26,18 @@ rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 ......cc.........r
   C TIME   REPO             PR      TITLE                                                  SIZE│ cli/cli#14437 · sam-k · merged by lena-s · Today 11:51
   Today                                                                                        │
-› ✓ 11:51  cli/cli          #14437  Fix the lock in refresh [retry; reverted]          +120 −30│ Landed  ✓ passing · CI 12m (median 6m) · waited 2m
-c.g........................................................mmmmmmmmmmmmmmmmmm..........gggg.rrr..........ggggggggg
-  ✗ 10:11  org/api-gateway  #4812   Bump the TLS crate to 0.24                                ?│         passed on retry (Tests)
-..r......................................................................................................mmmmmmmmmmmmmmmmmmmmmmm
-  ◉ 09:11  org/web-app      no PR   Hotfix: header height                                     -│ Release not yet
-..c.........................mmmmmmmm
-  ?        org/web-app      ? PR    Prepare the hotfix [reverts]                              ?│ Reverted by #14462
-......................................................mmmmmmmmmm.................................mmmmmmmmmmmmmmmmmm
-  Yesterday                                                                                    │
-  - 20:11  org/infra        no PR   Rewrite the deploy script [force push]                    -│ PR CI   ✓ passing · 2m ago
-............................mmmmmmmm.........................mmmmmmmmmmmmm...............................g
-                                                                                               │ Review  ✓ approved · asked: org/platform
+› ✓ 11:51  cli/cli          #14437  Fix the lock in refresh [reverted]                 +120 −30│ Landed  ✓ passing · Actions 12m (median 6m) · waited 2m
+c.g........................................................mmmmmmmmmmm.................gggg.rrr..........ggggggggg
+  ✗ 10:11  org/api-gateway  #4812   Bump the TLS crate to 0.24 [retry]                        ?│ Release not yet
+..r...........................................................mmmmmmmm
+  ◉ 09:11  org/web-app      no PR   Hotfix: header height                                     -│ Reverted by #14462
+..c.........................mmmmmmmm.............................................................mmmmmmmmmmmmmmmmmm
+  ?        org/web-app      ? PR    Prepare the hotfix [reverts]                              ?│
+......................................................mmmmmmmmmm
+  Yesterday                                                                                    │ PR CI   ✓ passing · 2m ago
 .........................................................................................................g
+  - 20:11  org/infra        no PR   Rewrite the deploy script [force push]                    -│ Review  ✓ approved · asked: org/platform
+............................mmmmmmmm.........................mmmmmmmmmmmmm...............................g
                                                                                                │ Size    not known (not read for this head yet) · 1 open thread
                                                                                                │ Labels  bug · auth
                                                                                                │ updated 3h ago · 3 comments · data from 2m ago · detail from 1m
@@ -47,6 +46,7 @@ c.g........................................................mmmmmmmmmmmmmmmmmm...
                                                                                                │ ── DESCRIPTION ────────────────────────────────────────────────
                                                                                                │ The refresh held the lock across the await, so a second refresh
                                                                                                │ waited for the first.
+                                                                                               │
                                                                                                │
                                                                                                │
                                                                                                │

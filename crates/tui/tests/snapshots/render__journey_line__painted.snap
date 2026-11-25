@@ -16,8 +16,8 @@ ccccc...........................................................yyyyyyyyyyyyyyy
  Journey ◦────────◉─☑✓✗╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌◦
 ..................c.ggr.................................c
          first review +1d · approved +3h · merged +10m by lena-s
-         · CI on main ✗ +22m · not released yet
-......................rrrrrr...cccccccccccccccc
+         · CI on main ✗ · Actions +22m · not released yet
+......................rrrrrrrrrrrrrrrr...cccccccccccccccc
  ──────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
  Adds a mutex around the refresh.

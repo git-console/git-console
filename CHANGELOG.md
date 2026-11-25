@@ -2319,6 +2319,27 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed's CI time says what it is (#663): `Actions 12m`, GitHub Actions'
+  push runs, never all CI. Its median is its own repo's, over green first
+  attempts; the header shows one only in a feed of one repo. The journeys
+  say `CI on main ✓ · Actions +18m`. These are now `null` in JSON:
+  `ci_took_ms` (with the reason in `ci_took_unknown`) until the run list was
+  read 10 minutes after the landing, after a re-run, with skipped runs only,
+  with a cancelled run, when only the merge queue ran the commit, and past
+  the CI history that GitHub keeps; `ci_queued_ms` when only the merge queue
+  ran it, and below the stored runs;
+  `ci_took_median_ms` and `ci_took_p90_ms` in a window of several repos, and
+  with too few green first attempts (failed and cancelled runs no longer
+  count); `ci_on_base.at_ms` and
+  `wait_ms` in the first cases, as the issue view's "CI on main". New: `ci_took` per repo with `excluded`,
+  `source: "actions"`, and `ci_on_base.time_unknown`. Landed's preview and
+  detail and the journeys say why a time is missing (`Actions time not known:
+  re-run`), and the runs view says `No run yet · runs can start for 10
+  minutes after the landing`. On a busy repo ngt holds only the newest 500 runs: a
+  commit below them is `not_reached`, never `no_runs`, and a median names the
+  days it covers (`median of 5 days`, `from_ms`). `no_runs`, in `ci` too, is
+  said only when both run lists were read 10 minutes after the landing, and
+  while GitHub still keeps the commit's CI history.
 - The Triage preview shows another issue from its top: it kept the
   scroll of the issue before (#735). It says when more of a text or of a
   comment is not shown, and a text at GitHub's limit no longer takes

@@ -7257,6 +7257,7 @@ mod tests {
             retention: Default::default(),
             synced_at_ms: Some(1),
             complete: true,
+            settled: true,
             sync_failed: false,
             failed_checks: Vec::new(),
             ci_on: None,

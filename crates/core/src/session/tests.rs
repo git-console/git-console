@@ -12835,6 +12835,90 @@ mod landed {
         );
     }
 
+    /// #663, step 91: a sync whose runs lists answer, with pages or that they
+    /// did not change (304), moves their read time; one that fails does not.
+    #[tokio::test(start_paused = true)]
+    async fn a_landed_sync_says_when_the_runs_lists_answered() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-lists-answer").await;
+        first_sync(&state);
+        let path = cache.path().to_owned();
+        let read = || {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let sql = "SELECT push_read_ms, queue_read_ms FROM landed_sync";
+            conn.query_row(sql, [], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .unwrap()
+        };
+        let fake = Fake(state.clone());
+        let first = clock();
+        crate::events::sync_world(&fake, &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(read(), (Some(first), Some(first)), "with pages");
+        // Not `RERUN_EVERY` yet: both lists answer 304.
+        tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+        let unchanged = || {
+            let mut activity = state.activity.lock().unwrap();
+            activity.push_back(Ok(ActivityPage::NotModified));
+        };
+        unchanged();
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let second = clock();
+        crate::events::sync_world(&fake, &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(read(), (Some(second), Some(second)), "with a 304");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        unchanged();
+        let none = Error::Internal("a runs page failed".into());
+        state.runs.lock().unwrap().push_back(Err(none));
+        let w = crate::events::sync_world(&fake, &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(!w.failed.is_empty(), "the runs read failed");
+        assert_eq!(read(), (Some(second), Some(second)), "a failure");
+    }
+
+    /// Re-check of #711, E: a sync with no landing in reach reads no runs
+    /// list, so it is no read of one.
+    #[tokio::test(start_paused = true)]
+    async fn a_landed_sync_that_asks_no_runs_list_is_no_read_of_it() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-lists-not-asked").await;
+        let page = ActivityPage::Page {
+            events: vec![ev(2, "push", "refs/heads/feature", 'x', 'y', 90 * MIN)],
+            next: None,
+            etag: Some("E".into()),
+        };
+        state.activity.lock().unwrap().push_back(Ok(page));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('c'),
+            commits: vec![commit('c', 'b'), commit('b', 'a')],
+            next: None,
+        }));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert!(state.runs_calls.lock().unwrap().is_empty(), "not asked");
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        let sql = "SELECT branch, push_read_ms, queue_read_ms FROM landed_sync";
+        let stored = conn
+            .query_row(sql, [], |r| {
+                let at = |i| r.get::<_, Option<i64>>(i);
+                Ok((r.get::<_, Option<String>>(0)?, at(1)?, at(2)?))
+            })
+            .unwrap();
+        assert_eq!(stored, (Some("main".into()), None, None));
+    }
+
     /// NEX-335 (astral-sh/uv f4dc197fe): the runs list gives a re-run's
     /// newest attempt only. The next landed sync reads the attempt before
     /// it once; a failed one makes the landing "passed on retry".

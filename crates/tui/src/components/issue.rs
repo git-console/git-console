@@ -1137,28 +1137,29 @@ impl IssueView {
             .map_or("the default branch".to_owned(), clean);
         let ci_name = format!("CI on {branch}");
         let ci = j.stage(Kind::CiOnMain);
+        // Actions' time, never the end of all CI (#663).
+        let took = match plus(ci.wait, before) {
+            none if none.is_empty() => {
+                (j.ci_no_time.and_then(|n| n.text())).map_or(none, |why| format!(" · {why}"))
+            }
+            wait => format!(" · Actions{wait}"),
+        };
         let words = t.icons.ascii;
         match (ci.state, j.ci) {
             _ if !merged => {}
             (State::Done, Some(Ci::Fail)) => parts.push(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
-                Span::styled(
-                    format!(
-                        "{}{}",
-                        if words { "failed" } else { t.icons.bad },
-                        plus(ci.wait, before)
-                    ),
-                    t.alert,
-                ),
+                Span::styled(if words { "failed" } else { t.icons.bad }, t.alert),
+                Span::styled(took.clone(), t.alert),
             ]),
             (State::Done, Some(Ci::Cancelled)) => parts.push(vec![
                 Span::styled(format!("{ci_name} cancelled"), t.muted),
-                Span::raw(plus(ci.wait, before)),
+                Span::raw(took.clone()),
             ]),
             (State::Done, _) => parts.push(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
                 Span::styled(if words { "passed" } else { t.icons.ok }, t.good),
-                Span::raw(plus(ci.wait, before)),
+                Span::raw(took.clone()),
             ]),
             (State::None, Some(Ci::Running)) => parts.push(vec![
                 Span::styled(format!("{ci_name} "), t.muted),

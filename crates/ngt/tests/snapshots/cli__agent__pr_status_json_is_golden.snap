@@ -58,7 +58,9 @@ expression: v
         "ci_on_base": {
           "at_ms": null,
           "ci": null,
+          "source": null,
           "state": "none",
+          "time_unknown": null,
           "unknown_reason": null,
           "wait_from": null,
           "wait_ms": null

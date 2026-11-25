@@ -1430,6 +1430,44 @@ only when the stored field of its own direction is 0.
       were last read to the end. While a stored run in reach failed or has
       not finished, the lists are read without ETags after
       `landed::RERUN_EVERY` (15 min).
+    - What a runs list says (schema step 91, #663; each of these once for
+      the push list and once for the merge queue's):
+      `*_since_ms` is the newest read's own start. A read stops at
+      `MAX_RUN_PAGES` (500 runs), and is whole from now back to it.
+      `*_kept_ms` is where the list as stored starts. A read that holds a
+      run of the stored list is one list with it, so the stored start stays
+      (no run between them is removed), but never below a run that had not
+      ended: no read brings that one again. One that holds none leaves a
+      gap: the list starts at the read's own start. An unchanged list, a
+      failed read and an old copy move neither.
+      `*_read_ms` is when the list last answered. An answer that it did not
+      change (304) counts: the list then is the stored one, and a new run
+      would be on its first page. An old copy that ngt can see, a failed
+      read and a sync that did not ask (no landing in reach) do not count.
+      An old copy that holds the newest stored run looks like a list that
+      did not grow: it counts, and a run it lacks shows with a later read.
+    - A commit is covered (`landed::Covered`) when it landed after the kept
+      start, and the list was read `RUNS_APPEAR_MS` (10 min) after the
+      landing: its runs appear later than it (2 to 25 s on 9 public repos,
+      and once 252 s; 2026-11-25). "No runs" needs both lists, for `ci` as
+      for the Actions time, and that the host still keeps the commit's CI
+      history (`Retention::may_have_expired`: an unread retention is one
+      day). Else it is not known. A run that goes on is shown at once; a time
+      waits for the 10 minutes, as another run can still appear.
+    - Past the retention that GitHub told, a commit has no Actions time and
+      its window counts it as `expired` (`CiTiming::kept`, the one rule of
+      the row, the window and the journeys), also with a green run stored:
+      a list read after GitHub deleted some of the commit's runs holds the
+      rest, and nothing stored tells such a read apart. `ci` still says what
+      its stored runs say.
+    - A run cancelled before a job started is no result for `ci` (rule 64).
+      A commit with a cancelled push run, before a job started or after, has
+      no Actions time, whatever its other runs say: its CI did not run
+      whole. So the time does not change while ngt reads the job counts.
+    - Below the newest read, a run that is run again later is not seen: its
+      commit keeps its first attempt's time and outcome. So the red streaks
+      and Health go by `*_since_ms`, the newest read's own start, and say
+      `null` below it.
     - GitHub's runs list sometimes answers from a copy days or weeks old
       (NEX-152; community discussion 206725). A stored run's state never
       goes back: the upsert's `WHERE` refuses an older attempt, and an
@@ -3367,6 +3405,13 @@ No CLI or MCP command starts this optional work.
       unread. One read takes the reverts, the gaps and these repos for
       every repo (`all_reverts`). Before, whether a repo holds an unread
       link read every landed row of it.
+
+91. What the stored runs lists say (schema step 91, #663):
+    `landed_sync.push_kept_ms`, `queue_kept_ms`, `push_read_ms` and
+    `queue_read_ms`. See rule 28 ("What a runs list says"). NULL in a
+    cache from before: the kept start is `*_since_ms`, and no commit is
+    covered until a list answers again. A CHECK refuses a kept start above
+    the read's own.
 
 ## Tests the implementation must have
 

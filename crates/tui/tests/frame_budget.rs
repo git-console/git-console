@@ -3060,7 +3060,17 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                     })
                     .collect(),
             },
-            took: ngt_core::landed::Took::of((1..=500).map(|m| m * 60_000).collect()),
+            took: (0..23)
+                .map(|r| {
+                    let green = |m: i64| ngt_core::landed::CiTiming {
+                        took_ms: Some(m * 60_000),
+                        actions: ngt_core::landed::Actions::Green,
+                        ..Default::default()
+                    };
+                    let times: Vec<_> = (1..=25).map(green).collect();
+                    (format!("org/repo-{r}"), ngt_core::landed::Took::of(&times))
+                })
+                .collect(),
             reverted: 3,
             // NEX-316: the Health tab at its limit.
             health: full_health().into(),
@@ -3568,6 +3578,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         retention: ngt_core::ci::Retention::default(),
         synced_at_ms: Some(queue::NOW),
         complete: true,
+        settled: true,
         sync_failed: false,
         failed_checks: Vec::new(),
         ci_on: None,
@@ -5948,6 +5959,7 @@ fn the_feed_previews_repaint_within_budget() {
         retention: Default::default(),
         synced_at_ms: Some(queue::NOW),
         complete: true,
+        settled: true,
         sync_failed: false,
         failed_checks: Vec::new(),
         ci_on: Some("e".repeat(40)),

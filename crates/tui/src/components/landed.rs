@@ -558,6 +558,24 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
     (format!("{icon} {}", ci_word(ci)), style)
 }
 
+/// The range a median covers when its runs list does not reach back to the
+/// window's start (#663): `of 5 days `, in hours under two days. Else empty.
+fn covered(took: &ngt_core::landed::Took, feed: &ngt_core::landed::Feed, now_ms: i64) -> String {
+    const HOUR: i64 = 3_600_000;
+    let Some(from) = took.from_ms.filter(|from| *from > feed.since_ms) else {
+        return String::new();
+    };
+    let hours = u64::try_from((now_ms - from) / HOUR).unwrap_or(0);
+    if hours == 0 {
+        "of under 1 hour ".to_owned()
+    } else if hours < 48 {
+        let unit = if hours == 1 { "hour" } else { "hours" };
+        format!("of {hours} {unit} ")
+    } else {
+        format!("of {} days ", hours / 24)
+    }
+}
+
 /// A revert link in words (NEX-69): `reverts #14437`, `reverted by
 /// 0cf1092`. Nothing when there is no link or it is not known: the view
 /// never claims "not reverted".
@@ -1301,10 +1319,14 @@ impl LandedView {
                 t.new,
             ));
         }
-        // How long CI took, from enough commits only (founder, NEX-262).
-        if let Some((took, median)) = facts.and_then(|w| Some((w.took, w.took.median_ms?))) {
+        // How long Actions took, from enough commits only (founder,
+        // NEX-262), of one repo (#663).
+        if let Some((took, median)) = f.took().and_then(|k| Some((k, k.median_ms?))) {
             spans.push(Span::styled(" · ", t.faint));
-            spans.push(Span::styled("CI median ", t.muted));
+            spans.push(Span::styled(
+                format!("Actions median {}", covered(took, f, ctx.now_ms)),
+                t.muted,
+            ));
             spans.push(Span::raw(duration(median)));
             if let Some(p90) = took.p90_ms {
                 spans.push(Span::styled(" · p90 ", t.muted));
@@ -1831,14 +1853,17 @@ impl LandedView {
         // window's median, the wait to start, a retry.
         let (ci, ci_style) = ci_label(row.ci_at(ctx.now_ms), t);
         let mut landed = vec![Span::styled(ci, ci_style)];
-        if let Some(took) = row.timing.took_ms {
-            let mut text = format!(" · CI {}", duration(took));
-            if let Some(median) = self.median_ms() {
-                text.push_str(&format!(" (median {})", duration(median)));
+        let timing = row.timing_at(ctx.now_ms);
+        if let Some(took) = timing.took_ms {
+            let mut text = format!(" · Actions {}", duration(took));
+            if let Some(median) = self.median_words(row, ctx.now_ms) {
+                text.push_str(&format!(" ({median})"));
             }
             landed.push(Span::styled(text, t.muted));
+        } else if let Some(why) = row.no_time(ctx.now_ms).and_then(|n| n.text()) {
+            landed.push(Span::styled(format!(" · {why}"), t.muted));
         }
-        if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
+        if let Some(waited) = timing.queued_ms.filter(|w| *w >= 60_000) {
             landed.push(Span::styled(
                 format!(" · waited {}", duration(waited)),
                 t.muted,
@@ -1936,11 +1961,13 @@ impl LandedView {
             .filter(|a| !same(a))
     }
 
-    /// How long CI took on the window's landings, at the median (NEX-262).
-    fn median_ms(&self) -> Option<i64> {
-        self.feed
-            .as_ref()
-            .and_then(|f| f.facts.as_ref()?.took.median_ms)
+    /// How long Actions took on the window's landings of the row's repo, at
+    /// the median (NEX-262, #663): `median 6m`, `median of 5 days 6m`.
+    fn median_words(&self, row: &LandedRow, now_ms: i64) -> Option<String> {
+        let feed = self.feed.as_ref()?;
+        let took = feed.facts.as_ref()?.took.get(&row.repo)?;
+        let median = duration(took.median_ms?);
+        Some(format!("median {}{median}", covered(took, feed, now_ms)))
     }
 
     /// `what` and the commit that reverts `row`, with when, if it is
@@ -2111,16 +2138,19 @@ impl LandedView {
         .into_iter()
         .flatten()
         .collect();
-        if let Some(took) = row.timing.took_ms {
-            let mut text = format!("CI took {}", duration(took));
+        let timing = row.timing_at(ctx.now_ms);
+        if let Some(took) = timing.took_ms {
+            let mut text = format!("Actions took {}", duration(took));
             // Against the window's usual time (NEX-262).
-            if let Some(median) = self.median_ms() {
-                text.push_str(&format!(" (median {})", duration(median)));
+            if let Some(median) = self.median_words(row, ctx.now_ms) {
+                text.push_str(&format!(" ({median})"));
             }
-            if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
+            if let Some(waited) = timing.queued_ms.filter(|w| *w >= 60_000) {
                 text.push_str(&format!(", waited {} to start", duration(waited)));
             }
             ci_facts.push(text);
+        } else if let Some(why) = row.no_time(ctx.now_ms).and_then(|n| n.text()) {
+            ci_facts.push(why);
         }
         if !row.passed_on_retry.is_empty() {
             ci_facts.push(format!(

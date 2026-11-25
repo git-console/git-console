@@ -31,27 +31,41 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 90 (#662): no reverts on the chain. Run it first in a test
+/// Undoes step 91 (#663): one start per runs list. Run it first in a test
+/// that sets `user_version` to 90. The other `UNDO_` texts undo it too, as
+/// for `UNDO_85`.
+const UNDO_91: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
+";
+
+/// Undoes steps 91 and 90 (#663, #662): no reverts on the chain. Run it first in a test
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ";
 
-/// Undoes steps 90 and 89 (#662, NEX-304): no failed jobs on a run. Run it
+/// Undoes steps 91 to 89 (#663, #662, NEX-304): no failed jobs on a run. Run it
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 ";
 
-/// Undoes steps 90 to 88 (#662, NEX-304, #661): no state read alone. Run it
+/// Undoes steps 91 to 88 (#663, #662, NEX-304, #661): no state read alone. Run it
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -61,10 +75,12 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 ";
 
-/// Undoes steps 90 to 87 (#662, NEX-304, #661, #645): no state checks of triage rows.
+/// Undoes steps 91 to 87 (#663, #662, NEX-304, #661, #645): no state checks of triage rows.
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -75,10 +91,12 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ";
 
-/// Undoes steps 90 to 86 (#662, NEX-304, #661, #645, #634): no `isRequired` of a
+/// Undoes steps 91 to 86 (#663, #662, NEX-304, #661, #645, #634): no `isRequired` of a
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -96,6 +114,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -112,6 +132,8 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -130,6 +152,8 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -150,6 +174,8 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -171,6 +197,8 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -192,6 +220,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -215,6 +245,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -239,6 +271,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -267,6 +301,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -321,6 +357,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -383,6 +421,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
+ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
 DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
 ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
@@ -13539,6 +13579,16 @@ mod flow_rows {
         }
     }
 
+    /// `l`, with both runs lists read back to `since_ms`.
+    fn listed(mut l: RepoLanded, since_ms: i64) -> RepoLanded {
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(since_ms),
+        });
+        l.queue = l.push.clone();
+        l
+    }
+
     /// Repo 1 with PR #5 (head `a`, a commit `c`) and PR #43 (stored with
     /// its size), and these events.
     async fn setup(name: &str, events: Vec<EventRecord>) -> (Dir, Cache) {
@@ -13911,13 +13961,15 @@ mod flow_rows {
         let mut whole = landed(vec![], &[], vec![]);
         whole.push = Some(read(T - 400 * DAY_MS));
         whole.queue = Some(read(T - 400 * DAY_MS));
-        cache.record_landed(whole, T, T).await.unwrap();
+        // Read when its runs had appeared.
+        let read_at = T + crate::landed::RUNS_APPEAR_MS;
+        cache.record_landed(whole, read_at, read_at).await.unwrap();
         let got = cache
             .landing_runs("org/repo1".into(), oid('a'))
             .await
             .unwrap();
         assert_eq!(got.ci, Ci::NoRuns);
-        assert_eq!(got.synced_at_ms, Some(T));
+        assert_eq!(got.synced_at_ms, Some(read_at));
         let at = got.landed_at_ms.unwrap();
         assert_eq!(got.ci_at(at + 1), Ci::NoRuns);
         assert_eq!(
@@ -14091,7 +14143,7 @@ mod flow_rows {
         use crate::landed::{Ci, FEED_LIMIT, Filter, MAX_FEED_LIMIT, Took};
         let (_dir, cache) = setup(
             "landed-window-facts",
-            vec![ev(1, "pr_merge", "refs/heads/main", 'a')],
+            vec![ev(60, "pr_merge", "refs/heads/main", 'a')],
         )
         .await;
         let sha = |i: usize| format!("{:040x}", i + 1);
@@ -14099,7 +14151,7 @@ mod flow_rows {
         let count = FEED_LIMIT + 14;
         let commits: Vec<LandedCommit> = (0..count)
             .map(|i| {
-                let mut c = commit(1, 'a', i as u32, PrLink::None, None);
+                let mut c = commit(60, 'a', i as u32, PrLink::None, None);
                 c.oid = sha(i);
                 // The last commit reverts the one before it; the second
                 // reverts a commit not stored, which counts for nothing.
@@ -14131,7 +14183,7 @@ mod flow_rows {
         red.head_sha = sha(0);
         runs.push(red);
         cache
-            .record_landed(landed(commits, &[1], runs), T, T)
+            .record_landed(listed(landed(commits, &[60], runs), T - 86_400_000), T, T)
             .await
             .unwrap();
         let feed = cache
@@ -14147,9 +14199,11 @@ mod flow_rows {
             .unwrap();
         assert_eq!((bare.facts, bare.rows), (None, feed.rows.clone()));
         let minutes = |m: i64| Some(m * 60_000);
-        // 13 times: 1 to 12 minutes and the red one's 10. Nearest rank:
-        // the 7th (7 minutes) and the 12th (11 minutes).
-        assert_eq!(feed.facts.as_ref().unwrap().took.n, 13);
+        // 12 times: 1 to 12 minutes; the red one and the running one are
+        // counted apart (#663). Nearest rank: the 6th and the 11th.
+        let took = &feed.facts.as_ref().unwrap().took["org/repo1"];
+        assert_eq!(took.n, 12);
+        assert_eq!(took.excluded, [("failed", 1), ("running", 1)].into());
         let all = cache
             .landed_feed(
                 Filter {
@@ -14165,20 +14219,20 @@ mod flow_rows {
             .unwrap();
         // A row inside a push shows its tip's time (NEX-335): the window
         // counts each run once, on its own commit.
-        let by_rows = Took::of(
-            all.rows
-                .iter()
-                .filter(|r| r.ci_on.is_none())
-                .filter_map(|r| r.timing.took_ms)
-                .collect(),
-        );
-        assert_eq!(
-            feed.facts.as_ref().unwrap().took,
-            by_rows,
-            "the rows' own rule"
-        );
-        assert_eq!(feed.facts.as_ref().unwrap().took.median_ms, minutes(7));
-        assert_eq!(feed.facts.as_ref().unwrap().took.p90_ms, minutes(11));
+        let own: Vec<_> = all
+            .rows
+            .iter()
+            .filter(|r| r.ci_on.is_none())
+            .map(|r| r.timing)
+            .collect();
+        let rows_own = Took {
+            from_ms: Some(T - 86_400_000),
+            ..Took::of(&own)
+        };
+        assert_eq!(*took, rows_own, "the rows' own rule");
+        assert_eq!((took.median_ms, took.p90_ms), (minutes(6), minutes(11)));
+        // One repo in the window: the header's and JSON's median.
+        assert_eq!(feed.took(), Some(took));
         // One red run, on the tip. The commits inside the push with no run
         // of their own show the tip's CI and name the tip (NEX-335).
         let red_rows: Vec<_> = all.rows.iter().filter(|r| r.ci == Ci::Fail).collect();
@@ -16940,19 +16994,1143 @@ mod flow_rows {
         assert_eq!(hours.merged(1), hours.hours);
     }
 
+    /// #663, live on ruff: a runs list cut at its page cap says nothing of
+    /// the commits that landed before its start: no "no runs", and no time
+    /// of some of a commit's runs. The window counts each as not known and
+    /// says from when its times are.
+    #[tokio::test]
+    async fn a_commit_below_the_runs_list_is_not_known() {
+        use crate::landed::Actions;
+        const M: i64 = 60_000;
+        let main = "refs/heads/main";
+        // Each lands `id` minutes before `T`; the list starts at 30.
+        let events = [40, 35, 30, 20, 10, 5]
+            .into_iter()
+            .zip(['a', 'b', 'c', 'd', 'e', 'f'])
+            .map(|(id, c)| ev(id, "push", main, c))
+            .chain([ev(45, "merge_queue_merge", main, '7')]);
+        let (_dir, cache) = setup("runs-list-cut", events.collect()).await;
+        let commits = vec![
+            // A merge queue's two: the host runs each of them.
+            commit(45, '7', 0, PrLink::None, None),
+            commit(45, '8', 1, PrLink::None, None),
+            // Below the start, without a run and with two of its runs.
+            commit(40, 'a', 0, PrLink::None, None),
+            commit(35, 'b', 0, PrLink::None, None),
+            // Inside its push: the host runs nothing on it.
+            commit(35, '2', 1, PrLink::None, None),
+            // At the start.
+            commit(30, 'c', 0, PrLink::None, None),
+            commit(20, 'd', 0, PrLink::None, None),
+            commit(10, 'e', 0, PrLink::None, None),
+            commit(5, 'f', 0, PrLink::None, None),
+        ];
+        let at = |id: u64, c: char, from: i64, to: i64| {
+            let mut r = run(id, id, "CI", c, "success", 1);
+            r.created_at_ms = T - from * M;
+            r.started_at_ms = Some(r.created_at_ms);
+            r.updated_at_ms = Some(T - to * M);
+            r
+        };
+        let runs = vec![
+            at(1, 'b', 29, 15),
+            at(2, 'b', 28, 16),
+            at(3, 'c', 30, 18),
+            at(4, 'd', 19, 7),
+            at(5, 'e', 9, 3),
+        ];
+        let read = landed(commits, &[45, 40, 35, 30, 20, 10, 5], runs);
+        let read = listed(read, T - 30 * M);
+        // Read when the newest landing's runs had appeared.
+        let now = T + 5 * M;
+        cache.record_landed(read, now, now).await.unwrap();
+        let feed = async |cache: &Cache| {
+            let filter = crate::landed::Filter::default();
+            let world = vec![1];
+            cache
+                .landed_feed(filter, T - 86_400_000, T, world, true)
+                .await
+                .unwrap()
+        };
+        let f = feed(&cache).await;
+        let by = |c: char| f.rows.iter().find(|r| r.oid == oid(c)).unwrap().timing;
+        for c in ['a', 'b', '2', 'c'] {
+            let t = by(c);
+            let got = (t.actions, t.took_ms, t.queued_ms);
+            assert_eq!(got, (Actions::NotReached, None, None), "{c}");
+        }
+        for (c, took) in [('d', 12), ('e', 6)] {
+            let t = by(c);
+            assert_eq!((t.actions, t.took_ms), (Actions::Green, Some(took * M)));
+        }
+        assert_eq!(by('f').actions, Actions::None, "read, and none ran");
+        let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+        assert_eq!((took.n, took.from_ms), (2, Some(T - 30 * M)));
+        // `a`, `b` and `c`, and the queue's two: each ran there.
+        assert_eq!(took.excluded, [("not_reached", 5)].into());
+        // A window that starts above the list's start is whole: its range is
+        // the window, never the list's.
+        let filter = crate::landed::Filter::default();
+        let since = T - 25 * M;
+        let f = cache
+            .landed_feed(filter, since, T, vec![1], true)
+            .await
+            .unwrap();
+        let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+        assert_eq!((took.n, took.from_ms), (2, Some(since)));
+        assert!(took.excluded.is_empty(), "{:?}", took.excluded);
+    }
+
+    /// #663: a list that was never read says nothing: not "no runs", no
+    /// time, no range. And "no runs" needs both lists: the merge queue alone
+    /// may have run a commit.
+    #[tokio::test]
+    async fn no_runs_is_said_only_of_lists_that_were_read() {
+        use crate::landed::{Actions, RunsRead};
+        let main = "refs/heads/main";
+        let low = || {
+            Some(RunsRead {
+                etag: None,
+                since_ms: Some(T - 86_400_000),
+            })
+        };
+        for (n, (push, queue, want)) in [
+            (None, None, Actions::NotReached),
+            (None, low(), Actions::NotReached),
+            (low(), None, Actions::NotReached),
+            (low(), low(), Actions::None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let events = vec![ev(40, "push", main, 'a'), ev(30, "push", main, 'b')];
+            let (_dir, cache) = setup(&format!("lists-read-{n}"), events).await;
+            let commits = vec![
+                commit(40, 'a', 0, PrLink::None, None),
+                commit(30, 'b', 0, PrLink::None, None),
+            ];
+            let mut own = run(1, 1, "CI", 'b', "success", 1);
+            own.created_at_ms = T - 29 * 60_000;
+            own.updated_at_ms = Some(T - 20 * 60_000);
+            let mut l = landed(commits, &[40, 30], vec![own]);
+            let read = push.is_some();
+            (l.push, l.queue) = (push, queue);
+            cache.record_landed(l, T, T).await.unwrap();
+            let filter = crate::landed::Filter::default();
+            let since = T - 86_400_000;
+            let f = cache
+                .landed_feed(filter, since, T, vec![1], true)
+                .await
+                .unwrap();
+            let by = |c: char| f.rows.iter().find(|r| r.oid == oid(c)).unwrap().timing;
+            assert_eq!(by('a').actions, want, "{n}");
+            assert_eq!(by('b').took_ms, read.then_some(9 * 60_000), "{n}");
+            let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+            assert_eq!(took.from_ms, read.then_some(since), "{n}");
+            assert_eq!(took.n, u64::from(read), "{n}");
+            let unknown = u64::from(want != Actions::None) + u64::from(!read);
+            let excluded = took.excluded.get("not_reached").copied().unwrap_or(0);
+            assert_eq!(excluded, unknown, "{n}: {:?}", took.excluded);
+        }
+    }
+
+    /// #663: where a runs list starts. A read that holds a run of the
+    /// stored list is one list with it; one that holds none leaves a gap, and
+    /// starts again. Nothing else moves the start: an unchanged list, a
+    /// failed read, an old copy.
+    #[tokio::test]
+    async fn the_runs_lists_start_moves_with_a_whole_read_only() {
+        const M: i64 = 60_000;
+        let at = |event: &str, id: u64| {
+            let mut r = run(id, 1, "CI", 'a', "success", 1);
+            r.event = event.into();
+            r.created_at_ms = T - 1_000 * M + id as i64 * M;
+            r
+        };
+        let time = |id: u64| T - 1_000 * M + id as i64 * M;
+        for (event, other) in [("push", "merge_group"), ("merge_group", "push")] {
+            let (_dir, cache) = setup(&format!("runs-list-start-{event}"), vec![]).await;
+            let base = if event == "push" { 0 } else { 500 };
+            let read = |ids: &[u64], since: Option<u64>| {
+                let runs = ids.iter().map(|id| at(event, base + id)).collect();
+                let mut l = landed(vec![], &[], runs);
+                let list = since.map(|s| crate::landed::RunsRead {
+                    etag: None,
+                    since_ms: Some(time(base + s)),
+                });
+                if event == "push" {
+                    l.push = list;
+                } else {
+                    l.queue = list;
+                }
+                l
+            };
+            let path = cache.path().to_owned();
+            let start = || {
+                let conn = Connection::open(&path).unwrap();
+                let col = if event == "push" { "push" } else { "queue" };
+                let sql = format!("SELECT {col}_kept_ms FROM landed_sync");
+                let got: Option<i64> = conn.query_row(&sql, [], |r| r.get(0)).unwrap();
+                got.map(|ms| (ms - time(base)) / M)
+            };
+            let held = || {
+                let conn = Connection::open(&path).unwrap();
+                let sql = "SELECT count(*) FROM workflow_runs WHERE event = ?1";
+                conn.query_row(sql, [event], |r| r.get::<_, i64>(0))
+                    .unwrap()
+            };
+            let store = async |l| cache.record_landed(l, T, T).await.unwrap();
+            store(read(&[10, 11, 12], Some(10))).await;
+            assert_eq!((start(), held()), (Some(10), 3), "{event}: the first read");
+            // Cut at 12, the newest one held: one list with it.
+            store(read(&[12, 13, 14], Some(12))).await;
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: it meets");
+            // Unchanged (304), then a failed sync.
+            store(read(&[], None)).await;
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: unchanged");
+            let error = "a runs page failed".to_owned();
+            cache.record_landed_failure(1, T, error).await.unwrap();
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: failed");
+            // An old copy: it lacks the newest stored run.
+            store(read(&[13], Some(13))).await;
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: an old copy");
+            // Nor one from before every stored run.
+            store(read(&[9], Some(9))).await;
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: an older copy");
+            // The other list's read is not this one's.
+            let mut l = landed(vec![], &[], vec![at(other, 900 + base)]);
+            let list = crate::landed::RunsRead {
+                etag: None,
+                since_ms: Some(time(900 + base)),
+            };
+            match event {
+                "push" => l.queue = Some(list),
+                _ => l.push = Some(list),
+            }
+            store(l).await;
+            assert_eq!((start(), held()), (Some(10), 5), "{event}: the other list");
+            // It holds none of the stored runs: 15 to 19 were never read.
+            store(read(&[20, 21], Some(20))).await;
+            assert_eq!((start(), held()), (Some(20), 7), "{event}: a gap");
+            // A whole read that reaches further down.
+            store(read(&[8, 9, 10, 11, 12, 13, 14, 15, 20, 21], Some(5))).await;
+            assert_eq!((start(), held()), (Some(5), 10), "{event}: lower");
+        }
+    }
+
+    /// Review of #711, finding 1 (home-assistant ffba2717, microsoft/vscode):
+    /// a run cancelled before a job started is no result (NEX-335), so `ci`
+    /// is what the others say. Its commit's CI did not run whole: never green,
+    /// and counted as cancelled, also with a job count that is not read.
+    #[tokio::test]
+    async fn a_commit_cancelled_before_a_job_is_never_green() {
+        use crate::landed::{Actions, AttemptJobs, Ci, RunFacts};
+        const M: i64 = 60_000;
+        let main = "refs/heads/main";
+        for (n, jobs) in [None, Some(0), Some(2)].into_iter().enumerate() {
+            let ids = [60, 50, 40, 30];
+            let events =
+                (ids.into_iter().zip(['a', 'b', 'c', 'd'])).map(|(id, c)| ev(id, "push", main, c));
+            let (_dir, cache) = setup(&format!("cut-runs-{n}"), events.collect()).await;
+            let commits = (ids.into_iter().zip(['a', 'b', 'c', 'd']))
+                .map(|(id, c)| commit(id, c, 0, PrLink::None, None))
+                .collect();
+            let at = |id: u64, workflow: u64, c: char, end: &str, from: u64| {
+                let mut r = run(id, workflow, "CI", c, end, 1);
+                r.created_at_ms = T - from as i64 * M + 1_000;
+                r.updated_at_ms = Some(r.created_at_ms + M);
+                r
+            };
+            // `a` to `c`: CI cancelled, a small workflow passed. `d`: CI alone.
+            let mut runs = Vec::new();
+            for (k, (c, from)) in [('a', 60), ('b', 50), ('c', 40), ('d', 30)]
+                .into_iter()
+                .enumerate()
+            {
+                let k = k as u64;
+                runs.push(at(100 + k, 1, c, "cancelled", from));
+                if c != 'd' {
+                    runs.push(at(200 + k, 2, c, "success", from));
+                }
+            }
+            let cut = runs.iter().filter(|r| r.workflow_id == 1).map(|r| r.run_id);
+            let facts = RunFacts {
+                jobs: (cut.zip(std::iter::repeat(jobs)))
+                    .filter_map(|(run_id, jobs)| {
+                        Some(AttemptJobs {
+                            run_id,
+                            attempt: 1,
+                            jobs: jobs?,
+                        })
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let mut l = listed(landed(commits, &ids, runs), T - 90 * M);
+            l.run_facts = facts;
+            cache.record_landed(l, T, T).await.unwrap();
+            let filter = crate::landed::Filter::default();
+            let f = cache
+                .landed_feed(filter, T - 90 * M, T, vec![1], true)
+                .await
+                .unwrap();
+            let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+            assert_eq!((took.n, took.median_ms), (0, None), "{jobs:?}");
+            assert_eq!(took.excluded, [("cancelled", 4)].into(), "{jobs:?}");
+            for c in ['a', 'b', 'c', 'd'] {
+                let row = f.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+                // Never the small workflow's minute, and the same whatever is
+                // known of the jobs (re-check of #711, A).
+                let t = row.timing_at(T);
+                let got = (t.actions, t.took_ms, t.ended_at_ms);
+                assert_eq!(got, (Actions::Cancelled, None, None), "{jobs:?} {c}");
+                assert_ne!(row.ci, Ci::NoRuns, "{jobs:?} {c}");
+                let json = crate::agent::landed(row, T, &Default::default());
+                assert_eq!(json["ci_took_ms"], serde_json::Value::Null, "{jobs:?}");
+                assert_eq!(json["ci_took_unknown"], "cancelled", "{jobs:?} {c}");
+            }
+            let green = f.rows.iter().find(|r| r.oid == oid('a')).unwrap();
+            let words = green.no_time(T).and_then(|n| n.text());
+            let want = (jobs == Some(0)).then_some("Actions time not known: cancelled");
+            // Where the CI state says "cancelled", the time does not again.
+            assert_eq!(words.as_deref(), want, "{jobs:?} {:?}", green.ci);
+        }
+    }
+
+    /// Review of #711, finding 2: past what the host keeps, "no runs" is not
+    /// known, for the time as for `ci` (NEX-75). The window counts it, and
+    /// its times start where the host's history does.
+    #[tokio::test]
+    async fn no_runs_the_host_can_have_deleted_is_not_known() {
+        use crate::landed::{Actions, Ci};
+        const M: i64 = 60_000;
+        const D: i64 = 1_440;
+        let main = "refs/heads/main";
+        let ids = [20 * D as u64, 10 * D as u64, 9 * D as u64, 3 * D as u64];
+        // Each with the days the host keeps, the row of `b` (10 days, no
+        // run), n, the not known ones, and the days the times go back.
+        for (n, (days, gone, count, unknown, from)) in [
+            (Some(90), false, 2, 0, 30 * D),
+            (Some(7), true, 1, 3, 7 * D),
+            // Not known: one day is sure. The times go back to the oldest run
+            // ngt holds, 9 days: what came before it can be gone.
+            (None, true, 2, 2, 9 * D),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let events =
+                (ids.into_iter().zip(['a', 'b', 'c', 'd'])).map(|(id, c)| ev(id, "push", main, c));
+            let (dir, cache) = setup(&format!("gone-runs-{n}"), events.collect()).await;
+            let commits = (ids.into_iter().zip(['a', 'b', 'c', 'd']))
+                .map(|(id, c)| commit(id, c, 0, PrLink::None, None))
+                .collect();
+            let at = |id: u64, c: char, ago: i64| {
+                let mut r = run(id, id, "CI", c, "success", 1);
+                r.created_at_ms = T - ago * M + 1_000;
+                r.updated_at_ms = Some(r.created_at_ms + 5 * M);
+                r
+            };
+            let runs = vec![at(1, 'c', 9 * D), at(2, 'd', 3 * D)];
+            let l = listed(landed(commits, &ids, runs), T - 30 * D * M);
+            cache.record_landed(l, T, T).await.unwrap();
+            let path = cache.path().to_owned();
+            drop(cache);
+            wait_until_closed(&path);
+            let conn = Connection::open(&path).unwrap();
+            let sql = "UPDATE repos SET ci_retention_days = ?1, ci_retention_checked_ms = 1";
+            conn.execute(sql, [days]).unwrap();
+            drop(conn);
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            let filter = crate::landed::Filter {
+                since: crate::events::Since::Ago(crate::landed::REACH),
+                ..Default::default()
+            };
+            let since = T - 30 * D * M;
+            let f = cache
+                .landed_feed(filter, since, T, vec![1], true)
+                .await
+                .unwrap();
+            for c in ['a', 'b'] {
+                let row = f.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+                let want = if gone {
+                    (Ci::Unknown, Actions::Expired, "expired")
+                } else {
+                    (Ci::NoRuns, Actions::None, "no_runs")
+                };
+                let got = (row.ci_at(T), row.timing_at(T).actions);
+                assert_eq!(got, (want.0, want.1), "{days:?} {c}");
+                let json = crate::agent::landed(row, T, &Default::default());
+                let said = (json["ci"].as_str(), json["ci_took_unknown"].as_str());
+                let ci = if gone { "unknown" } else { "no_runs" };
+                assert_eq!(said, (Some(ci), Some(want.2)), "{days:?} {c}");
+            }
+            let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+            let expired = took.excluded.get("expired").copied().unwrap_or(0);
+            assert_eq!((took.n, expired), (count, unknown), "{days:?}");
+            // The rows say what the window counts, each with a time or a
+            // reason (re-check of #711, D): `c` landed 9 days ago, with a
+            // green run stored.
+            let rows = |is: &dyn Fn(&crate::landed::LandedRow) -> bool| {
+                f.rows.iter().filter(|r| is(r)).count() as u64
+            };
+            let timed = rows(&|r| r.timing_at(T).took_ms.is_some());
+            let gone = rows(&|r| r.timing_at(T).actions == Actions::Expired);
+            assert_eq!((timed, gone), (count, unknown), "{days:?}");
+            let c = f.rows.iter().find(|r| r.oid == oid('c')).unwrap();
+            let json = crate::agent::landed(c, T, &Default::default());
+            let said = (
+                json["ci_took_ms"].is_null(),
+                json["ci_took_unknown"].as_str(),
+            );
+            let want = match days {
+                Some(7) => (true, Some("expired")),
+                _ => (false, None),
+            };
+            assert_eq!(said, want, "{days:?}");
+            let back = took.from_ms.map(|f| (T - f) / M);
+            assert_eq!(back, Some(from), "{days:?}");
+        }
+    }
+
+    /// Review of #711, finding 3: a list covers a landing once it was read
+    /// `RUNS_APPEAR_MS` after it; before, its runs can still appear. An old
+    /// copy, a failed read and a sync that did not ask prove nothing; a 304
+    /// says that the list is the one stored, so it counts. One rule for `ci`,
+    /// the time and the runs view.
+    #[tokio::test]
+    async fn a_list_covers_only_a_landing_it_was_read_after() {
+        use crate::landed::{Actions, Ci, RUNS_APPEAR_MS, RunFacts};
+        let main = "refs/heads/main";
+        // `a` lands 60 minutes before `T` with a run, `b` at `T` without one,
+        // `c` at `T` with one that ended, `d` at `T` with one that runs.
+        let mut events = vec![ev(60, "push", main, 'a')];
+        for (id, c) in [(3, 'b'), (2, 'c'), (1, 'd')] {
+            let mut e = ev(id, "push", main, c);
+            e.occurred_at_ms = T;
+            events.push(e);
+        }
+        let first = |cache: Cache| async move {
+            let mut own = run(1, 1, "CI", 'a', "success", 1);
+            own.created_at_ms = T - 59 * 60_000;
+            let commits = vec![commit(60, 'a', 0, PrLink::None, None)];
+            let l = listed(landed(commits, &[60], vec![own]), T - 86_400_000);
+            let at = T - 30 * 60_000;
+            cache.record_landed(l, at, at).await.unwrap();
+        };
+        let commits = || {
+            vec![
+                commit(3, 'b', 0, PrLink::None, None),
+                commit(2, 'c', 0, PrLink::None, None),
+                commit(1, 'd', 0, PrLink::None, None),
+            ]
+        };
+        let runs = || {
+            let mut ended = run(2, 1, "CI", 'c', "success", 1);
+            (ended.created_at_ms, ended.updated_at_ms) = (T + 5_000, Some(T + 65_000));
+            let mut on = run(3, 1, "CI", 'd', "success", 1);
+            on.created_at_ms = T + 6_000;
+            (on.status, on.conclusion) = ("in_progress".into(), None);
+            let mut own = run(1, 1, "CI", 'a', "success", 1);
+            own.created_at_ms = T - 59 * 60_000;
+            vec![on, ended, own]
+        };
+        // A whole read, its runs, then what answers later, and when.
+        for (n, (name, again, after, covers)) in [
+            ("read too soon", None, RUNS_APPEAR_MS - 1, false),
+            ("read in time", None, RUNS_APPEAR_MS, true),
+            ("a 304 too soon", Some("304"), RUNS_APPEAR_MS - 1, false),
+            ("a 304 in time", Some("304"), RUNS_APPEAR_MS, true),
+            ("an old copy", Some("old"), RUNS_APPEAR_MS, false),
+            ("not asked", Some("not asked"), RUNS_APPEAR_MS, false),
+            ("the push list alone", Some("push"), RUNS_APPEAR_MS, false),
+            ("a failed sync", Some("failed"), RUNS_APPEAR_MS, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_dir, cache) = setup(&format!("read-after-{n}"), events.clone()).await;
+            first(cache.clone()).await;
+            let at = T + after;
+            let whole = listed(landed(commits(), &[3, 2, 1], runs()), T - 86_400_000);
+            let read_at = if again.is_none() { at } else { T + 10_000 };
+            cache.record_landed(whole, read_at, read_at).await.unwrap();
+            match again {
+                Some("304") => {
+                    let mut l = landed(vec![], &[], vec![]);
+                    l.run_facts = RunFacts {
+                        answered: true,
+                        ..Default::default()
+                    };
+                    cache.record_landed(l, at, at).await.unwrap();
+                }
+                Some("old") => {
+                    let mut old = run(1, 1, "CI", 'a', "success", 1);
+                    old.created_at_ms = T - 59 * 60_000;
+                    let mut l = listed(landed(vec![], &[], vec![old]), T - 86_400_000);
+                    l.queue = None;
+                    cache.record_landed(l, at, at).await.unwrap();
+                }
+                Some("push") => {
+                    let mut l = listed(landed(vec![], &[], runs()), T - 86_400_000);
+                    l.queue = None;
+                    cache.record_landed(l, at, at).await.unwrap();
+                }
+                Some("not asked") => {
+                    let l = landed(vec![], &[], vec![]);
+                    cache.record_landed(l, at, at).await.unwrap();
+                }
+                Some(_) => {
+                    let error = "a runs page failed".to_owned();
+                    cache.record_landed_failure(1, at, error).await.unwrap();
+                }
+                None => {}
+            }
+            let filter = crate::landed::Filter::default();
+            let f = cache
+                .landed_feed(filter, at - 86_400_000, at, vec![1], true)
+                .await
+                .unwrap();
+            let row = |c: char| f.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+            let no_runs = match covers {
+                true => (Ci::NoRuns, Actions::None),
+                false => (Ci::Unknown, Actions::NotSettled),
+            };
+            // A time needs the push list alone.
+            let timed = covers || again == Some("push");
+            let got = (row('b').ci_at(at), row('b').timing_at(at).actions);
+            assert_eq!(got, no_runs, "{name}");
+            let time = match timed {
+                true => Actions::Green,
+                false => Actions::NotSettled,
+            };
+            assert_eq!(row('c').timing.actions, time, "{name}");
+            assert_eq!(row('c').timing.took_ms.is_some(), timed, "{name}");
+            // What runs, runs: read or not.
+            assert_eq!(row('d').timing.actions, Actions::Running, "{name}");
+            // The old landing's time rests on the read before.
+            assert_eq!(row('a').timing.actions, Actions::Green, "{name}");
+            let shown = cache
+                .landing_runs("org/repo1".into(), oid('b'))
+                .await
+                .unwrap();
+            assert_eq!(
+                (shown.ci_at(at), shown.settled),
+                (no_runs.0, covers),
+                "{name}"
+            );
+            assert!(shown.complete, "{name}: the list reaches it");
+            assert!(!shown.beyond_list(), "{name}: the list reaches it");
+            let took = &f.facts.as_ref().unwrap().took["org/repo1"];
+            assert_eq!(took.n, 1 + u64::from(timed), "{name}");
+            let unknown = took.excluded.get("not_settled").copied().unwrap_or(0);
+            let want = u64::from(!covers) + u64::from(!timed);
+            assert_eq!(unknown, want, "{name}");
+            // The words are true at both ends of the 10 minutes.
+            let why = |now| row('c').no_time(now).and_then(|n| n.words);
+            let says = |s: &'static str| (!timed).then_some(s);
+            let soon = T + RUNS_APPEAR_MS - 1;
+            assert_eq!(why(soon), says("runs may still start"), "{name}");
+            let late = T + RUNS_APPEAR_MS;
+            assert_eq!(why(late), says("not read since it landed"), "{name}");
+        }
+    }
+
+    /// Review of #711, finding 8: below the newest read a red run that is run
+    /// again is not seen, so a streak says "no green since" only of what that
+    /// read covers: its own start, not the kept one.
+    #[tokio::test]
+    async fn a_red_streak_rests_on_the_newest_read_alone() {
+        use crate::landed::{ChainUpdate, RunsRead};
+        const D: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let ids = [10_000, 9_000, 100];
+        let events = ids.into_iter().zip(['a', 'm', 'b']);
+        let events = events.map(|(id, c)| ev(id, "push", main, c)).collect();
+        let (_dir, cache) = setup("streak-own-start", events).await;
+        let commits = vec![
+            commit(10_000, 'a', 0, PrLink::None, None),
+            // No run of it.
+            commit(9_000, 'm', 0, PrLink::None, None),
+            commit(100, 'b', 0, PrLink::None, None),
+        ];
+        let red = |id: u64, c: char, ago: i64| {
+            let mut r = run(id, 1, "CI", c, "failure", 1);
+            r.created_at_ms = T - ago * 60_000 + 1_000;
+            r.updated_at_ms = Some(r.created_at_ms + 60_000);
+            r
+        };
+        let runs = vec![red(1, 'a', 10_000), red(2, 'b', 100)];
+        let mut l = listed(landed(commits, &ids, runs), T - 20 * D);
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('a'), 1), (oid('m'), 2), (oid('b'), 3)],
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        let from = async || {
+            let filter = crate::landed::Filter::default();
+            let f = cache
+                .landed_feed(filter, T - 30 * D, T, vec![1], true)
+                .await
+                .unwrap();
+            let row = |c: char| f.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+            let health = &f.facts.as_ref().unwrap().health;
+            let ci = health.checks.iter().find(|c| c.name == "CI").unwrap();
+            let times = (row('a').timing.took_ms, row('b').timing.took_ms);
+            (row('b').red[0].runs_from_ms, ci.complete, times)
+        };
+        let times = (Some(60_000), Some(60_000));
+        assert_eq!(from().await, (Some(T - 20 * D), true, times));
+        // Cut: it holds b's run, so the list keeps its start.
+        let mut cut = landed(vec![], &[], vec![red(2, 'b', 100)]);
+        cut.push = Some(RunsRead {
+            etag: None,
+            since_ms: Some(T - 5 * D),
+        });
+        cache.record_landed(cut, T, T).await.unwrap();
+        // A time below it stays: the list as stored reaches there.
+        assert_eq!(from().await, (Some(T - 5 * D), false, times));
+    }
+
+    /// Review of #711, finding 4: SQLite promises no order, so the window is
+    /// the same in any: a commit's runs are put together by its row.
+    #[test]
+    fn the_window_takes_its_rows_in_any_order() {
+        use crate::landed::RunList;
+        const M: i64 = 60_000;
+        let list = RunList {
+            start_ms: Some(T - 1_000 * M),
+            read_ms: Some(T),
+        };
+        // 20 commits of two repos, each with three workflows: one slow, one
+        // cut on every third, one that failed on every seventh.
+        let mut rows = Vec::new();
+        for n in 0..20i64 {
+            let landed_ms = T - (900 - n * 20) * M;
+            let of = read::Landing {
+                rowid: n,
+                repo: format!("org/repo{}", n % 2 + 1),
+                landed_ms,
+                repo_db_id: n % 2 + 1,
+                retention_days: Some(90),
+                has_runs: true,
+            };
+            for w in 0..3i64 {
+                let end = match w {
+                    1 if n % 3 == 0 => "cancelled",
+                    2 if n % 7 == 0 => "failure",
+                    _ => "success",
+                };
+                let mut r = run((n * 10 + w) as u64, w as u64, "CI", 'a', end, 1);
+                r.created_at_ms = landed_ms + 1_000;
+                r.updated_at_ms = Some(landed_ms + (w + 1) * n.max(1) * M / 4 + 2_000);
+                rows.push((of.clone(), Some((r, end == "cancelled"))));
+            }
+        }
+        // One with no run.
+        let mut none = rows[0].0.clone();
+        (none.rowid, none.landed_ms) = (99, T - 950 * M);
+        rows.push((none, None));
+        let window = |rows: &[read::WindowRow]| {
+            let rows = rows.iter().cloned().map(Ok);
+            let since = T - 999 * M;
+            read::window_tooks(rows, |_| Ok((list, list)), (since, T)).unwrap()
+        };
+        let want = window(&rows);
+        assert_eq!(want.len(), 2);
+        assert!(want["org/repo1"].median_ms.is_some(), "{want:?}");
+        assert!(!want["org/repo1"].excluded.is_empty(), "{want:?}");
+        let mut back = rows.clone();
+        back.reverse();
+        assert_eq!(window(&back), want, "reversed");
+        // Each commit's runs far apart: all first ones, then all second ones.
+        let mut mixed = rows.clone();
+        mixed.sort_by_key(|(of, run)| (run.as_ref().map(|r| r.0.workflow_id), of.rowid));
+        assert_eq!(window(&mixed), want, "interleaved");
+        for seed in 1..=20u64 {
+            let mut any = rows.clone();
+            any.sort_by_key(|(of, run)| {
+                let id = run.as_ref().map_or(0, |r| r.0.run_id) + of.rowid as u64 * 1_000;
+                (id + 1).wrapping_mul(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 7
+            });
+            assert_eq!(window(&any), want, "seed {seed}");
+        }
+    }
+
+    /// #663, step 91: a cache from before keeps its list starts, and covers
+    /// nothing until a list answers again. The CHECK refuses a kept start
+    /// above the read's own.
+    #[tokio::test]
+    async fn a_cache_from_before_has_one_start_per_list() {
+        use crate::landed::{Actions, RunFacts};
+        let main = "refs/heads/main";
+        let (dir, cache) = setup("lists-upgrade", vec![ev(60, "push", main, 'a')]).await;
+        let mut own = run(1, 1, "CI", 'a', "success", 1);
+        own.created_at_ms = T - 59 * 60_000;
+        let commits = vec![commit(60, 'a', 0, PrLink::None, None)];
+        let l = listed(landed(commits, &[60], vec![own]), T - 86_400_000);
+        cache.record_landed(l, T, T).await.unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_91).unwrap();
+        conn.execute_batch("PRAGMA user_version = 90;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let actions = async |cache: &Cache| {
+            let filter = crate::landed::Filter::default();
+            let f = cache
+                .landed_feed(filter, T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            f.rows[0].timing.actions
+        };
+        assert_eq!(
+            actions(&cache).await,
+            Actions::NotSettled,
+            "no read is known"
+        );
+        let mut l = landed(vec![], &[], vec![]);
+        l.run_facts = RunFacts {
+            answered: true,
+            ..Default::default()
+        };
+        cache.record_landed(l, T, T).await.unwrap();
+        assert_eq!(actions(&cache).await, Actions::Green, "its start holds");
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        for list in ["push", "queue"] {
+            let sql = format!("UPDATE landed_sync SET {list}_kept_ms = {list}_since_ms + 1");
+            assert!(conn.execute(&sql, []).is_err(), "{list}");
+        }
+    }
+
+    /// #663: the daily prune removes the runs past the reach, so the lists
+    /// start above them: the kept start and the read's own move together.
+    #[tokio::test]
+    async fn the_prune_moves_the_kept_starts_with_the_runs() {
+        const D: i64 = 86_400_000;
+        let (_dir, cache) = setup("runs-list-prune", vec![]).await;
+        let path = cache.path().to_owned();
+        let starts = || {
+            let conn = Connection::open(&path).unwrap();
+            let sql = "SELECT push_since_ms, push_kept_ms, queue_since_ms, queue_kept_ms
+                       FROM landed_sync WHERE repo_db_id = 1";
+            let at = |r: &rusqlite::Row<'_>, i| r.get::<_, Option<i64>>(i);
+            conn.query_row(sql, [], |r| {
+                Ok([at(r, 0)?, at(r, 1)?, at(r, 2)?, at(r, 3)?])
+            })
+            .unwrap()
+        };
+        let l = listed(landed(vec![], &[], vec![]), T - 20 * D);
+        cache.record_landed(l, T, T).await.unwrap();
+        assert_eq!(starts(), [Some(T - 20 * D); 4]);
+        // 40 days on, with no read: what was read then is pruned.
+        let now = T + 40 * D;
+        let l = landed(vec![], &[], vec![]);
+        cache.record_landed(l, now, now).await.unwrap();
+        let oldest = now - crate::landed::REACH.as_millis() as i64 - D;
+        assert_eq!(starts(), [Some(oldest); 4]);
+    }
+
+    /// #663: a run that had not ended sinks below the page cap, where no
+    /// read brings it again: the list starts above it, so its commit says
+    /// "not known", never "running" for days.
+    #[tokio::test]
+    async fn a_runs_list_never_starts_below_a_run_that_had_not_ended() {
+        let (_dir, cache) = setup("runs-list-unended", vec![]).await;
+        let read = |ids: &[u64], running: &[u64], since: u64| {
+            let runs = (ids.iter())
+                .map(|id| {
+                    let mut r = run(*id, 1, "CI", 'a', "success", 1);
+                    r.created_at_ms = T - 1_000 + *id as i64;
+                    if running.contains(id) {
+                        (r.status, r.conclusion) = ("in_progress".into(), None);
+                    }
+                    r
+                })
+                .collect();
+            let mut l = landed(vec![], &[], runs);
+            l.push = Some(crate::landed::RunsRead {
+                etag: None,
+                since_ms: Some(T - 1_000 + since as i64),
+            });
+            l
+        };
+        let path = cache.path().to_owned();
+        let start = || {
+            let conn = Connection::open(&path).unwrap();
+            let sql = "SELECT push_kept_ms FROM landed_sync WHERE repo_db_id = 1";
+            conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() - (T - 1_000)
+        };
+        // Runs that had not ended, of another repo and of the queue: none of
+        // them is in this list.
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 2,
+                    node_id: "R_2".into(),
+                    full_name: "org/repo2".into(),
+                    is_private: false,
+                },
+                T,
+            )
+            .await
+            .unwrap();
+        let mut other = read(&[513], &[513], 0);
+        other.runs[0].created_at_ms = T - 1_000 + 13;
+        (other.repo_db_id, other.push) = (2, None);
+        cache.record_landed(other, T, T).await.unwrap();
+        let mut queue = read(&[613], &[613], 0);
+        queue.runs[0].created_at_ms = T - 1_000 + 13;
+        queue.runs[0].event = "merge_group".into();
+        queue.push = None;
+        cache.record_landed(queue, T, T).await.unwrap();
+        // 12 and 14 run at the first read.
+        for (ids, running, since, want) in [
+            (&[10, 11, 12, 13, 14, 15][..], &[12, 14][..], 10, 10),
+            // Both are above the cut.
+            (&[12, 13, 14, 15, 16], &[12, 14], 12, 10),
+            // 12 is below it, and had not ended. 14 is read again: it ended.
+            (&[14, 15, 16, 17], &[], 14, 12),
+            // Nothing that had not ended lies below but 12.
+            (&[16, 17, 18], &[], 16, 12),
+            // A deeper read brings 12: it ended.
+            (&[11, 12, 13, 14, 15, 16, 17, 18], &[], 11, 11),
+            (&[18, 19], &[], 18, 11),
+        ] {
+            cache
+                .record_landed(read(ids, running, since), T, T)
+                .await
+                .unwrap();
+            assert_eq!(start(), want, "{ids:?}");
+        }
+    }
+
+    /// #663: what a landed commit's runs say of its Actions time, one
+    /// table. Times are minutes after the landing; `None`: no end.
+    #[test]
+    fn an_actions_time_is_of_green_first_attempts_after_the_merge() {
+        use crate::landed::{Actions, CiTiming, Covered, Took};
+        const M: i64 = 60_000;
+        struct Run(&'static str, &'static str, u32, i64, Option<i64>);
+        let timing = |runs: &[Run]| {
+            let runs: Vec<WorkflowRun> = (1..)
+                .zip(runs)
+                .map(|(id, Run(event, end, attempt, from, to))| {
+                    let mut r = run(id, id, "CI", 'a', end, *attempt);
+                    r.event = (*event).into();
+                    if *end == "in_progress" {
+                        (r.status, r.conclusion) = ("in_progress".into(), None);
+                    }
+                    r.created_at_ms = T + from * M;
+                    r.started_at_ms = Some(r.created_at_ms);
+                    r.updated_at_ms = to.map(|to| T + to * M);
+                    r
+                })
+                .collect();
+            let whole = Covered {
+                push: true,
+                settled: true,
+                queue: true,
+                queue_settled: true,
+            };
+            // `cut`: cancelled before a job started.
+            let (cut, runs): (Vec<_>, Vec<_>) = runs
+                .iter()
+                .partition(|r| r.conclusion.as_deref() == Some("cut"));
+            let cut: Vec<WorkflowRun> = (cut.into_iter())
+                .map(|r| WorkflowRun {
+                    conclusion: Some("cancelled".into()),
+                    ..r.clone()
+                })
+                .collect();
+            CiTiming::of(&runs, &cut.iter().collect::<Vec<_>>(), T, whole)
+        };
+        let push = |end, from, to| Run("push", end, 1, from, Some(to));
+        let queue = |end, from, to| Run("merge_group", end, 1, from, Some(to));
+        for (name, runs, actions, took) in [
+            (
+                "green",
+                vec![push("success", 0, 12)],
+                Actions::Green,
+                Some(12),
+            ),
+            (
+                "green with a skipped one",
+                vec![push("success", 0, 12), push("skipped", 0, 1)],
+                Actions::Green,
+                Some(12),
+            ),
+            (
+                "failed, with its own time",
+                vec![push("success", 0, 12), push("failure", 1, 3)],
+                Actions::Failed,
+                Some(12),
+            ),
+            (
+                "timed out",
+                vec![push("timed_out", 0, 60)],
+                Actions::Failed,
+                Some(60),
+            ),
+            (
+                "cancelled",
+                vec![push("cancelled", 0, 1)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled, with a pass",
+                vec![push("cancelled", 0, 20), push("success", 0, 1)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled, with a failure",
+                vec![push("cancelled", 0, 20), push("failure", 0, 3)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled before a job, with skipped ones",
+                vec![push("cut", 0, 1), push("skipped", 0, 1)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "skipped only",
+                vec![push("skipped", 0, 1)],
+                Actions::Skipped,
+                None,
+            ),
+            (
+                "run again, days later",
+                vec![Run("push", "success", 2, 0, Some(3_000))],
+                Actions::ReRun,
+                None,
+            ),
+            (
+                "one of two run again",
+                vec![
+                    push("success", 0, 12),
+                    Run("push", "success", 3, 0, Some(90)),
+                ],
+                Actions::ReRun,
+                None,
+            ),
+            (
+                "running",
+                vec![push("success", 0, 12), push("in_progress", 0, 13)],
+                Actions::Running,
+                None,
+            ),
+            (
+                "the merge queue alone",
+                vec![queue("success", -30, -2)],
+                Actions::Queue,
+                None,
+            ),
+            (
+                "the merge queue and a push",
+                vec![queue("success", -30, -2), push("success", 1, 9)],
+                Actions::Green,
+                Some(8),
+            ),
+            (
+                "a failed merge queue run is not of the push",
+                vec![queue("failure", -30, -2), push("success", 0, 9)],
+                Actions::Green,
+                Some(9),
+            ),
+            (
+                "a run from before the merge starts with it",
+                vec![push("success", -5, 9)],
+                Actions::Green,
+                Some(9),
+            ),
+            (
+                "one that ended before the merge",
+                vec![push("success", -9, -5)],
+                Actions::NoTime,
+                None,
+            ),
+            (
+                "no end",
+                vec![Run("push", "success", 1, 0, None)],
+                Actions::NoTime,
+                None,
+            ),
+            (
+                "a result ngt does not know",
+                vec![push("action_required", 0, 4)],
+                Actions::NoTime,
+                None,
+            ),
+            // Review of #711: home-assistant ffba2717: `CI` cancelled with no
+            // job, Translations and Zizmor passed.
+            (
+                "cancelled before a job, with a pass",
+                vec![push("cut", 0, 1), push("success", 0, 2)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled before a job alone",
+                vec![push("cut", 0, 1)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled before a job, with a failure",
+                vec![push("cut", 0, 1), push("failure", 0, 3)],
+                Actions::Cancelled,
+                None,
+            ),
+            (
+                "cancelled before a job, with one that runs",
+                vec![push("cut", 0, 1), Run("push", "in_progress", 1, 0, None)],
+                Actions::Running,
+                None,
+            ),
+            (
+                "cancelled before a job, run again",
+                vec![Run("push", "cut", 2, 0, Some(1)), push("success", 0, 2)],
+                Actions::ReRun,
+                None,
+            ),
+            (
+                "cancelled before a job in the queue alone",
+                vec![queue("cut", -9, -8)],
+                Actions::Queue,
+                None,
+            ),
+            (
+                "cancelled before a job in the queue, then a push",
+                vec![queue("cut", -9, -8), push("success", 0, 2)],
+                Actions::Green,
+                Some(2),
+            ),
+            // A failure without an end is no time, and says so (finding 6).
+            (
+                "failed, no end",
+                vec![Run("push", "failure", 1, 0, None)],
+                Actions::NoTime,
+                None,
+            ),
+            (
+                "failed before the landing",
+                vec![push("failure", -9, -2)],
+                Actions::NoTime,
+                None,
+            ),
+            ("no run", vec![], Actions::None, None),
+        ] {
+            let t = timing(&runs);
+            assert_eq!(
+                (t.actions, t.took_ms),
+                (actions, took.map(|m| m * M)),
+                "{name}"
+            );
+            assert_eq!(t.ended_at_ms.is_some(), took.is_some(), "{name}");
+        }
+        // Ten pushes, seven cancelled after 20 s: the three green ones are
+        // the times, never a median of 20 s.
+        let mut ten: Vec<CiTiming> = (0..7).map(|_| timing(&[push("cancelled", 0, 1)])).collect();
+        ten.extend([18, 19, 20].map(|m| timing(&[push("success", 0, m)])));
+        let took = Took::of(&ten);
+        assert_eq!((took.n, took.median_ms), (3, Some(19 * M)));
+        assert_eq!(took.excluded, [("cancelled", 7)].into());
+        // Under the minimum: no figure, and every reason counted.
+        let few = [
+            timing(&[push("success", 0, 5)]),
+            timing(&[push("failure", 0, 1)]),
+            timing(&[push("skipped", 0, 1)]),
+            timing(&[Run("push", "success", 2, 0, Some(900))]),
+            timing(&[queue("success", -9, -1)]),
+            timing(&[]),
+        ];
+        let took = Took::of(&few);
+        assert_eq!((took.n, took.median_ms, took.p90_ms), (1, None, None));
+        let reasons = [("failed", 1), ("queue", 1), ("rerun", 1), ("skipped", 1)];
+        assert_eq!(took.excluded, reasons.into());
+    }
+
+    /// #663: medians are per repo; a window of two repos has none of its
+    /// own, also when only one of them has times.
+    #[tokio::test]
+    async fn a_window_of_two_repos_has_no_median() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("two-repos-took", vec![ev(60, "push", main, 'a')]).await;
+        let mut commits = Vec::new();
+        let mut runs = Vec::new();
+        for i in 0..3u32 {
+            let mut c = commit(60, 'a', i, PrLink::None, None);
+            c.oid = format!("{:040x}", i + 1);
+            let mut r = run(u64::from(i) + 1, 1, "CI", 'a', "success", 1);
+            r.head_sha.clone_from(&c.oid);
+            commits.push(c);
+            runs.push(r);
+        }
+        cache
+            .record_landed(listed(landed(commits, &[60], runs), T - 86_400_000), T, T)
+            .await
+            .unwrap();
+        let repo2 = RepoRecord {
+            db_id: 2,
+            node_id: "R_2".into(),
+            full_name: "org/repo2".into(),
+            is_private: false,
+        };
+        cache.record_repo(repo2, T).await.unwrap();
+        let feed = async |world: Vec<u64>, repo: Option<&str>| {
+            let filter = crate::landed::Filter {
+                repo: repo.map(str::to_owned),
+                ..Default::default()
+            };
+            cache
+                .landed_feed(filter, T - 86_400_000, T, world, true)
+                .await
+                .unwrap()
+        };
+        let median = Some(10 * 60_000);
+        for (f, shown) in [
+            (feed(vec![1], None).await, true),
+            (feed(vec![1, 2], None).await, false),
+            (feed(vec![1, 2], Some("org/repo1")).await, true),
+        ] {
+            let took = &f.facts.as_ref().unwrap().took;
+            assert_eq!(took["org/repo1"].median_ms, median, "its own repo's");
+            assert_eq!(f.took().and_then(|t| t.median_ms), median.filter(|_| shown));
+        }
+    }
+
     /// NEX-262: CI time percentiles by nearest rank, and none from too
     /// few commits.
     #[test]
     fn took_takes_the_nearest_rank_from_enough_commits() {
         use crate::landed::Took;
-        assert_eq!(Took::of(vec![]), Took::default());
-        let two = Took::of(vec![5, 1]);
+        use crate::landed::{Actions, CiTiming};
+        let of = |took: Vec<i64>| {
+            let green = |ms| CiTiming {
+                took_ms: Some(ms),
+                actions: Actions::Green,
+                ..Default::default()
+            };
+            Took::of(&took.into_iter().map(green).collect::<Vec<_>>())
+        };
+        assert_eq!(of(vec![]), Took::default());
+        let two = of(vec![5, 1]);
         assert_eq!((two.n, two.median_ms, two.p90_ms), (2, None, None));
-        let three = Took::of(vec![9, 1, 5]);
+        let three = of(vec![9, 1, 5]);
         assert_eq!((three.median_ms, three.p90_ms), (Some(5), None));
-        let ten = Took::of((1..=10).rev().collect());
+        let ten = of((1..=10).rev().collect());
         assert_eq!((ten.median_ms, ten.p90_ms), (Some(5), Some(9)));
-        let eleven = Took::of((1..=11).collect());
+        let eleven = of((1..=11).collect());
         assert_eq!((eleven.median_ms, eleven.p90_ms), (Some(6), Some(10)));
     }
 
@@ -17129,6 +18307,7 @@ mod flow_rows {
                 },
             ],
             jobs: vec![],
+            ..Default::default()
         };
         cache.record_landed(read, T + 2, T + 2).await.unwrap();
         assert!(due(cache.clone()).await.is_empty(), "each is read once");
@@ -17221,6 +18400,7 @@ mod flow_rows {
                 failed: true,
             }],
             jobs: vec![],
+            ..Default::default()
         };
         cache.record_landed(read, T + 1, T + 1).await.unwrap();
         let feed = cache
@@ -17319,6 +18499,7 @@ mod flow_rows {
                 attempt: 1,
                 jobs: 3,
             }],
+            ..Default::default()
         };
         cache.record_landed(facts, T, T).await.unwrap();
         // org/repo2: the runs list holds every run only from q on.
@@ -17571,6 +18752,7 @@ mod flow_rows {
                 attempt: 1,
                 jobs: 0,
             }],
+            ..Default::default()
         };
         cache.record_landed(facts, synced, synced).await.unwrap();
         // org/repo2: red since 35 days ago, past `REACH`, and red now; a
@@ -17717,15 +18899,21 @@ mod flow_rows {
         commits[4].author_login = None;
         // The bot's landing failed: main is red. It reverts Lena's.
         commits[0].reverts = Some(oid('c'));
+        // After the landings, as a push's runs are (#663).
+        let after = |id: u64, c: char, end: &str| {
+            let mut r = run(id, 1, "CI", c, end, 1);
+            (r.created_at_ms, r.updated_at_ms) = (T - 9 * 60_000, Some(T - 5 * 60_000));
+            r
+        };
         let runs = vec![
-            run(1, 1, "CI", 'b', "failure", 1),
-            run(2, 1, "CI", 'c', "success", 1),
-            run(3, 1, "CI", 'e', "failure", 1),
+            after(1, 'b', "failure"),
+            after(2, 'c', "success"),
+            after(3, 'e', "failure"),
         ];
-        cache
-            .record_landed(landed(commits, &[10, 11, 12, 13, 14], runs), T, T)
-            .await
-            .unwrap();
+        let l = landed(commits, &[10, 11, 12, 13, 14], runs);
+        let l = listed(l, T - 86_400_000);
+        cache.record_landed(l, T, T).await.unwrap();
+        let green = |f: &crate::landed::WindowFacts| f.took.get("org/repo1").map_or(0, |t| t.n);
         let read = async |people: Option<&str>| {
             let window = read::Window {
                 since_ms: Some(T - 86_400_000),
@@ -17754,8 +18942,8 @@ mod flow_rows {
         assert_eq!((all.total, all.failed, all.commits_outside), (5, 2, 0));
         let facts = all.facts.clone().unwrap();
         assert_eq!(
-            (facts.reverted, facts.took.n, facts.main.red.len()),
-            (1, 3, 1)
+            (facts.reverted, green(&facts), facts.main.red.len()),
+            (1, 1, 1)
         );
         for filter in [
             "@lena",
@@ -17809,8 +18997,9 @@ mod flow_rows {
             let reverted =
                 count(&|r| matches!(r.reverted_by, crate::landed::RevertLink::Commit { .. }));
             assert_eq!(f.reverted, reverted, "{filter}");
-            let took = count(&|r| r.ci_on.is_none() && r.timing.took_ms.is_some());
-            assert_eq!(f.took.n as u64, took, "{filter}");
+            let took =
+                count(&|r| r.ci_on.is_none() && r.timing.actions == crate::landed::Actions::Green);
+            assert_eq!(green(&f), took, "{filter}");
             let hours = f.hours.hours.iter().filter(|h| h.read);
             let landed: u32 = hours.map(|h| h.landed).sum();
             assert!(u64::from(landed) <= feed.total, "{filter}");
@@ -18021,7 +19210,7 @@ mod flow_rows {
             )
             .await
             .unwrap();
-        async fn plans(cache: &Cache) -> (Vec<String>, Vec<String>) {
+        async fn plans(cache: &Cache) -> (Vec<String>, Vec<String>, Vec<String>) {
             cache
                 .call(|conn| {
                     let scope = "@lena -author-kind:bot -actor:sam";
@@ -18058,12 +19247,19 @@ mod flow_rows {
                     Ok((
                         plan(&read::landed_counts_sql(&base, "1"), 4),
                         plan(&read::landing_events_sql(), 4),
+                        plan(&read::window_took_sql(&base), 3),
                     ))
                 })
                 .await
                 .unwrap()
         }
-        let check = |(counts, events): (Vec<String>, Vec<String>)| {
+        let check = |(counts, events, took): (Vec<String>, Vec<String>, Vec<String>)| {
+            // Review of #711: in order, SQLite scans every landed commit, or
+            // sorts. `repos` (r) has few rows: a scan of it costs nothing.
+            let costs = |l: &&String| {
+                ["SCAN c", "SCAN e", "SCAN w"].contains(&l.as_str()) || l.contains("ORDER BY")
+            };
+            assert_eq!(took.iter().find(costs), None, "{took:?}");
             assert!(
                 counts.iter().any(|l| l.contains("USING INDEX runs_failed")),
                 "{counts:?}"
@@ -18082,8 +19278,9 @@ mod flow_rows {
                 conn.execute_batch(
                     "ANALYZE;
                      DELETE FROM sqlite_stat1
-                     WHERE tbl IN ('events', 'workflow_runs', 'landed_commits');
+                     WHERE tbl IN ('events', 'workflow_runs', 'landed_commits', 'repos');
                      INSERT INTO sqlite_stat1 VALUES
+                       ('repos', NULL, '30'),
                        ('workflow_runs', 'runs_failed', '2700 90 3'),
                        ('workflow_runs', 'runs_by_commit', '27000 900 3'),
                        ('events', 'events_landings', '27000 900 900 1'),
@@ -18253,6 +19450,14 @@ mod flow_rows {
                 .await
                 .unwrap()
         };
+        // Its runs had appeared: the lists did not change.
+        let mut unchanged = landed(vec![], &[], vec![]);
+        unchanged.run_facts.answered = true;
+        let read_at = T + crate::landed::RUNS_APPEAR_MS;
+        cache
+            .record_landed(unchanged, read_at, read_at)
+            .await
+            .unwrap();
         let got = feed(cache.clone()).await;
         let by = |c: char| {
             let r = got.rows.iter().find(|r| r.oid == oid(c)).unwrap();
@@ -18682,12 +19887,18 @@ mod flow_rows {
     async fn a_commit_inside_a_push_shows_its_tips_ci() {
         use crate::landed::Ci;
         let main = "refs/heads/main";
+        // Landed before its runs, which end 40 minutes before `T`: a time
+        // never starts before the landing (#663).
+        let landed_at = |mut e: EventRecord| {
+            e.occurred_at_ms -= 3_600_000;
+            e
+        };
         let (_dir, cache) = setup(
             "inside-a-push",
             vec![
-                ev(1, "pr_merge", main, 'd'),
-                ev(2, "push", main, 'f'),
-                ev(3, "merge_queue_merge", main, 'b'),
+                landed_at(ev(1, "pr_merge", main, 'd')),
+                landed_at(ev(2, "push", main, 'f')),
+                landed_at(ev(3, "merge_queue_merge", main, 'b')),
             ],
         )
         .await;
@@ -18829,6 +20040,7 @@ mod flow_rows {
                     jobs: 132,
                 },
             ],
+            ..Default::default()
         };
         cache.record_landed(read, T + 1, T + 1).await.unwrap();
         assert!(due(cache.clone()).await.is_empty(), "each is read once");
@@ -18896,7 +20108,11 @@ mod flow_rows {
             run(10, 2, "Lint", 'd', "success", 2),
         ];
         cache
-            .record_landed(landed(commits, &[1, 2, 3, 4], first), T, T)
+            .record_landed(
+                listed(landed(commits, &[1, 2, 3, 4], first), T - 86_400_000),
+                T,
+                T,
+            )
             .await
             .unwrap();
         let rows = |cache: Cache| async move {
@@ -18941,10 +20157,11 @@ mod flow_rows {
             "only with a failed attempt seen"
         );
         assert_eq!(merged.ci, crate::landed::Ci::Pass);
-        assert_eq!(merged.timing.took_ms, Some(10 * 60_000));
-        // NEX-384: the journey's "CI on the default branch" is when the
-        // last run ended.
-        assert_eq!(merged.timing.ended_at_ms, Some(T - 40 * 60_000));
+        // #663: both workflows ran again, so there is no time, and no end
+        // for the journey.
+        assert_eq!(merged.timing.actions, crate::landed::Actions::ReRun);
+        assert_eq!(merged.timing.took_ms, None);
+        assert_eq!(merged.timing.ended_at_ms, None);
         assert_eq!(
             merged.timing.queued_ms, None,
             "a re-run's start is not a wait"

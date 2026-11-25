@@ -750,9 +750,22 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (NEX-262, NEX-266): `landings`, `landings_failed` (CI failed, by the
   rows' `ci`, so a commit inside a red push counts; NEX-335),
   `landings_reverted` (a stored commit reverts it), and how long
-  CI took: `ci_took_count` commits with a time, `ci_took_median_ms` from
-  3 of them and `ci_took_p90_ms` from 10, by nearest rank; `null` with
-  fewer. `landed` always reads them, so `landings_reverted` and
+  GitHub Actions took (#663): `ci_took_count` commits whose push runs were
+  green at the first attempt, `ci_took_median_ms` from 3 of them and
+  `ci_took_p90_ms` from 10, by nearest rank; `null` with fewer, and both
+  times `null` in a window of several repos. `ci_took` has them per repo
+  (`repo`, `source: "actions"`, `count`, `from_ms`, `median_ms`,
+  `p90_ms`) with `excluded`, the other commits with runs by reason:
+  `failed` and those of `ci_took_unknown` but `no_runs`. They are never the time of all CI: other apps' checks are
+  not in them. A commit with a cancelled run is `cancelled`, also when its
+  other runs passed. A landing of the last 10 minutes is `not_settled`. `from_ms` is where the times
+  start: the window's start, or later when the stored runs do not reach back
+  to it (GitHub's list is read 500 runs deep: 5 days on a busy repo) or
+  GitHub keeps its CI history for less. Never read such a median as
+  the window's: the commits before `from_ms` are in `excluded`, as
+  `not_reached` or `expired`.
+  `null`: no run list was read.
+  `landed` always reads them, so `landings_reverted` and
   `ci_took_count` are numbers there.
 - `landed`'s `meta` also says how often and how long the default
   branches in scope were red in the window (NEX-316), by the streak rule
@@ -839,10 +852,19 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `red` entry's `green_on_retry` is the first newer commit where the
   workflow passed only on a re-run; `green_again` is the first where it
   passed at once.
-  `ci_took_ms` is from the first run's creation to the last run's end
-  (newest run of each workflow; `null` while one runs);
-  `ci_queued_ms` is the longest a first attempt waited to start. A
-  `red` entry's `red_since_ms` is when the first red commit of its
+  `ci_took_ms` is how long its GitHub Actions push runs took, passed or
+  failed: from the first run's creation, never before the landing, to
+  the last run's end (newest run of each workflow). `null` with the
+  reason in `ci_took_unknown` (#663): `no_runs`, `running`, `rerun` (its
+  end can be days later), `skipped` (nothing ran), `cancelled` (a run
+  was cancelled, before a job started or after: its CI did not run whole,
+  whatever else ended), `queue` (only the merge queue ran it, before the
+  merge), `not_reached` (the run list does not reach back to its landing),
+  `not_settled` (the list was not read 10 minutes after the landing:
+  another run can appear), `expired` (GitHub can have deleted its runs) and
+  `not_known` (GitHub gave no time, or a result ngt does not know). `ci_queued_ms` (`null` for a commit that only the merge
+  queue ran, or that the list does not reach) is the longest a first
+  attempt waited to start. A `red` entry's `red_since_ms` is when the first red commit of its
   streak landed (`null` with no green run stored).
 - An `activity` event's `pr` (NEX-162) is its PR: for a landing on a
   default branch, the PR of its tip as the landed sync stored it; for
@@ -923,9 +945,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   time in the queue over every entry) and `removals` (`[{at_ms,
   reason}]`; a queue that merges the PR also removes it with the reason
   `merged`, which is not listed). `merged` has `by` and `by_kind`
-  (`user`, `bot`, `unknown`; `null` when not merged). `ci_on_base` (when
-  the last workflow run on the landed commit ended, with `ci` as in
-  `landed`) and `release` (`tag`, `prerelease`; `at_ms` is a GitHub
+  (`user`, `bot`, `unknown`; `null` when not merged). `ci_on_base` (`ci` as in
+  `landed`; `at_ms` and `wait_ms` are of the last GitHub Actions push run
+  with `source: "actions"`, never the end of all CI, and `null` without
+  such a time, with the reason in `time_unknown`, as `ci_took_unknown`,
+  #663) and `release` (`tag`, `prerelease`; `at_ms` is a GitHub
   Release's publish time, `null` for a tag; its wait counts from the
   merge, as DORA's lead time does) come from the landed store.
   The stages come from the stored detail (`read_at_ms`); the detail

@@ -684,8 +684,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   │ Fix the lock in refresh
   │ cli/cli#14437 · sam-k · merged by lena-s · Today 11:51
   │
-  │ Landed  ✓ passing · CI 12m (median 6m) · waited 2m
-  │         passed on retry (Tests)
+  │ Landed  ✓ passing · Actions 12m (median 6m) · waited 2m
   │ Release not yet
   │ Reverted by #14462
   │
@@ -867,6 +866,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   not reach this commit · o opens it` (a newer sync did not reach it,
   and `r` would change nothing: the walk stops at its page cap), `No
   workflow ran on this commit.` (the list reaches it and holds none),
+  `No run yet · runs can start for 10 minutes after the landing` (the lists
+  were read, but not since; after the 10 minutes `No run when last read · not
+  read since · r syncs`, #663),
   `Not known: this commit's CI history may have expired.` (no run on a
   commit past the repo's retention), `cannot read the runs` (the cache
   read failed; rows
@@ -910,8 +912,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   summary strip over the whole window, not only the rows read: `Landed`
   (bold, the view's title), the scope (`last 24 hours · 41 commits in 7
   repos`), then `✗ N failed CI` (alert), `N reverted` (notable), and how
-  long CI took (median from 3 commits, p90 from 10, with the count;
-  `took_ms`, so the wait counts). Under it, only while a default branch
+  long Actions took, in a feed of one repo only (#663: `Actions median 6m
+  · p90 11m (12 commits)`: median from 3 green first attempts, p90 from
+  10, with the count; `took_ms`, so the wait counts; `Actions median of 5
+  days 19m` when the stored runs do not reach the window's start, in hours
+  under two days (`of under 1 hour`), in the pane and the detail too: `(median of 5 days
+  19m)`). Under it, only while a default branch
   is red now (the `:ci` board's rule): `✗ main red in <repo> for 2h`,
   what broke it (`Tests first failed at #14437 · 3 changes since green
   at 9a8b7c6`, from the workflow red the longest; the other failing
@@ -945,7 +951,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   detail below (part 4, from the mockup): when (`Today 11:51`, as the
   day heads), repo, commit, author, who merged it when not the author,
   release, and the size in its tones; then the CI state in its tone,
-  its time against the median, the wait, a retry, and the revert links
+  its Actions time against its repo's median (#663), the wait, a retry, and the revert links
   in the notable tone (`reverted by #14462 at 10:15, 1h 36m later` when
   the revert is among the rows read); then why a red commit is red;
   the title last, as the row shows it too. From 120x30 the preview
@@ -953,8 +959,14 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   landing. The title (the PR's, else the headline), the ref line
   (`cli/cli#14437 · sam-k · merged by lena-s · Today 11:51`; the short
   commit for a change with no PR; `force push` in the notable tone),
-  then Landed (the CI state in its tone, `CI 12m (median 6m)`, `waited
-  2m`, and `passed on retry (Tests)` under it; NEX-335: `CI ran on the
+  then Landed (the CI state in its tone, `Actions 12m (median 6m)`, `waited
+  2m`; with no such time, why: `Actions time not known: re-run`, `cancelled`,
+  `runs may still start` (for 10 minutes after the landing), `not read since
+  it landed`, `not read that far back`, `no Actions run`, `runs may be
+  deleted`, `running`, `skipped`, `ran in the merge queue only`, `not given
+  by the host`; not where the CI state says the same; the detail and the
+  journeys' CI on main say it too, a row never does, #663; `passed on retry
+  (Tests)` under it; NEX-335: `CI ran on the
   push's tip 1a2b3c4` for a commit inside a push, `workflow Rebase
   conflicted pull requests` for a cancelled one, also in the detail;
   a red line says `passed on retry at da84b72` for a pass that came only

@@ -19,6 +19,7 @@ expression: v
       "ci_on": null,
       "ci_queued_ms": null,
       "ci_took_ms": null,
+      "ci_took_unknown": "not_reached",
       "failed": [],
       "failed_checks": [],
       "headline": "Change 1",
@@ -59,6 +60,7 @@ expression: v
       "ci_on": null,
       "ci_queued_ms": null,
       "ci_took_ms": null,
+      "ci_took_unknown": "not_reached",
       "failed": [],
       "failed_checks": [],
       "headline": "Change 2",
@@ -99,6 +101,7 @@ expression: v
       "ci_on": null,
       "ci_queued_ms": null,
       "ci_took_ms": null,
+      "ci_took_unknown": "not_reached",
       "failed": [],
       "failed_checks": [],
       "headline": "Change 3",
@@ -186,6 +189,19 @@ expression: v
   ],
   "meta": {
     "account": "speed@github.com",
+    "ci_took": [
+      {
+        "count": 0,
+        "excluded": {
+          "not_reached": 3
+        },
+        "from_ms": null,
+        "median_ms": null,
+        "p90_ms": null,
+        "repo": "org/app",
+        "source": "actions"
+      }
+    ],
     "ci_took_count": 0,
     "ci_took_median_ms": null,
     "ci_took_p90_ms": null,

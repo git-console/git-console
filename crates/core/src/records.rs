@@ -269,12 +269,16 @@ pub struct LandedMeta {
     /// Of those, the ones a stored landed commit reverts (NEX-262).
     /// `null`: not read.
     pub landings_reverted: Option<u64>,
-    /// Commits whose CI finished with a time, and how long CI took on
-    /// them: the median from 3, the 90th percentile from 10, by nearest
-    /// rank (NEX-262). `null`: not read, or too few.
+    /// Commits whose GitHub Actions push runs were green at the first
+    /// attempt, and how long those took: the median from 3, the 90th
+    /// percentile from 10, by nearest rank (NEX-262, #663). `null`: not
+    /// read, too few, or (the two times) a window of several repos. Never
+    /// the time of all CI: other apps' checks are not in it.
     pub ci_took_count: Option<u64>,
     pub ci_took_median_ms: Option<i64>,
     pub ci_took_p90_ms: Option<i64>,
+    /// The same per repo, with what was left out (#663). `null`: not read.
+    pub ci_took: Option<Vec<RepoTook>>,
     /// Each red streak of a check on a default branch in scope that
     /// reaches into the window (NEX-316), per check newest first.
     /// `null`: not read.
@@ -415,10 +419,22 @@ pub struct Landed {
     /// Workflows whose newest run passed after ngt saw an earlier attempt
     /// of the same run on this commit fail (NEX-162). Never "flaky".
     pub passed_on_retry: Vec<String>,
-    /// From the first run's creation to the last run's end, over the
-    /// newest run of each workflow; `null` while one runs or a time is
-    /// missing (NEX-162).
+    /// How long its GitHub Actions push runs took, passed or failed: from the first run's creation, never before the landing, to the last
+    /// run's end, over the newest run of each workflow (NEX-162, #663).
+    /// `null`: `ci_took_unknown` says why. Never the time of all CI: other
+    /// apps' checks and a merge queue's runs are not in it.
     pub ci_took_ms: Option<i64>,
+    /// Why `ci_took_ms` is `null`: `no_runs`, `running`, `rerun` (a
+    /// workflow was run again: its end can be days later), `skipped` (only
+    /// skipped runs), `cancelled` (a run was cancelled, before a job started
+    /// or after: its CI did not run whole, whatever else ended), `queue`
+    /// (only the merge queue ran it, before the merge), `not_reached` (the
+    /// run list does not reach back to its landing), `not_settled` (it was
+    /// not read 10 minutes after the landing: another run can appear),
+    /// `expired` (the host can have deleted its runs) or `not_known` (the
+    /// host gave no time, or a result ngt does not know). `null` with a
+    /// time.
+    pub ci_took_unknown: Option<&'static str>,
     /// The longest a first attempt waited to start; `null`: not known.
     pub ci_queued_ms: Option<i64>,
     /// How long after it landed its first release was published
@@ -464,6 +480,30 @@ pub struct Red {
     /// When the first red commit of the streak landed (NEX-162); `null`
     /// when no green run is stored, or its landing is not.
     pub red_since_ms: Option<i64>,
+}
+
+/// How long Actions took on one repo's landings (#663).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RepoTook {
+    pub repo: String,
+    /// `actions`: GitHub Actions push runs only.
+    pub source: &'static str,
+    /// Green first attempts: the only times counted.
+    pub count: u64,
+    /// Where the times start: the window's start, or later. Then the times
+    /// are of the commits since `from_ms`, and the ones before it are
+    /// `excluded` as `not_reached` (ngt holds no runs so far back) or
+    /// `expired` (the host keeps its CI history for less). `null`: no run list was read.
+    pub from_ms: Option<i64>,
+    /// From 3; else `null`.
+    pub median_ms: Option<i64>,
+    /// From 10; else `null`.
+    pub p90_ms: Option<i64>,
+    /// The other commits with runs, by reason: `failed`, `cancelled`,
+    /// `skipped`, `rerun`, `running`, `queue`, `not_reached`,
+    /// `not_settled`, `expired`, `not_known`, as `ci_took_unknown`. A
+    /// landing of the last 10 minutes is `not_settled`.
+    pub excluded: std::collections::BTreeMap<String, u64>,
 }
 
 /// One red streak of one check on a default branch (NEX-316): it opens
@@ -1007,6 +1047,12 @@ pub struct CiStage {
     /// `running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed
     /// commit.
     pub ci: Option<&'static str>,
+    /// What `at_ms` and `wait_ms` time: `actions`, the last GitHub Actions
+    /// push run, never the end of all CI (#663). `null`: no time.
+    pub source: Option<&'static str>,
+    /// With `done` and no `at_ms`: why, as `landed`'s `ci_took_unknown`.
+    /// `null` otherwise.
+    pub time_unknown: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]

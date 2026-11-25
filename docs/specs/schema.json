@@ -589,9 +589,23 @@
                 "null"
               ]
             },
+            "source": {
+              "description": "What `at_ms` and `wait_ms` time: `actions`, the last GitHub Actions\npush run, never the end of all CI (#663). `null`: no time.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "state": {
               "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
+            },
+            "time_unknown": {
+              "description": "With `done` and no `at_ms`: why, as `landed`'s `ci_took_unknown`.\n`null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "unknown_reason": {
               "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
@@ -621,7 +635,9 @@
             "wait_ms",
             "wait_from",
             "unknown_reason",
-            "ci"
+            "ci",
+            "source",
+            "time_unknown"
           ],
           "type": "object"
         },
@@ -7816,10 +7832,17 @@
               ]
             },
             "ci_took_ms": {
-              "description": "From the first run's creation to the last run's end, over the\nnewest run of each workflow; `null` while one runs or a time is\nmissing (NEX-162).",
+              "description": "How long its GitHub Actions push runs took, passed or failed: from the first run's creation, never before the landing, to the last\nrun's end, over the newest run of each workflow (NEX-162, #663).\n`null`: `ci_took_unknown` says why. Never the time of all CI: other\napps' checks and a merge queue's runs are not in it.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_took_unknown": {
+              "description": "Why `ci_took_ms` is `null`: `no_runs`, `running`, `rerun` (a\nworkflow was run again: its end can be days later), `skipped` (only\nskipped runs), `cancelled` (a run was cancelled, before a job started\nor after: its CI did not run whole, whatever else ended), `queue`\n(only the merge queue ran it, before the merge), `not_reached` (the\nrun list does not reach back to its landing), `not_settled` (it was\nnot read 10 minutes after the landing: another run can appear),\n`expired` (the host can have deleted its runs) or `not_known` (the\nhost gave no time, or a result ngt does not know). `null` with a\ntime.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -7986,6 +8009,7 @@
             "no_pr",
             "passed_on_retry",
             "ci_took_ms",
+            "ci_took_unknown",
             "ci_queued_ms",
             "released_after_ms",
             "new",
@@ -7998,8 +8022,18 @@
             "account": {
               "type": "string"
             },
+            "ci_took": {
+              "description": "The same per repo, with what was left out (#663). `null`: not read.",
+              "items": {
+                "$ref": "#/$defs/RepoTook"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "ci_took_count": {
-              "description": "Commits whose CI finished with a time, and how long CI took on\nthem: the median from 3, the 90th percentile from 10, by nearest\nrank (NEX-262). `null`: not read, or too few.",
+              "description": "Commits whose GitHub Actions push runs were green at the first\nattempt, and how long those took: the median from 3, the 90th\npercentile from 10, by nearest rank (NEX-262, #663). `null`: not\nread, too few, or (the two times) a window of several repos. Never\nthe time of all CI: other apps' checks are not in it.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -8206,6 +8240,7 @@
             "ci_took_count",
             "ci_took_median_ms",
             "ci_took_p90_ms",
+            "ci_took",
             "red_streaks",
             "new_count",
             "looked_at_ms",
@@ -8502,6 +8537,67 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "RepoTook": {
+          "description": "How long Actions took on one repo's landings (#663).",
+          "properties": {
+            "count": {
+              "description": "Green first attempts: the only times counted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "description": "The other commits with runs, by reason: `failed`, `cancelled`,\n`skipped`, `rerun`, `running`, `queue`, `not_reached`,\n`not_settled`, `expired`, `not_known`, as `ci_took_unknown`. A\nlanding of the last 10 minutes is `not_settled`.",
+              "type": "object"
+            },
+            "from_ms": {
+              "description": "Where the times start: the window's start, or later. Then the times\nare of the commits since `from_ms`, and the ones before it are\n`excluded` as `not_reached` (ngt holds no runs so far back) or\n`expired` (the host keeps its CI history for less). `null`: no run list was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "median_ms": {
+              "description": "From 3; else `null`.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "p90_ms": {
+              "description": "From 10; else `null`.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "source": {
+              "description": "`actions`: GitHub Actions push runs only.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "source",
+            "count",
+            "from_ms",
+            "median_ms",
+            "p90_ms",
+            "excluded"
+          ],
+          "type": "object"
         },
         "Size": {
           "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
@@ -11660,9 +11756,23 @@
                 "null"
               ]
             },
+            "source": {
+              "description": "What `at_ms` and `wait_ms` time: `actions`, the last GitHub Actions\npush run, never the end of all CI (#663). `null`: no time.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "state": {
               "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
+            },
+            "time_unknown": {
+              "description": "With `done` and no `at_ms`: why, as `landed`'s `ci_took_unknown`.\n`null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "unknown_reason": {
               "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
@@ -11692,7 +11802,9 @@
             "wait_ms",
             "wait_from",
             "unknown_reason",
-            "ci"
+            "ci",
+            "source",
+            "time_unknown"
           ],
           "type": "object"
         },

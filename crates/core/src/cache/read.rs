@@ -6262,18 +6262,19 @@ fn landed_rows<P: rusqlite::Params>(
     // Each run, and whether ngt saw an earlier attempt of it fail.
     let mut runs_of: std::collections::HashMap<(i64, String), Vec<(WorkflowRun, bool)>> =
         Default::default();
+    // NEX-335: a run cancelled before any job started is no result, as in
+    // GitHub's rollup. The Actions time counts it (#663).
+    let mut cut_of: std::collections::HashMap<(i64, String), Vec<WorkflowRun>> = Default::default();
     {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT w.repo_db_id, w.run_id, w.workflow_id, w.name, w.event, w.head_sha,
                         w.status, w.conclusion, w.attempt, w.created_at_ms, w.started_at_ms,
-                        w.updated_at_ms, w.failed_attempt
+                        w.updated_at_ms, w.failed_attempt,
+                        w.conclusion IS 'cancelled' AND w.jobs IS 0
                  FROM json_each(?1) j
                  CROSS JOIN workflow_runs w
                    ON w.repo_db_id = j.value ->> 0 AND w.head_sha = j.value ->> 1
-                 -- NEX-335: a run cancelled before any job started is
-                 -- no result, as in GitHub's rollup.
-                 WHERE w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0
                  ORDER BY w.run_id",
             )
             .map_err(|e| Error::cache("prepare landed runs", e))?;
@@ -6295,11 +6296,18 @@ fn landed_rows<P: rusqlite::Params>(
                         updated_at_ms: r.get(11)?,
                     },
                     r.get::<_, Option<i64>>(12)?.is_some(),
+                    r.get::<_, bool>(13)?,
                 ))
             })
             .map_err(|e| Error::cache("read landed runs", e))?;
         for row in found {
-            let (repo_id, run, failed) = row.map_err(|e| Error::cache("read landed run", e))?;
+            let (repo_id, run, failed, cut) =
+                row.map_err(|e| Error::cache("read landed run", e))?;
+            if cut {
+                let key = (repo_id, run.head_sha.clone());
+                cut_of.entry(key).or_default().push(run);
+                continue;
+            }
             runs_of
                 .entry((repo_id, run.head_sha.clone()))
                 .or_default()
@@ -6307,6 +6315,8 @@ fn landed_rows<P: rusqlite::Params>(
         }
     }
     let reverts_now = facts.reverts(conn)?;
+    // Each repo's two runs lists.
+    let mut lists: std::collections::HashMap<i64, RunLists> = Default::default();
     let mut rows = Vec::with_capacity(raw.len());
     let mut red_asked: Vec<RedAsk> = Vec::new();
     for (
@@ -6361,12 +6371,14 @@ fn landed_rows<P: rusqlite::Params>(
             .map(|(r, _)| r.run_id)
             .collect();
         let runs: Vec<WorkflowRun> = stored.into_iter().map(|(r, _)| r).collect();
-        // Runs are created after the landing: a list complete from before
-        // it holds them all.
-        let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
+        let (push_list, queue_list) = match lists.entry(repo_id) {
+            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+            std::collections::hash_map::Entry::Vacant(e) => *e.insert(run_lists(conn, repo_id)?),
+        };
+        let covered = crate::landed::Covered::at(at, push_list, queue_list);
         let refs: Vec<&WorkflowRun> = runs.iter().collect();
         let ci = crate::landed::ci_with(
-            ci_of(&refs, complete),
+            ci_of(&refs, covered.whole()),
             crate::landed::newest_runs(&refs)
                 .iter()
                 .any(|r| r.conclusion.as_deref() == Some("cancelled")),
@@ -6380,7 +6392,9 @@ fn landed_rows<P: rusqlite::Params>(
             .filter(|r| r.conclusion.as_deref() == Some("success") && retried.contains(&r.run_id))
             .map(|r| r.name.clone())
             .collect();
-        let timing = crate::landed::CiTiming::of(&refs);
+        let of = ci_on.clone().unwrap_or_else(|| oid.clone());
+        let cut = cut_of.get(&(repo_id, of)).into_iter().flatten();
+        let timing = crate::landed::CiTiming::of(&refs, &cut.collect::<Vec<_>>(), at, covered);
         // NEX-316: the checks its CI names, for `check:`.
         let mut checks: Vec<String> = crate::landed::newest_runs(&refs)
             .into_iter()
@@ -7400,6 +7414,30 @@ pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::T
     })
 }
 
+pub(super) type RunLists = (crate::landed::RunList, crate::landed::RunList);
+
+/// A repo's two stored runs lists, the push one first (#663).
+fn run_lists(conn: &Connection, repo: i64) -> Result<RunLists> {
+    use crate::landed::RunList;
+    let list = |r: &rusqlite::Row<'_>, at: usize| -> rusqlite::Result<RunList> {
+        Ok(RunList {
+            start_ms: r.get(at)?,
+            read_ms: r.get(at + 1)?,
+        })
+    };
+    conn.prepare_cached(
+        "SELECT coalesce(push_kept_ms, push_since_ms), push_read_ms,
+                coalesce(queue_kept_ms, queue_since_ms), queue_read_ms
+         FROM landed_sync WHERE repo_db_id = ?1",
+    )
+    .and_then(|mut s| {
+        s.query_row([repo], |r| Ok((list(r, 0)?, list(r, 2)?)))
+            .optional()
+    })
+    .map(Option::unwrap_or_default)
+    .map_err(|e| Error::cache("read the runs lists", e))
+}
+
 /// A repo's stored releases, earliest first (NEX-65).
 pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
     use crate::landed::{StoredTag, Tag};
@@ -7522,7 +7560,7 @@ pub(super) fn landing_runs(
     // Read, state, failed checks, failed push workflows (NEX-356).
     type StoredRollup = (bool, Option<String>, Option<String>, Option<String>);
     type Head = (
-        (i64, i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>),
+        (i64, i64, Option<i64>, Option<i64>),
         Option<bool>,
         String,
         StoredRollup,
@@ -7531,7 +7569,7 @@ pub(super) fn landing_runs(
     );
     let head: Option<Head> = tx
         .query_row(
-            "SELECT c.repo_db_id, e.occurred_at_ms, s.push_since_ms, s.queue_since_ms,
+            "SELECT c.repo_db_id, e.occurred_at_ms,
                     s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL,
                     c.headline,
                     c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
@@ -7549,24 +7587,17 @@ pub(super) fn landing_runs(
             params![repo, oid],
             |r| {
                 Ok((
+                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
+                    r.get(4)?,
+                    r.get(5)?,
+                    (r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
                     (
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ),
-                    r.get(6)?,
-                    r.get(7)?,
-                    (r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
-                    (
-                        r.get(12)?,
+                        r.get(10)?,
                         (
-                            r.get::<_, Option<bool>>(13)?.unwrap_or(false),
+                            r.get::<_, Option<bool>>(11)?.unwrap_or(false),
+                            r.get(12)?,
+                            r.get(13)?,
                             r.get(14)?,
-                            r.get(15)?,
-                            r.get(16)?,
                         ),
                     ),
                 ))
@@ -7574,13 +7605,8 @@ pub(super) fn landing_runs(
         )
         .optional()
         .map_err(|e| Error::cache("read the landing", e))?;
-    let Some((
-        (repo_id, at, push, queue, synced_at_ms, days),
-        failed,
-        headline,
-        own_rollup,
-        (tip, tip_rollup),
-    )) = head
+    let Some(((repo_id, at, synced_at_ms, days), failed, headline, own_rollup, (tip, tip_rollup))) =
+        head
     else {
         // An Activity tip need not be a landing. Keep facts stored for
         // this exact repo and oid; missing history cannot prove no runs.
@@ -7645,6 +7671,7 @@ pub(super) fn landing_runs(
             retention: crate::ci::Retention::default(),
             synced_at_ms: meta.and_then(|(_, at, _)| at),
             complete: false,
+            settled: false,
             sync_failed: meta.is_some_and(|(_, _, failed)| failed),
             failed_checks: Vec::new(),
             ci_on: None,
@@ -7673,9 +7700,8 @@ pub(super) fn landing_runs(
         _ => (own, own_rollup),
     };
     let refs: Vec<&WorkflowRun> = stored.iter().collect();
-    // Runs are created after the landing: a list complete from before
-    // it holds them all.
-    let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
+    let (push_list, queue_list) = run_lists(&tx, repo_id)?;
+    let covered = crate::landed::Covered::at(at, push_list, queue_list);
     // NEX-333: the same rule as its row's.
     let others = stored_checks(rollup.2.as_deref())?;
     let others_failed = !others.is_empty();
@@ -7685,7 +7711,7 @@ pub(super) fn landing_runs(
         !stored.is_empty(),
     );
     let ci = crate::landed::ci_with(
-        ci_of(&refs, complete),
+        ci_of(&refs, covered.whole()),
         newest_runs(&refs)
             .iter()
             .any(|r| r.conclusion.as_deref() == Some("cancelled")),
@@ -7708,7 +7734,8 @@ pub(super) fn landing_runs(
             days: days.and_then(|d| u32::try_from(d).ok()),
         },
         synced_at_ms,
-        complete,
+        complete: covered.reached(),
+        settled: covered.read_after(),
         sync_failed: failed.unwrap_or(false),
         failed_checks,
         ci_on,
@@ -8246,7 +8273,8 @@ fn window_facts(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("count reverted landings", e))?;
-    let took = window_took(tx, scope, rusqlite::params_from_iter(values))?;
+    let values = rusqlite::params_from_iter(values);
+    let took = window_took(tx, scope, (since_ms, now_ms), values)?;
     // Each branch in scope now, by the `:ci` board's rule (NEX-262).
     // Every landing in reach, for each branch's newest rows and Health
     // (NEX-378).
@@ -8782,74 +8810,198 @@ fn window_hours(
     }
 }
 
-/// How long CI took on the window's landings (NEX-262): `CiTiming` per
-/// commit from its runs, read in one pass over the window's runs, so the
-/// rule is the row's own.
+/// The window's commits with their runs, for `window_tooks`, in any order:
+/// `ORDER BY c.rowid` makes SQLite scan every landed commit to save the
+/// sort, and `+c.rowid` sorts: 7 ms more for 30 days of 30 repos (review of
+/// #711).
+pub(super) fn window_took_sql(scope: &str) -> String {
+    format!(
+        "SELECT c.rowid, w.workflow_id, w.run_id, w.attempt, w.status, w.conclusion,
+                w.event, w.created_at_ms, w.updated_at_ms, r.full_name, e.occurred_at_ms,
+                c.repo_db_id, r.ci_retention_days,
+                c.position = 0 OR e.kind = 'merge_queue_merge',
+                w.conclusion IS 'cancelled' AND w.jobs IS 0
+         FROM landed_commits c
+         JOIN events e ON e.event_key = c.event_key
+         JOIN repos r ON r.repo_db_id = c.repo_db_id
+         LEFT JOIN workflow_runs w ON w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
+         WHERE ({scope})"
+    )
+}
+
+/// How long Actions took on the window's landings, by repo name (NEX-262,
+/// #663): `CiTiming` per commit from its runs, read in one pass over the
+/// window's runs, so the rule is the row's own. A commit whose runs were not
+/// read, or that the host can have deleted, counts as `not_known`; one
+/// inside a push without runs has none.
 fn window_took<P: rusqlite::Params>(
     tx: &Connection,
     scope: &str,
+    (since_ms, now_ms): (i64, i64),
     values: P,
-) -> Result<crate::landed::Took> {
-    use crate::landed::{CiTiming, Took, WorkflowRun};
+) -> Result<std::collections::BTreeMap<String, crate::landed::Took>> {
+    use crate::landed::WorkflowRun;
     let mut stmt = tx
-        .prepare(&format!(
-            "SELECT c.rowid, w.workflow_id, w.run_id, w.attempt, w.status = 'completed',
-                    w.created_at_ms, w.updated_at_ms
-             FROM landed_commits c
-             JOIN events e ON e.event_key = c.event_key
-             JOIN repos r ON r.repo_db_id = c.repo_db_id
-             JOIN workflow_runs w ON w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
-             WHERE ({scope}) AND (w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0)
-             ORDER BY c.rowid"
-        ))
+        .prepare(&window_took_sql(scope))
         .map_err(|e| Error::cache("prepare landed CI times", e))?;
     let found = stmt
         .query_map(values, |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                WorkflowRun {
-                    workflow_id: r.get::<_, i64>(1)? as u64,
-                    run_id: r.get::<_, i64>(2)? as u64,
-                    attempt: r.get::<_, i64>(3)? as u32,
-                    status: if r.get::<_, bool>(4)? {
-                        "completed".into()
-                    } else {
-                        String::new()
-                    },
-                    created_at_ms: r.get(5)?,
-                    updated_at_ms: r.get(6)?,
-                    // Not needed for the time.
-                    head_sha: String::new(),
-                    name: String::new(),
-                    event: String::new(),
-                    conclusion: None,
-                    started_at_ms: None,
-                },
-            ))
+            let of = Landing {
+                rowid: r.get(0)?,
+                repo: r.get(9)?,
+                landed_ms: r.get(10)?,
+                repo_db_id: r.get(11)?,
+                retention_days: r.get(12)?,
+                has_runs: r.get(13)?,
+            };
+            let Some(run_id) = r.get::<_, Option<i64>>(2)? else {
+                return Ok((of, None));
+            };
+            let run = WorkflowRun {
+                workflow_id: r.get::<_, i64>(1)? as u64,
+                run_id: run_id as u64,
+                attempt: r.get::<_, i64>(3)? as u32,
+                status: r.get(4)?,
+                conclusion: r.get(5)?,
+                event: r.get(6)?,
+                created_at_ms: r.get(7)?,
+                updated_at_ms: r.get(8)?,
+                // Not needed for the time.
+                head_sha: String::new(),
+                name: String::new(),
+                started_at_ms: None,
+            };
+            Ok((of, Some((run, r.get::<_, bool>(14)?))))
         })
         .map_err(|e| Error::cache("read landed CI times", e))?;
-    let mut took = Vec::new();
-    let mut commit: Vec<WorkflowRun> = Vec::new();
-    let mut at: Option<i64> = None;
-    let mut done = |runs: &[WorkflowRun]| {
-        let refs: Vec<&WorkflowRun> = runs.iter().collect();
-        if let Some(t) = CiTiming::of(&refs).took_ms {
-            took.push(t);
+    let rows = found.map(|r| r.map_err(|e| Error::cache("read landed CI time", e)));
+    window_tooks(rows, |repo| run_lists(tx, repo), (since_ms, now_ms))
+}
+
+/// One commit of the window, and one of its runs: with whether it was
+/// cancelled before a job started.
+pub(super) type WindowRow = (Landing, Option<(crate::landed::WorkflowRun, bool)>);
+
+/// `window_took` of rows in any order: SQLite promises none without `ORDER
+/// BY`, so a commit's runs are put together by its row ID.
+pub(super) fn window_tooks(
+    rows: impl Iterator<Item = Result<WindowRow>>,
+    lists: impl Fn(i64) -> Result<RunLists>,
+    window: (i64, i64),
+) -> Result<std::collections::BTreeMap<String, crate::landed::Took>> {
+    use crate::landed::WorkflowRun;
+    type Runs = (Landing, Vec<WorkflowRun>, Vec<WorkflowRun>);
+    let mut commits: std::collections::HashMap<i64, Runs> = Default::default();
+    for row in rows {
+        let (of, run) = row?;
+        let (_, runs, cut) = commits
+            .entry(of.rowid)
+            .or_insert_with(|| (of, Vec::new(), Vec::new()));
+        match run {
+            Some((run, true)) => cut.push(run),
+            Some((run, false)) => runs.push(run),
+            None => {}
         }
-    };
-    for row in found {
-        let (id, run) = row.map_err(|e| Error::cache("read landed CI time", e))?;
-        if at.is_some_and(|a| a != id) {
-            done(&commit);
-            commit.clear();
+    }
+    let mut took: std::collections::BTreeMap<String, RepoTook> = Default::default();
+    for (of, runs, cut) in commits.into_values() {
+        let repo = match took.entry(of.repo.clone()) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                let lists = lists(of.repo_db_id)?;
+                e.insert(RepoTook::new(lists, of.retention_days, window)?)
+            }
+        };
+        repo.add(&of, &runs, &cut);
+    }
+    Ok(took.into_iter().map(|(r, t)| (r, t.took())).collect())
+}
+
+/// One landed commit of `window_took`.
+#[derive(Debug, Clone)]
+pub(super) struct Landing {
+    pub(super) rowid: i64,
+    pub(super) repo: String,
+    pub(super) landed_ms: i64,
+    pub(super) repo_db_id: i64,
+    pub(super) retention_days: Option<i64>,
+    /// The host runs push workflows on it: a push's tip, or a merge queue's.
+    pub(super) has_runs: bool,
+}
+
+/// One repo's landings of a window, for `window_took`.
+struct RepoTook {
+    lists: RunLists,
+    retention: crate::ci::Retention,
+    now_ms: i64,
+    /// Where the times start: the window, the push list, and what the host
+    /// keeps of its CI when that is known.
+    from_ms: Option<i64>,
+    timings: Vec<crate::landed::CiTiming>,
+    /// The oldest landing with stored runs, and the oldest without any whose
+    /// runs the host can have deleted: with a retention that is not known,
+    /// the times start no earlier than the former when the latter is older.
+    oldest_run: Option<i64>,
+    oldest_gone: Option<i64>,
+}
+
+impl RepoTook {
+    fn new(lists: RunLists, days: Option<i64>, (since_ms, now_ms): (i64, i64)) -> Result<Self> {
+        let days = days
+            .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
+            .transpose()?;
+        let kept = days.map(|d| now_ms - i64::from(d) * 86_400_000);
+        let start = lists.0.start_ms;
+        Ok(Self {
+            lists,
+            retention: crate::ci::Retention { days },
+            now_ms,
+            from_ms: start.map(|s| s.max(since_ms).max(kept.unwrap_or(since_ms))),
+            timings: Vec::new(),
+            oldest_run: None,
+            oldest_gone: None,
+        })
+    }
+
+    fn add(
+        &mut self,
+        of: &Landing,
+        runs: &[crate::landed::WorkflowRun],
+        cut: &[crate::landed::WorkflowRun],
+    ) {
+        use crate::landed::{Actions, CiTiming, Covered};
+        let none = runs.is_empty() && cut.is_empty();
+        if none && !of.has_runs {
+            return;
         }
-        at = Some(id);
-        commit.push(run);
+        let covered = Covered::at(of.landed_ms, self.lists.0, self.lists.1);
+        let (runs, cut): (Vec<_>, Vec<_>) = (runs.iter().collect(), cut.iter().collect());
+        let timing = CiTiming::of(&runs, &cut, of.landed_ms, covered).kept(
+            of.landed_ms,
+            self.retention,
+            self.now_ms,
+        );
+        let oldest = |o: Option<i64>| Some(o.map_or(of.landed_ms, |o| o.min(of.landed_ms)));
+        // Only what an unread retention can have deleted moves the start: a
+        // known one is in `from_ms` already.
+        if timing.actions == Actions::Expired && self.retention.days.is_none() {
+            self.oldest_gone = oldest(self.oldest_gone);
+        } else if !none && covered.push {
+            self.oldest_run = oldest(self.oldest_run);
+        }
+        self.timings.push(timing);
     }
-    if !commit.is_empty() {
-        done(&commit);
+
+    fn took(self) -> crate::landed::Took {
+        let from = match (self.oldest_gone, self.oldest_run) {
+            (Some(gone), Some(run)) if gone < run => self.from_ms.map(|f| f.max(run)),
+            _ => self.from_ms,
+        };
+        crate::landed::Took {
+            from_ms: from,
+            ..crate::landed::Took::of(&self.timings)
+        }
     }
-    Ok(Took::of(took))
 }
 
 /// Repos of `ids` whose CI retention was not read since `checked_before_ms`
