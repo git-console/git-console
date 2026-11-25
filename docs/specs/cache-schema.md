@@ -144,7 +144,12 @@ Design rules that keep the later step open:
   once: the second waits for the first one's lock, then finds the steps
   applied and runs none again (review of #434).
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
-  `busy_timeout=5000`, `temp_store=MEMORY`. Only the commits that stage,
+  `temp_store=MEMORY`. A lock another process holds is waited for through
+  a busy handler (`look_again`, #781): a look every 2 ms for at most 30 s,
+  in the log after 5 s. SQLite's `busy_timeout` looks every 100 ms and
+  missed the gaps between a burst's pages. After a sync the WAL is copied
+  by a passive checkpoint before the truncating one, which holds the write
+  lock. Only the commits that stage,
   claim, take back or settle a triage decision are durable ("The viewer's
   decisions" below). After the version and owner
   check, `optimize=0x10002` runs only when the statistics are due: after

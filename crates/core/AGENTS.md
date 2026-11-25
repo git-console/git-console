@@ -573,6 +573,16 @@ actionable.
   Its rate limit is stored on that row too (`hold_events`), and
   `sync_world_with` sends nothing while it or a section's limit holds
   (`world_hold`, NEX-183).
+- Never set `busy_timeout` on a cache connection (#781): it replaces the
+  busy handler (`wait_when_busy`) and looks every 100 ms. In the soak's
+  burst the TUI stored 4 pages of 200 rows back to back (4.3 s, gaps of 4
+  to 25 ms) and the CLI's write waited through all of them. To find which
+  job holds the lock, time `f` in `Cache::run` and log
+  `std::any::type_name::<F>()`: it names the method. A whole list in one
+  transaction (`record_section_fetch` of 900 changed PRs) holds the lock
+  for 3 s, and up to 20 s at load 28. A truncating checkpoint of 37 MB
+  held it for up to 12.6 s with six writers that sync (F_FULLFSYNC), 2 s
+  after a passive one.
 - The cache has a writer and a reader thread (ADR 0029, NEX-187). A
   `read` sees what a finished write committed, not a write still queued:
   await the write first. A test that reads while the session writes

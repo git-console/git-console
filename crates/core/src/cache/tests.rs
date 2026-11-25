@@ -2519,6 +2519,93 @@ async fn a_rebuilt_cache_counts_the_pages_it_uses() {
     );
 }
 
+/// #781: a write waits longer than 5 s for another process's lock, on a
+/// new connection, and after a checkpoint (which waits for none) and a
+/// durable write. A wait over 5 s is in the log.
+#[test]
+fn a_write_waits_out_another_processs_long_write() {
+    let dir = Dir::new("busy-wait");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    let new = connect(&path).unwrap();
+    let mut used = connect(&path).unwrap();
+    write::empty_wal(&mut used);
+    crate::cache::triage::durable(&mut used, |_| Ok(())).unwrap();
+    let other = connect(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let waiting = [new, used].map(|conn| {
+        std::thread::spawn(move || {
+            let done = conn.execute_batch("BEGIN IMMEDIATE; COMMIT");
+            (done, BUSY_SINCE.get().expect("it waited").1)
+        })
+    });
+    std::thread::sleep(BUSY_SAID + std::time::Duration::from_millis(500));
+    other.execute_batch("COMMIT").unwrap();
+    for (which, waited) in ["new", "used"].into_iter().zip(waiting) {
+        let (done, said) = waited.join().unwrap();
+        assert!(done.is_ok(), "{which}: {done:?}");
+        assert!(said, "{which}: the log has it");
+    }
+}
+
+/// #781: a sync copies the WAL into the file before it truncates it, which
+/// takes the write lock: here while the truncation waits for this
+/// process's read that runs.
+#[tokio::test]
+async fn a_sync_copies_the_wal_before_it_takes_the_lock() {
+    let dir = Dir::new("copy-first");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let (started, reading) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let reader = cache.clone();
+    let read = tokio::spawn(async move { reader.hold_reader(started, held).await });
+    reading.await.unwrap();
+    let size = || std::fs::metadata(cache.path()).unwrap().len();
+    let before = size();
+    // 200 KB: under the 1,000 pages at which SQLite copies by itself.
+    let mut p = pr(1, 1, "a", 10);
+    p.body = "word ".repeat(40_000);
+    let writer = cache.clone();
+    let sync = tokio::spawn(async move {
+        writer
+            .record_section_fetch(fetch("s", 100, true, vec![p]))
+            .await
+    });
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while size() < before + 200_000 && Instant::now() < end {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (copied, done) = (size() - before, sync.is_finished());
+    release.send(()).unwrap();
+    read.await.unwrap().unwrap();
+    sync.await.unwrap().unwrap();
+    assert!(copied >= 200_000, "{copied} bytes copied");
+    assert!(!done, "the truncation waited for the read");
+}
+
+/// #781: the pages of a burst leave the lock free for some milliseconds:
+/// a wait looks often enough to find one such gap, and ends in the end.
+#[test]
+fn a_wait_looks_often_and_ends() {
+    assert!(
+        BUSY_LOOK <= std::time::Duration::from_millis(4),
+        "the shortest gap seen"
+    );
+    let start = std::time::Instant::now();
+    assert!(look_again(0));
+    let began = BUSY_SINCE.get().unwrap().0;
+    assert!(began >= start);
+    // A wait that began `BUSY_WAIT` ago is over.
+    if let Some(long_ago) = std::time::Instant::now().checked_sub(BUSY_WAIT) {
+        BUSY_SINCE.set(Some((long_ago, true)));
+        assert!(!look_again(1));
+        // The next wait begins anew.
+        assert!(look_again(0));
+        assert!(look_again(1));
+    }
+}
+
 /// Wall clock: CI runs it alone, after the other tests (NEX-54). Beside
 /// them it shares the CPU, and shared runners vary.
 #[tokio::test]

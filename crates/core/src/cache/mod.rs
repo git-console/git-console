@@ -2380,8 +2380,52 @@ pub(super) type WalGate = tokio::sync::RwLock<()>;
 /// a few big syncs (live check, 2026-09-28).
 pub const WAL_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 
-/// How long a write waits for another process's lock.
-pub(super) const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(5_000);
+/// How long a write waits for another process's lock (#781). One list of
+/// 900 changed PRs holds it for 3 s, and for 20 s on a loaded machine.
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A wait longer than this is in the log.
+const BUSY_SAID: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long one look for the lock waits for the next. SQLite's own wait
+/// (`busy_timeout`) looks every 100 ms: between the pages of a burst the
+/// lock is free for 4 to 25 ms, so it missed each gap and met them all.
+const BUSY_LOOK: std::time::Duration = std::time::Duration::from_millis(2);
+
+thread_local! {
+    /// When this thread's wait for the lock began, and whether the log has it.
+    static BUSY_SINCE: std::cell::Cell<Option<(std::time::Instant, bool)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// SQLite found the lock taken, `looks` times before in this wait: look
+/// again (`true`), until `BUSY_WAIT` is over.
+fn look_again(looks: i32) -> bool {
+    let now = std::time::Instant::now();
+    let (since, said) = BUSY_SINCE
+        .get()
+        .filter(|_| looks > 0)
+        .unwrap_or((now, false));
+    let waited = now - since;
+    let say = !said && waited >= BUSY_SAID;
+    if say {
+        tracing::warn!(
+            waited_ms = waited.as_millis() as u64,
+            "waiting for another ngt that writes to the cache"
+        );
+    }
+    BUSY_SINCE.set(Some((since, said || say)));
+    if waited >= BUSY_WAIT {
+        return false;
+    }
+    std::thread::sleep(BUSY_LOOK);
+    true
+}
+
+/// Wait for another process's lock (`look_again`).
+pub(super) fn wait_when_busy(conn: &mut Connection) -> rusqlite::Result<()> {
+    conn.busy_handler(Some(look_again))
+}
 
 /// Every commit but `triage::durable`'s: a sync can read it again.
 /// `fullfsync` first: where the second fails, the first still holds.
@@ -2395,7 +2439,8 @@ const DURABLE_CHECKPOINTS: &str = "PRAGMA checkpoint_fullfsync = ON;";
 
 fn connect(path: &Path) -> Result<Connection> {
     create_private_file(path)?;
-    let conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
+    let mut conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
+    wait_when_busy(&mut conn).map_err(|e| Error::cache("set the busy wait", e))?;
     // `secure_delete`: a deleted row's text is overwritten, not left in
     // free pages; the cache holds private-repo text (NEX-83).
     conn.execute_batch(&format!(
@@ -2403,11 +2448,9 @@ fn connect(path: &Path) -> Result<Connection> {
          {USUAL_DURABILITY}
          {DURABLE_CHECKPOINTS}
          PRAGMA foreign_keys = ON;
-         PRAGMA busy_timeout = {};
          PRAGMA temp_store = MEMORY;
          PRAGMA journal_size_limit = {WAL_LIMIT_BYTES};
-         PRAGMA secure_delete = ON;",
-        BUSY_WAIT.as_millis()
+         PRAGMA secure_delete = ON;"
     ))
     .map_err(|e| Error::cache("set pragmas", e))?;
     Ok(conn)
@@ -2417,13 +2460,12 @@ fn connect(path: &Path) -> Result<Connection> {
 /// a read job that writes fails instead of racing the writer. In WAL mode
 /// it reads the last committed state and never blocks the writer.
 fn connect_reader(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path).map_err(|e| Error::cache("open the reader", e))?;
+    let mut conn = Connection::open(path).map_err(|e| Error::cache("open the reader", e))?;
+    wait_when_busy(&mut conn).map_err(|e| Error::cache("set the busy wait", e))?;
     conn.execute_batch(&format!(
         "PRAGMA query_only = ON;
          {DURABLE_CHECKPOINTS}
-         PRAGMA busy_timeout = {};
-         PRAGMA temp_store = MEMORY;",
-        BUSY_WAIT.as_millis()
+         PRAGMA temp_store = MEMORY;"
     ))
     .map_err(|e| Error::cache("set reader pragmas", e))?;
     Ok(conn)

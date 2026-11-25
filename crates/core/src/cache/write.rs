@@ -4002,7 +4002,7 @@ fn rewrite_indexes(tx: &Connection, indexes: &[&str]) -> Result<()> {
 
 /// After a prune that deleted rows, empty the WAL: until then it still
 /// holds the old copies of the pages, with the pruned text (NEX-83).
-fn after_prune(conn: &Connection, deleted: usize) {
+fn after_prune(conn: &mut Connection, deleted: usize) {
     if deleted > 0 {
         empty_wal(conn);
     }
@@ -4022,7 +4022,15 @@ thread_local! {
 /// short job), never for another process: when another process reads,
 /// this returns and a later checkpoint does it; the cache thread must not
 /// stall.
-pub(super) fn empty_wal(conn: &Connection) {
+///
+/// A truncating checkpoint holds the write lock while it copies the WAL
+/// and the drive writes it out (`checkpoint_fullfsync`): 37 MB held it for
+/// up to 12.6 s on a busy disk (#781). A passive one holds no lock that
+/// another connection waits for; it copies first, so little is left.
+pub(super) fn empty_wal(conn: &mut Connection) {
+    if let Err(e) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+        tracing::warn!("cannot copy the WAL: {e}");
+    }
     let gate = WAL_GATE.with(|g| g.borrow().clone());
     // It waits for the read that runs, never for reads that come after.
     let _whole = gate.as_ref().map(|g| g.blocking_write());
@@ -4037,7 +4045,7 @@ pub(super) fn empty_wal(conn: &Connection) {
         Ok(_) => tracing::debug!("the WAL is in use; a later checkpoint empties it"),
         Err(e) => tracing::warn!("cannot empty the WAL: {e}"),
     }
-    if let Err(e) = conn.busy_timeout(super::BUSY_WAIT) {
+    if let Err(e) = super::wait_when_busy(conn) {
         tracing::warn!("cannot set the busy wait back: {e}");
     }
 }

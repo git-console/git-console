@@ -2345,6 +2345,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A CLI command no longer fails with "database is locked" while the TUI
+  stores a big list (#781), nor the TUI while another ngt does. A write
+  looks for the lock every 2 ms, not every 100 ms, and waits up to 30 s
+  for it, not 5 s; the log says so after 5 s. The checkpoint after a sync
+  copies the write-ahead log before it takes the write lock: on a busy disk
+  it held the lock for up to 12 s.
 - A sync of landed commits that started before the stored one, such as a
   slow one of another ngt, changes nothing any more (NEX-277): it replaced
   the times, the error, the runs lists' ETags, the chain and the releases.
