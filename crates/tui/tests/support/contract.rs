@@ -1084,18 +1084,22 @@ const W: u16 = 80;
 const H: u16 = 24;
 
 thread_local! {
-    /// The checks draw at 120x30, the preview below the rows (#642).
-    static PANE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The checks draw at this size, the preview below the rows (#642).
+    static PANE: std::cell::Cell<Option<(u16, u16)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The size most checks draw at.
 fn size() -> (u16, u16) {
-    if PANE.get() { (120, 30) } else { (W, H) }
+    PANE.get().unwrap_or((W, H))
 }
 
 /// The preview stays only for the checks with the pane.
 fn paned(h: Harness) -> Harness {
-    if PANE.get() { h } else { h.no_preview() }
+    if PANE.get().is_some() {
+        h
+    } else {
+        h.no_preview()
+    }
 }
 
 fn small(h: &Harness) -> Shot {
@@ -1959,12 +1963,16 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
 
 /// The breaks of `views`, each in its own thread; `pane`: with the
 /// preview below the rows.
-fn breaks(views: Vec<&'static View>, pane: bool) -> Vec<(&'static str, &'static str, String)> {
+fn breaks(
+    views: Vec<&'static View>,
+    pane: Option<(u16, u16)>,
+) -> Vec<(&'static str, &'static str, String)> {
     let run = move |v: &'static View| -> Vec<(&'static str, &'static str, String)> {
         PANE.set(pane);
         CHECKS
             .iter()
-            .filter(|(id, _)| !pane || !NOT_PANED.contains(id))
+            .filter(|(id, _)| pane.is_none() || !NOT_PANED.contains(id))
+            .filter(|(id, _)| pane.is_none_or(|s| s.1 < 35) || !NOT_LARGE.contains(id))
             .filter_map(|(id, check)| {
                 let done = std::panic::catch_unwind(|| check(v)).unwrap_or_else(|p| {
                     let why = p
@@ -1988,48 +1996,54 @@ fn breaks(views: Vec<&'static View>, pane: bool) -> Vec<(&'static str, &'static 
 
 /// The views whose preview takes the place of `preview::place`.
 const PANED: &[&str] = &[
-    "list", "issues", "next", "landed", "health", "activity", "by PR", "search", "ci board",
-    "overlap",
+    "list", "issues", "triage", "next", "landed", "health", "activity", "by PR", "search",
+    "ci board", "overlap",
 ];
 
 /// Checks with nothing to say with the pane on: one shows it itself, and
 /// a pane not read yet has nothing for `J` to scroll.
 const NOT_PANED: &[&str] = &["3 pane", "13 footer"];
 
-/// #642: the same contract at 120x30, where the preview is below the
-/// rows and they are fewer.
+/// Checks of the row under the list that holds the applied `/`: the large
+/// header, from 35 rows, has it in its `filter` row.
+const NOT_LARGE: &[&str] = &["9 slash", "10 no match"];
+
+/// #642: the same contract where the preview is below the rows and they
+/// are fewer: at the least size, and at the first with the large header.
 #[test]
 fn every_view_keeps_the_contract_with_the_pane_below() {
     let views: Vec<_> = VIEWS.iter().filter(|v| PANED.contains(&v.name)).collect();
     assert_eq!(views.len(), PANED.len());
-    // The pane is on in each.
-    PANE.set(true);
-    for v in &views {
-        let s = small(&filled(v, &items()));
-        let rule = |l: &String| {
-            let rule = l.trim_end_matches('▾');
-            l.chars().count() == 120 && rule.chars().all(|c| c == '─')
-        };
-        assert!(
-            s.lines.iter().any(rule),
-            "{}: no pane\n{}",
-            v.name,
-            s.text()
-        );
+    for size in [(120, 30), (120, 35)] {
+        // The pane is on in each.
+        PANE.set(Some(size));
+        for v in &views {
+            let s = small(&filled(v, &items()));
+            let rule = |l: &String| {
+                let rule = l.trim_end_matches('▾');
+                l.chars().count() == 120 && rule.chars().all(|c| c == '─')
+            };
+            assert!(
+                s.lines.iter().any(rule),
+                "{} at {size:?}: no pane\n{}",
+                v.name,
+                s.text()
+            );
+        }
+        PANE.set(None);
+        let wrong: Vec<String> = breaks(views.clone(), Some(size))
+            .iter()
+            .map(|(v, id, why)| format!("=== {v} at {size:?}, {id}: {why}"))
+            .collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
     }
-    PANE.set(false);
-    let wrong: Vec<String> = breaks(views, true)
-        .iter()
-        .map(|(v, id, why)| format!("=== {v}, {id}: {why}"))
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
 /// Every check, over every view; each break must be in `KNOWN`, and each
 /// of `KNOWN` must break.
 #[test]
 fn every_view_with_rows_keeps_the_contract() {
-    let broken = breaks(VIEWS.iter().collect(), false);
+    let broken = breaks(VIEWS.iter().collect(), None);
     let known = |view: &str, id: &str| KNOWN.iter().any(|(v, i, _)| (*v, *i) == (view, id));
     let mut wrong: Vec<String> = broken
         .iter()

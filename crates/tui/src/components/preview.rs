@@ -2,8 +2,8 @@
 //! terminals, as in gh-dash, and below it from 120 to 149 columns (#642,
 //! founder 2026-11-24). The keys stay on the list. Every view with
 //! a pane uses this one (founder, 2026-11-05): the PR list, landed,
-//! activity, `:next`, search, overlap and the CI board; `split` places
-//! it the same way in each.
+//! activity, `:next`, search, overlap, the CI board, the issues and the
+//! Triage tab; `place` places it the same way in each.
 //!
 //! On the PR list its facts come from the list's row, so the pane and
 //! the row never disagree; the description, the checks and the merge
@@ -94,8 +94,7 @@ pub fn room(size: (u16, u16)) -> bool {
 /// The list's and the pane's places in `body`, with the rule between
 /// them drawn. From `BESIDE` columns the pane is at the right (`split`);
 /// under it the pane is below and takes a third of the rows (#642).
-/// Every view with a pane places it here; the Triage tab, which builds
-/// its pane in one column, uses `split`.
+/// Every view with a pane places it here.
 pub fn place(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
     if body.width >= BESIDE {
         return split(frame, body, t);
@@ -117,7 +116,7 @@ pub fn place(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
 /// The list and the pane at its right, with the rule between them drawn:
 /// the list keeps `LIST_KEEPS` columns, the pane takes two fifths, at
 /// most `WIDEST`.
-pub fn split(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
+fn split(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
     let w = (body.width * 2 / 5)
         .min(body.width.saturating_sub(LIST_KEEPS + 1))
         .min(WIDEST);
@@ -670,8 +669,8 @@ impl Preview {
         self.retry();
     }
 
-    /// Another row is on screen: its pane starts at the top (NEX-422,
-    /// a view that draws its pane with `render_top` and no key).
+    /// Another row is on screen: its pane starts at the top (a view that
+    /// reads its own text, `render_text`; NEX-422).
     pub fn to_top(&self) {
         self.scroll.set(0);
         self.scroll_in.set(Shape::default());
@@ -1814,25 +1813,30 @@ impl Top {
 }
 
 /// `line` begins a fact: it does not go on with the one above, as the
-/// wrapped rows and the empty labels of `fact` do.
+/// wrapped rows and the empty labels of a `fact` do (the Triage tab's
+/// labels are longer). `padded`'s lead is one cell.
 fn starts(line: &Line<'_>) -> bool {
     line.spans
         .first()
-        .is_none_or(|s| s.content.len() != LABEL + 1 || !s.content.trim().is_empty())
+        .is_none_or(|s| s.content.len() <= LABEL || !s.content.trim().is_empty())
 }
 
-/// One list of facts in two columns, of the same height as near as whole
-/// facts allow. A blank row starts the second column (a check's streaks).
+/// One list of facts in two columns, the taller one as short as whole
+/// facts allow, the left of two such. A blank row starts the second
+/// column (a check's streaks).
 fn halves(mut facts: Vec<Line<'static>>) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
     if let Some(at) = facts.iter().position(|l| line_width(l) == 0) {
         let mut right = facts.split_off(at);
         right.remove(0);
         return (facts, right);
     }
-    let half = facts.len().div_ceil(2);
-    let at = (half..facts.len())
-        .find(|&i| starts(&facts[i]))
-        .unwrap_or(facts.len());
+    let len = facts.len();
+    let at = (1..len)
+        .filter(|&i| starts(&facts[i]))
+        .chain([len])
+        .rev()
+        .min_by_key(|&at| at.max(len - at))
+        .unwrap_or(len);
     let right = facts.split_off(at);
     (facts, right)
 }
@@ -1899,20 +1903,23 @@ fn title_row(
     };
     let text = clean(&title.text);
     let whole = padded(&Line::styled(text.clone(), t.title), cols);
-    let [r] = refs.as_slice() else {
-        // A ref of more than one row was there first.
-        return if title.late {
-            refs
-        } else {
-            whole.into_iter().chain(refs).collect()
-        };
+    let Some((r, rest)) = refs.split_first() else {
+        return if title.late { refs } else { whole };
     };
+    // A ref of more than one row was there first.
+    if title.late && !rest.is_empty() {
+        return refs;
+    }
     let room = cols.saturating_sub(line_width(r) + 2);
     if let [line] = whole.as_slice()
         && line_width(line) <= room
     {
         let at = line_width(line) + 2;
-        return columns(whole, refs, at);
+        let rest = rest.to_vec();
+        return columns(whole, vec![r.clone()], at)
+            .into_iter()
+            .chain(rest)
+            .collect();
     }
     if !title.late {
         return whole.into_iter().chain(refs).collect();

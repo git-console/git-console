@@ -410,7 +410,6 @@ pub struct IssuesView {
     /// The description's rows for an issue, a width and a theme.
     body: RefCell<Option<Body>>,
     wait: super::status::Wait,
-    size: Cell<(u16, u16)>,
     /// The Triage tab, the last tab (NEX-424).
     triage: super::triage::TriageTab,
 }
@@ -467,7 +466,6 @@ impl IssuesView {
             read: None,
             body: RefCell::new(None),
             wait: super::status::Wait::default(),
-            size: Cell::new((0, 0)),
             triage,
         }
     }
@@ -534,7 +532,7 @@ impl IssuesView {
     }
 
     fn preview_room(&self) -> bool {
-        super::preview::room(self.size.get())
+        self.pane.room()
     }
 
     fn preview_on(&self) -> bool {
@@ -2292,8 +2290,6 @@ impl Component for IssuesView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
-        let screen = frame.area();
-        self.size.set((screen.width, screen.height));
         if self.on_triage() {
             let banner = self.triage.banner(ctx);
             let [title, banner_area, body] = Layout::vertical([

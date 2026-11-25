@@ -966,7 +966,8 @@ actionable.
   state check names the view's own words (`View::empty`) and the status
   place: words found anywhere in the frame also sit in a header, and the
   check cannot fail. A view with the shared preview is in `PANED` too:
-  the checks run again at 120x30 with the pane below (#642).
+  the checks run again at 120x30 and 120x35 with the pane below (#642,
+  #735).
 - A view that keeps its cursor by key reads the chosen key before it
   takes new data: the rows still index the old data (overlap read them
   over the new map and panicked).

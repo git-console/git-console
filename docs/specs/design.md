@@ -637,8 +637,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   rule above a pane with no foot (Health), or of the rule beside it. A resize over 150 columns keeps the cursor and the
   list's first row (it moves only as far as the cursor needs), and the
   pane's place: the same share of the facts or of the text, and the same
-  row again at the first width. The Triage tab builds its pane in one
-  column and keeps it at the right.
+  row again at the first width. The Triage tab (#735) leaves its
+  WHO SPOKE head and the words "after it opened" out here, and has Type
+  and Assign in one row: with eight rows of facts or fewer, one row of
+  the issue's text shows in the smallest pane. What ngt does not know of
+  the issue is a row above its facts. Its WHY takes its widest value
+  here, up to half of what it shares with the title.
 - Preview pane on the PR list from 120 columns and 30 rows: the
   selected PR beside the list or below it, as in gh-dash. The
   title in bold, then the ref, author, state and age (muted); facts

@@ -492,14 +492,21 @@ struct Widest {
     repo: usize,
     number: usize,
     reporter: usize,
+    why: usize,
 }
+
+/// WHY's cells where the pane is beside the list, at most.
+const WHY_CAP: usize = 24;
 
 /// The lead: the cursor (or a mark), WAIT (4) and two spaces.
 const LEAD: usize = 7;
 const LAST_W: usize = 11;
 
 impl Columns {
-    fn of(total: u16, one_repo: bool, w: Widest) -> Self {
+    /// `whole`: no pane beside the list, so WHY takes its widest value, up
+    /// to half of what it shares with the title (#735): a staged row's
+    /// writes come last in it.
+    fn of(total: u16, whole: bool, one_repo: bool, w: Widest) -> Self {
         let total = usize::from(total);
         let mut c = Self {
             repo: if one_repo { 0 } else { w.repo.clamp(4, 14) },
@@ -527,7 +534,11 @@ impl Columns {
             c.repo = 0;
         }
         let left = total.saturating_sub(fixed(&c));
-        c.why = (left / 3).clamp(10, 24).min(left.saturating_sub(12));
+        c.why = (left / 3).clamp(10, WHY_CAP);
+        if whole && left / 2 > WHY_CAP {
+            c.why = c.why.max(w.why.min(left / 2));
+        }
+        c.why = c.why.min(left.saturating_sub(12));
         c.title = left.saturating_sub(c.why + 1);
         c
     }
@@ -577,7 +588,7 @@ pub struct TriageTab {
     first_tab: Option<String>,
     note: Option<Message>,
     edit: Option<EditFor>,
-    pane: super::preview::Preview,
+    pane: Pane,
     pub(super) read_only: bool,
     /// The viewer's login, for "me".
     pub(super) viewer: Option<String>,
@@ -659,7 +670,7 @@ impl TriageTab {
             first_tab: None,
             note: None,
             edit: None,
-            pane: super::preview::Preview::default(),
+            pane: Pane::default(),
             read_only: false,
             viewer: None,
             now_ms: Cell::new(0),
@@ -793,6 +804,8 @@ impl TriageTab {
             .take()
             .or_else(|| self.selected().map(|r| r.issue.id.clone()));
         let before = self.cursor.selected();
+        // An answer can change the issue's words.
+        self.pane.text.take();
         self.slots.clear();
         self.rows.clear();
         self.row_slot.clear();
@@ -812,6 +825,7 @@ impl TriageTab {
                 w.reporter = w.reporter.max(width(
                     r.issue.record.author_login.as_deref().unwrap_or("ghost"),
                 ));
+                w.why = w.why.max(super::columns::cells(&why_text(r).0));
             }
         }
         let on_reporter = !q.on_reporter.is_empty() || q.on_reporter_unknown > 0;
@@ -2310,6 +2324,155 @@ fn fact(label: &str, value: Vec<Span<'static>>, cols: usize, t: &Theme) -> Vec<L
         .collect()
 }
 
+/// The pane: its scroll, the issue it shows and that issue's text.
+#[derive(Default)]
+struct Pane {
+    draw: super::preview::Preview,
+    of: std::cell::RefCell<Option<IssueId>>,
+    text: std::cell::RefCell<Option<PaneText>>,
+}
+
+/// An issue's text in the pane, wrapped once: each wrap costs more than
+/// a frame has (NEX-55).
+struct PaneText {
+    id: IssueId,
+    cols: usize,
+    stamp: u32,
+    /// Its ages read the same at these times.
+    now_ms: std::ops::Range<i64>,
+    rows: std::rc::Rc<Vec<Line<'static>>>,
+}
+
+impl Pane {
+    fn text(&self, row: &Row, ctx: &Ctx<'_>, cols: usize) -> std::rc::Rc<Vec<Line<'static>>> {
+        let (id, stamp) = (&row.issue.id, ctx.theme.stamp());
+        if let Some(kept) = self.text.borrow().as_ref().filter(|k| {
+            k.id == *id && k.cols == cols && k.stamp == stamp && k.now_ms.contains(&ctx.now_ms)
+        }) {
+            return kept.rows.clone();
+        }
+        let (rows, until) = pane_text(row, ctx, cols);
+        let rows = std::rc::Rc::new(rows);
+        self.text.replace(Some(PaneText {
+            id: id.clone(),
+            cols,
+            stamp,
+            now_ms: ctx.now_ms..until,
+            rows: rows.clone(),
+        }));
+        rows
+    }
+}
+
+/// The most lines of a description and of one comment in the pane, and
+/// the most rows they take: GitHub's limit is 65,536 characters, which
+/// can be one line.
+const BODY_LINES: usize = 40;
+const BODY_ROWS: usize = 200;
+const WORDS_LINES: usize = 8;
+const WORDS_ROWS: usize = 40;
+
+/// `text` in `out`, wrapped, up to `most` lines and rows; a mark says
+/// that more is not shown. Hidden characters are counted at each line.
+fn host_text(
+    out: &mut Vec<Line<'static>>,
+    text: &str,
+    most: (usize, usize),
+    cols: usize,
+    t: &Theme,
+) {
+    let (lines, rows) = most;
+    let from = out.len();
+    let mut cut = text.lines().nth(lines).is_some();
+    // The hidden characters of a line that is not shown whole.
+    let mut unshown = 0;
+    let mark = |hidden: usize| {
+        let words = format!(" {} {hidden}", t.icons.hidden);
+        (hidden > 0).then(|| Span::styled(words, t.warn))
+    };
+    for l in text.lines().take(lines) {
+        let left = rows.saturating_sub(out.len() - from);
+        if left == 0 {
+            cut = true;
+            break;
+        }
+        let hidden = ngt_core::text::hidden_chars(l, false);
+        // Enough for the rows left, also when half of it has no cell.
+        let end = l.char_indices().nth(2 * left * cols).map(|(i, _)| i);
+        let mut spans = vec![Span::raw(clean(&l[..end.unwrap_or(l.len())]))];
+        spans.extend(mark(hidden).filter(|_| end.is_none()));
+        let mut wrapped = padded(&Line::from(spans), cols);
+        if end.is_some() || wrapped.len() > left {
+            wrapped.truncate(left);
+            unshown = hidden;
+            cut = true;
+        }
+        out.extend(wrapped);
+        if unshown > 0 || end.is_some() {
+            break;
+        }
+    }
+    if cut {
+        let words = format!(" {} more not shown", t.icons.ellipsis);
+        let mut spans = vec![Span::styled(words, t.muted)];
+        spans.extend(mark(unshown));
+        out.push(Line::from(spans));
+    }
+}
+
+/// The text under the pane's facts: the description, the last words; and
+/// the time until which its ages read the same.
+fn pane_text(row: &Row, ctx: &Ctx<'_>, cols: usize) -> (Vec<Line<'static>>, i64) {
+    let (t, now) = (ctx.theme, ctx.now_ms);
+    let mut until = i64::MAX;
+    let r = &row.issue.record;
+    let mut lines = Vec::new();
+    let body = r.body.as_deref().unwrap_or_default();
+    if body.trim().is_empty() {
+        lines.push(Line::styled(" No description.", t.muted));
+    } else {
+        host_text(&mut lines, body, (BODY_LINES, BODY_ROWS), cols, t);
+    }
+    let words: Vec<(&ngt_core::triage::Said, &str)> = row
+        .facts
+        .recent
+        .iter()
+        .filter_map(|(id, body)| {
+            let s = row.facts.said.iter().find(|s| s.node_id == *id)?;
+            (s.kind != ngt_proto::AuthorKind::Bot).then_some((s, body.as_str()))
+        })
+        .collect();
+    if !words.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(section_head("LAST WORDS", "", cols, t));
+        for (s, body) in words {
+            until = until.min(ngt_core::time::age_changes_at(now, s.at_ms));
+            let who = ngt_core::triage::Who::word(match s.association.as_str() {
+                "OWNER" | "MEMBER" | "COLLABORATOR" => Who::Member,
+                _ if s.login == r.author_login => Who::Reporter,
+                _ => Who::Other,
+            });
+            lines.extend(padded(
+                &Line::styled(
+                    format!(
+                        "{} ({who}) \u{b7} {}",
+                        clean(s.login.as_deref().unwrap_or("ghost")),
+                        ago(now, s.at_ms)
+                    ),
+                    t.muted,
+                ),
+                cols,
+            ));
+            if s.minimized {
+                lines.push(Line::styled(" hidden on GitHub", t.faint));
+                continue;
+            }
+            host_text(&mut lines, body, (WORDS_LINES, WORDS_ROWS), cols, t);
+        }
+    }
+    (lines, until)
+}
+
 /// WAIT's text and tone: warn from `warn_ms`, alert from `alert_ms`.
 fn wait_cell(row: &Row, q: &Queue, now: i64, t: &Theme) -> (String, Style) {
     // Not known whether it still waits (#645): never a wait that grows.
@@ -2473,13 +2636,13 @@ impl TriageTab {
         }
         let (list, pane) = match self.selected() {
             Some(row) if pane_on => {
-                let (list, pane) = super::preview::split(frame, area, t);
+                let (list, pane) = super::preview::place(frame, area, t);
                 (list, Some((pane, row)))
             }
             _ => (area, None),
         };
         if let Some((pane, row)) = pane {
-            self.render_pane(frame, pane, row, q, ctx);
+            self.render_pane(frame, pane, row, ctx);
         }
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(list);
@@ -2512,7 +2675,8 @@ impl TriageTab {
         };
         self.viewport.set(view);
         let one_repo = q.triaged() == 1;
-        let c = Columns::of(list.width, one_repo, self.widest);
+        let whole = list.width == area.width;
+        let c = Columns::of(list.width, whole, one_repo, self.widest);
         frame.render_widget(header_line(&c, t), head);
         let lines: Vec<Line<'static>> = view
             .range()
@@ -2706,11 +2870,39 @@ impl TriageTab {
         out
     }
 
-    /// The pane: who spoke, the facts, the description, the last words.
-    fn render_pane(&self, frame: &mut Frame, area: Rect, row: &Row, q: &Queue, ctx: &Ctx<'_>) {
+    /// The pane: who spoke, the facts, how old they are, the description,
+    /// the last words.
+    fn render_pane(&self, frame: &mut Frame, area: Rect, row: &Row, ctx: &Ctx<'_>) {
+        let widths = super::preview::Cols::of(area.width);
+        let top = super::preview::Top {
+            title: Some(row.issue.record.title.clone()),
+            lines: self.pane_facts(row, ctx, widths),
+            size: None,
+            size_later: false,
+        };
+        let age = format!("data from {}", ago(ctx.now_ms, row.facts_at_ms));
+        // Another issue shows from its top.
+        if self.pane.of.borrow().as_ref() != Some(&row.issue.id) {
+            self.pane.of.replace(Some(row.issue.id.clone()));
+            self.pane.draw.to_top();
+        }
+        let text = self.pane.text(row, ctx, widths.whole);
+        self.pane
+            .draw
+            .render_text(frame, area, top, (age, String::new()), text, ctx);
+    }
+
+    /// The ref line, then the facts: one list in a pane at the right, two
+    /// columns of it in a pane below the rows (#735).
+    fn pane_facts(
+        &self,
+        row: &Row,
+        ctx: &Ctx<'_>,
+        widths: super::preview::Cols,
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
-        let cols = usize::from(area.width);
+        let (cols, below) = (widths.fact, widths.two());
         let r = &row.issue.record;
         let j = &row.judged;
         let mut lines = Vec::new();
@@ -2728,8 +2920,14 @@ impl TriageTab {
             parts.push("first-time contributor".into());
         }
         parts.push(ago(now, r.created_at_ms));
-        lines.extend(padded(&Line::styled(parts.join(" \u{b7} "), t.muted), cols));
-        lines.push(Line::raw(""));
+        let whole = widths.whole;
+        lines.extend(padded(
+            &Line::styled(parts.join(" \u{b7} "), t.muted),
+            whole,
+        ));
+        if !below {
+            lines.push(Line::raw(""));
+        }
         if row.known != Known::Current {
             let words = match row.known {
                 Known::NotRead => format!(
@@ -2739,18 +2937,28 @@ impl TriageTab {
                 Known::Left => "Not open now: it closed, moved or was deleted.".into(),
                 _ => "GitHub updated it since ngt read it: who spoke last is not known.".into(),
             };
-            lines.extend(padded(&Line::styled(words, t.warn), cols));
-            lines.push(Line::raw(""));
+            lines.extend(padded(&Line::styled(words, t.warn), whole));
+            if !below {
+                lines.push(Line::raw(""));
+            }
         }
-        lines.push(section_head("WHO SPOKE", "", cols, t));
+        // Below the rows each row counts: no head, and no blank row in the
+        // facts, so the two columns are of one height.
+        lines.push(if below {
+            Line::raw("")
+        } else {
+            section_head("WHO SPOKE", "", cols, t)
+        });
         let member = match (&j.first_reply, j.member_known) {
             (_, false) => vec![Span::styled(
                 "member reply: not known (older comments or events not read)",
                 t.muted,
             )],
             (ngt_core::triage::FirstReply::Yes { login, at_ms }, _) => {
+                // In half a pane the two fit one row without the words.
+                let after = if below { "" } else { " after it opened" };
                 let mut s = vec![Span::raw(format!(
-                    "first {} +{} after it opened",
+                    "first {} +{}{after}",
                     clean(login),
                     age(*at_ms, r.created_at_ms)
                 ))];
@@ -2812,7 +3020,9 @@ impl TriageTab {
             said.push_str(&format!(" \u{b7} {unread} older not read"));
         }
         lines.extend(fact("Comments", vec![Span::raw(said)], cols, t));
-        lines.push(Line::raw(""));
+        if !below {
+            lines.push(Line::raw(""));
+        }
         if r.labels_total > 0 {
             let names: Vec<String> = r.labels.iter().map(|l| clean(&l.name)).collect();
             lines.extend(fact(
@@ -2827,7 +3037,6 @@ impl TriageTab {
             Some(None) => Span::styled("not set", t.muted),
             None => Span::styled(super::status::NOT_KNOWN, t.muted),
         };
-        lines.extend(fact("Type", vec![kind], cols, t));
         let assign = if r.assignees_total == 0 {
             Span::styled("nobody", t.muted)
         } else {
@@ -2839,7 +3048,14 @@ impl TriageTab {
                     .join(" \u{b7} "),
             )
         };
-        lines.extend(fact("Assign", vec![assign], cols, t));
+        if below {
+            // One row of two short facts: the text keeps one.
+            let both = vec![kind, Span::styled(" \u{b7} assign ", t.faint), assign];
+            lines.extend(fact("Type", both, cols, t));
+        } else {
+            lines.extend(fact("Type", vec![kind], cols, t));
+            lines.extend(fact("Assign", vec![assign], cols, t));
+        }
         if let Some(f) = &r.fixes
             && f.total > 0
         {
@@ -2856,7 +3072,9 @@ impl TriageTab {
         }
         for (i, s) in row.similar.iter().enumerate() {
             lines.extend(fact(
-                if i == 0 { "Similar" } else { "" },
+                // Below the rows each starts a fact: the columns can part
+                // between two.
+                if i == 0 || below { "Similar" } else { "" },
                 vec![
                     Span::raw(format!("#{} {}", s.number, clean(&s.title))),
                     Span::styled(format!(" {}", s.standing), t.muted),
@@ -2870,7 +3088,8 @@ impl TriageTab {
             if let Some(why) = &s.rationale {
                 v.push(Span::styled(format!(" \u{b7} {}", clean(why)), t.muted));
             }
-            lines.extend(fact(if i == 0 { "GitHub" } else { "" }, v, cols, t));
+            let label = if i == 0 || below { "GitHub" } else { "" };
+            lines.extend(fact(label, v, cols, t));
         }
         if let Some(repo) = self.repo_of(row) {
             let policy = match repo.creation_policy.as_deref() {
@@ -2890,84 +3109,11 @@ impl TriageTab {
                 t,
             ));
         }
-        lines.extend(padded(
-            &Line::styled(format!("data from {}", ago(now, row.facts_at_ms)), t.muted),
-            cols,
-        ));
-        lines.push(Line::raw(""));
-        lines.push(section_head("DESCRIPTION", "", cols, t));
-        let body = r.body.as_deref().unwrap_or_default();
-        if body.trim().is_empty() {
-            lines.push(Line::styled(" No description.", t.muted));
-        } else {
-            for l in body.lines().take(40) {
-                let hidden = ngt_core::text::hidden_chars(l, false);
-                let mut spans = vec![Span::raw(clean(l))];
-                if hidden > 0 {
-                    spans.push(Span::styled(
-                        format!(" {} {hidden}", t.icons.hidden),
-                        t.warn,
-                    ));
-                }
-                lines.extend(padded(&Line::from(spans), cols));
-            }
-            if body.lines().count() > 40 {
-                lines.push(Line::styled(
-                    format!(" {} more not shown", t.icons.ellipsis),
-                    t.muted,
-                ));
-            }
-        }
-        let words: Vec<(&ngt_core::triage::Said, &str)> = row
-            .facts
-            .recent
-            .iter()
-            .filter_map(|(id, body)| {
-                let s = row.facts.said.iter().find(|s| s.node_id == *id)?;
-                (s.kind != ngt_proto::AuthorKind::Bot).then_some((s, body.as_str()))
-            })
-            .collect();
-        if !words.is_empty() {
-            lines.push(Line::raw(""));
-            lines.push(section_head("LAST WORDS", "", cols, t));
-            for (s, body) in words {
-                let who = ngt_core::triage::Who::word(match s.association.as_str() {
-                    "OWNER" | "MEMBER" | "COLLABORATOR" => Who::Member,
-                    _ if s.login == r.author_login => Who::Reporter,
-                    _ => Who::Other,
-                });
-                lines.extend(padded(
-                    &Line::styled(
-                        format!(
-                            "{} ({who}) \u{b7} {}",
-                            clean(s.login.as_deref().unwrap_or("ghost")),
-                            ago(now, s.at_ms)
-                        ),
-                        t.muted,
-                    ),
-                    cols,
-                ));
-                if s.minimized {
-                    lines.push(Line::styled(" hidden on GitHub", t.faint));
-                    continue;
-                }
-                for l in body.lines().take(8) {
-                    lines.extend(padded(&Line::raw(clean(l)), cols));
-                }
-            }
-        }
-        let _ = q;
-        let top = super::preview::Top {
-            title: Some(r.title.clone()),
-            lines,
-            size: None,
-            size_later: false,
-        };
-        self.pane.render_top(frame, area, top, None, ctx);
+        lines
     }
 
     pub fn scroll_pane(&self, down: bool) {
-        self.pane.scroll(down);
+        self.pane.draw.scroll(down);
     }
 
     /// The open dialog, over the view.

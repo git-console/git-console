@@ -57,7 +57,8 @@ Built (NEX-422):
   fails keeps the pages it stored. A background read is stored once,
   at its end. The first 3 pages go before other background requests.
 - The pane splits where every other view's pane does
-  (`preview::split`): the list keeps 80 columns at 120.
+  (`preview::place`): below the rows from 120 to 149 columns, beside
+  them from 150.
 - Enter opens the issue view (NEX-423); `o` opens the issue in the
   browser.
 
@@ -589,7 +590,12 @@ comments by member, reporter, bot, other), state, type, labels,
 assignees, linked PRs, up to three similar issues (marked "similar",
 never "duplicate"), GitHub's pending suggestions with their confidence
 and reason, the description (folds kept, hidden characters marked) and
-the last three comments that are not a bot's. The keys row lists only
+the last three comments that are not a bot's. The pane shows at most 40
+lines and 200 rows of the description and 8 lines and 40 rows of each
+comment, and says when more is not shown. It takes the place of every
+view's preview (#735, `docs/specs/design.md`): how old the facts are
+stays in its last row below the issues. Another issue shows from its
+top. The keys row lists only
 what the viewer may do here (`viewerCanLabel`, `viewerCanClose`, and so
 on).
 

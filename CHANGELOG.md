@@ -1531,7 +1531,7 @@ tool copies the matching section into the GitHub release notes.
   columns it stays at the right. One `▾` at the pane's edge says that
   more rows follow. `p`, `J` and `K` work as before, and a
   resize keeps the cursor and the preview's scroll. The issues' Triage
-  tab keeps its pane at the right.
+  tab has it too (#735).
 - The CI board has the keys of the lists (NEX-441): Enter opens the PR,
   `C` its checks, `p` the preview. Before, Enter opened the checks and
   `p` the PR. The first `p` says so.
@@ -2319,6 +2319,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The Triage preview shows another issue from its top: it kept the
+  scroll of the issue before (#735). It says when more of a text or of a
+  comment is not shown, and a text at GitHub's limit no longer takes
+  12 ms in each frame.
+- The issues view and its Triage tab list `p` and `J/K` in the header
+  from their first frame (#735).
 - The triage dialog asks GitHub for no saved replies while a stored rate
   limit holds (#740): it shows the config's replies and says why. After a
   read that failed, its next opening asks again; before, the failure stayed

@@ -6374,28 +6374,11 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
         ),
     );
 }
-
-/// NEX-424: the Triage tab with a full queue: 23 repos at their limit of
-/// 100 issues (`triage::REPO_LIMIT`), in every lane, each with ten
-/// comments read, a long description, tags and a staged decision on
-/// some. The queue's arrival, every key with the preview drawn, a mark,
-/// and a picker over the repo's labels.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
-fn a_full_triage_queue_repaints_within_budget() {
-    use ngt_core::session::Update;
+/// `n` rows of triage, `body` and the last comments' `reply` in each.
+fn full_triage(n: usize, body: &str, reply: &str) -> ngt_core::triage::Queue {
     use ngt_core::triage::{Can, RepoState, Rules, Said, Staged, TriageFacts, Write};
     use ngt_proto::{AuthorKind, IssueState};
-    use std::sync::Arc;
-    let _serial = serial();
-    let (mut app, mut term) = queue::app_with_full_list();
-    app.handle_key(KeyEvent::from(KeyCode::Char('I')));
-    app.handle_key(KeyEvent::from(KeyCode::Char('4')));
     const DAY: i64 = 86_400_000;
-    let body = "Since v3.8.0 the PDF invoice no longer shows our EU VAT number. \
-                See https://example.com/a for the steps.\n"
-        .repeat(60);
-    let n = 23 * ngt_core::triage::REPO_LIMIT;
     let rows: Vec<ngt_core::triage::Row> = (0..n)
         .map(|i| {
             let mut issue = full_issue(i);
@@ -6407,7 +6390,7 @@ fn a_full_triage_queue_repaints_within_budget() {
             r.author_association = if i % 9 == 0 { "FIRST_TIMER" } else { "NONE" }.into();
             r.created_at_ms = queue::NOW - (1 + (i % 20) as i64) * DAY;
             r.updated_at_ms = queue::NOW - (i % 20) as i64 * DAY / 2;
-            r.body = Some(body.clone());
+            r.body = Some(body.to_owned());
             let said: Vec<Said> = (0..10)
                 .map(|k| Said {
                     node_id: format!("C_{i}_{k}"),
@@ -6426,7 +6409,7 @@ fn a_full_triage_queue_repaints_within_budget() {
                 comments_total: 10 + (i % 3) as u64,
                 recent: said[7..]
                     .iter()
-                    .map(|s| (s.node_id.clone(), "A long reply. ".repeat(40)))
+                    .map(|s| (s.node_id.clone(), reply.to_owned()))
                     .collect(),
                 said,
                 acts: Vec::new(),
@@ -6483,7 +6466,7 @@ fn a_full_triage_queue_repaints_within_budget() {
             issue_types: Some(vec!["Bug".into(), "Feature".into()]),
         })
         .collect();
-    let q = ngt_core::triage::Queue {
+    ngt_core::triage::Queue {
         lanes,
         on_reporter,
         on_reporter_unknown: 0,
@@ -6496,7 +6479,75 @@ fn a_full_triage_queue_repaints_within_budget() {
         warn_ms: 3 * DAY,
         alert_ms: 7 * DAY,
         window_ms: 30 * DAY,
-    };
+    }
+}
+
+/// #735: the preview below the triage rows, with a description and three
+/// comments at GitHub's limit, each of one line: a new row (its text is
+/// wrapped), the same row scrolled, an answer, and over 150 columns.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_triage_pane_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
+    // Words of one and two cells, and one with a mark.
+    let line = "The PDF \u{2014} the invoice\u{2019}s \u{65e5}\u{672c} e\u{301}tage ";
+    let text: String = line.chars().cycle().take(65_536).collect();
+    let q = full_triage(100, &text, &text);
+    let arrival = ngt_core::session::Update::TriageQueue(std::sync::Arc::new(q));
+    for (w, h) in [(149, 60), (120, 30), (200, 50)] {
+        let (mut app, _) = queue::app_with_full_list();
+        app.handle_key(KeyEvent::from(KeyCode::Char('I')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+        let mut term = queue::sink(w, h);
+        let what = |step: &str| format!("triage pane at {w}x{h}: {step}");
+        let arrivals = timed_arrivals(&mut app, &mut term, &arrival);
+        within_budget(&what("arrival"), arrivals);
+        let mut press = |keys: &[char], runs: usize| -> Vec<Duration> {
+            (0..runs)
+                .map(|i| {
+                    let start = Instant::now();
+                    app.handle_key(KeyEvent::from(KeyCode::Char(keys[i % keys.len()])));
+                    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                    start.elapsed()
+                })
+                .collect()
+        };
+        within_budget(&what("a new row"), press(&['j'], 60));
+        within_budget(&what("scrolled"), press(&['J', 'J', 'J', 'K'], 200));
+        let mut other = queue::sink(if w < 150 { 160 } else { 140 }, h);
+        let resizes = (0..RUNS * 2).map(|i| {
+            let term = if i % 2 == 0 { &mut other } else { &mut term };
+            let start = Instant::now();
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        });
+        within_budget(&what("over 150 columns"), resizes.collect());
+        let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let screen = check.backend().to_string();
+        assert!(screen.contains("The PDF"), "{screen}");
+    }
+}
+
+/// NEX-424: the Triage tab with a full queue: 23 repos at their limit of
+/// 100 issues (`triage::REPO_LIMIT`), in every lane, each with ten
+/// comments read, a long description, tags and a staged decision on
+/// some. The queue's arrival, every key with the preview drawn, a mark,
+/// and a picker over the repo's labels.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_full_triage_queue_repaints_within_budget() {
+    use ngt_core::session::Update;
+    use std::sync::Arc;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('I')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+    let body = "Since v3.8.0 the PDF invoice no longer shows our EU VAT number. \
+                See https://example.com/a for the steps.\n"
+        .repeat(60);
+    let n = 23 * ngt_core::triage::REPO_LIMIT;
+    let q = full_triage(n, &body, &"A long reply. ".repeat(40));
     let waiting = q.waiting();
     assert!(waiting > 1000, "{waiting} rows wait");
     let arrival = Update::TriageQueue(Arc::new(q));

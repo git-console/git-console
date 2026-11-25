@@ -47458,6 +47458,109 @@ mod triage_view {
         open_with(Harness::new(icons), queue(&[]))
     }
 
+    /// Two decisions staged, and what ngt knows of issue `n`.
+    pub(super) fn known(n: u64, known: Known) -> Harness {
+        let q = queue_known(&staged_two(), &[(n, known)]);
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    /// The first issue with `n` similar ones, each of two rows in half a
+    /// pane, and a label.
+    pub(super) fn with_similar(n: u64) -> Harness {
+        let mut q = queue(&[]);
+        let r = &mut q.lanes[0].1[0];
+        r.issue.record.body = Some("The text of the issue.".into());
+        let id = r.issue.id.clone();
+        r.similar = (0..n)
+            .map(|i| Similar {
+                id: id.clone(),
+                full_name: r.issue.record.repo.full_name.clone(),
+                number: 900 + i,
+                title: "Chart labels in the dark theme cannot be read on small screens".into(),
+                standing: "open",
+                updated_at_ms: NOW - DAY,
+            })
+            .collect();
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    /// The first issue with a suggestion of GitHub's for `reason`.
+    pub(super) fn with_reason(reason: &str) -> Harness {
+        let mut q = queue(&[]);
+        q.lanes[0].1[0].facts.suggestions = Some(vec![Suggestion {
+            kind: "label".into(),
+            value: Some("bug".into()),
+            rationale: Some(reason.into()),
+            at_ms: Some(NOW - HOUR),
+        }]);
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    /// The first issue with `n` labels.
+    pub(super) fn with_labels(n: usize) -> Harness {
+        let mut q = queue(&[]);
+        let r = &mut q.lanes[0].1[0].issue.record;
+        r.labels = (0..n)
+            .map(|i| Label {
+                name: format!("area: part {i}"),
+                color: "ededed".into(),
+            })
+            .collect();
+        r.labels_total = n as u64;
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    /// The first issue with `text` and a reply.
+    pub(super) fn with_text(text: &str, reply: &str) -> Harness {
+        let mut q = queue(&[]);
+        let r = &mut q.lanes[0].1[0];
+        r.issue.record.body = Some(text.to_owned());
+        r.facts.recent.truncate(1);
+        r.facts.recent[0].1 = reply.to_owned();
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
+    /// `queue` with 30 lines of text in each issue.
+    pub(super) fn long_queue() -> Queue {
+        let mut q = queue(&[]);
+        for r in q.lanes.iter_mut().flat_map(|(_, rows)| rows) {
+            let n = r.issue.record.number;
+            let text: String = (1..=30).map(|l| format!("line {l} of {n}\n")).collect();
+            r.issue.record.body = Some(text);
+        }
+        q
+    }
+
+    /// On the first issue of NEW; #2221 is after it.
+    pub(super) fn long() -> Harness {
+        let mut h = open_with(Harness::new(IconSet::Unicode), long_queue());
+        h.screen(140, 40);
+        for _ in 0..2 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    /// 60 new issues.
+    pub(super) fn many() -> Harness {
+        let mut q = queue(&[]);
+        let new = q
+            .lanes
+            .iter()
+            .find(|(l, _)| *l == ngt_core::triage::Lane::New)
+            .expect("a lane")
+            .1[0]
+            .clone();
+        let rows = (0..60).map(|i| {
+            let mut r = new.clone();
+            r.issue.record.number = 5000 + i;
+            r.issue.id.number = 5000 + i;
+            r
+        });
+        q.lanes = vec![(ngt_core::triage::Lane::New, rows.collect())];
+        open_with(Harness::new(IconSet::Unicode), q)
+    }
+
     fn sent(h: &mut Harness) -> Vec<Command> {
         std::iter::from_fn(|| h.commands.try_recv().ok()).collect()
     }
@@ -48890,11 +48993,14 @@ mod triage_view {
         let mut h = open(IconSet::Unicode);
         sent(&mut h);
         send_ends(&mut h, &closed_and_locked(&[51]));
-        let screen = h.screen(120, 34);
-        assert!(
-            screen.contains("not taken back on o/r#51: the comment"),
-            "{screen}"
-        );
+        // Over the pane below the rows and beside them.
+        for (w, rows) in [(120, 30), (120, 35), (149, 40), (160, 40), (120, 34)] {
+            let screen = h.screen(w, rows);
+            assert!(
+                screen.contains("not taken back on o/r#51: the comment"),
+                "{screen}"
+            );
+        }
         h.press(KeyCode::Char('u'));
         let s = staged_now(&mut h).expect("staged");
         assert_eq!(s.leaves, ["the comment"]);
@@ -50622,6 +50728,7 @@ mod pane_below {
             ("landed", super::feed_preview::landed(w, rows, icons)),
             ("activity", super::feed_preview::activity(w, rows, icons)),
             ("issues", super::issues_view::open(icons)),
+            ("triage", super::triage_view::open(icons)),
             ("health", super::landed_view::on_health(icons)),
             ("by_pr", by_pr(icons, w, rows)),
             ("next_issue", next_issue(icons, w, rows)),
@@ -50687,10 +50794,13 @@ mod pane_below {
                     continue;
                 }
                 let last = pane.last().unwrap().clone();
-                assert!(
-                    last.starts_with("updated "),
-                    "{name} at {w}x{rows}\n{screen}"
-                );
+                // An issue in triage has the age of its read, not its own.
+                let age = if name == "triage" {
+                    "data from "
+                } else {
+                    "updated "
+                };
+                assert!(last.starts_with(age), "{name} at {w}x{rows}\n{screen}");
                 for _ in 0..3 {
                     h.press(KeyCode::Char('J'));
                 }
@@ -50951,6 +51061,329 @@ mod pane_below {
             }
             assert!(seen, "{words}");
         }
+    }
+
+    /// The Triage tab (#735): the facts in two columns, each of them, the
+    /// issue's text without `J`, and the age in the last row.
+    #[test]
+    fn triage_shows_its_facts_and_its_text() {
+        for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
+            for icons in [IconSet::Unicode, IconSet::Ascii] {
+                let mut h = super::triage_view::open(icons);
+                h.screen(w, rows);
+                h.press(KeyCode::Char('j'));
+                let screen = h.screen(w, rows).replace('-', "─");
+                let pane = pane_rows(&screen, rows).join("\n");
+                for says in [
+                    "Tax ID missing on PDF invoices",
+                    "ochre─labs/billing#1219",
+                    "open",
+                    "first─time contributor",
+                    "Member   no reply yet",
+                    "waits 3d",
+                    "Reporter opened 3d ago, no comment since",
+                    "Comments 0 member",
+                    "Labels   invoices",
+                    "Type     not set",
+                    "assign nobody",
+                    "Similar  #1190 Invoice sync fails on a 502 closed",
+                    "#1102 Tax ID field on invoices open",
+                    "Repo     anyone can open issues",
+                    "\nSince v3.8.0 the PDF invoice no longer shows our EU VAT number.",
+                    "\ndata from 1m ago",
+                ] {
+                    assert!(pane.contains(says), "{says} at {w}x{rows}\n{screen}");
+                }
+                assert_eq!(pane.matches("data from").count(), 1, "{screen}");
+            }
+        }
+    }
+
+    /// What ngt does not know of a triage row stays in words, above its
+    /// facts, and what is staged stays in the rows.
+    #[test]
+    fn triage_says_what_it_does_not_know() {
+        use ngt_core::triage::Known;
+        for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
+            for (n, known, says) in [
+                (4831, Known::NotRead, "open or closed not known"),
+                (
+                    4831,
+                    Known::NotRead,
+                    "Not read again: last read open 6d ago. Open it with o to see.",
+                ),
+                (
+                    2221,
+                    Known::Changed,
+                    "GitHub updated it since ngt read it: who spoke last is not known.",
+                ),
+            ] {
+                let mut h = super::triage_view::known(n, known);
+                h.screen(w, rows);
+                let number = format!("#{n} ");
+                for _ in 0..10 {
+                    let screen = h.screen(w, rows);
+                    let cursor = screen.lines().find(|l| l.starts_with("\"›"));
+                    if cursor.is_some_and(|l| l.contains(&number)) {
+                        break;
+                    }
+                    h.press(KeyCode::Char('j'));
+                }
+                let screen = h.screen(w, rows);
+                let pane = pane_rows(&screen, rows);
+                assert!(
+                    pane.iter().any(|l| l.contains(says)),
+                    "{says} at {w}x{rows}\n{screen}"
+                );
+                for fact in ["Member  ", "Reporter ", "Comments ", "data from "] {
+                    assert!(
+                        pane.iter().any(|l| l.contains(fact)),
+                        "{fact} at {w}x{rows}\n{screen}"
+                    );
+                }
+                // A row and its staged decision.
+                assert!(screen.contains("STAGED  2"), "{screen}");
+                for staged in ["→ comment “Thanks!", "→ close as not planned"] {
+                    assert!(screen.contains(staged), "{staged} at {w}x{rows}\n{screen}");
+                }
+            }
+        }
+    }
+
+    /// A text at GitHub's limit is cut and says so, with the hidden
+    /// characters of the line it cuts; a short one is whole and says
+    /// nothing.
+    #[test]
+    fn a_long_triage_text_says_that_it_is_cut() {
+        use super::triage_view::with_text;
+        let end = |text: &str, reply: &str| -> Vec<String> {
+            let mut h = with_text(text, reply);
+            h.screen(140, 40);
+            let mut rows = Vec::new();
+            for _ in 0..60 {
+                for _ in 0..8 {
+                    h.press(KeyCode::Char('J'));
+                }
+                rows.extend(pane_rows(&h.screen(140, 40), 40));
+            }
+            rows
+        };
+        let says = |rows: &[String], what: &str| rows.iter().any(|l| l.contains(what));
+        let whole = end("One.\nTwo.", "A reply.");
+        assert!(!says(&whole, "not shown"), "{whole:#?}");
+        // One line, with a character that hides at its end.
+        let long = format!("{}\u{202e}tail", "word ".repeat(13_000));
+        let rows = end(&long, "A reply.");
+        assert!(says(&rows, "⋯ more not shown ◌ 1"), "{rows:#?}");
+        assert!(!says(&rows, "tail"), "{rows:#?}");
+        assert!(says(&rows, "A reply."), "the last words are there");
+        // A comment of nine lines, and one of one long line.
+        let rows = end("One.", &"line\n".repeat(9));
+        assert!(says(&rows, "⋯ more not shown"), "{rows:#?}");
+        let rows = end("One.", &"word ".repeat(13_000));
+        assert!(says(&rows, "⋯ more not shown"), "{rows:#?}");
+        // Just under the limits nothing is cut.
+        let rows = end(&"line\n".repeat(40), &"line\n".repeat(8));
+        assert!(!says(&rows, "not shown"), "{rows:#?}");
+    }
+
+    /// Another issue shows from its top, the same one where it was, also
+    /// after a read and over 150 columns.
+    #[test]
+    fn triage_keeps_its_scroll_for_one_issue() {
+        let mut h = super::triage_view::long();
+        let first = h.screen(140, 40);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('J'));
+        }
+        let scrolled = h.screen(140, 40);
+        assert_ne!(first, scrolled);
+        h.app.update(&Update::TriageQueue(Arc::new(
+            super::triage_view::long_queue(),
+        )));
+        assert_eq!(h.screen(140, 40), scrolled, "a read");
+        // A read with other words shows them, at the same place.
+        let mut q = super::triage_view::long_queue();
+        for r in q.lanes.iter_mut().flat_map(|(_, rows)| rows) {
+            let body = r.issue.record.body.as_mut().unwrap();
+            *body = body.replace("line ", "LINE ");
+        }
+        h.app.update(&Update::TriageQueue(Arc::new(q)));
+        assert_eq!(
+            h.screen(140, 40),
+            scrolled.replace("line ", "LINE "),
+            "other words"
+        );
+        h.app.update(&Update::TriageQueue(Arc::new(
+            super::triage_view::long_queue(),
+        )));
+        h.screen(160, 40);
+        assert_eq!(h.screen(140, 40), scrolled, "over 150 and back");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('k'));
+        assert_eq!(h.screen(140, 40), scrolled, "no frame between");
+        h.press(KeyCode::Char('j'));
+        let other = h.screen(140, 40);
+        assert!(other.contains("line 1 of 2221"), "{other}");
+        h.press(KeyCode::Char('k'));
+        assert_eq!(h.screen(140, 40), first, "from its top");
+    }
+
+    /// The kept text is built again when what it shows would differ: an
+    /// age passes a step, the pane's width or the theme changes.
+    #[test]
+    fn triage_text_follows_the_clock_the_width_and_the_theme() {
+        use ngt_tui::theme::Background;
+        let text = format!("The text. {}", "word ".repeat(60));
+        let open = || {
+            let h = super::triage_view::with_text(&text, "A reply.");
+            h.screen(140, 60);
+            h
+        };
+        // The last words' ages.
+        let mut h = open();
+        let words = |h: &Harness| {
+            let screen = h.screen(140, 60);
+            let at = screen.lines().position(|l| l.contains("LAST WORDS"));
+            let line = screen.lines().nth(at.expect("the last words") + 1);
+            line.unwrap().to_owned()
+        };
+        assert!(words(&h).contains("· 6d ago"), "{}", words(&h));
+        h.app.set_now(NOW + DAY);
+        assert!(words(&h).contains("· 7d ago"), "{}", words(&h));
+        // The width, also back.
+        let h = open();
+        for (w, rows) in [(125, 60), (160, 60), (140, 60)] {
+            let fresh = super::triage_view::with_text(&text, "A reply.");
+            assert_eq!(h.screen(w, rows), fresh.screen(w, rows), "{w}");
+        }
+        // The theme: every cell's colours.
+        let themed = |background: Background| {
+            // Its colours differ in dark and light.
+            let theme = Theme::new(IconSet::Unicode, true)
+                .truecolor(true)
+                .look(ngt_core::config::ThemeName::Primer, false);
+            let mut h = Harness::themed(theme);
+            h.app.set_background(Some(background), None);
+            super::triage_view::open_with(h, super::triage_view::queue(&[]))
+        };
+        let mut h = themed(Background::Dark);
+        let dark = h.drawn(140, 60).buffer().clone();
+        h.app.set_background(Some(Background::Light), None);
+        let light = h.drawn(140, 60).buffer().clone();
+        assert_ne!(dark, light);
+        let fresh = themed(Background::Light).drawn(140, 60).buffer().clone();
+        let differ = light.diff(&fresh);
+        let rows: std::collections::BTreeSet<u16> = differ.iter().map(|d| d.1).collect();
+        assert!(rows.is_empty(), "rows {rows:?} keep the theme before");
+    }
+
+    /// Similar issues of two rows each share the two columns: neither is
+    /// much taller than the other, and each starts a fact.
+    #[test]
+    fn triage_shares_long_similar_issues_over_the_columns() {
+        let mut h = super::triage_view::with_similar(3);
+        let screen = h.screen(120, 35);
+        let mut rows = pane_rows(&screen, 35);
+        // The pane scrolled to its text.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('J'));
+            rows.extend(pane_rows(&h.screen(120, 35), 35));
+        }
+        let of = |label: &str| rows.iter().position(|l| l.contains(label));
+        let (member, text) = (of("Member  "), of("The text of the issue."));
+        let (Some(member), Some(text)) = (member, text) else {
+            panic!("{rows:#?}");
+        };
+        assert!(text > member, "{rows:#?}");
+        let first = &rows[member];
+        assert!(first.contains(" Similar  #"), "{screen}");
+        for n in 0..3 {
+            let title = format!("Similar  #{}", 900 + n);
+            assert!(
+                rows.iter().any(|l| l.contains(&title)),
+                "{title}: {rows:#?}"
+            );
+        }
+        // 12 rows of facts: 7 and 5, as no fact is split.
+        let facts: std::collections::BTreeSet<&String> = rows[member..]
+            .iter()
+            .filter(|l| !l.contains("data from") && !l.contains("The text"))
+            .collect();
+        assert_eq!(facts.len(), 7, "{rows:#?}");
+    }
+
+    /// One long fact near the end does not leave the second column one
+    /// row: it starts the second column.
+    #[test]
+    fn triage_starts_the_second_column_with_a_long_fact() {
+        let h = super::triage_view::with_reason(&"It names a crash. ".repeat(16));
+        let screen = h.screen(140, 60);
+        let pane = pane_rows(&screen, 60);
+        let first = pane.iter().find(|l| l.starts_with("Member ")).unwrap();
+        assert!(first.contains(" GitHub   label bug"), "{screen}");
+    }
+
+    /// A staged row's writes show in WHY, after what ngt knows of it.
+    #[test]
+    fn triage_shows_a_staged_rows_writes() {
+        use ngt_core::triage::Known;
+        for (w, rows) in [(120, 30), (120, 35), (149, 40), (140, 60)] {
+            let h = super::triage_view::known(4834, Known::Changed);
+            let screen = h.screen(w, rows);
+            let row = screen.lines().find(|l| l.contains("#4834 ")).unwrap();
+            assert!(row.contains("updated since ngt read it"), "{screen}");
+            assert!(row.contains("→ close"), "{w}x{rows}\n{screen}");
+            if w >= 140 {
+                assert!(row.contains("→ close as not"), "{screen}");
+            }
+        }
+    }
+
+    /// The second column starts with a whole fact: labels that take many
+    /// rows stay in the first.
+    #[test]
+    fn triage_splits_no_fact() {
+        let h = super::triage_view::with_labels(24);
+        let screen = h.screen(120, 35);
+        let pane = pane_rows(&screen, 35);
+        let first = pane.iter().find(|l| l.starts_with("Member ")).unwrap();
+        assert!(first.contains(" Type     not set"), "{screen}");
+        assert!(pane.iter().any(|l| l.starts_with("Labels ")), "{screen}");
+    }
+
+    /// A long triage queue keeps its cursor and its first row over 150
+    /// columns.
+    #[test]
+    fn triage_keeps_its_rows_over_150_columns() {
+        let mut h = super::triage_view::many();
+        h.screen(160, 40);
+        for _ in 0..40 {
+            h.press(KeyCode::Char('j'));
+            h.screen(160, 40);
+        }
+        for _ in 0..20 {
+            h.press(KeyCode::Char('k'));
+        }
+        let beside = h.screen(160, 40);
+        let below = h.screen(140, 40);
+        let cursor = |s: &str| {
+            let line = s.lines().find(|l| l.starts_with("\"›")).unwrap();
+            line.split('#').nth(1).unwrap()[..4].to_owned()
+        };
+        let top = |s: &str| {
+            let row = s.lines().skip(10).find(|l| l.contains('#')).unwrap();
+            row.split('#').nth(1).unwrap()[..4].to_owned()
+        };
+        assert!(rule_row(&below).is_some(), "{below}");
+        assert_eq!(cursor(&beside), cursor(&below), "{beside}\n{below}");
+        assert_eq!(top(&beside), top(&below), "{beside}\n{below}");
+        assert_eq!(beside, h.screen(160, 40), "back at the first width");
+    }
+
+    #[test]
+    fn triage_ascii_120x35() {
+        insta::assert_snapshot!(super::triage_view::open(IconSet::Ascii).screen(120, 35));
     }
 
     /// The rows of the pane's rule in a screen, when it is below.
