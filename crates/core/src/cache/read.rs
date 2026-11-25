@@ -508,6 +508,8 @@ pub struct PrDetailView {
     pub checks: Vec<CheckRecord>,
     /// Per check, in `checks`' order: how long it takes when it passes
     /// (NEX-263). `None`: not a run, or under `MEDIAN_FROM` runs known.
+    /// Empty in the details of `next_inputs`, which reads none: not read,
+    /// never "no median".
     pub check_medians: Vec<Option<CheckMedian>>,
     /// The host's count; more than `checks.len()` when the list was cut.
     pub checks_total: u64,
@@ -4209,7 +4211,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
 }
 
 /// Whether a detail read parses the conversation (NEX-372): `:next`
-/// reads only the digest of its words (`asks_json`).
+/// reads only the digest of its words (`asks_json`). It reads no check
+/// medians either: it shows none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Words {
     Read,
@@ -4456,7 +4459,14 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
             viewer_can_unresolve: can_unresolve,
         });
     }
-    let check_medians = check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?;
+    // Only the checks view shows the medians. `:next` reads a detail for
+    // each of my PRs and shows none: in a repo with much CI one PR's
+    // medians were 12,000 rows of `check_history` (400,000 VM steps),
+    // read while the session loop waited.
+    let check_medians = match words {
+        Words::Read => check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?,
+        Words::DigestOnly => Vec::new(),
+    };
     let ci_state = ci_state
         .map(|s| match s.as_str() {
             "" => Ok(None),

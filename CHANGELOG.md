@@ -2217,6 +2217,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next` no longer reads the CI history of a repo for each of my PRs.
+  It showed no check median, and in a repo with much CI the read of one
+  PR's medians was 12,000 rows, each time `:next` opened, after each
+  snooze and after each of its syncs. The checks view reads them as
+  before.
 - A search hit says how old the text is that matched (#693). A hit in a
   comment or a commit message showed the age of the PR row, which each
   list sync makes new, while the comments stay from the last detail read.

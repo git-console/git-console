@@ -11932,13 +11932,12 @@ async fn reads_without_the_body_give_the_same_prs() {
     );
     assert_eq!(next.details.len(), 12);
     for pr in &next.mine {
-        let view = cache.get_pr(pr.id.clone()).await.unwrap().unwrap();
-        assert_eq!(
-            next.details.get(&pr.id),
-            view.detail.as_ref(),
-            "{:?}",
-            pr.id
-        );
+        let mut detail = cache.get_pr(pr.id.clone()).await.unwrap().unwrap().detail;
+        // `:next` reads no check medians: it shows none.
+        if let Some(d) = detail.as_mut() {
+            d.check_medians.clear();
+        }
+        assert_eq!(next.details.get(&pr.id), detail.as_ref(), "{:?}", pr.id);
     }
     let overlap = cache.get_pr(id(2, 1)).await.unwrap().unwrap().overlap;
     let with = overlap.expect("an open PR with files").with;
@@ -11952,6 +11951,31 @@ async fn reads_without_the_body_give_the_same_prs() {
     for (_, pr) in &recent {
         assert_same_as_view(&cache, pr).await;
     }
+}
+
+/// The `:next` read takes no check history: it reads a detail for each
+/// of my PRs and shows no median. The read of one PR's medians was
+/// 12,000 rows in a repo with much CI, for each PR, while the session
+/// loop waited. The PR view's read must still take them.
+#[tokio::test]
+async fn the_next_read_takes_no_check_history() {
+    let dir = Dir::new("next-no-medians");
+    let cache = agent_cache(&dir, 20, 5, 1).await;
+    let limit = crate::session::LIST_LIMIT;
+    let before = cache.next_inputs(limit).await.unwrap();
+    let mine = before.details.keys().next().unwrap().clone();
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch("DROP TABLE check_history;").unwrap();
+    assert!(
+        cache.get_pr(mine).await.is_err(),
+        "the probe must break a read of the medians"
+    );
+    let next = cache.next_inputs(limit).await.unwrap();
+    assert_eq!((next.mine.len(), next.details.len()), (5, 5));
+    assert!(
+        next.details.values().all(|d| d.check_medians.is_empty()),
+        "not read, so none"
+    );
 }
 
 /// The list reads never take the body: agent PR bodies of 10 to 60 KB
