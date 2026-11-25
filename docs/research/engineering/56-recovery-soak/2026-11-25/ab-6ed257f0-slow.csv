@@ -1,0 +1,6 @@
+what,view,ms,render_or_frame_ms,write_or_steps_ms,bytes
+slow frame,PR,64.087209,1.234042,62.853167,12931
+slow key to frame,PR,64.27149999999999,64.087209,0.019375,
+slow frame,PR,30.362292,0.579167,29.783125000000002,12154
+slow key to frame,PR,30.499208,30.362292,0.029292,
+slow frame,Activity,36.068333,1.427333,34.641,2734

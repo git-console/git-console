@@ -1,0 +1,1 @@
+{"at_ms":1795610197887,"phases":{"config":1,"first_frame":58,"first_fresh":13133,"first_rows":653},"frames":{"count":3521,"p50_us":900,"p95_us":1600,"max_us":12668,"over_budget":0},"keys":{"count":909,"p50_us":1100,"p95_us":2300,"max_us":13564,"over_budget":0}}

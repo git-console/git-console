@@ -47,7 +47,7 @@ actionable.
   reads was missed before. A key test waits for the frame that shows
   the key's effect (the selected PR), never for any changed screen: a
   sync's frame passed it. `scripts/soak [minutes]` runs ngt in tmux on
-  your own account and writes RSS, CPU, idle wakeups, cache and WAL size
+  your own account and writes RSS, footprint, CPU, context switches, frames, cache and WAL size
   per minute (numbers only, never the screen). One hour on 2026-10-23
   (release, Apple silicon, live account, public sections): RSS 37 to
   58 MB with no growth, 0.64 CPU s a minute (median), cache 2.7 to
@@ -56,14 +56,25 @@ actionable.
   299 ms). Keys p95 9.3 ms, 51 of 1,498 over 16 ms: most waited for a
   tokio timer under the CPU load of other builds (NEX-221, fixed). top's
   IDLEW is a total since start, not a rate: that soak saw 42 idle
-  wakeups in the hour. The script now prints the difference of two
-  samples. A settled live list: about 10 context switches per 30 s,
+  wakeups in the hour. On a busy Mac it stayed 0 for 40 minutes, so the
+  script counts context switches. A settled live list: about 10 context switches per 30 s,
   about 160 per section sync (NEX-221).
   Since #413 the script also runs the CLI on the TUI's cache each
   minute (`ngt next`, `ngt doctor --full`), runs `ngt doctor --full
   --verify` at the end, prints the growth per minute and exits 1 when
   a doctor run failed (report 56). The Mac may have no tmux: `lima
   bash scripts/soak 30 <binary>` runs it in the VM.
+  Footprint (not RSS: macOS compresses pages) grows for about 12 minutes
+  and then settles near 70 MB, in old builds too: never call a 10-minute
+  slope a leak. Compare builds side by side on one machine, with one
+  cycle. Delete its scratch folder after the run: it holds private data.
+- Faults on one cache (`tests/fault_soak.rs`, #413): the debug binary in
+  tmux and as a command against a scripted fake host. A new fault is a
+  row of `FAULTS`. The session keeps its backoff in memory and `r` takes
+  5 s between two reads (`MANUAL_GAP`), so a round costs about 5 s.
+  A tmux pane has only the sandbox's empty PATH: name `/bin/cat` and
+  `/bin/sleep`, or the frame count reads an empty file and proves
+  nothing. The list holds 1,000 rows: a burst of more hides some.
 - A wall-clock gate in the debug check job needs a debug bound
   (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
   44 to 231 ms with no change. Prove an order with the log instead of a

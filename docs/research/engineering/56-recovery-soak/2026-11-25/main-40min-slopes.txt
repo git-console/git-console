@@ -1,0 +1,7 @@
+rss_kb: -380.5 per minute over 30 samples (min 76736, max 110704)
+footprint_kb: +151.7 per minute over 30 samples (min 52224, max 82944)
+cache_bytes: +231105.5 per minute over 30 samples (min 18382848, max 24354816)
+wal_bytes: +14788.9 per minute over 30 samples (min 0, max 2154792)
+idle frames (after the keys): 28.8 a minute over 18.5 minutes, longest burst 1389 ms
+idle frames (minutes with no key): 35.4 a minute over 5.0 minutes, longest burst 820 ms
+largest WAL (each second): 6394272 bytes

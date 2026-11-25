@@ -93,3 +93,185 @@ checks through the real HTTP client, section sync and two account
 caches. It also checks FTS5 indexes against their content. These are
 automated tests, separate from this live soak. They do not establish
 a release memory or timing bound.
+
+## Second run (2026-11-25): main, and faults on one cache
+
+Issue #413 (NEX-330). Build: `b10c5409`, release. The schema went from
+80 to 90 since the first run; the preview beside the list, triage,
+Viewed marks, scopes, the x-ray and the diff's line card came.
+The run and the fault test each prove what they saw, and nothing more.
+
+### What the script does now
+
+- Its own tmux server, a read-only config (no key can write to GitHub)
+  and public repos and issue tabs only. The built-in `:next` searches
+  still read the account's queue, so the scratch folder holds private
+  data; the samples here hold numbers and fixed words only.
+- Even minutes run the cycle of the first run. Odd minutes run the newer
+  views. The last 5 minutes get no key.
+- A counter on the pane's output counts frames by their marker (3,522
+  counted, 3,521 in ngt's own numbers). It keeps times and byte counts.
+- It records the memory footprint (RSS drops when macOS compresses
+  memory), the WAL each second, and context switches. macOS's IDLEW
+  stayed 0 for 40 minutes on a busy Mac, so it is gone.
+- A second writer: `ngt pr list --sync` each 5 minutes.
+
+### The 40-minute run
+
+Apple M3 Pro, macOS, tmux 3.6b, 24-bit colour (so the fades run), a live
+account, an empty cache at the start. Other builds ran on the Mac, with
+a load of about 8. Samples:
+[`56-recovery-soak/2026-11-25/`](56-recovery-soak/2026-11-25/).
+
+| Measured | Result | First run (Linux VM, 30 min) |
+|---|---|---|
+| CLI on the shared cache | 40 `next`, 40 `pr list`, 40 `doctor --full`, 8 `pr list --sync`: all exit 0 | 30 + 30, all exit 0 |
+| `doctor --full --verify` | exit 0: 20 PRs, 0 drift; section 0 missing, 0 extra; 20 landed commits, 0 differ | 1 landed commit differed (#519, fixed) |
+| RSS | 57 to 111 MB, 85 to 87 MB at the end | 46 to 63 MB |
+| Footprint (macOS) | 32 to 81 MB; 67 to 72 MB from minute 13 | not measured |
+| Slope after the warm-up | RSS −0.38, footprint +0.15 MB a minute over 30 samples | RSS +0.39 |
+| Cache | 3.1 to 24.4 MB, +0.23 MB a minute. 11.6 MB of it are the bodies and search indexes of 1,016 issues | 2.1 to 11.4 MB, +0.26 |
+| WAL, largest (each second) | 6.4 MB, in the first 3 minutes; at most 2.5 MB after minute 5 | 3.6 MB (once a minute) |
+| WAL at the end | 0.06 MB before the quit, 0 after | under 0.4 MB |
+| CPU | 26 s (0.65 s a minute); 0.28 s a minute with no key | 17 s in 30 min (0.57) |
+| Frames | 3,521; p95 1.6 ms; largest 12.7 ms; none over 16 ms | 2,315; p95 2.5 ms; 2 over 16 ms |
+| Keys | 909; p95 2.3 ms; none over 16 ms | 750; p95 3.2 ms; none |
+
+The 43 s `doctor --full` of the first run did not come again: 41 runs,
+the slowest 0.9 s.
+
+### Against the first run's build, on the same Mac
+
+The first run was in a Linux VM, so its memory numbers do not compare.
+The build of the first run (`6ed257f0`) and main ran side by side for 20
+minutes, with the first run's cycle only.
+
+| Measured | `6ed257f0` | `b10c5409` |
+|---|---|---|
+| Footprint at minute 14 | 75.8 MB | 75.8 MB |
+| RSS at minute 14 | 104.9 MB | 109.3 MB |
+| Footprint slope, minutes 5 to 14 | +3.0 MB a minute | +2.8 |
+| CPU to minute 18 | 11.9 s | 12.4 s |
+| Largest WAL | 2.6 MB | 4.2 MB |
+| Frames over 16 ms | 3 (largest 64 ms) | 2 (largest 50 ms) |
+| Frames a minute with no key (5 minutes) | 24.0 | 29.0 |
+| Second pair, 8 minutes with no key: frames a minute | 22.9 | 28.3 |
+| Second pair: context switches in 10 s, median | 170 | 267 |
+
+- **No memory regression.** Both builds take the same footprint. It grows
+  for about 12 minutes and settles near 72 MB in the 40-minute run. A
+  10-minute sample looks like a leak of 4 MB a minute and is none.
+- **The slow frames are not ngt's.** Each spent 28 to 63 ms in the write
+  to tmux, and at most 1.5 ms drawing.
+- **About 5 more frames a minute with no key.** A debug build that logs
+  each update shows `PreviewRefresh` twice a minute, each with a read of
+  the preview. That update came after the first run (it refreshes the
+  selected PR's preview each 30 s). It is the likely cause of the rest
+  of the difference in context switches too; only the frames were
+  counted by update.
+- **The WAL's largest size** comes in the first minutes: a new cache
+  stores more (issues, previews). `journal_size_limit` is 4 MB in both
+  builds; a reader that holds a snapshot lets it grow past that.
+
+### Frames when nothing happens
+
+26 to 49 frames a minute in the 5 quiet minutes, 178 in all. 151 of them (85 %) wrote the 41 bytes of an empty frame: nothing
+on screen changed. No animation runs on: the longest burst was 0.8 s
+and at most 6 frames. The age tick is 2 of them a minute. The others
+follow an update from the session (a debug build, 9 minutes): the
+section's rows 14.2 a minute (one for each search page of 10 PRs, two
+syncs a minute), the preview 6.2, the sync's start and end 4.1, the
+feeds 2.8, `PreviewRefresh` 2.0. `frame_after_update` asks for a frame
+for every update, so an update that changes nothing draws too. The cost
+is 0.28 CPU s a minute with the sync itself in it.
+
+The fault test checks the same against the fake host: 0 frames in 4 s
+once the marks of the last change have faded (at most 3 seen, when a
+timer ran).
+
+### Faults against the TUI and the CLI on one cache
+
+`crates/ngt/tests/fault_soak.rs` runs the debug binary in tmux and as a
+command on one cache, with a second account's cache beside it, against a
+scripted fake host. Each fault meets the TUI, then the CLI; then the host
+answers again, with one PR changed, one gone and one new:
+
+| Fault | What holds |
+|---|---|
+| dropped connection, HTTP 403, HTTP 429 with `retry-after`, malformed JSON, an answer past the read timeout | the rows, their stable IDs, heads and times equal the good ones; the last good sync's times do not move; the error's code is stored; the TUI says the failure and the age; the CLI exits 1 or 5, with the code, and reads the old rows with `synced_at_ms` |
+| the second page fails | whole rows the host gave may show; none is removed |
+| a short answer (one page, the host counts more) | not complete: no member leaves |
+| a late answer | the old rows stay, for the CLI too, until it is whole |
+
+After each one a whole sync applies the update and the removal and clears
+the error on both front-ends; the chosen row stays chosen. After the
+429 the CLI sends no request while the hold lasts. A burst of 800 new PRs
+comes from the TUI and the CLI at once. Then, after each step:
+`quick_check`, `foreign_key_check`, the FTS5 check of every index against
+its content, rows without an owner, and neither account's text in the
+other's search. With a slow reader holding a snapshot the WAL grew to 52
+MB in the burst; a checkpoint after it left 0.
+
+The short run takes 35 to 40 s (two tests that share the time) and is in
+the suite. The long run takes its minutes as `NGT_SOAK_MINUTES`:
+`NGT_SOAK_MINUTES=20 cargo test -p ngt --test fault_soak -- --ignored
+--nocapture`. On 2026-11-25 it ran 72 faults and 9 bursts in 13.5
+minutes, with the real waits, and 56 faults in 10 minutes; both passed.
+
+What it does not show: a debug build sends with no gaps and no retries,
+so the client's own pacing and retries are not tested. The waits in the
+cache are: the short run ends a stored wait by hand, the long run waits
+it out. A machine without tmux skips it, as CI's check job does.
+
+**Proof.** Five rules were broken on purpose, one at a time, and each
+failed at its own assertion: a failed fetch that deletes the section's
+members; an error the TUI does not show; a short answer that prunes; a
+CLI that ignores the stored hold; a failure that moves the last good
+sync's time. The source came back from a copy.
+
+### The cache grew from 34 to 139 MB while the bodies stayed the same
+
+In the long run each burst changes the titles of the same 900 PRs. Their
+bodies (4 KB each, 5.5 MB) stay. The `pr_fts` and `pr_trigram` indexes
+of the same text grew from 27 MB to 127 MB, then fell, and the file kept
+its largest size. Copies after each burst, with `dbstat`:
+
+| After | File | Free pages | `pr_fts` | `pr_trigram` |
+|---|---|---|---|---|
+| 1 burst | 34.6 MB | 0.5 MB | 7.6 MB | 19.4 MB |
+| 2 | 62.1 | 1.3 | 15.1 | 38.4 |
+| 6 | 118.0 | 1.2 | 31.7 | 77.5 |
+| 8 | 134.5 | 0.1 | 30.8 | 95.9 |
+| 9 | 139.0 | 55.5 | 38.3 | 37.6 |
+| `optimize` on the last | 139.0 | 105.0 | 7.5 | 19.1 |
+| and `VACUUM` | 33.9 | 0 | 7.5 | 19.1 |
+
+A changed title indexes the body again: a delete marker and a new copy.
+FTS5 drops them when it merges the segments, so the size is a sawtooth.
+A second measure rewrote titles in a copy 72,000 times in a whole list
+of 900 and 15,000 times, 10 rows at a time: the two indexes took 27 MB
+live and at most 143 MB (5.4 times), and the file at most 160 MB (4.7
+times).
+
+**It is bounded**, at about 5 times the live index, and it is not a
+defect: no row or text is wrong, and `quick_check` and the FTS5 check
+pass. Two things to know: free pages stay in the file (ngt has no
+`VACUUM`), and `optimize` runs only after a prune that deleted a PR. A
+real section changes a few titles a day; the 40-minute run's file had 2
+free pages of 5,946.
+
+### What it found
+
+1. #760: after a failure the open TUI waits out its own backoff (at
+   least 60 s after a host error, up to 15 min) although another
+   process synced the section well. The rows have their age and the
+   failure, so nothing is false. `r` shows the new rows.
+2. #761: pages of one sync that come while change marks are pending go
+   above one another, so the list holds the last page's rows on top
+   under `newest update first`.
+
+### Not covered
+
+Writes, a second TUI on the same cache, a host slower than one answer
+at a time, and a run on a warm cache of many repos. The soak's search
+for `doctor --verify` samples 20 PRs, one section and 20 landed commits.
