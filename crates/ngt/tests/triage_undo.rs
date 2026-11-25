@@ -227,12 +227,17 @@ impl Tui {
 
     /// Take updates until the screen holds `says`.
     async fn until(&mut self, says: &str) {
+        self.until_one(&[says]).await;
+    }
+
+    /// The first of `says` that the screen holds.
+    async fn until_one<'a>(&mut self, says: &[&'a str]) -> &'a str {
         let end = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             let screen = self.screen();
             self.forward().await;
-            if screen.contains(says) {
-                return;
+            if let Some(found) = says.iter().find(|s| screen.contains(**s)) {
+                return found;
             }
             match tokio::time::timeout_at(end, self.updates.recv()).await {
                 Ok(Some(u)) => {
@@ -610,8 +615,17 @@ async fn a_staged_undo_names_what_it_leaves_after_a_restart() {
     tui_2.press(KeyCode::Char('I')).await;
     tui_2.press(KeyCode::Char('2')).await;
     tui_2.until("STAGED").await;
-    tui_2.press(KeyCode::Char('w')).await;
-    tui_2.until("y sends 1 write").await;
+    // The rows come from the cache, perhaps before the session connected:
+    // then `w` says so and sends nothing.
+    loop {
+        tui_2.press(KeyCode::Char('w')).await;
+        let refused = "not connected to the host";
+        if tui_2.until_one(&["y sends 1 write", refused]).await != refused {
+            break;
+        }
+        tui_2.press(KeyCode::Esc).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let screen = tui_2.screen();
     assert!(screen.contains("not taken back: the comment"), "{screen}");
     assert_eq!(host.lock().unwrap().writes, ["addComment", "closeIssue"]);
