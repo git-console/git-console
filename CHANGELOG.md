@@ -1521,6 +1521,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A PR's stored text shows about 3 ms after Enter, not 12 (#787): the
+  cache's answer no longer waits for the frame limit, as a row's preview
+  already did not.
 - A world sync reads less of a busy repo's Actions runs (#725): a list that
   changed is read down to the first page that stands as it is stored, while a
   run failed, was cancelled or goes on, and whole at least every 15 minutes

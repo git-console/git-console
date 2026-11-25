@@ -633,7 +633,10 @@ pub struct App {
     /// The new row whose preview the session has not answered yet (#412):
     /// the answer ends what the key did, so it draws as input does.
     awaited: Option<crate::components::preview::Key>,
-    /// That answer came: `take_answered`.
+    /// The PR whose view a key opened and the session has not answered
+    /// yet (#787): its stored body ends what the key did too.
+    opening: Option<ngt_proto::PrId>,
+    /// One of those answers came: `take_answered`.
     answered: bool,
     /// The time frames show. The main loop sets it before each draw and
     /// each key.
@@ -933,6 +936,7 @@ impl App {
             preview_read: None,
             feed_told: None,
             awaited: None,
+            opening: None,
             answered: false,
             now_ms: 0,
             active_sent_ms: None,
@@ -1184,10 +1188,10 @@ impl App {
         self.top().name()
     }
 
-    /// An update answered the preview read of a new row (#412): the main
-    /// loop draws it at once, as a key's frame, not within the frame
-    /// limit. Measured: that limit was 8 of the 10 ms from a key to the
-    /// selected PR's preview.
+    /// An update answered the preview read of a new row (#412) or the
+    /// first read of an opened PR view (#787): the main loop draws it at
+    /// once, as a key's frame, not within the frame limit. Measured: that
+    /// limit was 8 of the 10 ms from a key to the selected PR's preview.
     pub fn take_answered(&mut self) -> bool {
         std::mem::take(&mut self.answered)
     }
@@ -3724,6 +3728,7 @@ impl App {
                         .with_viewer(self.account.as_deref())
                         .after_left(self.left_sent()),
                 ));
+                self.opening = Some(id.clone());
                 self.send(Command::Open(id));
             }
             Action::Write(_, _) if self.read_only => {
@@ -4076,6 +4081,13 @@ impl App {
         {
             self.awaited = None;
             self.answered = true;
+        }
+        if let Update::Pr(pr) = event
+            && self.opening.as_ref() == Some(&pr.summary.id)
+        {
+            self.opening = None;
+            // Its view left, or another covers it: that key's work ended.
+            self.answered |= self.top().name() == crate::components::pr_detail::NAME;
         }
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.

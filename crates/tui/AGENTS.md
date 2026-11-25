@@ -574,7 +574,9 @@ actionable.
   those flushes until the end marker. A new write to the terminal must
   flush, or it waits for the next frame. Input asks for a frame with
   `Events::request_input_frame` (at once); updates and timers with
-  `request_frame` (at most 120 a second).
+  `request_frame` (at most 120 a second). The first answer to a read
+  that a key started draws at once too (`App::take_answered`): a new
+  row's preview (#412) and an opened PR's stored body (#787).
 
 - Work that grows with the diff's text belongs in `DiffRows`, built on a
   blocking thread, never in `set_diff` (NEX-275). Hashing each hunk for

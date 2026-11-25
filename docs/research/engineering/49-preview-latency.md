@@ -287,3 +287,31 @@ activity sync logs `not found` for it once per sync. That is background
 work this journey does not need. (Fixed in NEX-332: the fake answers
 `GET /repositories/4242/activity` with an empty list and an ETag. A run
 on 2026-11-14 logged 0 `not found` lines, against 13 before.)
+
+## The PR view's body (#787, 2026-11-25)
+
+[Report 74](74-gh-dash-benchmark.md) found the same wait on Enter: the
+stored body showed 11.6 to 12.0 ms after the key. `App` now keeps the PR
+that a key opened (`opening`); its first stored answer, with its view on
+top, draws at once. A later answer (the read from GitHub), and one for a
+view the user left or covered, keep the frame limit. Test: `render.rs`
+`preview::only_the_first_answer_of_an_opened_pr_draws_at_once`.
+
+Two scenarios measure it: `idle_open` and `burst_open`, 120 × (`j`,
+Enter, Esc), with the same fake, fixture and syncs as above. `shown` is
+the first frame of the PR's view with its description. Baseline: the same
+commit without the one line that keeps `opening`. Three reps per build in
+turn, n = 360, 0 not shown, 0 stale displays; the machine's load fell
+from 30 to 1 during the reps. ms, baseline → candidate:
+
+| Scenario | Stage | Median | p95 | p99 | Max |
+|---|---|---|---|---|---|
+| idle_open | key → shown | 12.0 → 2.9 | 13.3 → 5.8 | 14.7 → 7.6 | 36.9 → 9.2 |
+| idle_open | read sent → answer arrived | 1.4 → 1.3 | 3.7 → 2.9 | 4.0 → 4.5 | 34.3 → 6.4 |
+| idle_open | answer arrived → shown | 10.3 → 1.4 | 11.8 → 2.6 | 12.1 → 2.8 | 14.5 → 4.1 |
+| burst_open | key → shown | 11.8 → 2.9 | 13.4 → 5.3 | 14.0 → 7.6 | 14.5 → 8.3 |
+| burst_open | answer arrived → shown | 10.1 → 1.3 | 11.6 → 2.3 | 12.1 → 2.9 | 12.7 → 3.2 |
+| idle_settled | key → preview shown (unchanged) | 3.8 → 3.5 | 9.2 → 8.5 | 11.5 → 10.1 | 13.2 → 13.0 |
+
+The session here has no state directory, so it saves no files. The slow
+block of report 74 is #788, not this wait.

@@ -38058,6 +38058,37 @@ mod preview {
         assert!(h.app.take_answered(), "a failed read answers too");
     }
 
+    /// #787: the stored PR that Enter asked for ends what the key did, so
+    /// it draws at once, as a preview does. A later answer (the read from
+    /// GitHub), another PR's, and one for a view the user left or covered
+    /// keep the frame limit.
+    #[test]
+    fn only_the_first_answer_of_an_opened_pr_draws_at_once() {
+        let answer = |h: &mut Harness, i: usize| {
+            let view = PrView {
+                summary: queue()[i].clone(),
+                ..for_the_head()
+            };
+            h.app.update(&Update::Pr(Box::new(view)));
+            h.app.take_answered()
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(200, 50);
+        assert!(!answer(&mut h, 0), "no key asked for it");
+        h.press(KeyCode::Enter);
+        assert!(!h.app.take_answered(), "not answered yet");
+        assert!(!answer(&mut h, 1), "another PR");
+        assert!(answer(&mut h, 0));
+        assert!(!answer(&mut h, 0), "the read from GitHub, later");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        assert!(!answer(&mut h, 0), "the user left it");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('d'));
+        assert!(!answer(&mut h, 0), "its diff covers it");
+    }
+
     /// Review of #314: check counts and names show only for a detail of
     /// the row's head that is at least as new as the row's CI; a cut list
     /// says so; the detail's own age shows when it differs.

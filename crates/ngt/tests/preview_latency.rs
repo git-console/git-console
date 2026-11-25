@@ -1,4 +1,5 @@
-//! Selection to correct preview under background work (#412).
+//! Selection to correct preview under background work (#412), and Enter
+//! to the stored body of the PR's view (#787, the `*_open` scenarios).
 //!
 //! The real session, cache, GitHub client and app, wired as `ngt` wires
 //! them, with the real event source (`ngt_tui::event::Events`) and its
@@ -9,7 +10,8 @@
 //!
 //! The loop follows `ngt_tui::run`'s main loop: a key draws at once; an
 //! update draws within the frame limit, except the answer to a new row's
-//! preview read, which draws at once (`ngt_tui::frame_after_update`);
+//! preview read and an opened PR's first answer, which draw at once
+//! (`ngt_tui::frame_after_update`);
 //! after each frame the app asks for the selected row's preview
 //! (`App::ask_prefetch`).
 //!
@@ -21,11 +23,15 @@
 //! - `shown`: the end of the first frame whose pane holds that PR's
 //!   description (a marker line in it), never a loading frame.
 //!
+//! In an `*_open` scenario a "selection" is an Enter: `cmd` is
+//! `Command::Open`, `arrived` is `Update::Pr`, and `shown` is the first
+//! frame of the PR's view with the description.
+//!
 //! A selection the next one replaced before it was shown is superseded.
 //! An answer for a PR that is not the selected one is a stale delivery;
 //! a frame whose pane holds another PR's marker is a stale display.
 //!
-//! Ignored: it takes about two and a half minutes and needs a release
+//! Ignored: it takes about three and a half minutes and needs a release
 //! build.
 //! `cargo test --release -p ngt --test preview_latency -- --ignored --nocapture`
 //! Raw samples go to `NGT_LATENCY_OUT` (default: a temporary directory).
@@ -294,6 +300,9 @@ enum Input {
     },
     /// Cached navigation: the next key `pause` after the preview showed.
     Settled { pause: Duration, count: usize },
+    /// PR views (#787): `j`, Enter, then Esc `pause` after the body
+    /// showed. Only the opens are timed.
+    Open { pause: Duration, count: usize },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -359,6 +368,22 @@ const SCENARIOS: &[Scenario] = &[
             every: Duration::from_millis(120),
             gap: Duration::from_millis(4),
             pairs: 100,
+        },
+        sync: Some((Duration::from_millis(300), 60)),
+    },
+    Scenario {
+        name: "idle_open",
+        input: Input::Open {
+            pause: Duration::from_millis(50),
+            count: 120,
+        },
+        sync: None,
+    },
+    Scenario {
+        name: "burst_open",
+        input: Input::Open {
+            pause: Duration::from_millis(50),
+            count: 120,
         },
         sync: Some((Duration::from_millis(300), 60)),
     },
@@ -555,7 +580,9 @@ async fn run(sc: Scenario) -> Outcome {
     let total_keys = match sc.input {
         Input::Held { count, .. } | Input::Settled { count, .. } => count,
         Input::Pairs { pairs, .. } => pairs * 2,
+        Input::Open { count, .. } => count * 3,
     };
+    let opens = matches!(sc.input, Input::Open { .. });
     let mut next_key: Option<Instant> = None;
     let mut next_sync: Option<Instant> = None;
     let mut done_at: Option<Instant> = None;
@@ -571,6 +598,7 @@ async fn run(sc: Scenario) -> Outcome {
                     // changed its row. Not a new selection.
                     Command::Preview(id)
                         if ready
+                            && !opens
                             && pending_keys.is_empty()
                             && out
                                 .selections
@@ -579,7 +607,9 @@ async fn run(sc: Scenario) -> Outcome {
                     {
                         out.rereads += 1;
                     }
-                    Command::Preview(id) if ready => {
+                    Command::Preview(id) | Command::Open(id)
+                        if ready && opens == matches!(cmd, Command::Open(_)) =>
+                    {
                         if let Some(prev) = out.selections.last_mut()
                             && prev.shown.is_none()
                         {
@@ -590,7 +620,8 @@ async fn run(sc: Scenario) -> Outcome {
                             generation,
                             number: number_of(id),
                             key: pending_keys.first().map(|k| at(*k)),
-                            sel_frame: last_frame.map(at),
+                            // An open is sent before its first frame.
+                            sel_frame: last_frame.filter(|_| !opens).map(at),
                             cmd: at(now),
                             ..Selection::default()
                         });
@@ -613,7 +644,13 @@ async fn run(sc: Scenario) -> Outcome {
         let event = tokio::select! {
             biased;
             _ = tokio::time::sleep_until(key_due), if next_key.is_some() => {
-                keys_tx.send(key_j()).unwrap();
+                keys_tx
+                    .send(match keys_sent % 3 {
+                        1 if opens => TermEvent::Key(KeyEvent::from(KeyCode::Enter)),
+                        2 if opens => TermEvent::Key(KeyEvent::from(KeyCode::Esc)),
+                        _ => key_j(),
+                    })
+                    .unwrap();
                 keys_sent += 1;
                 next_key = match sc.input {
                     _ if keys_sent >= total_keys => None,
@@ -625,6 +662,11 @@ async fn run(sc: Scenario) -> Outcome {
                     }),
                     // The next key once the preview shows, or after 1 s.
                     Input::Settled { .. } => Some(key_due + Duration::from_secs(1)),
+                    // After Enter too: Esc once the body shows.
+                    Input::Open { .. } if keys_sent % 3 == 2 => {
+                        Some(key_due + Duration::from_secs(1))
+                    }
+                    Input::Open { pause, .. } => Some(key_due + pause),
                 };
                 continue;
             }
@@ -637,6 +679,10 @@ async fn run(sc: Scenario) -> Outcome {
         };
         match event {
             Event::Key(key) => {
+                // Of the three keys of an open, its Enter counts.
+                if opens {
+                    pending_keys.clear();
+                }
                 pending_keys.push(Instant::now());
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
@@ -645,8 +691,13 @@ async fn run(sc: Scenario) -> Outcome {
             }
             Event::App(ev) => {
                 let now = Instant::now();
-                match &*ev {
-                    Update::Preview { id, .. } if ready => {
+                let answer = match &*ev {
+                    Update::Preview { id, .. } if !opens => Some(id),
+                    Update::Pr(pr) if opens => Some(&pr.summary.id),
+                    _ => None,
+                };
+                match (&*ev, answer) {
+                    (_, Some(id)) if ready => {
                         let n = number_of(id);
                         match out.selections.last_mut() {
                             Some(s) if s.number == n && s.arrived.is_none() => {
@@ -658,7 +709,7 @@ async fn run(sc: Scenario) -> Outcome {
                             _ => out.stale_deliveries += 1,
                         }
                     }
-                    Update::Syncing(false) if !first_sync_done => first_sync_done = true,
+                    (Update::Syncing(false), _) if !first_sync_done => first_sync_done = true,
                     _ => {}
                 }
                 app.set_now(ngt_core::time::now_ms());
@@ -680,13 +731,21 @@ async fn run(sc: Scenario) -> Outcome {
                     out.frames += 1;
                     // The selection this frame draws is the last one sent:
                     // the frame after a key sends its read only below.
-                    let shows = marker_in(&buffer);
+                    let in_pr = app.view_name() == ngt_tui::components::pr_detail::NAME;
+                    let shows = marker_in(&buffer).filter(|_| opens == in_pr);
+                    if opens
+                        && in_pr
+                        && let Some(s) = out.selections.last_mut()
+                    {
+                        s.sel_frame.get_or_insert(at(now));
+                    }
                     if let Some(s) = out.selections.last_mut() {
                         match shows {
                             Some(n) if n == s.number => {
                                 if s.shown.is_none() {
                                     s.shown = Some(at(now));
-                                    if let Input::Settled { pause, .. } = sc.input
+                                    if let Input::Settled { pause, .. } | Input::Open { pause, .. } =
+                                        sc.input
                                         && keys_sent < total_keys
                                     {
                                         next_key = Some(now + pause);
