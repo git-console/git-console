@@ -1139,8 +1139,11 @@ mod agent {
         let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         v["meta"]["read_at_ms"] = "[time]".into();
         for row in v["items"].as_array_mut().unwrap() {
+            // #693: a title is as old as its row.
+            assert_eq!(row["matched_read_at_ms"], row["read_at_ms"], "{row}");
             row["updated_at_ms"] = "[time]".into();
             row["read_at_ms"] = "[time]".into();
+            row["matched_read_at_ms"] = "[time]".into();
         }
         insta::assert_json_snapshot!(v);
         // Search syntax is text; a term that starts with - follows --.
@@ -1185,8 +1188,11 @@ mod agent {
         let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         v["meta"]["read_at_ms"] = "[time]".into();
         for row in v["items"].as_array_mut().unwrap() {
+            // #693: a title is as old as its row.
+            assert_eq!(row["matched_read_at_ms"], row["read_at_ms"], "{row}");
             row["updated_at_ms"] = "[time]".into();
             row["read_at_ms"] = "[time]".into();
+            row["matched_read_at_ms"] = "[time]".into();
         }
         insta::assert_json_snapshot!(v);
         let numbers = |args: &[&str]| -> Vec<u64> {

@@ -1426,7 +1426,8 @@ fn search_prs(
               ranked(pk, score) AS MATERIALIZED ({ranked})
          SELECT {COLUMNS}, ranked.score IS NOT NULL OR {no_terms}, p.pk,
                 (SELECT count(*) FROM matched WHERE inside),
-                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside
+                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside,
+                (SELECT fetched_at_ms FROM pr_detail_state WHERE pr_pk = p.pk)
          FROM matched JOIN pull_requests p ON p.pk = matched.pk
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          LEFT JOIN ranked ON ranked.pk = p.pk
@@ -1445,6 +1446,7 @@ fn search_prs(
                 row.get::<_, i64>(COLUMN_COUNT + 1)?,
                 row.get::<_, i64>(COLUMN_COUNT + 2)?,
                 row.get::<_, i64>(COLUMN_COUNT + 3)?,
+                row.get::<_, Option<i64>>(COLUMN_COUNT + 5)?,
             ))
         })
         .map_err(fail)?;
@@ -1452,14 +1454,17 @@ fn search_prs(
     let (mut total, mut outside) = (0, 0);
     let mut hits = Vec::new();
     let mut pks = Vec::new();
+    // When each hit's comments and commit messages were read (#693).
+    let mut details = Vec::new();
     for row in rows {
-        let (raw, words, pk, all, out) = row.map_err(fail)?;
+        let (raw, words, pk, all, out, detail_at) = row.map_err(fail)?;
         (total, outside) = (all, out);
         // Outside the scope: the rest are too.
         let Some(raw) = raw else { break };
         let (pr, body) = raw?.into_summary_and_body(host)?;
         let (field, snippet) = search::snippet(&pr.title, &body, terms);
         hits.push(Hit {
+            read_at_ms: pr.fetched_at_ms,
             pr,
             field,
             snippet,
@@ -1468,6 +1473,7 @@ fn search_prs(
             oid: None,
         });
         pks.push(pk);
+        details.push(detail_at);
     }
     drop(stmt);
     // A hit whose title and body show no term: the first comment that
@@ -1525,6 +1531,52 @@ fn search_prs(
                     Field::Commit => hit.oid = who,
                     _ => hit.by = who.map(|a| crate::text::clean(&a)),
                 }
+            }
+        }
+    }
+    // A hit that rests on a comment or a commit message is as old as the
+    // last detail read (#693): only that read stores them, and each list
+    // sync after it moves the row's time. A snippet from one says so. For
+    // the others, ask the PR's own indexes: a PR that does not hold every
+    // term in its title and body needs a comment or a commit for one.
+    // With no term, no text matched: the row's time stands.
+    let older: Vec<(usize, i64)> = hits
+        .iter()
+        .zip(&details)
+        .enumerate()
+        .filter_map(|(i, (hit, at))| Some((i, (*at)?)).filter(|(_, at)| *at < hit.read_at_ms))
+        .collect();
+    if !terms.is_empty() && !older.is_empty() {
+        let own_text = |i: usize| !matches!(hits[i].field, Some(Field::Comment | Field::Commit));
+        let ask: Vec<String> = older
+            .iter()
+            .filter(|(i, _)| own_text(*i))
+            .map(|(i, _)| pks[*i].to_string())
+            .collect();
+        let mut own = std::collections::HashSet::new();
+        if !ask.is_empty() {
+            let mut args: Vec<String> = Vec::new();
+            let every = every_term(
+                terms,
+                &mut args,
+                &[("pr_fts", true, OWN), ("pr_trigram", false, OWN)],
+            );
+            let mut stmt = tx
+                .prepare(&format!(
+                    "SELECT k FROM ({every}) WHERE k IN ({})",
+                    ask.join(",")
+                ))
+                .map_err(fail)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(&args), |r| r.get::<_, i64>(0))
+                .map_err(fail)?;
+            for pk in rows {
+                own.insert(pk.map_err(fail)?);
+            }
+        }
+        for (i, at) in older {
+            if !own.contains(&pks[i]) {
+                hits[i].read_at_ms = at;
             }
         }
     }

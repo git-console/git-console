@@ -3509,8 +3509,10 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let hits: Vec<Hit> = (0..ngt_core::search::LIMIT as u64)
-        .map(|i| Hit {
-            pr: queue::pr(i),
+        .map(queue::pr)
+        .map(|pr| Hit {
+            read_at_ms: pr.fetched_at_ms,
+            pr,
             field: Some(Field::Body),
             snippet: Snippet {
                 parts: vec![

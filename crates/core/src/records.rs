@@ -622,7 +622,13 @@ pub struct SearchPr {
     /// Every term matched as a word (these rank first).
     pub words: bool,
     pub updated_at_ms: i64,
+    /// When ngt read the PR row: its title, body and state.
     pub read_at_ms: i64,
+    /// When ngt read the text that matched (#693). The same as
+    /// `read_at_ms` when the title and body hold every term. When a
+    /// comment or a commit message holds one, it is the last detail
+    /// read, which can be much older.
+    pub matched_read_at_ms: i64,
     pub trust: Trust,
 }
 

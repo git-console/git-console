@@ -590,7 +590,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   in `xray compare`; `meta.mine_synced_at_ms`, `meta.landed_synced_at_ms`
   and each row's `checks_at_ms`, `synced_at_ms` or `read_at_ms` in `ci`;
   `meta.checks_at_ms` in `ci <PR>`; each row's
-  `read_at_ms` in `search`). `--sync` reads the host first; a sync that stops
+  `read_at_ms` and `matched_read_at_ms` in `search`: the first is the age
+  of the PR row, the second that of the text that matched, which for a
+  comment or a commit message is the last detail read, #693). `--sync`
+  reads the host first; a sync that stops
   (rate limit, refused token) is the command's error. Without a cache for
   the account yet: `not_found` (exit 4). A cache this ngt cannot read as it
   is (a newer ngt's, or other token scopes) is `not_found` too, and stays

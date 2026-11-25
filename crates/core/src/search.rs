@@ -290,6 +290,12 @@ pub struct Hit {
     pub by: Option<String>,
     /// The commit whose message the snippet is from.
     pub oid: Option<String>,
+    /// When ngt read the text this hit rests on (#693). A title or a body
+    /// is as old as the PR row. A comment or a commit message is as old as
+    /// the last detail read: a list sync moves the row's time and reads
+    /// no comment. So a hit whose snippet is from one, or whose title and
+    /// body do not hold every term, has the detail read's time.
+    pub read_at_ms: i64,
 }
 
 /// A landed commit whose headline holds every term.

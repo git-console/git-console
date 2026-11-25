@@ -2096,6 +2096,7 @@ pub(super) fn found() -> ngt_core::search::Found {
         snip(&[(before, false), ("lock", true), (after, false)], false)
     };
     let hit = |n: u64, field, snippet, by: Option<&str>| Hit {
+        read_at_ms: pr(n).fetched_at_ms,
         pr: pr(n),
         field: Some(field),
         snippet,

@@ -20583,6 +20583,7 @@ mod search_view {
             },
             hits: vec![
                 Hit {
+                    read_at_ms: q[0].fetched_at_ms,
                     pr: q[0].clone(),
                     field: Some(Field::Title),
                     snippet: Snippet {
@@ -20601,6 +20602,7 @@ mod search_view {
                     oid: None,
                 },
                 Hit {
+                    read_at_ms: q[2].fetched_at_ms,
                     pr: q[2].clone(),
                     field: Some(Field::Body),
                     snippet: Snippet {
@@ -20622,6 +20624,7 @@ mod search_view {
                     oid: None,
                 },
                 Hit {
+                    read_at_ms: q[1].fetched_at_ms,
                     pr: q[1].clone(),
                     field: Some(Field::Comment),
                     snippet: Snippet {
@@ -20639,6 +20642,7 @@ mod search_view {
                     oid: None,
                 },
                 Hit {
+                    read_at_ms: q[3].fetched_at_ms,
                     pr: q[3].clone(),
                     field: Some(Field::Commit),
                     snippet: Snippet {
@@ -20730,6 +20734,32 @@ mod search_view {
         assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
         answered(&mut h, 1, found());
         h
+    }
+
+    /// #693: a hit's age is that of the text that matched. A comment is
+    /// as old as the last detail read, also when a list sync read the row
+    /// after it.
+    #[test]
+    fn a_hit_says_the_age_of_the_text_that_matched() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "token refresh");
+        let _ = searches(&mut h);
+        let mut f = found();
+        for hit in &mut f.hits {
+            hit.pr.fetched_at_ms = NOW - MIN;
+            hit.read_at_ms = NOW - MIN;
+        }
+        // The comment hit: its comments were read three days ago.
+        let number = f.hits[2].pr.pr_ref.number;
+        f.hits[2].read_at_ms = NOW - 3 * DAY;
+        answered(&mut h, 1, f);
+        let screen = h.screen(200, 50);
+        let ages: Vec<bool> = screen
+            .lines()
+            .filter(|l| l.contains("read 1m ago") || l.contains("read 3d ago"))
+            .map(|l| l.contains(&format!("#{number}")) && l.contains("read 3d ago"))
+            .collect();
+        assert_eq!(ages, [false, false, true, false], "{screen}");
     }
 
     /// NEX-376: the first commit hit landed through a PR a bot wrote, as

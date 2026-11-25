@@ -9815,6 +9815,64 @@ mod search_more {
         assert_eq!(cache.search("comment 6".into(), 10).await.unwrap().total, 1);
     }
 
+    /// #693: a hit says how old the text is that matched. A comment or a
+    /// commit message is as old as the last detail read: a list sync after
+    /// it moves the row's time and reads no comment.
+    #[tokio::test]
+    async fn a_comment_or_commit_hit_is_as_old_as_its_detail_read() {
+        use crate::cache::{CommitMessage, PrCommits};
+        let dir = Dir::new("search-read-time");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let list = |at| {
+            fetch(
+                "s",
+                at,
+                true,
+                vec![pr(1, 1, "a", 10), pr(1, 2, "Session cleanup", 20)],
+            )
+        };
+        cache.record_section_fetch(list(100)).await.unwrap();
+        let mut d = detail(vec![], vec![thread("T_1", false, &[5])]);
+        d.threads[0].comments[0].body = "The mutex is held across the await".into();
+        d.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: "b".repeat(40),
+                message: "Fix flaky zqxwidget".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(200, d).await.unwrap();
+        // The list sync reads the rows again, and no comment or commit.
+        cache.record_section_fetch(list(300)).await.unwrap();
+        for (query, field) in [("mutex", Field::Comment), ("zqxwidget", Field::Commit)] {
+            let found = cache.search(query.into(), 10).await.unwrap();
+            let hit = &found.hits[0];
+            assert_eq!((hit.pr.id.number, hit.field), (1, Some(field)));
+            assert_eq!(hit.pr.fetched_at_ms, 300, "{query}: the row");
+            assert_eq!(hit.read_at_ms, 200, "{query}: the text that matched");
+            let record = crate::agent::search_hit(hit, &crate::records::Visibility::default());
+            assert_eq!(record["read_at_ms"], 300, "{query}");
+            assert_eq!(record["matched_read_at_ms"], 200, "{query}");
+        }
+        // A term in the body and a term in the comment: the snippet is
+        // from the body, and the hit is still as old as the comment.
+        let found = cache.search("body mutex".into(), 10).await.unwrap();
+        let hit = &found.hits[0];
+        assert_eq!((hit.field, hit.read_at_ms), (Some(Field::Body), 200));
+        // Every term in the body: as old as the row, also with a detail.
+        let found = cache.search("body of".into(), 10).await.unwrap();
+        let hit = found.hits.iter().find(|h| h.pr.id.number == 1).unwrap();
+        assert_eq!((hit.field, hit.read_at_ms), (Some(Field::Body), 300));
+        // A PR with no detail: as old as its row.
+        let found = cache.search("cleanup".into(), 10).await.unwrap();
+        let hit = &found.hits[0];
+        assert_eq!((hit.pr.id.number, hit.field), (2, Some(Field::Title)));
+        assert_eq!(hit.read_at_ms, 300);
+        // With no term, no text matched: the row's time stands.
+        let found = cache.search("is:open".into(), 10).await.unwrap();
+        assert!(found.hits.iter().all(|h| h.read_at_ms == 300), "{found:?}");
+    }
+
     /// A PR's own commit messages find it (NEX-32 part 4). A commit keeps
     /// its row while it stays in the PR; a force push drops the gone ones;
     /// an answer that did not ask keeps what is stored.

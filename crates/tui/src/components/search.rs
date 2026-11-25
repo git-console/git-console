@@ -684,7 +684,8 @@ impl SearchView {
 
     fn pr_line(hit: &Hit, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         let pr = &hit.pr;
-        let age = format!("read {}", ago(ctx.now_ms, pr.fetched_at_ms));
+        // The age of the text that matched (#693), not of the row.
+        let age = format!("read {}", ago(ctx.now_ms, hit.read_at_ms));
         let pr_ref = pr.pr_ref.to_string();
         c.line([&pr_ref, &pr.title, Self::pr_state(hit), &age], ctx.theme)
     }

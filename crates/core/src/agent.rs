@@ -188,6 +188,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "words",
             "updated_at_ms",
             "read_at_ms",
+            "matched_read_at_ms",
             "oid",
             "headline",
             "pr",
@@ -751,6 +752,7 @@ pub fn search_hit(hit: &crate::search::Hit, vis: &Visibility) -> Value {
         words: hit.words,
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
+        matched_read_at_ms: hit.read_at_ms,
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
 }

@@ -5671,6 +5671,7 @@ mod tests {
                         seq: 1,
                         found: std::sync::Arc::new(ngt_core::search::Found {
                             hits: vec![ngt_core::search::Hit {
+                                read_at_ms: fixture_pr().fetched_at_ms,
                                 pr: fixture_pr(),
                                 field: Some(ngt_core::search::Field::Title),
                                 snippet: ngt_core::search::Snippet::default(),

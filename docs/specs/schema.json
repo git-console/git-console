@@ -13427,12 +13427,18 @@
                 "null"
               ]
             },
+            "matched_read_at_ms": {
+              "description": "When ngt read the text that matched (#693). The same as\n`read_at_ms` when the title and body hold every term. When a\ncomment or a commit message holds one, it is the last detail\nread, which can be much older.",
+              "format": "int64",
+              "type": "integer"
+            },
             "number": {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "read_at_ms": {
+              "description": "When ngt read the PR row: its title, body and state.",
               "format": "int64",
               "type": "integer"
             },
@@ -13474,6 +13480,7 @@
             "words",
             "updated_at_ms",
             "read_at_ms",
+            "matched_read_at_ms",
             "trust"
           ],
           "type": "object"

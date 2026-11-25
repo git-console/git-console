@@ -2215,6 +2215,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A search hit says how old the text is that matched (#693). A hit in a
+  comment or a commit message showed the age of the PR row, which each
+  list sync makes new, while the comments stay from the last detail read.
+  The TUI's `read … ago` is now the age of the matched text, and `ngt
+  search --json` has `matched_read_at_ms` for it. `read_at_ms` stays the
+  age of the row.
 - Activity and Landed no longer lose events for ever after a sync that
   stopped behind its first page (#691). A sync stores its first page at
   once. When its next page failed, or ngt quit, or a rate limit ended
