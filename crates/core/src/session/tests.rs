@@ -258,6 +258,8 @@ struct State {
     asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
     since_my: Mutex<VecDeque<Result<Vec<crate::provider::SinceMyReview>>>>,
     since_my_calls: Mutex<Vec<Vec<String>>>,
+    /// The viewer's saved replies (#740).
+    saved_replies: Mutex<Vec<(String, String)>>,
     /// `issue_links` and `pr_rollups` answers and calls (NEX-261).
     links: Mutex<VecDeque<Result<Vec<crate::provider::IssueLinks>>>>,
     links_calls: Mutex<Vec<Vec<String>>>,
@@ -1159,6 +1161,11 @@ impl Provider for Fake {
         self.0.links_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.links.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn saved_replies(&self) -> Result<Vec<(String, String)>> {
+        self.0.request("saved_replies").await;
+        Ok(self.0.saved_replies.lock().unwrap().clone())
     }
 
     async fn pr_rollups(&self, node_ids: &[String]) -> Result<crate::provider::Rollups> {
@@ -27162,6 +27169,54 @@ async fn a_path_read_waits_for_a_stored_rate_limit() {
         _ => None,
     })
     .await;
+}
+
+/// #740: the triage dialog's saved replies wait for a stored rate limit:
+/// the config's only, and why. When it ends, the next ask reads GitHub's,
+/// once: they show then also during a limit.
+#[tokio::test(start_paused = true)]
+async fn the_saved_replies_wait_for_a_stored_rate_limit() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("replies-held").await;
+    *state.saved_replies.lock().unwrap() = vec![("Logs".into(), "Please add logs.".into())];
+    let answer = |u: &Update| match u {
+        Update::TriageReplies { replies, error } => {
+            let titles: Vec<String> = replies.iter().map(|r| r.title.clone()).collect();
+            Some((titles, error.clone()))
+        }
+        _ => None,
+    };
+    asks_nothing(
+        &mut run,
+        &state,
+        &dir,
+        Command::TriageReplies,
+        |u| match u {
+            Update::TriageReplies { error, .. } => Some(error.as_deref().unwrap_or("no limit")),
+            _ => None,
+        },
+    )
+    .await;
+    let asked = |state: &State| {
+        let lanes = state.lanes.lock().unwrap();
+        lanes
+            .iter()
+            .filter(|(m, _)| *m == "saved_replies")
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert!(asked(&state).is_empty());
+    tokio::time::sleep(Duration::from_secs(601)).await;
+    for held in [false, true] {
+        if held {
+            held_elsewhere(&dir, 600_000).await;
+        }
+        run.send(Command::TriageReplies).await;
+        let u = run.until(|u| answer(u).is_some()).await;
+        assert_eq!(answer(&u), Some((vec!["Logs".into()], None)));
+    }
+    let user = crate::provider::Lane::User;
+    assert_eq!(asked(&state), [("saved_replies", user)], "once");
 }
 
 /// A read failed with the words for a rate limit of about `secs` left.

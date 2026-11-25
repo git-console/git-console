@@ -1187,8 +1187,14 @@ impl TriageTab {
     }
 
     /// `i`, `c` and the close's text: the replies picker; the replies are
-    /// read once (the action asks the session for them).
+    /// read once (the action asks the session for them). After a read that
+    /// failed, each opening asks again (#740): a rate limit ends.
     fn reply_picker(&mut self, kind: Kind) -> Action {
+        self.replies.take_if(|(_, error)| error.is_some());
+        self.show_replies(kind)
+    }
+
+    fn show_replies(&mut self, kind: Kind) -> Action {
         let Some((replies, error)) = self.replies.clone() else {
             self.replies_for = Some(kind);
             self.dialog = Some(Dialog::Pick(Picker {
@@ -2207,7 +2213,7 @@ impl TriageTab {
                 if let Some(kind) = self.replies_for.take()
                     && matches!(self.dialog, Some(Dialog::Pick(ref p)) if p.kind == kind)
                 {
-                    let _ = self.reply_picker(kind);
+                    let _ = self.show_replies(kind);
                 }
             }
             Update::TriagePrepared(batch) => {

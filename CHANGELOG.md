@@ -2319,6 +2319,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The triage dialog asks GitHub for no saved replies while a stored rate
+  limit holds (#740): it shows the config's replies and says why. After a
+  read that failed, its next opening asks again; before, the failure stayed
+  until ngt ended.
 - A PR whose workflows all wait for approval no longer stays at "no
   checks" when ngt checked its head seconds after the push, before GitHub
   made the workflows (#713). ngt checks such a head once more, 2 minutes

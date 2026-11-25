@@ -47635,6 +47635,44 @@ mod triage_view {
         assert!(!screen.contains("has no"), "{screen}");
     }
 
+    /// #740: the dialog says why it shows only the config's replies, and
+    /// its next opening asks again, until a read works.
+    #[test]
+    fn replies_not_read_are_said_and_asked_for_again() {
+        let mut h = open(IconSet::Unicode);
+        let replies = |title: &str, error: Option<&str>| Update::TriageReplies {
+            replies: Arc::new(vec![ngt_core::triage::Reply {
+                title: title.into(),
+                body: "Please add logs.".into(),
+                source: "config",
+            }]),
+            error: error.map(str::to_owned),
+        };
+        let asks = |h: &mut Harness| {
+            let _ = sent(h);
+            h.press(KeyCode::Char('i'));
+            sent(h).contains(&Command::TriageReplies)
+        };
+        assert!(asks(&mut h));
+        let why = "rate limited by github.com; retry in 600 s";
+        h.app.update(&replies("From the config", Some(why)));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("From the config"), "{screen}");
+        assert!(
+            screen.contains(&format!("saved replies were not read: {why}")),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        assert!(asks(&mut h), "the limit can be over");
+        h.app.update(&replies("From GitHub", None));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("From GitHub"), "{screen}");
+        assert!(!screen.contains("not read"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert!(!asks(&mut h), "read once");
+        assert!(h.screen(120, 30).contains("From GitHub"));
+    }
+
     /// The mockup's frame: lanes, the preview with WHO SPOKE.
     #[test]
     fn triage_120x30() {

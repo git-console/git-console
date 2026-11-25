@@ -641,7 +641,10 @@ shows at once.
 
 Saved replies come from the viewer's GitHub saved replies and from
 templates in the config (`{reporter}`, `{repo}`, `{duplicate}`). A
-template never takes host text the preview does not show.
+template never takes host text the preview does not show. GitHub's are
+read once per account. While a stored rate limit holds, nothing is asked
+(#740). The dialog then shows the config's and says why, as after any read
+that failed, and its next opening asks again.
 
 ### Empty and failure states
 

@@ -160,7 +160,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// The saved replies: the config's, and the viewer's on GitHub, read
-    /// once per account. A failed read sends the config's and why.
+    /// once per account. A failed read, or one that a stored rate limit
+    /// holds, sends the config's and why; the next ask reads again.
     pub(super) async fn triage_replies(&mut self) -> bool {
         let path = self.shown.as_ref().map(|(c, _)| c.path().to_owned());
         let cached = self
@@ -172,7 +173,14 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (github, error) = match (cached, self.provider.clone()) {
             (Some(r), _) => (r, None),
             (None, Some(provider)) => {
-                match crate::provider::as_user(provider.saved_replies()).await {
+                let read = async {
+                    // A stored rate limit holds (#740): the config's only.
+                    if let Some((cache, _)) = &self.shown {
+                        crate::events::not_held(cache, self.clock).await?;
+                    }
+                    crate::provider::as_user(provider.saved_replies()).await
+                };
+                match read.await {
                     Ok(r) => {
                         if let Some(p) = path {
                             self.triage.replies = Some((p, r.clone()));
