@@ -28,9 +28,20 @@ the schema appears, the next run checks it. A missing schema of any
 other host or version is an error, and so is a document that goes only
 to versions with no schema.
 
-When a document is not valid on a host, the script writes REPORT
-(Markdown) and exits 0. It exits 1 only when it cannot run. Needs
-graphql-core (scripts/requirements-graphql.txt).
+The script also names each field, argument and enum value that a
+document asks and that a host's schema marks deprecated, with GitHub's
+reason (#697): GitHub removes such a field later, and the host then
+refuses the whole query. `PullRequestReviewComment.databaseId` stood
+past its stated removal date for more than two years before a review saw
+it. Only a deprecation on github.com or GHE.com goes into REPORT:
+those schemas change in place, and the field goes one day. The schema
+of a GHES release does not change, so a deprecation there only prints a
+notice; a later release that drops the field shows as an error.
+
+When a document is not valid on a host, or asks something deprecated,
+the script writes REPORT (Markdown) and exits 0. It exits 1 only when it
+cannot run. Needs graphql-core (scripts/requirements-graphql.txt).
+Tests: `python -m unittest discover -s scripts -p "test_*.py"`.
 """
 
 import datetime
@@ -42,7 +53,8 @@ import sys
 import urllib.error
 import urllib.request
 
-from graphql import build_schema, parse, validate
+from graphql import TypeInfo, TypeInfoVisitor, Visitor, build_schema, parse, validate, visit
+from graphql.language import get_location
 
 DOCS_REPO = "github/docs"
 TIMEOUT_S = 60
@@ -109,6 +121,48 @@ def load_schemas(sha, ghes):
     return schemas, missing
 
 
+def deprecated(schema, ast):
+    """What `ast` asks that `schema` marks deprecated: a list of (line,
+    name, reason). A name is `Type.field`, `Type.field(argument:)` or
+    `Enum.VALUE`."""
+    info = TypeInfo(schema)
+    found = []
+
+    def line(node):
+        return get_location(node.loc.source, node.loc.start).line if node.loc else "?"
+
+    class Find(Visitor):
+        def __init__(self):
+            super().__init__()
+            self.fields = []
+
+        def enter_field(self, node, *_):
+            self.fields.append(f"{info.get_parent_type().name}.{node.name.value}")
+            field = info.get_field_def()
+            if field is not None and field.deprecation_reason is not None:
+                found.append((line(node), self.fields[-1], field.deprecation_reason))
+
+        def leave_field(self, *_):
+            self.fields.pop()
+
+        def enter_argument(self, node, *_):
+            arg, directive = info.get_argument(), info.get_directive()
+            if arg is None or arg.deprecation_reason is None:
+                return
+            on = f"@{directive.name}" if directive is not None else self.fields[-1]
+            found.append((line(node), f"{on}({node.name.value}:)", arg.deprecation_reason))
+
+        def enter_enum_value(self, node, *_):
+            value, enum = info.get_enum_value(), info.get_input_type()
+            if value is not None and value.deprecation_reason is not None:
+                while hasattr(enum, "of_type"):
+                    enum = enum.of_type
+                found.append((line(node), f"{enum.name}.{node.value}", value.deprecation_reason))
+
+    visit(ast, TypeInfoVisitor(info, Find()))
+    return found
+
+
 def version(text):
     return tuple(int(p) for p in text.split("."))
 
@@ -146,6 +200,8 @@ def main():
             f"has no GraphQL schema for it yet. The documents were not checked against {host}."
         )
     failures = []
+    # (document, name) -> [line, reason, hosts]: one row for all hosts.
+    old = {}
     for doc in docs:
         code, _, name = doc.stem.partition(".")
         hosts = hosts_of(code, ghes)
@@ -159,34 +215,75 @@ def main():
             for e in validate(schemas[host], ast):
                 line = e.locations[0].line if e.locations else "?"
                 failures.append((doc.stem, host, line, e.message))
+            for line, name, reason in deprecated(schemas[host], ast):
+                old.setdefault((doc.stem, name), [line, reason, []])[2].append(host)
     not_checked = "".join(f"; not checked: {h} (no schema yet)" for h in missing)
-    print(f"github/docs {sha}; GHES {', '.join(ghes)}; {len(docs)} documents; {len(failures)} errors{not_checked}")
-    if not failures:
+    old, server_only = cloud_deprecations(old)
+    for (stem, name), (_, reason, hosts) in sorted(old.items()):
+        print(f"::warning title=Deprecated GraphQL field::{stem} asks {name}, deprecated on {', '.join(hosts)}: {cell(reason)}")
+    for (stem, name), (_, reason, hosts) in sorted(server_only.items()):
+        print(f"::notice title=Deprecated on GHES only::{stem} asks {name}, deprecated on {', '.join(hosts)}: {cell(reason)}")
+    print(
+        f"github/docs {sha}; GHES {', '.join(ghes)}; {len(docs)} documents; "
+        f"{len(failures)} errors; {len(old)} deprecated{not_checked}"
+    )
+    if not failures and not old:
         return
+    report.write_text(report_text(sha, today, ghes, missing, failures, old))
+    print(f"report: {report}")
+
+
+def cloud_deprecations(old):
+    """`old` split in two: what a cloud host marks deprecated, and what
+    only GHES releases do."""
+    cloud = {k: v for k, v in old.items() if {"github.com", "GHE.com"} & set(v[2])}
+    return cloud, {k: v for k, v in old.items() if k not in cloud}
+
+
+def cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def report_text(sha, today, ghes, missing, failures, old):
     out = [
-        "A GraphQL document that ngt sends is not valid on a GitHub host (NEX-193).",
-        "The host refuses the whole query: the feature that sends it fails there.",
+        "A GraphQL document that ngt sends is not valid on a GitHub host, or asks",
+        "what GitHub marks deprecated (NEX-193, #697). A host refuses the whole",
+        "query that names a field it does not have: the feature that sends it",
+        "fails there. A deprecated field goes later.",
         "",
         f"Schemas: github/docs `{sha}` (`src/graphql/data`), {today}.",
         f"Supported GHES versions: {', '.join(ghes)}.",
     ]
     out += [f"Not checked: {h} (no schema yet)." for h in missing]
-    out += [
-        "",
-        "| Document | Host | Line | Error |",
-        "|---|---|---|---|",
-    ]
-    for stem, host, line, message in failures:
-        message = message.replace("|", "\\|")
-        out.append(f"| `{stem}` | {host} | {line} | {message} |")
-    out += [
-        "",
-        "Build the query for that host without the field (see `Queries` in",
-        "`crates/github/src/lib.rs`), or stop sending it there.",
-        "",
-    ]
-    report.write_text("\n".join(out))
-    print(f"report: {report}")
+    if failures:
+        out += [
+            "",
+            "| Document | Host | Line | Error |",
+            "|---|---|---|---|",
+        ]
+        for stem, host, line, message in failures:
+            out.append(f"| `{stem}` | {host} | {line} | {cell(message)} |")
+        out += [
+            "",
+            "Build the query for that host without the field (see `Queries` in",
+            "`crates/github/src/lib.rs`), or stop sending it there.",
+        ]
+    if old:
+        out += [
+            "",
+            "Deprecated:",
+            "",
+            "| Document | Asks | Line | Hosts | GitHub's reason |",
+            "|---|---|---|---|---|",
+        ]
+        for (stem, name), (line, reason, hosts) in sorted(old.items()):
+            out.append(f"| `{stem}` | `{name}` | {line} | {', '.join(hosts)} | {cell(reason)} |")
+        out += [
+            "",
+            "Ask what the reason names in place of it, on the hosts that have it.",
+        ]
+    out.append("")
+    return "\n".join(out)
 
 
 if __name__ == "__main__":
