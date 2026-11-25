@@ -664,6 +664,30 @@ pub trait Provider {
         async { Err(crate::Error::NotImplemented("xray path")) }
     }
 
+    /// The blame of file `path` at commit `oid` (NEX-234 part 2): every
+    /// line, as the host has no line range. `started_ms`: the read's
+    /// start, kept with it. A commit the host does not have is
+    /// `NotFound`.
+    fn blame(
+        &self,
+        _full_name: &str,
+        _oid: &str,
+        _path: &str,
+        _started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::line::Blame>> + Send {
+        async { Err(crate::Error::NotImplemented("blame")) }
+    }
+
+    /// The PRs of one repo that hold commit `oid`, merged or not (NEX-234
+    /// part 2), by the repo's numeric ID.
+    fn prs_of_commit(
+        &self,
+        _repo_db_id: u64,
+        _oid: &str,
+    ) -> impl Future<Output = Result<crate::xray::line::CommitPrs>> + Send {
+        async { Err(crate::Error::NotImplemented("a commit's PRs")) }
+    }
+
     /// What a write on this PR depends on, read just before it (NEX-37).
     /// `login`: a person to ask for a review; the people the repo can
     /// assign are then searched for it, not only the first page (NEX-167).
@@ -1240,6 +1264,24 @@ impl<P: Provider> Provider for Guarded<P> {
     ) -> impl Future<Output = Result<crate::xray::path::MergedPage>> + Send {
         self.inner
             .merged_with_files(full_name, branch, from_ms, to_ms, after)
+    }
+
+    fn blame(
+        &self,
+        full_name: &str,
+        oid: &str,
+        path: &str,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::line::Blame>> + Send {
+        self.inner.blame(full_name, oid, path, started_ms)
+    }
+
+    fn prs_of_commit(
+        &self,
+        repo_db_id: u64,
+        oid: &str,
+    ) -> impl Future<Output = Result<crate::xray::line::CommitPrs>> + Send {
+        self.inner.prs_of_commit(repo_db_id, oid)
     }
 
     fn write_context(

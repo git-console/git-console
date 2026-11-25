@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `p` in a PR's diff says why a line is there (NEX-234): a card under the
+  line with the merged PR it came with, that PR's threads on the file,
+  the commit, its release, and the commit the blame is of (the PR's merge
+  base). Enter opens the PR, `y` copies it, `.` lists the PRs when
+  several hold the commit, and any key closes the card. It reads from
+  GitHub only when you press the key, and once per file. What is not
+  known (a binary file, a commit GitHub links to no PR, a release older
+  than the stored history, a failed read) says so.
 - A landing's runs show the failing jobs of each failing run as rows
   under it, and Enter on one opens its log (NEX-304). In that log `}` and
   `{` go to the run's next failing job and the one before, and the head

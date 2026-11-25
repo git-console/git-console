@@ -436,6 +436,14 @@ CREATE TABLE merged_windows (            -- merge times stored whole, per repo
   branch TEXT NOT NULL,                  -- the default branch they are for
   from_ms INTEGER NOT NULL, to_ms INTEGER NOT NULL,  -- to_ms >= from_ms
   fetched_at_ms INTEGER NOT NULL);       -- the newest read that added to it
+-- No table for a line's origin (NEX-234 part 2): the blame, the merge
+-- base and a commit's PRs stay in memory for the run
+-- (`xray::line::Keep`), and the PR's detail is stored as opening it
+-- stores it. `Cache::stored_commit` reads the PRs whose merge commit a
+-- commit is (`merged_prs.merge_oid`), and where it stands by the landed
+-- row's placement (#662). `landed_commits.pr_number` is one choice the landed sync made
+-- (a merged PR into the default branch, else the merge commit's): it is
+-- never the list of the PRs that hold the commit.
 CREATE TABLE merged_prs (                -- PRs merged into the default branch
   repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
   number INTEGER NOT NULL, branch TEXT NOT NULL,

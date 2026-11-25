@@ -821,6 +821,7 @@ impl Sent {
             | Command::CopyText(_)
             | Command::SaveTheme(_)
             | Command::DiffLeft(_)
+            | Command::LineLeft(_)
             | Command::SeenHunks { .. }
             // The PR view's visit (NEX-315): never lost, also on quit.
             | Command::LeftPr { .. }
@@ -832,6 +833,8 @@ impl Sent {
             // waits for them, and `reopen` would not ask again.
             | Command::CommitFiles { .. }
             | Command::Context { .. }
+            // The line's card waits for it (NEX-234 part 2).
+            | Command::LineOrigin(_)
             // Enter on a run (NEX-290): the view waits for its jobs.
             | Command::RunJobs { .. }
             | Command::Next { sync: true }
@@ -1228,6 +1231,7 @@ impl App {
             },
             action => action,
         };
+        self.tell_stopped();
         self.handle_action(action);
         self.ask_colour();
     }
@@ -1262,6 +1266,16 @@ impl App {
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_read_next() {
+            self.send(cmd);
+        }
+    }
+
+    /// Tell the session what the views stopped waiting for (NEX-234).
+    fn tell_stopped(&mut self) {
+        let stopped: Vec<Command> = (self.stack.iter_mut())
+            .filter_map(|view| view.stopped())
+            .collect();
+        for cmd in stopped {
             self.send(cmd);
         }
     }
@@ -4374,6 +4388,7 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
+        self.tell_stopped();
         // A read the view on top waited for came (NEX-290), or failed.
         // Its note ("reading the jobs of Tests") is no longer true: it
         // goes, but a failure or a success stays (NEX-391).

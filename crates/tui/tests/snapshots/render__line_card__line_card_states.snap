@@ -1,0 +1,147 @@
+---
+source: crates/tui/tests/support/line_card.rs
+expression: out
+---
+## base on its way
+Reading the merge base⋯
+esc close
+
+## base failed
+the merge base was not read: HTTP 502:  ]0;x bad gateway
+esc close
+
+## blame on its way
+Reading the blame at 46ac200⋯
+esc close
+
+## blame failed
+the blame at 46ac200 was not read: HTTP 502:  ]0;x bad gateway
+esc close
+
+## no blame
+GitHub gives no blame at 46ac200 for · src/session.rs
+not known why: a binary file, a submodule, or not there · read just now
+esc close
+
+## line not covered
+GitHub's blame at 46ac200 has no line 82 · not known · read just now
+esc close
+
+## PR on its way
+Reading the PR of a41c9e2⋯
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## PR failed
+the PR of a41c9e2 was not read: HTTP 502:  ]0;x bad gateway
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## PR failed, a landing links one
+the PR of a41c9e2 was not read: HTTP 502:  ]0;x bad gateway
+ngt's landed history links #7 Landed title · it can miss some · read 2h ago
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## PR failed, a landing links none
+the PR of a41c9e2 was not read: HTTP 502:  ]0;x bad gateway
+ngt's landed history links no PR · it can miss some · read just now
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · release not known · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## no PR
+GitHub links no PR to a41c9e2
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## a list with none of this repo
+the PR of a41c9e2 is not known: GitHub listed none of this repo
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## not merged
+no merged PR holds a41c9e2 · not merged: #12
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   esc close
+
+## several
+7 merged PRs hold a41c9e2: #1, #2, #3, #4, #5, 2 more, GitHub has more than it listed
+GitHub does not say which wrote the line
+Allow 30 s clock skew for token expiry (#4311) · by jo-ochre, committed 5mo ago
+a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+y copy   . go to   esc close
+
+## reverted before any release
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · reverted by #4400 · blame at 46ac200 (this PR's merge base) · read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## a release holds it, reverted later
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · in v2.9.0 · reverted by #4400 · blame at 46ac200 (this PR's merge base)
+read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## reverted, and the revert reverted
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · ? reverted by #4400 · blame at 46ac200 (this PR's merge base)
+read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## a later revert not known
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · release not known: a later commit may revert it
+blame at 46ac200 (this PR's merge base) · read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## the PR's release
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · #4311 in v2.9.0 · blame at 46ac200 (this PR's merge base) · read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## the PR reverted
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · #4311 reverted by #4400 · blame at 46ac200 (this PR's merge base)
+read just now
+1 thread under this path: "Why not use the IdP's leeway?"  lena-ochre, resolved
+enter open the PR   y copy   . go to   esc close
+
+## threads on their way
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · blame at 46ac200 (this PR's merge base) · read just now
+Reading the threads of #4311⋯
+enter open the PR   y copy   . go to   esc close
+
+## threads failed
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · in no release yet · blame at 46ac200 (this PR's merge base) · read just now
+the threads of #4311 were not read: HTTP 502:  ]0;x bad gateway
+enter open the PR   y copy   . go to   esc close
+
+## no thread, and not every one read
+#4311 Allow 30 s clock skew for token expiry · by jo-ochre · merged 5mo ago
+a41c9e2 · the repo has no release · blame at 46ac200 (this PR's merge base)
+read just now
+no thread on src/session.rs in #4311 · the first 100 of 140 threads read
+enter open the PR   y copy   . go to   esc close
+
+## other times, many threads, a pre-release
+#4311 Allow 30 s clock skew · by jo-ochre (bot) · merged · PR read 2h ago
+a41c9e2 · in v3.0.0-rc.1ᵖ · releases read 5h ago
+blame at 46ac200 (this PR's merge base) · read just now
+5 threads under this path: "Open question"  lena-ochre, open
+no text to show  (unknown), resolved
+hidden on GitHub  lena-ochre, resolved
+and 2 more in #4311 · the first 100 of 140 threads read · threads read 3d ago
+enter open the PR   y copy   . go to   esc close

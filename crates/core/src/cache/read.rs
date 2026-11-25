@@ -2200,6 +2200,100 @@ pub(super) fn pr_landing(
     })
 }
 
+/// What is stored about commit `oid` of a repo (NEX-234 part 2): the
+/// merged PRs whose merge commit it is, what its landing links, and where
+/// it stands (`LandedRow::placement`, #662).
+pub(super) fn stored_commit(
+    conn: &Connection,
+    repo_db_id: u64,
+    oid: &str,
+) -> Result<crate::xray::line::StoredCommit> {
+    use crate::landed::PrLink;
+    use crate::xray::line::{CommitPr, CommitPrs, Linked, Stands, StoredCommit};
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let landed = landed_rows(
+        &tx,
+        "WHERE c.repo_db_id = ?1 AND c.oid = ?2",
+        "",
+        params![repo, oid],
+        &mut RowFacts::default(),
+        Streaks::All,
+    )?;
+    let row = landed.first();
+    // Each is the PR the commit landed, by the host's merge commit.
+    type Merged = (i64, String, Option<String>, Option<String>, i64, i64);
+    let merged: Vec<Merged> = tx
+        .prepare_cached(
+            "SELECT number, title, author_login, author_kind, merged_at_ms, fetched_at_ms
+             FROM merged_prs WHERE repo_db_id = ?1 AND merge_oid = ?2 ORDER BY number",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![repo, oid], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read the merged PRs of a commit", e))?;
+    let read_at = merged.iter().map(|m| m.5).min();
+    let merged = merged
+        .into_iter()
+        .map(|(number, title, author, kind, at, _)| {
+            Ok(CommitPr {
+                number: u64::try_from(number)
+                    .map_err(|_| corrupt("PR number", &number.to_string()))?,
+                title: Some(title),
+                author,
+                author_kind: stored_kind(kind.as_deref())?,
+                merged: true,
+                merged_at_ms: Some(at),
+                merge_oid: Some(oid.to_owned()),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let prs = read_at.map(|at| {
+        let prs = CommitPrs {
+            prs: merged,
+            more: false,
+        };
+        (prs, at)
+    });
+    let linked = row.and_then(|r| {
+        let linked = match r.pr {
+            PrLink::Pr(number) => Linked::Pr {
+                number,
+                title: r.pr_facts.as_ref().map(|f| f.title.clone()),
+            },
+            PrLink::None => Linked::None,
+            PrLink::Unknown => return None,
+        };
+        Some((linked, r.fetched_at_ms))
+    });
+    let stands = match row {
+        Some(r) => Some(Stands {
+            placement: r.placement(),
+            reverted_by: r.reverted_by.clone(),
+            releases_at_ms: tag_state(&tx, repo)?.synced_ms,
+        }),
+        None => None,
+    };
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(StoredCommit {
+        prs,
+        linked,
+        stands,
+    })
+}
+
 /// The stored changes, only if they are for the review commit and head the
 /// PR row holds now. A stale pair is never shown.
 fn since_review(

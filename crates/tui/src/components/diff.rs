@@ -83,6 +83,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::filter_line::{self, FilterLine};
+use super::line_card::{self, Card};
 use super::popup::{Choice, Filter, Memories, PRS_KEPT, Step, centred};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{
@@ -415,6 +416,15 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "whitespace",
     },
+    // NEX-234 part 2 (founder 2026-11-24, launch-ux mockup 5 A).
+    Entry {
+        keys: &[Key::char('p')],
+        hint: "p",
+        label: "why this line: the PR it came with",
+        priority: 9,
+        group: Group::Act,
+        short: "why this",
+    },
 ];
 
 /// The keys while the files pane has them (NEX-298, mockup diff v3 D5).
@@ -577,6 +587,7 @@ const SINCE: usize = 32;
 const MARK: usize = 33;
 const ALL_TEXT: usize = 34;
 const OLD_SPACE: usize = 35;
+const WHY: usize = 36;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -1250,6 +1261,12 @@ pub struct DiffView {
     /// The PR's host ID, for writes: from the view that opened the diff,
     /// or the PR's detail when it comes (NEX-231).
     node_id: Option<String>,
+    /// The card under a line (NEX-234 part 2), while it is open.
+    card: Option<Card>,
+    /// A card closed while it was read: the session is told.
+    card_left: bool,
+    /// The view is back with a card whose read can have stopped.
+    card_asks: bool,
     /// The `a` menu, while it is open.
     menu: Option<ThreadMenu>,
     /// The write the `a` menu last had chosen, per thread node ID
@@ -1356,6 +1373,9 @@ impl DiffView {
             reading: None,
             syntax: Cell::new(false),
             node_id: None,
+            card: None,
+            card_left: false,
+            card_asks: false,
             menu: None,
             menu_memory: Memories::new(THREADS_KEPT),
             search: None,
@@ -1549,6 +1569,8 @@ impl DiffView {
     /// place: the same file, and the same line on top when the new diff
     /// still has it (by its old and new numbers); else the file's header.
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
+        // Its line can be another row now.
+        self.close_card();
         let cursor = self.pane_key();
         let keep = self
             .file_at(self.top.get())
@@ -3513,6 +3535,160 @@ impl DiffView {
             items,
             choice: Choice::at(at),
         });
+    }
+
+    /// The line an item shows (NEX-234 part 2): the old side's of a pair.
+    /// A thread, a head or a gap is none.
+    fn line_at(&self, item: Item) -> Option<line_card::At> {
+        // "No newline at end of file" is no line of the file.
+        let row = |r: usize| {
+            matches!(self.row_at(r), Some(Row::Line(l)) if l.kind != LineKind::NoNewline)
+                .then_some(line_card::At::Row(r))
+        };
+        match item {
+            Item::Row(r) | Item::Wrap(r, _) => row(r),
+            Item::Pair(old, new, _) => row(old.or(new)?),
+            Item::Ctx(g, n, _) => Some(line_card::At::Ctx(g, n)),
+            Item::Thread(_)
+            | Item::Text(..)
+            | Item::Moved(_)
+            | Item::Tail(_)
+            | Item::NoMatch(..) => None,
+        }
+    }
+
+    /// An item shows line `at`, on either side of a pair: the card stays
+    /// under its line when a new width pairs it (review of #749).
+    fn shows_line(&self, item: Item, at: line_card::At) -> bool {
+        match (item, at) {
+            (Item::Row(x) | Item::Wrap(x, _), line_card::At::Row(r)) => x == r,
+            (Item::Pair(old, new, _), line_card::At::Row(r)) => [old, new].contains(&Some(r)),
+            (Item::Ctx(g, n, _), line_card::At::Ctx(h, m)) => (g, n) == (h, m),
+            _ => false,
+        }
+    }
+
+    /// A new size can put the card's line above the screen, under the
+    /// sticky rows, or so low that the card's `rows` do not fit under it:
+    /// scroll to it (review of #749).
+    fn keep_card_line(&self, at: line_card::At, rows: usize, height: usize) {
+        let s = self.shown();
+        let shows = |p: &usize| self.shows_line(s.items[*p], at);
+        let top = self.top.get();
+        let end = (top + height).min(s.items.len());
+        let from = (top + self.covered(&s)).min(end);
+        let place = match (from..end).find(shows) {
+            Some(p) if p - top + 1 + rows <= height => return,
+            Some(p) => Some(p),
+            None => (0..s.items.len()).find(shows),
+        };
+        if let Some(p) = place {
+            self.top.set(p.saturating_sub(2));
+        }
+    }
+
+    /// Close the card: its read stops when it still runs.
+    fn close_card(&mut self) {
+        if self.card.take().is_some_and(|c| c.reading()) {
+            self.card_left = true;
+        }
+    }
+
+    /// `p` acts on this diff: the PR's own, whose old side is its merge
+    /// base.
+    fn says_why(&self) -> bool {
+        self.versions.is_none() && self.commit.is_none() && !self.narrowed()
+    }
+
+    /// `p` (NEX-234 part 2): the card under the first line on screen, as
+    /// `e` and `a` take the first gap and thread, and the read it needs.
+    fn why(&mut self) -> Action {
+        if !self.says_why() {
+            self.note("p reads the whole PR's diff: go back to it first");
+            return Action::Consumed;
+        }
+        let found = {
+            let shown = self.shown();
+            self.on_screen()
+                .find_map(|p| Some((p, self.line_at(shown.items[p])?)))
+        };
+        let Some((place, at)) = found else {
+            self.note("no line on screen");
+            return Action::Consumed;
+        };
+        let Some((i, old)) = self.old_line(at) else {
+            return Action::Consumed;
+        };
+        // The rows the card takes stay on screen.
+        let rows = line_card::ROWS.min(self.page.get().saturating_sub(2));
+        if place + rows > self.top.get() + self.page.get() {
+            self.top.set(place.saturating_sub(2));
+        }
+        let repo = self.pr.pr_ref.full_name.as_str();
+        let (Some(d), Some(line)) = (&self.diff, old) else {
+            self.card = Some(Card::added(at, repo));
+            return Action::Consumed;
+        };
+        let file = &d.files()[i];
+        let path = file.previous_path.as_ref().unwrap_or(&file.path);
+        let ask = ngt_core::xray::line::Ask {
+            id: self.id().clone(),
+            head: d.diff.head_oid.clone(),
+            base: d.diff.base_oid.clone(),
+            path: path.clone(),
+            line,
+        };
+        let renamed = file.previous_path.is_some();
+        let (card, read) = Card::ask(at, repo, renamed, ask);
+        self.card = Some(card);
+        // The new read takes the place of the one before.
+        self.card_left = false;
+        Action::Send(read)
+    }
+
+    /// The file of a line, by its index, and the line's number on the old
+    /// side; `None`: the PR adds it.
+    fn old_line(&self, at: line_card::At) -> Option<(usize, Option<u32>)> {
+        match at {
+            line_card::At::Row(r) => {
+                let Some(Row::Line(l)) = self.row_at(r) else {
+                    return None;
+                };
+                Some((self.file_of_row(r)?, l.old))
+            }
+            line_card::At::Ctx(g, n) => {
+                let gap = self.gaps.get(g)?;
+                let old = u32::try_from(i64::from(n) + gap.offset).ok()?;
+                Some((gap.file, Some(old)))
+            }
+        }
+    }
+
+    /// A key while the card is open: any key closes it. Enter opens the
+    /// PR, and `y`, `o` and `.` act on it; they leave the card open, so
+    /// Esc from what they open comes back to it. `None`: the key goes on
+    /// to the diff.
+    fn card_key(&mut self, key: KeyEvent) -> Option<Action> {
+        let card = self.card.as_ref()?;
+        let plain = key.modifiers - KeyModifiers::SHIFT == KeyModifiers::NONE;
+        let acts = |c: char| plain && key.code == KeyCode::Char(c);
+        if plain && key.code == KeyCode::Enter {
+            let open = card.open();
+            if open.is_none() {
+                self.close_card();
+            }
+            return Some(open.unwrap_or(Action::Consumed));
+        }
+        if acts('.') || (card.page().is_some() && (acts('y') || acts('Y') || acts('o'))) {
+            return None;
+        }
+        self.close_card();
+        let only_closes = plain
+            && matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Char('q' | 'p' | 'y' | 'Y' | 'o')
+            );
+        only_closes.then_some(Action::Consumed)
     }
 
     /// Keys in the `a` menu; its title names each one. It takes every
@@ -5639,6 +5815,11 @@ impl DiffView {
         self.cols.set(cols);
         self.rail_on.set(rail_on);
         self.syntax.set(ctx.theme.syntax);
+        if let Some(card) = self.card.as_ref().filter(|_| self.pane.is_none()) {
+            let indent = lead + text_indent(self.shown().num_w);
+            let rows = card.lines(wide, indent, ctx).len() + 2;
+            self.keep_card_line(card.at, rows, height);
+        }
         self.wrap_near(None);
         let shown = self.shown();
         // The next frame has its own share of thread text (#657), and
@@ -5779,9 +5960,39 @@ impl DiffView {
                 Item::NoMatch(a, b) => self.no_match_line((a, b), ctx, wide),
             });
         }
+        // The card (NEX-234 part 2) is under the last row of its line on
+        // screen: the rows after it move down.
+        let card = self.card.as_ref().filter(|_| self.pane.is_none());
+        let indent = lead + text_indent(num_w);
+        let card = card.map(|c| {
+            let rows = c.lines(wide, indent, ctx);
+            let on_line = |n: &usize| {
+                let item = shown.items.get(top + n);
+                item.is_some_and(|it| self.shows_line(*it, c.at))
+            };
+            let from = self.covered(&shown).min(height);
+            // Under the line's last row that leaves room for the card: a
+            // long line takes more rows than the screen has (NEX-177).
+            let first = (from..height).find(on_line);
+            let line = first.map(|first| {
+                let last = (first..height).rev().find(on_line).unwrap_or(first);
+                let room = height.saturating_sub(rows.len() + 3);
+                (first, last.min(room).max(first))
+            });
+            (line, rows)
+        });
+        let after = match &card {
+            Some((Some((_, n)), rows)) => (*n, rows.len() + 2),
+            _ => (usize::MAX, 0),
+        };
+        let moved = |n: usize| if n > after.0 { n + after.1 } else { n };
         // NEX-301: a hunk's lines and a comment's author link to GitHub,
         // on the rows no sticky line covers.
         let link = |n: usize, found: Option<(String, Page)>| {
+            let n = moved(n);
+            if n >= height {
+                return;
+            }
             if let (Some((label, page)), Ok(y)) = (found, u16::try_from(n)) {
                 let y = area.y + y;
                 ctx.link(
@@ -5830,6 +6041,38 @@ impl DiffView {
         {
             let hidden = self.shown().file_hidden.get(i).copied().unwrap_or(0);
             *first = self.file_line(i, ctx, wide, hidden);
+        }
+        if let Some((line, rows)) = card {
+            let n = line.map_or(covered, |(_, n)| n);
+            let high = rows.len() + 2;
+            let under = (n + 1).min(lines.len());
+            if line.is_some() {
+                lines.splice(under..under, (0..high).map(|_| Line::default()));
+                lines.truncate(height);
+            }
+            frame.render_widget(Paragraph::new(lines), area);
+            let y = area.y + u16::try_from(under).unwrap_or(u16::MAX);
+            let room = area.bottom().saturating_sub(y);
+            let rect = Rect {
+                y,
+                height: u16::try_from(high).unwrap_or(u16::MAX).min(room),
+                ..area
+            };
+            if rect.height > 0 {
+                Card::render(rows, frame, rect, indent, t);
+            }
+            if let Some((first, n)) = line {
+                ctx.select_row(area, first);
+                let cells = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+                let rows = Rect {
+                    y: area.y + cells(first),
+                    height: cells(n + 1 - first),
+                    ..area
+                };
+                let shown = rows.intersection(area);
+                frame.buffer_mut().set_style(shown, t.selected);
+            }
+            return;
         }
         frame.render_widget(Paragraph::new(lines), area);
         if self.menu.is_none() {
@@ -6752,9 +6995,10 @@ impl Component for DiffView {
                     .find(|&due| due > now_ms)
             })
             .flatten();
+        let card = self.card.as_ref().and_then(|c| c.next_frame_ms(now_ms));
         // #657: thread text still waits: the next frame wraps more.
         let wrap = self.wrapping.get().then_some(now_ms);
-        wait.into_iter().chain(seen).chain(wrap).min()
+        wait.into_iter().chain(seen).chain(card).chain(wrap).min()
     }
 
     fn share_file_picks(&mut self, picks: &FilePicks) {
@@ -6830,6 +7074,9 @@ impl Component for DiffView {
         let coloured = &self.coloured;
         self.asked.retain(|p| coloured.contains(p));
         self.ahead.retain(|p| coloured.contains(p));
+        // Another PR's card, or the diff's leave, can have stopped the
+        // card's read: ask again. What is kept comes at once.
+        self.card_asks = self.card.as_ref().is_some_and(Card::reading);
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -6881,9 +7128,15 @@ impl Component for DiffView {
             .map(FilterLine::typing_hints)
     }
 
-    /// A versions diff still read (NEX-370): the file in view, when it is
-    /// not read yet and was not told before.
+    /// The card's read, when the view is back with one that still reads
+    /// (NEX-234 part 2). A versions diff still read (NEX-370): the file in
+    /// view, when it is not read yet and was not told before.
     fn wants_read_next(&mut self) -> Option<Command> {
+        if std::mem::take(&mut self.card_asks)
+            && let Some(read) = self.card.as_ref().and_then(Card::read_again)
+        {
+            return Some(read);
+        }
         let v = self.versions.as_ref()?;
         self.compared.as_ref().filter(|w| w.reading)?;
         let i = self.file_at(self.top.get())?;
@@ -6897,6 +7150,10 @@ impl Component for DiffView {
             b: v.b.clone(),
             file: i,
         })
+    }
+
+    fn stopped(&mut self) -> Option<Command> {
+        std::mem::take(&mut self.card_left).then(|| Command::LineLeft(self.id().clone()))
     }
 
     /// The `/` filter's search (NEX-296), when its query, its rows or the
@@ -7042,8 +7299,12 @@ impl Component for DiffView {
         let file = self
             .file_at(self.top.get())
             .and_then(|i| self.files().get(i));
+        let path = file.map(|f| (self.pr.pr_ref.full_name.as_str(), f.path.as_str()));
+        if let Some(card) = &self.card {
+            return card.subject(path);
+        }
         Subject {
-            path: file.map(|f| (self.pr.pr_ref.full_name.as_str(), f.path.as_str())),
+            path,
             ..Subject::of_pr(&self.pr)
         }
     }
@@ -7056,6 +7317,10 @@ impl Component for DiffView {
         // The `a` menu takes every key: the header names none of the
         // diff's.
         if self.menu.is_some() {
+            return false;
+        }
+        // The card's Enter opens its PR: it names its own keys.
+        if self.card.is_some() && index == UNFOLD {
             return false;
         }
         // The pane's own table (NEX-298).
@@ -7152,6 +7417,7 @@ impl Component for DiffView {
                     && self.file_here().is_none_or(|i| self.markable(i))
             }
             ACT => self.node_id.is_some() && self.shown().threads > 0,
+            WHY => self.says_why() && !self.files().is_empty(),
             _ => true,
         }
     }
@@ -7164,6 +7430,8 @@ impl Component for DiffView {
             FILE => free && !self.files().is_empty(),
             // `i` says why it has nothing to narrow to (NEX-299).
             SINCE => free && self.versions.is_none() && self.diff.is_some(),
+            // In a scope that is not the whole PR, `p` says so.
+            WHY => free && !self.says_why(),
             // On a file that is not the PR's, `V` says so.
             MARK => free && self.mark_hidden_here(),
             _ => false,
@@ -7179,6 +7447,11 @@ impl Component for DiffView {
         self.said = None;
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self.card.is_some()
+            && let Some(action) = self.card_key(key)
+        {
+            return action;
         }
         if self.pane.as_ref().is_some_and(|p| p.typing) {
             return self.pane_filter_key(key);
@@ -7404,6 +7677,13 @@ impl Component for DiffView {
             (APPROVE, _) => return self.prepare(WriteKind::Approve, None),
             (COMMENT, _) => return self.prepare(WriteKind::Comment, None),
             (ACT, _) => self.open_menu(),
+            (WHY, _) => return self.why(),
+            (BROWSE, _) if self.card.is_some() => {
+                return match self.card.as_ref().and_then(Card::page) {
+                    Some(page) => Action::Send(Command::Browse(page)),
+                    None => Action::Consumed,
+                };
+            }
             // New line comments belong in the browser (founder,
             // 2026-09-25).
             // GitHub's compare of the two versions: a link to one file in
@@ -7444,6 +7724,10 @@ impl Component for DiffView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let (Update::LineOrigin(origin), Some(card)) = (event, &mut self.card) {
+            card.take(origin);
+            return;
+        }
         // NEX-296: a versions diff searches too.
         if let Update::DiffSearched { seq, found } = event {
             self.take_found(*seq, found);

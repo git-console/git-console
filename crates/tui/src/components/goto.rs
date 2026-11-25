@@ -43,6 +43,10 @@ const OF_A_KIND: usize = 20;
 /// What an entry is. The picker opens again on the kind last chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// The merged PR a line came with, and the others that hold its
+    /// commit (NEX-234 part 2).
+    Wrote,
+    Holds,
     Landed,
     Runs,
     Checks,
@@ -65,6 +69,8 @@ impl Kind {
     /// Its letter, as a word to type, and its name.
     fn words(self) -> (char, &'static str) {
         match self {
+            Self::Wrote => ('w', "wrote this line"),
+            Self::Holds => ('h', "holds the commit"),
             Self::Landed => ('l', "landed row"),
             Self::Runs => ('c', "CI runs"),
             Self::Checks => ('k', "checks"),
@@ -175,6 +181,7 @@ pub fn leads(s: &Subject<'_>, view: &str) -> bool {
     (s.pr.is_some() && view != super::ci::NAME)
         || s.landings().any(landing)
         || (s.landed_at.is_some() && view != LANDED)
+        || s.holds.is_some_and(|(_, prs, _)| !prs.is_empty())
         || s.path
             .is_some_and(|(repo, path)| ngt_core::xray::path::Ask::takes(repo, path))
         || s.author.is_some_and(searchable)
@@ -227,6 +234,20 @@ fn entries(s: &Subject<'_>, view: &str, viewer: Option<&str>) -> (Vec<Entry>, Cu
             cut.push((kind, 1));
         }
     };
+    let held = s.holds.into_iter().flat_map(|(repo, prs, wrote)| {
+        let of = move |p: &&ngt_core::xray::line::CommitPr| Some(p.number) == wrote;
+        let first = prs.iter().filter(of).map(|p| (Kind::Wrote, p));
+        let rest = prs.iter().filter(move |p| !of(p));
+        first
+            .chain(rest.map(|p| (Kind::Holds, p)))
+            .map(move |(kind, p)| (kind, repo, p))
+    });
+    for (kind, repo, p) in held {
+        let title = (p.title.as_deref()).map_or(String::new(), |t| format!(" {}", clean(t)));
+        let what = format!("{}{title}", reference(repo, p.number, here));
+        let open = Open::Pr(repo.to_owned(), p.number, Goal::Pr);
+        add(kind, what, Some(pr_state(PrState::Merged)), None, open);
+    }
     let landings = || s.landings();
     if view != LANDED {
         for r in landings() {

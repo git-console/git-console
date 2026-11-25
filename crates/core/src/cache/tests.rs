@@ -13641,6 +13641,123 @@ mod flow_rows {
         );
     }
 
+    /// Line to PR (NEX-234 part 2): what is stored about a commit. Its PRs
+    /// are only those whose merge commit it is. A landing's link is one
+    /// choice, kept apart: a PR, none, or not known. Where it stands comes
+    /// with the time releases were read.
+    #[tokio::test]
+    async fn a_stored_commit_says_its_pr_and_its_release() {
+        use crate::landed::{
+            ChainUpdate, Placement, Release, ReleasesRead, RevertLink, StoredTag, Tag, TagSource,
+        };
+        use crate::xray::line::{Linked, Stands};
+        use crate::xray::path::{MergedPr, Slice};
+        let main = "refs/heads/main";
+        let events = ['d', 'c', 'b', 'a']
+            .iter()
+            .zip(1..)
+            .map(|(c, id)| ev(id, "push", main, *c))
+            .collect();
+        let (_dir, cache) = setup("stored-commit", events).await;
+        let mut first = landed(
+            vec![
+                commit(1, 'd', 0, PrLink::Unknown, None),
+                commit(2, 'c', 0, PrLink::None, None),
+                commit(3, 'b', 0, PrLink::Pr(8), Some("Landed title")),
+                commit(4, 'a', 0, PrLink::Pr(7), Some("Landed title")),
+            ],
+            &[1, 2, 3, 4],
+            vec![],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: ['d', 'c', 'b', 'a']
+                .iter()
+                .zip(1..)
+                .map(|(c, n)| (oid(*c), 5 - n))
+                .collect(),
+        });
+        first.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('a'),
+                    at_ms: T,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        let slice = Slice {
+            branch: "main".into(),
+            from_ms: T - 1_000,
+            to_ms: T,
+            prs: vec![MergedPr {
+                number: 7,
+                title: "Merged title".into(),
+                author: Some("renovate".into()),
+                author_kind: ngt_proto::AuthorKind::Bot,
+                merged_at_ms: T - 500,
+                merge_oid: Some(oid('a')),
+                files: vec![],
+                files_total: 0,
+                reviews: vec![],
+                reviews_total: 0,
+            }],
+            fetched_at_ms: T + 9,
+        };
+        cache.record_merged_slice(1, slice).await.unwrap();
+        let of = |c: char| cache.stored_commit(1, oid(c));
+        // The reverted ones: `one_placement_answers_every_caller`.
+        let stands = |placement| {
+            Some(Stands {
+                placement,
+                reverted_by: RevertLink::None,
+                releases_at_ms: Some(T),
+            })
+        };
+        let tag = Release::Tag {
+            name: "v1.0.0".into(),
+            prerelease: false,
+        };
+
+        let a = of('a').await.unwrap();
+        let (prs, at) = a.prs.unwrap();
+        assert_eq!(at, T + 9, "the merged PR's own read");
+        assert_eq!((prs.prs.len(), prs.more), (1, false));
+        let pr = &prs.prs[0];
+        assert_eq!(
+            (pr.number, pr.title.as_deref(), pr.merged_at_ms),
+            (7, Some("Merged title"), Some(T - 500))
+        );
+        assert_eq!(pr.author_kind, ngt_proto::AuthorKind::Bot);
+        assert_eq!(pr.merge_oid, Some(oid('a')));
+        assert_eq!(a.stands, stands(Placement::Release(tag)));
+
+        let b = of('b').await.unwrap();
+        assert_eq!(b.prs, None, "a link is no list");
+        let linked = Linked::Pr {
+            number: 8,
+            title: Some("Landed title".into()),
+        };
+        assert_eq!(b.linked, Some((linked, T)));
+        assert_eq!(b.stands, stands(Placement::Release(Release::NotYet)));
+
+        let c = of('c').await.unwrap();
+        assert_eq!((c.prs, c.linked), (None, Some((Linked::None, T))));
+        let d = of('d').await.unwrap();
+        assert_eq!((d.prs, d.linked), (None, None), "unknown");
+        assert_eq!(of('e').await.unwrap(), Default::default());
+        // Another repo has none.
+        let other = cache.stored_commit(2, oid('a')).await.unwrap();
+        assert_eq!(other, Default::default());
+    }
+
     /// Review of #472: this machine's clock runs 2 minutes behind
     /// GitHub's. The newest push is dated after the read of releases by
     /// GitHub, but ngt fetched it before that read: the count and the
@@ -14854,6 +14971,7 @@ mod flow_rows {
         journey: String,
         status: String,
         path: String,
+        card: String,
     }
 
     impl Said {
@@ -14865,6 +14983,7 @@ mod flow_rows {
                 journey: w(),
                 status: w(),
                 path: w(),
+                card: w(),
             }
         }
     }
@@ -14879,17 +14998,23 @@ mod flow_rows {
             let by = if reverted { ", reverted" } else { "" };
             format!("{name} {pre}{by}")
         };
-        let word = |r: &crate::landed::LandedRow| {
-            let p = r.placement();
-            match (p.unknown(), &p) {
-                (Some(why), _) => why.key().to_owned(),
-                (None, Placement::Release(Release::Tag { name, prerelease })) => {
-                    let by = matches!(r.reverted_by, RevertLink::Commit { .. });
-                    after(name, *prerelease, by)
-                }
-                (None, p) => p.key().to_owned(),
+        let words = |p: &Placement, by: &RevertLink| match (p.unknown(), p) {
+            (Some(why), _) => why.key().to_owned(),
+            (None, Placement::Release(Release::Tag { name, prerelease })) => {
+                let by = matches!(by, RevertLink::Commit { .. });
+                after(name, *prerelease, by)
             }
+            (None, p) => p.key().to_owned(),
         };
+        let word = |r: &crate::landed::LandedRow| words(&r.placement(), &r.reverted_by);
+        // The line's card (NEX-234 part 2).
+        let stands = cache
+            .stored_commit(1, oid(c))
+            .await
+            .unwrap()
+            .stands
+            .unwrap();
+        let card = words(&stands.placement, &stands.reverted_by);
         let ships = ships_of(cache, vec![(number, vec![(number, c)])]).await;
         let issue = match &ships[0].1 {
             Ship::In {
@@ -14978,6 +15103,7 @@ mod flow_rows {
             journey,
             status,
             path,
+            card,
         }
     }
 
@@ -15689,7 +15815,8 @@ mod flow_rows {
             landed: tip.clone(),
             journey: pr.clone(),
             status: pr,
-            path: tip,
+            path: tip.clone(),
+            card: tip,
         };
         assert_eq!(said(&cache, 101, 'b').await, want);
     }

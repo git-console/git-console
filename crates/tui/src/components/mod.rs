@@ -26,6 +26,7 @@ pub mod input;
 pub mod issue;
 pub mod issues;
 pub mod landed;
+mod line_card;
 pub mod list_view;
 pub mod log;
 pub mod next;
@@ -453,6 +454,13 @@ pub trait Component {
     /// job's log (NEX-304). The app asks after each frame, so a burst of
     /// keys sends one.
     fn wants_read_next(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// What the view stopped waiting for (the diff's line card closed,
+    /// NEX-234): the session need not read on. The app asks after each key
+    /// and update, also of a view the key left on the stack.
+    fn stopped(&mut self) -> Option<ngt_core::session::Command> {
         None
     }
 

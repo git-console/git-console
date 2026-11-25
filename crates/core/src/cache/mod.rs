@@ -1339,6 +1339,18 @@ impl Cache {
             .await
     }
 
+    /// What is stored about commit `oid` of a repo: the PRs whose merge
+    /// commit it is, what its landing links and where it stands (NEX-234
+    /// part 2).
+    pub async fn stored_commit(
+        &self,
+        repo_db_id: u64,
+        oid: String,
+    ) -> Result<crate::xray::line::StoredCommit> {
+        self.read(move |conn| read::stored_commit(conn, repo_db_id, &oid))
+            .await
+    }
+
     /// The attempt of a run the cache holds, and whether it ended.
     pub async fn run_attempt(&self, repo: String, run_id: u64) -> Result<Option<(u32, bool)>> {
         self.read(move |conn| read::run_attempt(conn, &repo, run_id))

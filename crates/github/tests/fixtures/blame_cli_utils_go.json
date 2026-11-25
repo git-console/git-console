@@ -1,0 +1,161 @@
+{
+  "data": {
+    "repository": {
+      "object": {
+        "oid": "42d52b4c1a70bd2f8ec34cb1533df2487a2165d9",
+        "blame": {
+          "ranges": [
+            {
+              "startingLine": 1,
+              "endingLine": 3,
+              "commit": {
+                "oid": "8dd03144ffdc6c0d486d6b705f9c7fba871ee7c3",
+                "messageHeadline": "initial commit",
+                "committedDate": "2019-10-04T03:20:31Z",
+                "author": {
+                  "name": "A Committer",
+                  "user": null
+                }
+              }
+            },
+            {
+              "startingLine": 4,
+              "endingLine": 4,
+              "commit": {
+                "oid": "5bc6d220c4ce678b48dacc847901fbb0bc5df790",
+                "messageHeadline": "review feedback",
+                "committedDate": "2020-01-13T21:32:07Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "vilmibm"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 5,
+              "endingLine": 5,
+              "commit": {
+                "oid": "56fda0f8c6880364539e76d500d95da83da81014",
+                "messageHeadline": "Support GH_DEBUG to control verbosity, deprecate DEBUG (#5306)",
+                "committedDate": "2022-03-29T16:05:35Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "LyleJack"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 6,
+              "endingLine": 6,
+              "commit": {
+                "oid": "c843a4fa13a206db8331b52f93305c6a19b955ab",
+                "messageHeadline": "Add issue comment viewing",
+                "committedDate": "2020-12-07T19:25:04Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "samcoe"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 7,
+              "endingLine": 8,
+              "commit": {
+                "oid": "e7102f9d84dae8135aca13edffe4c7d0049bdde4",
+                "messageHeadline": "Migrate to go-gh text package (#6236)",
+                "committedDate": "2022-09-14T05:23:55Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "samcoe"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 9,
+              "endingLine": 9,
+              "commit": {
+                "oid": "b8ecbe748fac1d3fc475a8d26eb80d60145c5433",
+                "messageHeadline": "go fmt",
+                "committedDate": "2022-03-29T20:50:31Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "reybard"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 10,
+              "endingLine": 29,
+              "commit": {
+                "oid": "56fda0f8c6880364539e76d500d95da83da81014",
+                "messageHeadline": "Support GH_DEBUG to control verbosity, deprecate DEBUG (#5306)",
+                "committedDate": "2022-03-29T16:05:35Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "LyleJack"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 30,
+              "endingLine": 30,
+              "commit": {
+                "oid": "e7102f9d84dae8135aca13edffe4c7d0049bdde4",
+                "messageHeadline": "Migrate to go-gh text package (#6236)",
+                "committedDate": "2022-09-14T05:23:55Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "samcoe"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 31,
+              "endingLine": 31,
+              "commit": {
+                "oid": "e95424515725d5dab88fb221a5df00e8b604269e",
+                "messageHeadline": "Replace interface{} with any",
+                "committedDate": "2026-08-26T18:05:07Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "BagToad"
+                  }
+                }
+              }
+            },
+            {
+              "startingLine": 32,
+              "endingLine": 37,
+              "commit": {
+                "oid": "e7102f9d84dae8135aca13edffe4c7d0049bdde4",
+                "messageHeadline": "Migrate to go-gh text package (#6236)",
+                "committedDate": "2022-09-14T05:23:55Z",
+                "author": {
+                  "name": "name cut",
+                  "user": {
+                    "login": "samcoe"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

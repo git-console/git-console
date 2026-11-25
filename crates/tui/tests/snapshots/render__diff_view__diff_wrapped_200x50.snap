@@ -6,7 +6,7 @@ expression: screen
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll      enter open      a thread        V mark viewed   /   filter      w wrap          : command       S scope         O order         ctrl-e header   "
-"  files    5, +40006 −40001             ]/[ hunks       U     unseen    o browser                       tab files       s split         A activity      I issues        _ whitespace                    "
+"  files    5, +40006 −40001             ]/[ hunks       U     unseen    o browser       p why this      tab files       s split         A activity      I issues        _ whitespace                    "
 "  seen     0 of 3 files                 }/{ files                       v approve                       t   files pane  C commits       L landed        . go to         b all text                      "
 "  viewed   not known                    n/N threads     esc   back      c comment                       r   sync        E whole file    T path          ? all keys      Q next                          "
 "                                                                                                                                                                                                        "

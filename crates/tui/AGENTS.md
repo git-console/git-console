@@ -674,6 +674,15 @@ actionable.
   empty page after stored runs is an old copy, and the sync then does
   not count. A claim more than 15 minutes ahead is not trusted
   (`CLOCK_STEP_MS`), so a test's held world sync claims less.
+- The diff's line card (NEX-234 part 2, `components/line_card.rs`) draws
+  over blank rows that `render_rows` puts under its line: it is no
+  `Item`, so seen marks, searches and places do not see it, and while it
+  shows no row counts as seen. Links below it move by its height
+  (`moved`). `DiffView::card` is anchored by the row (`line_card::At`),
+  and `set_diff` closes it. While it is open, `subject` and `BROWSE`
+  answer for the card, so `.`, `y` and `o` name its PR. A card closes
+  only through `close_card`: the app then tells the session
+  (`Component::stopped`), also when the key opened another view.
 - The diff's files pane has the keys while `DiffView::pane` is `Some`
   (NEX-298). `keymap` then returns `PANE_KEYS`, so `available` and
   `run` read another table's indexes: check `self.pane` before a

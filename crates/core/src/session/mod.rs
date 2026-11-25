@@ -471,6 +471,9 @@ pub enum Update {
         to: String,
         message: String,
     },
+    /// Why a line of a PR's diff is there, as far as it was read (NEX-234
+    /// part 2). It comes again as each part is read (`Origin::reading`).
+    LineOrigin(Arc<crate::xray::line::Origin>),
     /// Fetching a diff failed; a stored one, if any, stays on screen.
     DiffFailed {
         id: PrId,
@@ -844,6 +847,7 @@ impl Update {
             Self::PrOpened { .. } => "PrOpened",
             Self::SinceDiff { .. } => "SinceDiff",
             Self::SinceDiffFailed { .. } => "SinceDiffFailed",
+            Self::LineOrigin(_) => "LineOrigin",
             Self::DiffFailed { .. } => "DiffFailed",
             Self::Xray { .. } => "Xray",
             Self::XrayFailed { .. } => "XrayFailed",
@@ -1142,6 +1146,14 @@ pub enum Command {
     /// replaces a commit read still running, and a commit read replaces
     /// it. Answered with `SinceDiff` or `SinceDiffFailed`.
     SinceDiff { id: PrId, from: String, to: String },
+    /// Why a line of a PR's diff is there (NEX-234 part 2): its blame, the
+    /// commit's PR and that PR's threads, read in the user lane. A newer
+    /// one replaces one still running. Answered with `LineOrigin`, once
+    /// per part.
+    LineOrigin(Box<crate::xray::line::Ask>),
+    /// The card of a line of this PR's diff closed: its read stops
+    /// (NEX-234 part 2).
+    LineLeft(PrId),
     /// Prepare sending Viewed marks (NEX-297): read the PR's head.
     /// Answered with `ViewedPrepared` or `ViewedRefused`.
     PrepareViewed(Box<crate::viewed::Plan>),
@@ -2605,7 +2617,7 @@ enum PreviewRead {
 }
 
 /// Fetch and store a PR. Each caller then reads the stored facts it uses.
-async fn fetch_by_number<P: Provider>(
+pub(crate) async fn fetch_by_number<P: Provider>(
     provider: &P,
     cache: &Cache,
     clock: Clock,
@@ -2741,6 +2753,8 @@ enum Done<P> {
     ),
     /// A commit's diff (NEX-258): the PR, the commit asked for, the cache
     /// of the account it read.
+    /// A part of a line's origin was read, or failed (NEX-234 part 2).
+    LineRead(PathBuf, Box<crate::xray::line::Origin>, Option<Error>),
     CommitDiffed(
         PrId,
         Option<String>,
@@ -3169,6 +3183,9 @@ struct Session<P> {
     /// files too slow to count in this run.
     count_bytes: u64,
     count_slow: std::collections::BTreeSet<usize>,
+    /// The blames, merge bases and commits' PRs read in this run (NEX-234
+    /// part 2).
+    line_keep: Arc<crate::xray::line::Keep>,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -6593,6 +6610,52 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(update).await
     }
 
+    /// The next part of a line's origin (NEX-234 part 2).
+    fn line_step<'a>(&self, origin: crate::xray::line::Origin) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let (provider, keep, clock) = (
+            self.provider.clone(),
+            Arc::clone(&self.line_keep),
+            self.clock,
+        );
+        Some(Box::pin(as_user(async move {
+            let (origin, failed) =
+                crate::xray::line::step(provider.as_deref(), &cache, &keep, origin, clock).await;
+            Done::LineRead(cache.path().to_owned(), Box::new(origin), failed)
+        })))
+    }
+
+    /// A part of a line's origin: send it, and read the next. An answer
+    /// for an account no longer on screen is dropped.
+    async fn line_read<'a>(
+        &self,
+        cache: PathBuf,
+        origin: crate::xray::line::Origin,
+        failed: Option<Error>,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return (true, None);
+        }
+        if let Some(e) = failed {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "reading a line's origin failed: {}",
+                e.log_text()
+            );
+        }
+        let next = origin
+            .reading()
+            .then(|| self.line_step(origin.clone()))
+            .flatten();
+        (self.send(Update::LineOrigin(Arc::new(origin))).await, next)
+    }
+
     /// Send the change since a head (NEX-299), or why it could not be
     /// read. An answer for an account no longer on screen is dropped.
     async fn since_diffed(
@@ -8272,6 +8335,7 @@ pub async fn run<P, C, F>(
         compare_shown: None,
         count_bytes: 0,
         count_slow: std::collections::BTreeSet::new(),
+        line_keep: Arc::default(),
         merge_unknown: 0,
         left_count: 0,
         prefetch_wanted: Vec::new(),
@@ -8358,6 +8422,9 @@ pub async fn run<P, C, F>(
     let mut compare_colours: CompareColours = std::collections::VecDeque::new();
     // The commit diff the user waits for (NEX-258): a newer ask replaces it.
     let mut commit_pending: Option<Pending<'_, P>> = None;
+    let mut line_pending: Option<Pending<'_, P>> = None;
+    // The PR whose line it reads.
+    let mut line_for: Option<PrId> = None;
     let mut version_colour_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     // The log that is read, and the one to read again after the reconnect
@@ -9284,6 +9351,28 @@ pub async fn run<P, C, F>(
                     })));
                     true
                 }
+                Some(Command::LineLeft(id)) => {
+                    if line_for.as_ref() == Some(&id) {
+                        line_for = None;
+                        line_pending = None;
+                    }
+                    true
+                }
+                Some(Command::LineOrigin(ask)) => {
+                    line_for = Some(ask.id.clone());
+                    let origin = crate::xray::line::Origin::new(*ask);
+                    match s.line_step(origin.clone()) {
+                        Some(read) => {
+                            line_pending = Some(read);
+                            true
+                        }
+                        None => {
+                            let base = crate::xray::line::Part::Failed("no account yet".into());
+                            let origin = crate::xray::line::Origin { base, ..origin };
+                            s.send(Update::LineOrigin(Arc::new(origin))).await
+                        }
+                    }
+                }
                 Some(Command::SinceDiff { id, from, to }) => {
                     let (provider, shown, clock, order) =
                         (s.provider.clone(), s.shown.clone(), s.clock, s.diff_order);
@@ -9348,6 +9437,11 @@ pub async fn run<P, C, F>(
                 Some(Command::DiffLeft(id)) => {
                     if s.diff_shown.as_ref() == Some(&id) {
                         s.diff_shown = None;
+                    }
+                    // Nor does a line's card (NEX-234 part 2).
+                    if line_for.as_ref() == Some(&id) {
+                        line_for = None;
+                        line_pending = None;
                     }
                     // A whole compare's diff reads for nobody now (NEX-347).
                     if compare_diff_for.as_ref() == Some(&id) {
@@ -9549,6 +9643,7 @@ pub async fn run<P, C, F>(
                     | Done::Counted(..)
                     | Done::CompareDiffStep(..)
                     | Done::CommitDiffed(..)
+                    | Done::LineRead(..)
                     | Done::SinceDiffed(..)
                     | Done::CompareColoured(..)
                     | Done::Coloured(..)
@@ -9869,6 +9964,16 @@ pub async fn run<P, C, F>(
                     Done::CommitDiffed(id, oid, cache, result) => s.commit_diffed(id, oid, cache, result).await,
                     Done::SinceDiffed(id, from, to, cache, result) => s.since_diffed(id, from, to, cache, result).await,
                     _ => unreachable!("only commit diffs and the change since a head run here"),
+                }
+            },
+            done = async { line_pending.as_mut().expect("guarded").await }, if line_pending.is_some() => {
+                match done {
+                    Done::LineRead(cache, origin, failed) => {
+                        let (alive, next) = s.line_read(cache, *origin, failed).await;
+                        line_pending = next;
+                        alive
+                    }
+                    _ => unreachable!("only a line's origin runs here"),
                 }
             },
             done = async { version_pending.as_mut().expect("guarded").await }, if version_pending.is_some() => {

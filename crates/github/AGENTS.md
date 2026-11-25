@@ -62,7 +62,13 @@ actionable.
 - `blame` and `history` with inline `associatedPullRequests` answer 502
   on vscode; nixpkgs' biggest file answers 502 even without it. `blame`
   has no line range, and a missing path gives `ranges: []` with no
-  error. `dependency-graph/compare` answers 200 `[]` for a SHA that does
+  error; a folder, a binary file and a submodule answer the same
+  (2026-11-25, cli/cli and git/git). REST `commits/{sha}/pulls` answers
+  `[]` for a commit of a direct push, and also for some old commits that
+  came in a PR (cli/cli `5bc6d22`, 2019): "GitHub links no PR", never
+  "pushed directly". An app's login is `dependabot[bot]` in REST and
+  `dependabot` in GraphQL: strip it for `type: Bot`. It answers 422 for a commit the repo lacks.
+  `dependency-graph/compare` answers 200 `[]` for a SHA that does
   not exist. REST compare pages commits (`per_page`, `page`) past 250;
   files come only on page 1. `releases(orderBy: CREATED_AT)` is not
   version order. Every repo has a `copilot` deployment environment.

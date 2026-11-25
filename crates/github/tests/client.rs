@@ -14409,3 +14409,342 @@ mod triage_batch {
         assert_eq!(staged, [6349], "staged again, to read and send again");
     }
 }
+
+/// Line to PR (NEX-234 part 2): the blame of a file and the PRs of a
+/// commit, from real answers of public repos.
+mod line_to_pr {
+    use super::*;
+    use ngt_proto::AuthorKind;
+
+    /// cli/cli's trunk on 2026-11-17.
+    const AT: &str = "42d52b4c1a70bd2f8ec34cb1533df2487a2165d9";
+    const COMMIT: &str = "b8ecbe748fac1d3fc475a8d26eb80d60145c5433";
+    const CLI: u64 = 212_613_049;
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn pulls_path(oid: &str) -> String {
+        format!("/repositories/{CLI}/commits/{oid}/pulls")
+    }
+
+    /// Every line of `utils/utils.go` has its commit, its author as the
+    /// host names them, and the time of the read.
+    #[tokio::test]
+    async fn a_blame_names_the_commit_of_each_line() {
+        let (server, gh) = setup().await;
+        let asked = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "owner": "cli", "name": "cli", "oid": AT,
+                                           "path": "utils/utils.go" } })
+                    .to_string(),
+                );
+                then.status(200)
+                    .json_body(fixture("blame_cli_utils_go.json"));
+            })
+            .await;
+        let b = gh.blame("cli/cli", AT, "utils/utils.go", 77).await.unwrap();
+        asked.assert_async().await;
+        assert_eq!((b.fetched_at_ms, b.ranges.len()), (77, 10));
+        let lines: u32 = b.ranges.iter().map(|r| r.to - r.from + 1).sum();
+        assert_eq!(lines, 37, "each of the file's lines once");
+        let first = &b.ranges[0];
+        assert_eq!((first.from, first.to), (1, 3));
+        // No GitHub account: the git author's name.
+        assert_eq!(first.commit.author.as_deref(), Some("A Committer"));
+        let r = &b.ranges[6];
+        assert_eq!((r.from, r.to), (10, 29));
+        assert_eq!(r.commit.oid, "56fda0f8c6880364539e76d500d95da83da81014");
+        assert_eq!(r.commit.author.as_deref(), Some("LyleJack"));
+        assert!(r.commit.headline.starts_with("Support GH_DEBUG"));
+        // 2022-03-29T16:05:35Z.
+        assert_eq!(r.commit.committed_at_ms, 1_648_569_935_000);
+    }
+
+    /// A submodule (git/git) has no range: a whole answer, not a failure
+    /// and never "no one wrote it".
+    #[tokio::test]
+    async fn a_path_github_cannot_blame_has_no_range() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(fixture("blame_git_submodule.json"));
+            })
+            .await;
+        let oid = "77904e546de3bd940621092ecec47a88d0cede5d";
+        let b = gh
+            .blame("git/git", oid, "sha1collisiondetection", 1)
+            .await
+            .unwrap();
+        assert!(b.ranges.is_empty());
+        // A real answer for another commit than the one asked is not one.
+        let other = gh.blame("git/git", AT, "sha1collisiondetection", 1).await;
+        assert_eq!(other.unwrap_err().code(), ErrorCode::Host);
+    }
+
+    /// Every way a blame fails is an error, and a query GitHub stopped as
+    /// too slow (a 502 page after 10 s) is sent once.
+    #[tokio::test]
+    async fn a_failed_blame_is_an_error() {
+        let object = |o: Value| json!({ "data": { "repository": { "object": o } } });
+        let range = |from: u32, to: u32, oid: &str, at: &str| {
+            object(json!({ "oid": AT, "blame": { "ranges": [{
+                "startingLine": from, "endingLine": to,
+                "commit": { "oid": oid, "messageHeadline": "x", "committedDate": at,
+                            "author": null } }] } }))
+        };
+        let at = "2026-11-17T16:36:38Z";
+        let cases: Vec<(&str, Answer, ErrorCode)> = vec![
+            (
+                "no commit",
+                {
+                    let body = object(json!(null));
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::NotFound,
+            ),
+            (
+                "not a commit",
+                {
+                    let body = object(json!({}));
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "no blame",
+                {
+                    let body = object(json!({ "oid": AT, "blame": null }));
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "line 0",
+                {
+                    let body = range(0, 3, COMMIT, at);
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "an end before its start",
+                {
+                    let body = range(3, 2, COMMIT, at);
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "not an object ID",
+                {
+                    let body = range(1, 2, "main", at);
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "no time",
+                {
+                    let body = range(1, 2, COMMIT, "yesterday");
+                    answer(move |then| then.status(200).json_body(body.clone()))
+                },
+                ErrorCode::Host,
+            ),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("{\"data\":")),
+                ErrorCode::Host,
+            ),
+            ("401", answer(|then| then.status(401)), ErrorCode::Auth),
+            (
+                "429",
+                answer(|then| then.status(429).header("retry-after", "60")),
+                ErrorCode::RateLimited,
+            ),
+            (
+                "stopped",
+                answer(|then| {
+                    then.status(502)
+                        .body(include_str!("fixtures/graphql_timeout_502.html"))
+                        .delay(Duration::from_millis(150))
+                }),
+                ErrorCode::Host,
+            ),
+        ];
+        for (name, build, code) in cases {
+            let (server, gh) = setup().await;
+            // A query counts as stopped after 100 ms here, not 10 s.
+            let gh = match name {
+                "stopped" => GitHub::new(
+                    Client::for_local_test(
+                        &format!("{}/graphql", server.base_url()),
+                        SecretString::from(TOKEN.to_owned()),
+                        Pacing {
+                            query_limit: Duration::from_millis(100),
+                            ..fast()
+                        },
+                    )
+                    .unwrap(),
+                ),
+                _ => gh,
+            };
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    build(then);
+                })
+                .await;
+            let got = gh.blame("cli/cli", AT, "utils/utils.go", 1).await;
+            assert_eq!(got.unwrap_err().code(), code, "{name}");
+            if matches!(name, "429" | "401" | "stopped") {
+                assert_eq!(mock.calls_async().await, 1, "{name}");
+            }
+        }
+        // Nothing is asked for what is not a commit or a repo.
+        let (server, gh) = setup().await;
+        let any = server
+            .mock_async(|when, then| {
+                when.any_request();
+                then.status(200);
+            })
+            .await;
+        assert!(gh.blame("cli/cli", "trunk", "a", 1).await.is_err());
+        assert!(gh.blame("cli", AT, "a", 1).await.is_err());
+        assert!(gh.prs_of_commit(CLI, "trunk").await.is_err());
+        assert_eq!(any.calls_async().await, 0);
+    }
+
+    /// The PR of a commit a merge commit brought in, with the facts the
+    /// card shows; a commit GitHub links to none has an empty list.
+    #[tokio::test]
+    async fn the_prs_of_a_commit() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(pulls_path(COMMIT))
+                    .query_param("per_page", "100");
+                then.status(200)
+                    .json_body(fixture("commit_pulls_cli_b8ecbe7.json"));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(pulls_path(AT));
+                then.status(200).json_body(json!([]));
+            })
+            .await;
+        let got = gh.prs_of_commit(CLI, COMMIT).await.unwrap();
+        assert!(!got.more);
+        let [pr] = got.prs.as_slice() else {
+            panic!("{:?}", got.prs)
+        };
+        assert_eq!((pr.number, pr.merged), (5076, true));
+        assert_eq!(pr.author_kind, AuthorKind::User);
+        // 2022-04-20T19:06:23Z; a merge commit, not the commit asked.
+        assert_eq!(pr.merged_at_ms, Some(1_650_481_583_000));
+        assert!(pr.merge_oid.as_deref().is_some_and(|o| o != COMMIT));
+        let none = gh.prs_of_commit(CLI, AT).await.unwrap();
+        assert_eq!((none.prs.len(), none.more), (0, false));
+    }
+
+    /// An app's login is the one GraphQL gives and the cache stores.
+    #[tokio::test]
+    async fn an_apps_pr_has_its_graphql_login() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(pulls_path(COMMIT));
+                then.status(200)
+                    .json_body(fixture("commit_pulls_cli_dependabot.json"));
+            })
+            .await;
+        let pr = &gh.prs_of_commit(CLI, COMMIT).await.unwrap().prs[0];
+        assert_eq!((pr.number, pr.author_kind), (15145, AuthorKind::Bot));
+        assert_eq!(pr.author.as_deref(), Some("dependabot"));
+    }
+
+    /// A PR of another repo of the network is not this repo's, an open
+    /// PR's test merge is no merge commit, and a list GitHub cut says so.
+    #[tokio::test]
+    async fn only_this_repos_prs_count() {
+        let (server, gh) = setup().await;
+        let mut prs = fixture("commit_pulls_cli_b8ecbe7.json");
+        let (mut fork, mut open) = (prs[0].clone(), prs[0].clone());
+        fork["base"]["repo"]["id"] = json!(5);
+        fork["number"] = json!(7);
+        open["merged_at"] = json!(null);
+        open["number"] = json!(8);
+        open["user"] = json!(null);
+        let list = prs.as_array_mut().unwrap();
+        list.insert(0, fork);
+        list.insert(0, open);
+        let next = format!(
+            "<{}{}?page=2>; rel=\"next\"",
+            server.base_url(),
+            pulls_path(COMMIT)
+        );
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(pulls_path(COMMIT));
+                then.status(200).header("link", next).json_body(prs);
+            })
+            .await;
+        let got = gh.prs_of_commit(CLI, COMMIT).await.unwrap();
+        assert!(got.more);
+        let of: Vec<_> = got.prs.iter().map(|p| (p.number, p.merged)).collect();
+        assert_eq!(of, [(8, false), (5076, true)]);
+        assert_eq!(
+            (got.prs[0].merge_oid.as_ref(), &got.prs[0].author),
+            (None, &None)
+        );
+        assert_eq!(got.prs[0].author_kind, AuthorKind::Unknown);
+    }
+
+    /// Every failed read of a commit's PRs is an error, never "none".
+    #[tokio::test]
+    async fn failed_reads_of_a_commits_prs() {
+        let cases: Vec<(&str, Answer, ErrorCode)> = vec![
+            ("404", answer(|then| then.status(404)), ErrorCode::NotFound),
+            ("422", answer(|then| then.status(422)), ErrorCode::Host),
+            ("403", answer(|then| then.status(403)), ErrorCode::Host),
+            ("502", answer(|then| then.status(502)), ErrorCode::Host),
+            (
+                "429",
+                answer(|then| then.status(429).header("retry-after", "60")),
+                ErrorCode::RateLimited,
+            ),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("[{")),
+                ErrorCode::Host,
+            ),
+            (
+                "a time",
+                answer(|then| {
+                    let mut prs = fixture("commit_pulls_cli_b8ecbe7.json");
+                    prs[0]["merged_at"] = json!("soon");
+                    then.status(200).json_body(prs)
+                }),
+                ErrorCode::Host,
+            ),
+        ];
+        for (name, build, code) in cases {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("GET");
+                    build(then);
+                })
+                .await;
+            let got = gh.prs_of_commit(CLI, COMMIT).await;
+            assert_eq!(got.unwrap_err().code(), code, "{name}");
+        }
+    }
+}

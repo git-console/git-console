@@ -5,6 +5,7 @@ pub mod actions;
 pub mod activity;
 pub mod asks;
 pub mod auth;
+pub mod blame;
 pub mod blobs;
 pub mod checks;
 pub mod client;
@@ -639,6 +640,24 @@ impl Provider for GitHub {
         after: Option<String>,
     ) -> Result<ngt_core::xray::path::MergedPage> {
         paths::merged_with_files(&self.client, full_name, branch, from_ms, to_ms, after).await
+    }
+
+    async fn blame(
+        &self,
+        full_name: &str,
+        oid: &str,
+        path: &str,
+        started_ms: i64,
+    ) -> Result<ngt_core::xray::line::Blame> {
+        blame::blame(&self.client, full_name, oid, path, started_ms).await
+    }
+
+    async fn prs_of_commit(
+        &self,
+        repo_db_id: u64,
+        oid: &str,
+    ) -> Result<ngt_core::xray::line::CommitPrs> {
+        blame::prs_of_commit(&self.client, repo_db_id, oid).await
     }
 
     async fn write_context(

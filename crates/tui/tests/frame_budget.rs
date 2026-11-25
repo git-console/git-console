@@ -1003,6 +1003,159 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     within_budget("diff key to frame", times);
 }
 
+/// The card under a line (NEX-234 part 2), full and with the longest
+/// text, on a diff of 80,000 lines: opening it, its answer and the key
+/// that closes it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_line_card_on_a_large_diff_repaints_within_budget() {
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use ngt_core::landed::{Placement, PrLink, Release, RevertLink};
+    use ngt_core::session::Update;
+    use ngt_core::xray::line::{
+        Ask, BlameCommit, Blamed, CommitPr, CommitPrs, Origin, Part, Stands, StandsOf, Thread,
+        Threads,
+    };
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let lines: Vec<String> = (0..100)
+        .map(|i| match i % 3 {
+            0 => format!("     let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            1 => format!("-    let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            _ => format!("+    let value_{i} = compute(input, {i} + 1); // a line of some width"),
+        })
+        .collect();
+    let patch = format!("@@ -1,67 +1,67 @@\n{}", lines.join("\n"));
+    let files = (0..800)
+        .map(|i| FileDiff {
+            path: format!("src/module_{i}/file.rs"),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 33,
+            deletions: 33,
+            patch: Some(patch.clone()),
+            blob_oid: None,
+        })
+        .collect();
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let id = queue::pr(0).id;
+    app.update(&Update::Diff {
+        id: id.clone(),
+        diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files,
+            files_total: 800,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        })),
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    // As core sends them: a title of GitHub's 256 characters, a thread's
+    // words cut to 200, and text that must be measured.
+    let long = "ſchöne 日本語 words ".repeat(16);
+    let cut: String = long.chars().take(200).collect();
+    let ask = Ask {
+        id,
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        path: "src/module_0/file.rs".into(),
+        line: 1,
+    };
+    let thread = Thread {
+        author: Some("lena".into()),
+        author_kind: ngt_proto::AuthorKind::User,
+        text: Some(cut),
+        hidden: false,
+        resolved: false,
+    };
+    let commit = BlameCommit {
+        oid: "c".repeat(40),
+        headline: long.clone(),
+        author: Some(long.clone()),
+        committed_at_ms: 1,
+    };
+    let full = Origin {
+        base: Part::Known("d".repeat(40), 1),
+        blamed: Part::Known(Blamed::Commit(commit), 1),
+        prs: Part::Known(
+            CommitPrs {
+                prs: vec![CommitPr {
+                    number: 4311,
+                    title: Some(long.clone()),
+                    author: Some("jo".into()),
+                    author_kind: ngt_proto::AuthorKind::User,
+                    merged: true,
+                    merged_at_ms: Some(1),
+                    merge_oid: None,
+                }],
+                more: false,
+            },
+            2,
+        ),
+        threads: Part::Known(
+            Threads {
+                on_path: vec![thread; 100],
+                read: 100,
+                total: 400,
+            },
+            3,
+        ),
+        stands: Some((
+            StandsOf::Pr(4311),
+            Stands {
+                placement: Placement::Release(Release::Tag {
+                    name: long,
+                    prerelease: true,
+                }),
+                reverted_by: RevertLink::Commit {
+                    oid: "e".repeat(40),
+                    pr: PrLink::Pr(4400),
+                },
+                releases_at_ms: Some(4),
+            },
+        )),
+        ..Origin::new(ask)
+    };
+    let full = Update::LineOrigin(std::sync::Arc::new(full));
+    let (mut opens, mut answers, mut closes) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..4 * RUNS {
+        // The first line of the first file, then of a place far down.
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(KeyCode::Char('p')));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        opens.push(start.elapsed());
+        let start = Instant::now();
+        app.update(&full);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        answers.push(start.elapsed());
+        if i + 1 == 4 * RUNS {
+            break;
+        }
+        let key = [KeyCode::Char('j'), KeyCode::Char('G'), KeyCode::Esc][i % 3];
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(key));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        closes.push(start.elapsed());
+    }
+    // The card is on screen, full: the timing measures real rows.
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("#4311") && screen.contains("and 97 more"),
+        "{screen}"
+    );
+    within_budget("line card, opened", opens);
+    within_budget("line card, its answer", answers);
+    within_budget("line card, a key that closes it", closes);
+}
+
 /// NEX-296: `/` in a diff of 80,000 lines, 1 in 50 holding the match and
 /// 1 in 20 not ASCII. Each key while typing and the answer's arrival fit
 /// a frame: the search runs in the session's worker, timed apart here.

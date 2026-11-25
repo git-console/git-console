@@ -1961,6 +1961,50 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   thread menu stay: the range ends at the PR's head. `i` again or Esc
   goes back to the whole PR at the same file; a PR diff that came
   meanwhile shows then.
+- The line card (NEX-234 part 2; founder 2026-11-24, launch-ux mockup
+  5 A): `p` in the PR's diff opens it under the first line below the
+  sticky rows, with the line on the selection; the rows after it move
+  down, and the diff scrolls when the card has no room. From the code's
+  column, at most 93 cells wide, from the left edge where that leaves
+  under 60. Under a wrapped line it stands below the last row that
+  leaves room for it; a new size scrolls so that the line and the card
+  stay on screen. Closing it, or leaving the diff, stops its read; back
+  on a diff with a card that still reads, it asks again. Its rows, as they are read:
+  1. `#4311 Allow 30 s clock skew · by jo-ochre · merged 5mo ago`. The
+     title gives way, the number does not; under the title when they do
+     not fit. The PR is GitHub's answer, or the stored merged PR whose
+     merge commit the commit is; a stored landing's link is one choice of
+     several. When GitHub's answer was not read, a row says `ngt's landed
+     history links #7 …` (or `links no PR`) ` · it can miss some` and its
+     age; Enter then opens nothing.
+  2. `a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) ·
+     read just now`, broken between parts. Where the commit stands is the
+     stored landing's placement, by the one rule of every view (#662):
+     `in v2.9.0`, `in no release yet`, `the repo has no release`,
+     `reverted by #4400`, `in v2.9.0 · reverted by #4400`, `? reverted by
+     #4400`, `release not known: a later commit may revert it`, or
+     `release not known` (also for every commit older than the landed
+     history ngt stores). A commit with no landing of its own takes that
+     of its PR's merge commit, said of the PR: `#4311 in v2.9.0` (a squash
+     puts another commit on the branch). No word while a part that can
+     name it is still read.
+  3. `1 thread under this path: "Why not use the IdP's leeway?"
+     lena-ochre, resolved`: the first three, open ones first, then `and
+     2 more in #4311`. Under the path, with the old path named in a
+     renamed file: in that PR the file can have had another name. Not on
+     the lines: GitHub's blame gives no line number of the PR. `the first 100 of 140 threads read`
+     when GitHub listed fewer.
+  4. `enter open the PR   y copy   . go to   esc close`: only keys that
+     act.
+  A part on its way is a wait label (blank for 300 ms); a failed one
+  says `… was not read:` and why, in warn, and the parts read before it
+  stay. A fact read at another time than the blame says its own age. A
+  line the PR adds, no blame (`not known why: a binary file, a
+  submodule, or not there`), a line the blame leaves out, no PR
+  (`GitHub links no PR to a41c9e2`, never "pushed directly": GitHub
+  links none to some commits that came in one), PRs not merged, and
+  several merged PRs each have their own words, with the commit's
+  headline, author and time where no one PR is known.
 - `/` in the diff (NEX-296, founder 2026-11-03: D2 a, diff v3 mockup)
   works as the list's `/`: the same input, keys and Esc. It searches
   the text the diff shows: each line's code, each hunk head's section,

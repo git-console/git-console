@@ -222,6 +222,12 @@ struct State {
     /// release and no tag. And for `merge_base`, with what each asked.
     tags: Mutex<VecDeque<Result<crate::landed::TagList>>>,
     tags_calls: Mutex<Vec<i64>>,
+    /// Answers for `blame` and `prs_of_commit` (NEX-234 part 2), and what
+    /// each asked for.
+    blames: Mutex<VecDeque<Result<Vec<crate::xray::line::BlameRange>>>>,
+    blame_calls: Mutex<Vec<(String, String)>>,
+    holders: Mutex<VecDeque<Result<crate::xray::line::CommitPrs>>>,
+    holder_calls: Mutex<Vec<String>>,
     bases: Mutex<VecDeque<Result<String>>>,
     base_calls: Mutex<Vec<(String, String)>>,
     /// Answers for `ancestors`, and the commit each asked for; with none
@@ -1026,7 +1032,37 @@ impl Provider for Fake {
         }))
     }
 
+    async fn blame(
+        &self,
+        full_name: &str,
+        oid: &str,
+        path: &str,
+        started_ms: i64,
+    ) -> Result<crate::xray::line::Blame> {
+        self.0.request("blame").await;
+        let asked = (format!("{full_name}@{oid}"), path.to_owned());
+        self.0.blame_calls.lock().unwrap().push(asked);
+        let next = self.0.blames.lock().unwrap().pop_front();
+        let ranges = next.unwrap_or_else(|| Err(Error::Internal("no blame answer".into())))?;
+        Ok(crate::xray::line::Blame {
+            ranges,
+            fetched_at_ms: started_ms,
+        })
+    }
+
+    async fn prs_of_commit(
+        &self,
+        _repo_db_id: u64,
+        oid: &str,
+    ) -> Result<crate::xray::line::CommitPrs> {
+        self.0.request("prs_of_commit").await;
+        self.0.holder_calls.lock().unwrap().push(oid.to_owned());
+        let next = self.0.holders.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no answer for a commit's PRs".into())))
+    }
+
     async fn merge_base(&self, _repo_db_id: u64, a: &str, b: &str) -> Result<String> {
+        self.0.request("merge_base").await;
         self.0
             .base_calls
             .lock()
@@ -17213,6 +17249,9 @@ async fn a_sync_records_when_it_ended() {
     })
     .await;
 }
+
+/// Line to PR (NEX-234 part 2).
+mod line;
 
 /// Section sync against a model (NEX-92, ADR 0023).
 mod model;

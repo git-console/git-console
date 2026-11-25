@@ -68,6 +68,10 @@ pub struct Subject<'a> {
     /// A commit on the default branch that is no landed row here: its
     /// repo, oid and when it landed.
     pub landed_at: Option<(&'a str, &'a str, i64)>,
+    /// The merged PRs that hold the commit a line came with (NEX-234 part
+    /// 2), their repo, and the number of the one the line came with, when
+    /// that is known.
+    pub holds: Option<(&'a str, &'a [ngt_core::xray::line::CommitPr], Option<u64>)>,
     /// The PR's stored detail, and the issue's stored page.
     pub detail: Option<&'a PrDetailView>,
     pub page: Option<&'a IssuePage>,

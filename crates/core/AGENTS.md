@@ -651,6 +651,22 @@ actionable.
 
 - `:xray path` (NEX-234): merged PRs are read in merge-time slices. GitHub search caps a query at 1,000 results, so large windows are split and each complete slice is stored. A path view uses `view_key` and opens as a top-level view; `T` and co-change Enter push it so Back returns to its source.
 
+- Line to PR (NEX-234 part 2, `xray::line`): `step` reads one part per
+  call (merge base, blame, the commit's PRs, the PR's threads), so the
+  session sends the card each part and a new press replaces the read
+  between two requests. The old side of a PR's diff is the merge base
+  of `base_oid` and `head_oid`, never `base_oid` itself: its line numbers
+  are the merge base's. `Keep` holds answers by the cache's path, so an
+  account keeps its own; only answers that cannot change go in (a
+  blame, a merge base, the PR whose merge commit a commit is).
+  `landed_commits.pr_state` and `pr_number` are a choice (the first
+  merged PR into the default branch of five, `landed::commit_prs`): a
+  PR merged into another branch reads as "none" there. Never answer
+  "which PRs hold this commit" from it (review of #749).
+  A PR's detail read before its merge can lack its last threads: it is
+  read again. Two fixtures' threads with one node ID move to the PR
+  stored last: give each PR's threads their own IDs.
+
 - The diff's `i` (NEX-299, `xray::since`) reads a range as the versions
   compare reads two versions. A compare's head that GitHub collected
   after a force push is `Error::NotFound` with `compare::HEAD_GONE` as

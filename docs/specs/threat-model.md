@@ -346,6 +346,16 @@ Controls:
   the PR's older heads are only compared with the PR's failed checks;
   the records add states, checked oids, numbers and times, never those
   names.
+  The diff's line card (NEX-234 part 2) adds the headline and author of
+  a commit a blame names, PR titles and authors, a release name and the
+  first words of review threads. The card cleans them when it draws
+  them (`crates/tui/src/components/line_card.rs`); a thread's words are
+  cut to 200 characters first. The file's path (host text) goes only in
+  a GraphQL variable (`blame(path:)`); the repo's name is checked, and
+  a commit's PRs are read by the repo's numeric ID and a checked oid
+  (`crates/github/src/blame.rs`). A PR of another repo of the network is
+  dropped: its number is not this repo's. Test
+  `the_rows_hold_clean_text_and_fit`.
   Compare (NEX-233, part 2) adds paths from the two heads' trees and
   from GitHub's compare. The view cleans them when it draws them
   (`crates/tui/src/components/compare.rs`). Paths never go into a

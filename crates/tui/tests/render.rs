@@ -9,6 +9,8 @@ mod contract;
 mod doctor_fixture;
 #[path = "support/goto.rs"]
 mod go_to_picker;
+#[path = "support/line_card.rs"]
+mod line_card;
 
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -7088,7 +7090,7 @@ mod diff_view {
     }
 
     /// `diff_open_with` from the PR view of `pr`.
-    fn diff_open_of(icons: IconSet, pr: PrView, d: PrDiff) -> Harness {
+    pub(super) fn diff_open_of(icons: IconSet, pr: PrView, d: PrDiff) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         no_pane(&mut h);
         h.press(KeyCode::Enter);
@@ -11202,6 +11204,16 @@ mod diff_view {
                 }),
             }),
         });
+    }
+
+    /// The diff narrowed to the change since my review.
+    pub(super) fn narrowed_to_my_review() -> Harness {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        let _ = h.screen(160, 30);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        assert!(h.screen(160, 30).contains("since your review ("));
+        h
     }
 
     /// NEX-299 (doc 41 P2.2, D6): `i` asks for the change from my
@@ -19592,6 +19604,8 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("pr view", opened_with(with_detail(MIN))),
         ("diff", diff_view::diff_open(IconSet::Unicode)),
         ("diff tree", diff_view::tree_in_place(IconSet::Unicode)),
+        // NEX-234 part 2: the card under a line.
+        ("line card", line_card::open(IconSet::Unicode)),
         (
             "file filter",
             with_keys(
@@ -33703,6 +33717,17 @@ mod xray_view {
             super::super::diff_view::painted(&h, 100, 24)
         }
 
+        /// A versions diff, on top of the list.
+        pub(in super::super) fn session_diff() -> Harness {
+            use ngt_tui::components::diff::DiffView;
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            let view = DiffView::versions(with_detail(MIN).summary, session_only(), None);
+            h.app
+                .handle_action(ngt_tui::action::Action::Push(Box::new(view)));
+            h.app.update(&one(&changes_of().0));
+            h
+        }
+
         /// Review of #294: reading the file for colour failed (a rate
         /// limit): the lines show plain, and the header says why.
         #[test]
@@ -36547,6 +36572,7 @@ mod shots {
             ),
             // NEX-296: `/` in the diff, filtered to the hunk with a match.
             view("diff search", &|| diff_view::searched(IconSet::Unicode)),
+            view("line card", &|| line_card::open(IconSet::Unicode)),
             popup("theme picker", &|| {
                 let mut h = list();
                 h.press(KeyCode::Char(':'));

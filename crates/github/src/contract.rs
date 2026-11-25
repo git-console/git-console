@@ -982,6 +982,38 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "branch": "trunk", "after": null }),
             ),
         },
+        // NEX-234 part 2: a blame at a fixed commit (with an author GitHub
+        // links no account to), a submodule's (no range), and the PRs of
+        // a commit inside a merged PR.
+        Case {
+            fixtures: &["blame_cli_utils_go.json"],
+            replay: Replay::Graphql(
+                crate::blame::QUERY.into(),
+                json!({ "owner": "cli", "name": "cli", "path": "utils/utils.go",
+                        "oid": "42d52b4c1a70bd2f8ec34cb1533df2487a2165d9" }),
+            ),
+        },
+        Case {
+            fixtures: &["blame_git_submodule.json"],
+            replay: Replay::Graphql(
+                crate::blame::QUERY.into(),
+                json!({ "owner": "git", "name": "git", "path": "sha1collisiondetection",
+                        "oid": "77904e546de3bd940621092ecec47a88d0cede5d" }),
+            ),
+        },
+        Case {
+            fixtures: &["commit_pulls_cli_b8ecbe7.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/commits/b8ecbe748fac1d3fc475a8d26eb80d60145c5433/pulls?per_page=100",
+            ),
+        },
+        // An app's PR: REST writes its login with `[bot]`.
+        Case {
+            fixtures: &["commit_pulls_cli_dependabot.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/commits/b7d38765850266766f6f4662808dca6f84789afd/pulls?per_page=100",
+            ),
+        },
         // NEX-234: a path's facts (CODEOWNERS with a team and globs; a
         // repo without one, and a folder), and merged PRs with their
         // files in a past window.
