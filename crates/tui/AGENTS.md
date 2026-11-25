@@ -641,6 +641,10 @@ actionable.
   pass over the repos for each place, with hashes of their ends. Build no
   text per try there (it took 166 ms at 1,000 repos); the old search is
   its test, and `many_alike_repos_repaint_within_budget` its gate.
+- A pane that shows a part of a host text wraps it with
+  `text::wrap_line_to` (`preview::padded_to`): it reads no further than
+  the rows it gives. `wrap_line` reads the whole text, and 65,536
+  characters in one line took 3 ms (#735).
 - The other column grids (the x-ray, the runs; NEX-288) use
   `text::cell` and landed's `AUTHOR_W` and `TITLE_MIN`. Measure a
   column's widest value when the

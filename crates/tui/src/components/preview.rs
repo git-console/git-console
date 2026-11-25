@@ -47,7 +47,7 @@ use super::Ctx;
 use super::checks;
 use super::pr_detail::{by_kind, ci_word, no_decision, review_word};
 use super::status::{Wait, count};
-use super::text::{clean, line_width, wrap_line};
+use super::text::{clean, line_width, wrap_line, wrap_line_to};
 use crate::event::AppEvent;
 use crate::format::{ago, duration};
 use crate::theme::Theme;
@@ -1967,13 +1967,17 @@ fn detail_in(read: Option<&Read>) -> Option<&Detail> {
 
 /// `line` wrapped at `cols`, each row one cell in from the edge.
 pub(crate) fn padded(line: &Line<'_>, cols: usize) -> Vec<Line<'static>> {
-    wrap_line(line, cols.saturating_sub(1))
-        .into_iter()
-        .map(|mut row| {
-            row.spans.insert(0, Span::raw(" "));
-            row
-        })
-        .collect()
+    padded_to(line, cols, usize::MAX).0
+}
+
+/// The first `most` rows of `padded`, and whether more follow
+/// (`wrap_line_to`).
+pub(crate) fn padded_to(line: &Line<'_>, cols: usize, most: usize) -> (Vec<Line<'static>>, bool) {
+    let (mut rows, more) = wrap_line_to(line, cols.saturating_sub(1), most);
+    for row in &mut rows {
+        row.spans.insert(0, Span::raw(" "));
+    }
+    (rows, more)
 }
 
 /// `label` in its column, then `value`, wrapped under the value. An

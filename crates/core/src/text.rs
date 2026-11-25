@@ -73,6 +73,13 @@ pub fn hidden_chars(s: &str, first_line: bool) -> usize {
     } else {
         s
     };
+    // Only these count; a text holds one rarely, and this reads it once.
+    if !s
+        .chars()
+        .any(|c| c >= '\u{A0}' && (ignorable(c) || odd_space(c)))
+    {
+        return 0;
+    }
     let chars: Vec<char> = s.chars().collect();
     let mut n = 0;
     each_refused(&chars, |i| {
@@ -380,6 +387,36 @@ mod tests {
     /// in code; tabs, line breaks and emoji stay as `clean` had them. The
     /// table holds every white space char that is not a control, U+0020
     /// or `ignorable`.
+    /// The text that is read once counts as the one that is read by
+    /// rules: each char alone, after a letter, and between two emoji.
+    #[test]
+    fn hidden_chars_are_counted_as_by_the_rules() {
+        let by_rules = |s: &str| {
+            let chars: Vec<char> = s.chars().collect();
+            let mut n = 0;
+            each_refused(&chars, |i| {
+                n += usize::from(!chars[i].is_control());
+                true
+            });
+            n
+        };
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let text = format!("\u{e9}{c}");
+            assert_eq!(hidden_chars(&text, false), by_rules(&text), "{text:?}");
+        }
+        for text in [
+            "\u{1F468}\u{200D}\u{1F469}",
+            "\u{e9}\u{200D}x",
+            "\u{2764}\u{FE0F}",
+            "\u{e9}\r\n",
+            "\u{e9}\r",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            "\u{FEFF}\u{e9}",
+        ] {
+            assert_eq!(hidden_chars(text, false), by_rules(text), "{text:?}");
+        }
+    }
+
     #[test]
     fn odd_spaces_show_as_plain_spaces() {
         let odd =

@@ -474,82 +474,135 @@ pub fn wrap_indented(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
 /// caller renders the rows without ratatui's `Wrap`, so the rows it counts
 /// are the rows on screen.
 pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
+    wrap_line_to(line, room, usize::MAX).0
+}
+
+/// The first `most` rows of `wrap_line`, and whether more follow. It reads
+/// no further than those rows: a line of host text can be 65,536
+/// characters (#735).
+pub fn wrap_line_to(line: &Line<'_>, room: usize, most: usize) -> (Vec<Line<'static>>, bool) {
     let room = room.max(1);
-    let owned = || {
-        Line::from(
-            line.spans
-                .iter()
-                .map(|s| Span::styled(s.content.to_string(), line.style.patch(s.style)))
-                .collect::<Vec<_>>(),
-        )
-    };
-    if line_width(line) <= room {
-        return vec![owned()];
+    let mut pieces = line.spans.iter().flat_map(pieces);
+    // Whole in one row: no unit is read past it.
+    let fits = pieces
+        .try_fold(0, |used, (_, _, w)| {
+            let used = used + w;
+            (used <= room).then_some(used)
+        })
+        .is_some();
+    if fits {
+        let spans = line
+            .spans
+            .iter()
+            .map(|s| Span::styled(s.content.to_string(), line.style.patch(s.style)));
+        return (vec![Line::from(spans.collect::<Vec<_>>())], false);
     }
     // Each unit ratatui draws, with its span and its cells. A row keeps
-    // the units whole and the spans apart, as `owned` does: ratatui then
-    // draws a row in the cells counted here.
-    let cells: Vec<(&str, usize, usize)> = line
+    // the units whole and the spans apart, as a whole line does: ratatui
+    // then draws a row in the cells counted here.
+    let mut units = line
         .spans
         .iter()
         .enumerate()
         .flat_map(|(n, s)| units(s, room).map(move |(_, text, w)| (text, n, w)))
-        .collect();
-    let mut rows: Vec<Vec<(&str, usize)>> = Vec::new();
-    let mut row: Vec<(&str, usize)> = Vec::new();
-    let mut used = 0;
-    let mut i = 0;
-    while i < cells.len() {
-        let start = i;
-        while i < cells.len() && cells[i].0 != " " {
-            i += 1;
+        .peekable();
+    let mut rows = Rows {
+        done: Vec::new(),
+        row: Vec::new(),
+        used: 0,
+        room,
+        most,
+    };
+    let mut word: Vec<(&str, usize, usize)> = Vec::new();
+    while units.peek().is_some() && !rows.full() {
+        // The word up to where it is wider than a row: it goes on a new
+        // row whatever comes after.
+        word.clear();
+        let mut cells = 0;
+        while cells <= room
+            && let Some(unit) = units.next_if(|u| u.0 != " ")
+        {
+            cells += unit.2;
+            word.push(unit);
         }
-        let word_end = i;
-        while i < cells.len() && cells[i].0 == " " {
-            i += 1;
+        if rows.used > 0 && rows.used + cells > room {
+            rows.end();
         }
-        let word: usize = cells[start..word_end].iter().map(|c| c.2).sum();
-        if used > 0 && used + word > room {
-            rows.push(std::mem::take(&mut row));
-            used = 0;
+        for &unit in &word {
+            rows.put(unit);
         }
-        for &(text, span, w) in &cells[start..i] {
-            let space = text == " ";
-            if !space && used > 0 && used + w > room {
-                rows.push(std::mem::take(&mut row));
-                used = 0;
-            }
-            // Spaces that end a row are dropped.
-            if space && used >= room {
-                continue;
-            }
-            row.push((text, span));
-            used += w;
+        // The rest of it, and the spaces after it.
+        while !rows.full()
+            && let Some(unit) = units.next_if(|u| u.0 != " ")
+        {
+            rows.put(unit);
+        }
+        while !rows.full()
+            && let Some(unit) = units.next_if(|u| u.0 == " ")
+        {
+            rows.put(unit);
         }
     }
-    rows.push(row);
-    rows.into_iter()
-        .map(|cells| {
-            let mut spans: Vec<Span<'static>> = Vec::new();
-            let mut last = None;
-            for (text, span) in cells {
-                match spans.last_mut() {
-                    Some(to) if last == Some(span) => to.content.to_mut().push_str(text),
-                    _ => {
-                        let style = line.style.patch(line.spans[span].style);
-                        spans.push(Span::styled(text.to_owned(), style));
-                    }
+    let more = rows.full();
+    if !more {
+        rows.end();
+    }
+    let lines = rows.done.into_iter().take(most).map(|cells| {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut last = None;
+        for (text, span) in cells {
+            match spans.last_mut() {
+                Some(to) if last == Some(span) => to.content.to_mut().push_str(text),
+                _ => {
+                    let style = line.style.patch(line.spans[span].style);
+                    spans.push(Span::styled(text.to_owned(), style));
                 }
-                last = Some(span);
             }
-            // Trailing spaces carry no information.
-            if let Some(last) = spans.last_mut() {
-                let trimmed = last.content.trim_end().to_owned();
-                last.content = trimmed.into();
-            }
-            Line::from(spans)
-        })
-        .collect()
+            last = Some(span);
+        }
+        // Trailing spaces carry no information.
+        if let Some(last) = spans.last_mut() {
+            let trimmed = last.content.trim_end().to_owned();
+            last.content = trimmed.into();
+        }
+        Line::from(spans)
+    });
+    (lines.collect(), more)
+}
+
+/// The rows of a wrap: each unit's text and the span it is of.
+struct Rows<'a> {
+    done: Vec<Vec<(&'a str, usize)>>,
+    row: Vec<(&'a str, usize)>,
+    used: usize,
+    room: usize,
+    most: usize,
+}
+
+impl<'a> Rows<'a> {
+    /// `most` rows are done, and another has begun: a row ends only when
+    /// a unit needs the next one.
+    fn full(&self) -> bool {
+        self.done.len() >= self.most
+    }
+
+    fn end(&mut self) {
+        self.done.push(std::mem::take(&mut self.row));
+        self.used = 0;
+    }
+
+    fn put(&mut self, (text, span, w): (&'a str, usize, usize)) {
+        let space = text == " ";
+        if !space && self.used > 0 && self.used + w > self.room {
+            self.end();
+        }
+        // Spaces that end a row are dropped.
+        if space && self.used >= self.room {
+            return;
+        }
+        self.row.push((text, span));
+        self.used += w;
+    }
 }
 
 /// `s` right-aligned in `max` cells (cut from the left side's end if too long).
@@ -1006,5 +1059,132 @@ mod tests {
             "👩 💻",
             "the joiner stays a space (NEX-35)"
         );
+    }
+
+    /// The wrap before it read only what it needs (#735).
+    fn wrap_whole(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
+        let room = room.max(1);
+        let owned = || {
+            Line::from(
+                line.spans
+                    .iter()
+                    .map(|s| Span::styled(s.content.to_string(), line.style.patch(s.style)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        if line_width(line) <= room {
+            return vec![owned()];
+        }
+        // Each unit ratatui draws, with its span and its cells. A row keeps
+        // the units whole and the spans apart, as `owned` does: ratatui then
+        // draws a row in the cells counted here.
+        let cells: Vec<(&str, usize, usize)> = line
+            .spans
+            .iter()
+            .enumerate()
+            .flat_map(|(n, s)| units(s, room).map(move |(_, text, w)| (text, n, w)))
+            .collect();
+        let mut rows: Vec<Vec<(&str, usize)>> = Vec::new();
+        let mut row: Vec<(&str, usize)> = Vec::new();
+        let mut used = 0;
+        let mut i = 0;
+        while i < cells.len() {
+            let start = i;
+            while i < cells.len() && cells[i].0 != " " {
+                i += 1;
+            }
+            let word_end = i;
+            while i < cells.len() && cells[i].0 == " " {
+                i += 1;
+            }
+            let word: usize = cells[start..word_end].iter().map(|c| c.2).sum();
+            if used > 0 && used + word > room {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            for &(text, span, w) in &cells[start..i] {
+                let space = text == " ";
+                if !space && used > 0 && used + w > room {
+                    rows.push(std::mem::take(&mut row));
+                    used = 0;
+                }
+                // Spaces that end a row are dropped.
+                if space && used >= room {
+                    continue;
+                }
+                row.push((text, span));
+                used += w;
+            }
+        }
+        rows.push(row);
+        rows.into_iter()
+            .map(|cells| {
+                let mut spans: Vec<Span<'static>> = Vec::new();
+                let mut last = None;
+                for (text, span) in cells {
+                    match spans.last_mut() {
+                        Some(to) if last == Some(span) => to.content.to_mut().push_str(text),
+                        _ => {
+                            let style = line.style.patch(line.spans[span].style);
+                            spans.push(Span::styled(text.to_owned(), style));
+                        }
+                    }
+                    last = Some(span);
+                }
+                // Trailing spaces carry no information.
+                if let Some(last) = spans.last_mut() {
+                    let trimmed = last.content.trim_end().to_owned();
+                    last.content = trimmed.into();
+                }
+                Line::from(spans)
+            })
+            .collect()
+    }
+
+    /// The wrap that stops gives the first rows of the whole one, and says
+    /// whether more follow.
+    #[test]
+    fn a_wrap_that_stops_gives_the_first_rows() {
+        let words = [
+            "a",
+            "word",
+            " ",
+            "  ",
+            " ",
+            "longer-than-a-row-of-ten",
+            "\u{65e5}\u{672c}",
+            "e\u{301}",
+            "\u{1f468}\u{200d}\u{1f469}",
+            "\u{ff9e}",
+            "\u{644}\u{627}",
+            " x ",
+            "",
+            "\u{17d8}",
+        ];
+        let mut seed = 11u64;
+        let mut next = move |n: usize| -> usize {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % n
+        };
+        for round in 0..3_000 {
+            let spans: Vec<Span<'static>> = (0..1 + next(3))
+                .map(|_| {
+                    let text: String = (0..next(14)).map(|_| words[next(words.len())]).collect();
+                    let red = Style::new().fg(ratatui::style::Color::Red);
+                    Span::styled(text, if next(2) == 0 { red } else { Style::new() })
+                })
+                .collect();
+            let line = Line::from(spans);
+            for room in [0, 1, 2, 3, 7, 10, 40] {
+                let whole = wrap_whole(&line, room);
+                assert_eq!(wrap_line(&line, room), whole, "{round}: {room}: {line:?}");
+                for most in [1, 2, 3, 5] {
+                    let (rows, more) = wrap_line_to(&line, room, most);
+                    let at = format!("{round}: {most} of {room}: {line:?}");
+                    assert_eq!(rows[..], whole[..whole.len().min(most)], "{at}");
+                    assert_eq!(more, whole.len() > most, "{at}");
+                }
+            }
+        }
     }
 }

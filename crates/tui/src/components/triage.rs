@@ -2397,18 +2397,11 @@ fn host_text(
             break;
         }
         let hidden = ngt_core::text::hidden_chars(l, false);
-        // Enough for the rows left, also when half of it has no cell.
-        let end = l.char_indices().nth(2 * left * cols).map(|(i, _)| i);
-        let mut spans = vec![Span::raw(clean(&l[..end.unwrap_or(l.len())]))];
-        spans.extend(mark(hidden).filter(|_| end.is_none()));
-        let mut wrapped = padded(&Line::from(spans), cols);
-        if end.is_some() || wrapped.len() > left {
-            wrapped.truncate(left);
+        let (wrapped, more) = first_rows(l, left, cols, mark(hidden));
+        out.extend(wrapped);
+        if more {
             unshown = hidden;
             cut = true;
-        }
-        out.extend(wrapped);
-        if unshown > 0 || end.is_some() {
             break;
         }
     }
@@ -2417,6 +2410,30 @@ fn host_text(
         let mut spans = vec![Span::styled(words, t.muted)];
         spans.extend(mark(unshown));
         out.push(Line::from(spans));
+    }
+}
+
+/// The first `most` rows of `line`, and whether more follow; `end` after
+/// a line that shows whole.
+fn first_rows(
+    line: &str,
+    most: usize,
+    cols: usize,
+    end: Option<Span<'static>>,
+) -> (Vec<Line<'static>>, bool) {
+    // A row holds `cols` characters or fewer, but for those with no cell.
+    let mut chars = (most + 1).saturating_mul(cols.max(1));
+    loop {
+        let cut = line.char_indices().nth(chars).map(|(i, _)| i);
+        let mut spans = vec![Span::raw(clean(&line[..cut.unwrap_or(line.len())]))];
+        if cut.is_none() {
+            spans.extend(end.clone());
+        }
+        let (rows, more) = super::preview::padded_to(&Line::from(spans), cols, most);
+        if more || cut.is_none() {
+            return (rows, more);
+        }
+        chars = chars.saturating_mul(2);
     }
 }
 

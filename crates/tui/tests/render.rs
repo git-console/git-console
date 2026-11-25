@@ -51658,6 +51658,12 @@ mod pane_below {
         assert!(says(&rows, "⋯ more not shown"), "{rows:#?}");
         let rows = end("One.", &"word ".repeat(13_000));
         assert!(says(&rows, "⋯ more not shown"), "{rows:#?}");
+        // Marks that take no cell: the line has more characters than its
+        // rows have cells, and is whole.
+        let marks = format!("{}THE END", "e\u{301}\u{302}\u{303}\u{304} ".repeat(6_500));
+        let rows = end(&marks, "A reply.");
+        assert!(says(&rows, "THE END"), "{}", rows.len());
+        assert!(!says(&rows, "not shown"), "{}", rows.len());
         // Just under the limits nothing is cut.
         let rows = end(&"line\n".repeat(40), &"line\n".repeat(8));
         assert!(!says(&rows, "not shown"), "{rows:#?}");
