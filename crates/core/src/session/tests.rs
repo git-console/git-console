@@ -2692,6 +2692,694 @@ async fn a_renewed_token_is_read_again_and_the_sync_goes_on() {
     .await;
 }
 
+/// #665: gh can use tokens that expire after 8 hours, and it renews
+/// them. A detail read, a write, a log read or a prefetch that meets the
+/// refused token asks for the reconnect the sync asks for (NEX-76), which
+/// reads the token again. Each `State` here is one token: the first is
+/// refused after the first sync, the next connect gives the next one.
+mod expiring_token {
+    use super::writes::{context, target, write};
+    use super::*;
+    use crate::review::WriteKind;
+
+    /// GitHub's answer to a token it does not take (HTTP 401), as the
+    /// client gives it.
+    fn refused<T>() -> Result<T> {
+        Err(Error::Auth {
+            message: "github.com rejected the token".into(),
+            remediation: "Run `gh auth refresh`, or `gh auth login` again.".into(),
+        })
+    }
+
+    /// A token of `cache`'s account: its section sync works.
+    fn token(cache: &Cache, label: &str) -> (Arc<State>, Make) {
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        (state.clone(), ok(&state, cache, label))
+    }
+
+    /// A session of `me` that synced with the first token. Each later
+    /// connect takes the next of `later`.
+    async fn synced(
+        dir: &Dir,
+        later: impl FnOnce(&Cache) -> Vec<Make>,
+    ) -> (Run, Arc<State>, Arc<AtomicU32>) {
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let (old, first) = token(&cache, "me@github.com");
+        let mut makes = vec![first];
+        makes.extend(later(&cache));
+        let (connect, count) = connects(makes);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.sync_done().await;
+        (run, old, count)
+    }
+
+    fn detail_failed(u: &Update) -> bool {
+        matches!(u, Update::DetailFailed { .. })
+    }
+
+    /// 401, then 200 with the new token: the read runs again after the
+    /// reconnect, in the user lane, and the view never says it failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_detail_read_runs_again_with_the_new_token() {
+        fresh_clock();
+        let dir = Dir::new("expired-detail");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        old.details.lock().unwrap().push_back(refused());
+        new.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), Ok(detail_of(1, "SUCCESS"))]);
+
+        run.send(Command::Open(pr_id(1))).await;
+        let shown = run
+            .until(|u| detail_failed(u) || matches!(u, Update::Pr(p) if p.detail.is_some()))
+            .await;
+        assert_eq!(conclusion(&shown).as_deref(), Some("SUCCESS"), "{shown:?}");
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "one reconnect");
+        assert_eq!(old.detail_calls.lock().unwrap().len(), 1);
+        assert_eq!(
+            new.lanes_of("pr_detail"),
+            [crate::provider::Lane::User],
+            "the sync after the connect must not hold the read"
+        );
+        // The refresh 15 s later reads with the new token, and nothing
+        // connects again.
+        detail_calls_reach(&new, 2, Duration::from_secs(20)).await;
+        run.drain();
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| detail_failed(u) || matches!(u, Update::Blocked { .. })),
+            "{:?}",
+            kinds(&run.seen)
+        );
+    }
+
+    /// `r` on an open PR after the token expired: the detail read and
+    /// the section sync both meet the old token. They ask for one
+    /// reconnect together; the second refusal is the old token's, so it
+    /// blocks nothing.
+    #[tokio::test(start_paused = true)]
+    async fn two_refusals_of_the_old_token_are_one_reconnect() {
+        fresh_clock();
+        let dir = Dir::new("expired-both");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        old.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), refused()]);
+        new.details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "FAILURE")));
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| conclusion(u).as_deref() == Some("SUCCESS"))
+            .await;
+
+        // The sync is held until the detail read was refused.
+        let (release, held) = oneshot::channel();
+        *old.gate.lock().unwrap() = Some(held);
+        old.answers.lock().unwrap().push_back(refused());
+        run.send(Command::Refresh).await;
+        detail_calls_reach(&old, 2, Duration::from_secs(10)).await;
+        while old.calls.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        release.send(()).unwrap();
+        run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
+            .await;
+        run.sync_done().await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| detail_failed(u) || matches!(u, Update::Blocked { .. })),
+            "{:?}",
+            kinds(&run.seen)
+        );
+    }
+
+    /// 401 twice: the new token is refused too. The view says so, and
+    /// the read asks for no more reconnects, also when the section sync
+    /// works with that token. Its own good read allows the next ask.
+    #[tokio::test(start_paused = true)]
+    async fn a_detail_read_refused_twice_says_so_and_connects_no_more() {
+        fresh_clock();
+        let dir = Dir::new("expired-detail-twice");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            let (third, last) = token(cache, "me@github.com");
+            renewed = Some((new, third));
+            vec![make, last]
+        })
+        .await;
+        let (new, third) = renewed.unwrap();
+        old.details.lock().unwrap().push_back(refused());
+        new.details
+            .lock()
+            .unwrap()
+            .extend([refused(), refused(), refused()]);
+
+        run.send(Command::Open(pr_id(1))).await;
+        let u = run.until(detail_failed).await;
+        assert!(
+            matches!(&u, Update::DetailFailed { code: "auth", .. }),
+            "{u:?}"
+        );
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        // Two more refreshes are refused: no reconnect for them.
+        detail_calls_reach(&new, 3, Duration::from_secs(40)).await;
+        tokio::time::sleep(SEC).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "never a loop");
+
+        // The token works again, then expires: one more reconnect.
+        new.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), refused()]);
+        third
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "FAILURE")));
+        let shown = run
+            .until(|u| conclusion(u).as_deref() == Some("FAILURE"))
+            .await;
+        assert!(matches!(shown, Update::Pr(_)), "{shown:?}");
+        assert_eq!(connects.load(Ordering::SeqCst), 3);
+    }
+
+    /// Another account's token (`gh auth switch`): the old account's PR
+    /// is never read with it, and its view closes with the account.
+    #[tokio::test(start_paused = true)]
+    async fn a_detail_read_does_not_run_again_for_another_account() {
+        fresh_clock();
+        let dir = Dir::new("expired-detail-other");
+        let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        let (theirs, make) = token(&bob, "bob@github.com");
+        let (mut run, old, connects) = synced(&dir, |_| vec![make]).await;
+        old.details.lock().unwrap().push_back(refused());
+        theirs.auto_details.store(true, Ordering::SeqCst);
+
+        run.send(Command::Open(pr_id(1))).await;
+        let u = run
+            .until(|u| detail_failed(u) || matches!(u, Update::Account { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::Account { label, .. } if label == "bob@github.com"),
+            "{u:?}"
+        );
+        run.sync_done().await;
+        tokio::time::sleep(MIN).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        assert!(
+            theirs.detail_calls.lock().unwrap().is_empty(),
+            "alice's PR was read with bob's token"
+        );
+    }
+
+    /// A refused write says that nothing was sent, and asks for the
+    /// reconnect. It is never sent again by itself: the user prepares
+    /// and sends it again, with the new token.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_write_is_not_sent_again_by_itself() {
+        fresh_clock();
+        let dir = Dir::new("expired-write");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        let is_answer = |u: &Update| {
+            matches!(
+                u,
+                Update::Prepared { .. } | Update::Written { .. } | Update::WriteFailed { .. }
+            )
+        };
+        let prepare = Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        };
+        old.contexts.lock().unwrap().push_back(Ok(context(false)));
+        old.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), refused()]);
+        old.write_results.lock().unwrap().push_back(refused());
+        run.send(prepare.clone()).await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        let from = run.seen.len();
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_answer).await;
+        let Update::WriteFailed {
+            message, unknown, ..
+        } = &u
+        else {
+            panic!("{u:?}");
+        };
+        assert_eq!(
+            message,
+            "github.com rejected the token; nothing was sent (ngt reads the token again: \
+             send it again)"
+        );
+        assert!(!unknown, "GitHub refuses it before it runs");
+        // The reconnect and its sync; no write goes out with the new
+        // token.
+        run.sync_done().await;
+        tokio::time::sleep(MIN).await;
+        run.drain();
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "one reconnect");
+        assert!(
+            run.seen[from..]
+                .iter()
+                .any(|u| matches!(u, Update::Reading(r) if r.connecting)),
+            "{:?}",
+            kinds(&run.seen[from..])
+        );
+        assert_eq!(*old.writes.lock().unwrap(), [WriteKind::Comment]);
+        assert!(new.writes.lock().unwrap().is_empty(), "sent by itself");
+
+        // The user sends it again.
+        new.contexts.lock().unwrap().push_back(Ok(context(false)));
+        new.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), Ok(detail_of(1, "SUCCESS"))]);
+        run.send(prepare).await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(u, Update::Written { .. }), "{u:?}");
+        assert_eq!(*new.writes.lock().unwrap(), [WriteKind::Comment]);
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+    }
+
+    /// 401 twice: the token read again is refused too (the sync blocks).
+    /// A write then says that nothing was sent, and nothing connects.
+    /// Another account's token: the write prepared for the old account
+    /// is not sent with it.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_refused_twice_or_for_another_account_sends_nothing() {
+        fresh_clock();
+        let prepare = Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        };
+        let failed = |u: &Update| match u {
+            Update::WriteFailed { message, .. } => Some(message.clone()),
+            _ => None,
+        };
+        let is_answer =
+            |u: &Update| matches!(u, Update::Prepared { .. } | Update::WriteFailed { .. });
+
+        let dir = Dir::new("expired-write-twice");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        for state in [&old, &new] {
+            state.contexts.lock().unwrap().push_back(Ok(context(false)));
+            state
+                .details
+                .lock()
+                .unwrap()
+                .extend([Ok(detail_of(1, "SUCCESS")), refused()]);
+            state.write_results.lock().unwrap().push_back(refused());
+        }
+        new.answers.lock().unwrap().push_back(refused());
+        run.send(prepare.clone()).await;
+        run.until(is_answer).await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        run.until(|u| failed(u).is_some()).await;
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+        run.send(prepare.clone()).await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(|u| failed(u).is_some()).await;
+        assert_eq!(
+            failed(&u).unwrap(),
+            "github.com rejected the token; nothing was sent"
+        );
+        tokio::time::sleep(MIN).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "never a loop");
+
+        let dir = Dir::new("expired-write-other");
+        let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        let (theirs, make) = token(&bob, "bob@github.com");
+        let (mut run, old, _) = synced(&dir, |_| vec![make]).await;
+        old.contexts.lock().unwrap().push_back(Ok(context(false)));
+        old.details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_of(1, "SUCCESS")), refused()]);
+        old.write_results.lock().unwrap().push_back(refused());
+        run.send(prepare).await;
+        run.until(is_answer).await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        run.until(|u| failed(u).is_some()).await;
+        run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+            .await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(|u| failed(u).is_some()).await;
+        assert_eq!(
+            failed(&u).unwrap(),
+            "the write was not prepared for this account; nothing was sent"
+        );
+        assert!(theirs.writes.lock().unwrap().is_empty());
+    }
+
+    /// A refused prepare (the read before a write) asks for the
+    /// reconnect too, and says to try again.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_prepare_asks_for_the_reconnect() {
+        fresh_clock();
+        let dir = Dir::new("expired-prepare");
+        let (mut run, old, connects) =
+            synced(&dir, |cache| vec![token(cache, "me@github.com").1]).await;
+        old.contexts.lock().unwrap().push_back(refused());
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::WriteFailed { .. })).await;
+        assert!(
+            matches!(&u, Update::WriteFailed { message, .. } if message
+                == "github.com rejected the token (ngt reads the token again: try again)"),
+            "{u:?}"
+        );
+        run.sync_done().await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+    }
+
+    /// A refused log read runs again with the new token, once: refused
+    /// again, the view says so.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_log_read_runs_again_once() {
+        fresh_clock();
+        let dir = Dir::new("expired-log");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            let (third, last) = token(cache, "me@github.com");
+            renewed = Some((new, third));
+            vec![make, last]
+        })
+        .await;
+        let (new, third) = renewed.unwrap();
+        let text = "##[error]Process completed with exit code 1.\n";
+        old.job_logs.lock().unwrap().push_back(refused());
+        new.job_logs
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::ci::JobLog {
+                bytes: text.as_bytes().to_vec(),
+                total: text.len() as u64,
+                start: 0,
+            }));
+        let read = Command::JobLog {
+            repo: "org/app".into(),
+            job_id: 7,
+        };
+        let is_answer =
+            |u: &Update| matches!(u, Update::JobLog { .. } | Update::JobLogFailed { .. });
+        run.send(read.clone()).await;
+        let u = run.until(is_answer).await;
+        assert!(matches!(&u, Update::JobLog { job_id: 7, .. }), "{u:?}");
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        run.sync_done().await;
+
+        // Refused with this token and with the next one.
+        new.job_logs.lock().unwrap().push_back(refused());
+        third.job_logs.lock().unwrap().push_back(refused());
+        run.send(read).await;
+        let u = run.until(is_answer).await;
+        assert!(
+            matches!(&u, Update::JobLogFailed { job_id: 7, message, .. }
+                if message == "github.com rejected the token"),
+            "{u:?}"
+        );
+        tokio::time::sleep(MIN).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 3, "one reconnect each");
+        assert!(third.job_logs.lock().unwrap().is_empty());
+    }
+
+    /// Another account's token: the old account's log is not read with
+    /// it, and the view hears why.
+    #[tokio::test(start_paused = true)]
+    async fn a_log_is_not_read_again_for_another_account() {
+        fresh_clock();
+        let dir = Dir::new("expired-log-other");
+        let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        let (theirs, make) = token(&bob, "bob@github.com");
+        let (mut run, old, _) = synced(&dir, |_| vec![make]).await;
+        old.job_logs.lock().unwrap().push_back(refused());
+        run.send(Command::JobLog {
+            repo: "org/app".into(),
+            job_id: 7,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::JobLog { .. } | Update::JobLogFailed { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::JobLogFailed { job_id: 7, message, .. }
+                if message == "the account changed; the log was not read"),
+            "{u:?}"
+        );
+        assert!(theirs.lanes_of("job_log").is_empty());
+    }
+
+    /// gh has no token any more: the reconnect fails, and the log's view
+    /// hears why, next to the status line.
+    #[tokio::test(start_paused = true)]
+    async fn a_log_says_why_when_the_reconnect_fails() {
+        fresh_clock();
+        let dir = Dir::new("expired-log-logged-out");
+        let logged_out = err(Error::Auth {
+            message: "gh is not logged in to github.com".into(),
+            remediation: "Run `gh auth login`.".into(),
+        });
+        let (mut run, old, _) = synced(&dir, |_| vec![logged_out]).await;
+        old.job_logs.lock().unwrap().push_back(refused());
+        run.send(Command::JobLog {
+            repo: "org/app".into(),
+            job_id: 7,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::JobLog { .. } | Update::JobLogFailed { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::JobLogFailed { job_id: 7, message, .. }
+                if message == "gh is not logged in to github.com"),
+            "{u:?}"
+        );
+        assert!(
+            run.seen
+                .iter()
+                .any(|u| matches!(u, Update::Blocked { code: "auth", .. })),
+            "{:?}",
+            kinds(&run.seen)
+        );
+    }
+
+    /// A refused prefetch asks for the reconnect, and the queue reads
+    /// with the new token at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_prefetch_reads_again_with_the_new_token() {
+        fresh_clock();
+        let dir = Dir::new("expired-prefetch");
+        let mut renewed = None;
+        let (run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        old.details.lock().unwrap().push_back(refused());
+        new.auto_details.store(true, Ordering::SeqCst);
+        run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
+        detail_calls_reach(&new, 1, Duration::from_secs(10)).await;
+        assert_eq!(old.detail_calls.lock().unwrap().len(), 1);
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+    }
+
+    /// 401 twice: a prefetch whose new token is refused too waits its
+    /// usual minute and asks for no more reconnects, also when the
+    /// section sync works.
+    #[tokio::test(start_paused = true)]
+    async fn a_prefetch_refused_twice_connects_no_more() {
+        fresh_clock();
+        let dir = Dir::new("expired-prefetch-twice");
+        let mut renewed = None;
+        let (run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make, token(cache, "me@github.com").1]
+        })
+        .await;
+        let new = renewed.unwrap();
+        old.details.lock().unwrap().push_back(refused());
+        new.details.lock().unwrap().extend([refused(), refused()]);
+        run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
+        detail_calls_reach(&new, 2, 3 * MIN).await;
+        tokio::time::sleep(SEC).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "never a loop");
+    }
+
+    fn watch_plan() -> crate::watch::Plan {
+        crate::watch::Plan {
+            until: crate::watch::Until::Checks,
+            interval_ms: 30_000,
+            timeout_ms: 1_500_000,
+        }
+    }
+
+    /// `watch pr`: 401, then 200 with the new token. The watch connects
+    /// again and goes on, with no wait and no line about it.
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_reads_a_refused_token_again_and_goes_on() {
+        fresh_clock();
+        let dir = Dir::new("expired-watch");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let (old, first) = token(&cache, "me@github.com");
+        let (new, renewed) = token(&cache, "me@github.com");
+        let mut running = detail_of(1, "SUCCESS");
+        running.checks[0].status = Some("IN_PROGRESS".into());
+        running.checks[0].conclusion = None;
+        old.by_number
+            .lock()
+            .unwrap()
+            .extend([Ok(running.clone()), refused()]);
+        // The new token works, then expires too: a good read allows the
+        // next reconnect.
+        new.by_number
+            .lock()
+            .unwrap()
+            .extend([Ok(running), refused()]);
+        let (third, last) = token(&cache, "me@github.com");
+        third
+            .by_number
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        let (mut connect, connects) = connects(vec![renewed, last]);
+        let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+        let started = clock();
+        let mut lines = Vec::new();
+        let outcome = crate::watch::run(
+            first().unwrap(),
+            &mut connect,
+            &target,
+            watch_plan(),
+            clock,
+            |v| lines.push(v),
+        )
+        .await;
+        assert_eq!(outcome.unwrap(), crate::watch::Outcome::Reached);
+        assert_eq!(connects.load(Ordering::SeqCst), 2);
+        let types: Vec<&str> = lines.iter().map(|l| l["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["meta", "state", "state", "end"]);
+        assert_eq!(lines[3]["polls"], 3, "a refused read is no poll");
+        assert_eq!(clock() - started, 60_000, "read again at once");
+    }
+
+    /// `watch pr`: 401 twice ends with the auth error, as before, and so
+    /// does a token of another account or a connect that fails. One
+    /// reconnect each, and no `end` line: the stream was cut.
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_ends_when_the_token_read_again_does_not_work() {
+        fresh_clock();
+        let dir = Dir::new("expired-watch-ends");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+        let logged_out = || {
+            err(Error::Auth {
+                message: "gh is not logged in to github.com".into(),
+                remediation: "Run `gh auth login`.".into(),
+            })
+        };
+        for (case, calls) in [("twice", 1), ("another account", 0), ("no token", 0)] {
+            let (old, first) = token(&cache, "me@github.com");
+            old.by_number.lock().unwrap().push_back(refused());
+            let (new, again) = match case {
+                "twice" => token(&cache, "me@github.com"),
+                "another account" => token(&bob, "bob@github.com"),
+                _ => (Arc::new(State::default()), logged_out()),
+            };
+            new.by_number.lock().unwrap().push_back(refused());
+            let (mut connect, connects) = connects(vec![again]);
+            let mut lines = Vec::new();
+            let outcome = crate::watch::run(
+                first().unwrap(),
+                &mut connect,
+                &target,
+                watch_plan(),
+                clock,
+                |v| lines.push(v),
+            )
+            .await;
+            let e = outcome.unwrap_err();
+            assert_eq!(e.to_string(), "github.com rejected the token", "{case}");
+            assert_eq!(e.code().exit_status(), 3, "{case}");
+            assert_eq!(connects.load(Ordering::SeqCst), 1, "{case}");
+            assert_eq!(new.by_number_calls.lock().unwrap().len(), calls, "{case}");
+            assert!(lines.is_empty(), "{case}: {lines:?}");
+        }
+
+        // A connect that does not answer (gh waits for a locked keyring):
+        // the watch's timeout covers it, as it covers the first connect.
+        let (old, first) = token(&cache, "me@github.com");
+        old.by_number.lock().unwrap().push_back(refused());
+        let mut lines = Vec::new();
+        let outcome = crate::watch::run(
+            first().unwrap(),
+            std::future::pending::<Result<Connected<Fake>>>,
+            &target,
+            watch_plan(),
+            clock,
+            |v| lines.push(v),
+        )
+        .await;
+        assert_eq!(outcome.unwrap(), crate::watch::Outcome::Timeout);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["outcome"], "timeout");
+        assert_eq!(lines[0]["elapsed_ms"], 1_500_000);
+    }
+}
+
 /// A network failure while connecting is retried on backoff, without `r`.
 #[tokio::test(start_paused = true)]
 async fn a_network_failure_at_connect_retries_by_itself() {
@@ -5854,7 +6542,7 @@ mod writes {
     use crate::review::{Write, WriteContext, WriteKind, WriteTarget};
     use ngt_proto::PrRef;
 
-    fn target() -> WriteTarget {
+    pub(super) fn target() -> WriteTarget {
         WriteTarget {
             pr: pr_id(1),
             pr_ref: PrRef {
@@ -5868,7 +6556,7 @@ mod writes {
         }
     }
 
-    fn context(own: bool) -> WriteContext {
+    pub(super) fn context(own: bool) -> WriteContext {
         WriteContext {
             head_oid: "abc".into(),
             viewer_is_author: own,
@@ -5879,7 +6567,7 @@ mod writes {
         }
     }
 
-    fn write(kind: WriteKind) -> Box<Write> {
+    pub(super) fn write(kind: WriteKind) -> Box<Write> {
         Box::new(Write {
             target: target(),
             kind,
@@ -18285,19 +18973,17 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
         interval_ms: 30_000,
         timeout_ms: 1_500_000,
     };
-    let fake = Fake(state.clone());
     let watch = |until| {
-        let (fake, cache, target) = (&fake, &cache, &target);
+        let (state, cache, target) = (state.clone(), cache.clone(), &target);
         async move {
             let mut lines = Vec::new();
             let r = crate::watch::run(
-                fake,
-                cache,
+                ok(&state, &cache, "me@github.com")().unwrap(),
+                || std::future::ready(Err(Error::Internal("connected again".into()))),
                 target,
                 plan(until),
                 clock,
                 |v| lines.push(v),
-                "me@github.com",
             )
             .await;
             (r, lines)

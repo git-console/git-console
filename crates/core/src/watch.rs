@@ -9,6 +9,9 @@
 //! (under the Monitor tool's 30); exit 0 when the state came, 9 when the
 //! PR closed or merged first, 10 at the timeout.
 
+use std::future::Future;
+use std::time::Duration;
+
 use serde_json::Value;
 
 use crate::cache::PrView;
@@ -193,20 +196,34 @@ pub struct Plan {
 }
 
 /// Read the PR every interval; `emit` the `meta` record, a `state` record
-/// each time the state changes, and the `end` record. A rate limit or a
-/// refused token stops the watch with its error (no `end`: the stream was
-/// cut); a network or host failure is ridden out, up to
-/// `TRANSIENT_FAILURES` in a row.
-pub async fn run<P: crate::provider::Provider>(
-    provider: &P,
-    cache: &crate::cache::Cache,
+/// each time the state changes, and the `end` record. A rate limit stops
+/// the watch with its error (no `end`: the stream was cut); a network or
+/// host failure is ridden out, up to `TRANSIENT_FAILURES` in a row.
+///
+/// A refused token may have changed since connect (`gh auth refresh`, a
+/// token that expires, #665): `reconnect` resolves it again, as the first
+/// connect did, and the read runs again at once. Once per row of
+/// refusals: a second refusal, a connect that fails or a token of another
+/// account stops the watch with the refusal's error.
+pub async fn run<P, C, F>(
+    connected: crate::session::Connected<P>,
+    mut reconnect: C,
     target: &crate::grammar::PrTarget,
     plan: Plan,
     clock: crate::session::Clock,
     mut emit: impl FnMut(Value),
-    account: &str,
-) -> Result<Outcome> {
-    let (full_name, number) = crate::agent::name_and_number(cache, target).await?;
+) -> Result<Outcome>
+where
+    P: crate::provider::Provider,
+    C: FnMut() -> F,
+    F: Future<Output = Result<crate::session::Connected<P>>>,
+{
+    let crate::session::Connected {
+        mut provider,
+        mut cache,
+        label: account,
+    } = connected;
+    let (full_name, number) = crate::agent::name_and_number(&cache, target).await?;
     let start = clock();
     let mut first: Option<State> = None;
     let mut last: Option<State> = None;
@@ -214,16 +231,19 @@ pub async fn run<P: crate::provider::Provider>(
     let mut trust = crate::records::Trust::host_text(crate::records::Confidentiality::Unknown);
     let mut polls = 0u64;
     let mut failures = 0u32;
+    // The token was read again since the last good read.
+    let mut token_reread = false;
     let outcome = loop {
-        match crate::agent::read_pr(provider, cache, &full_name, number, clock).await {
+        match crate::agent::read_pr(&provider, &cache, &full_name, number, clock).await {
             Ok(pr) => {
                 failures = 0;
+                token_reread = false;
                 polls += 1;
                 let state = State::of(&pr);
                 if first.is_none() {
                     let vis = cache.visibility().await?;
                     trust = crate::records::Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
-                    emit(crate::agent::watch_meta(account, &pr, plan, clock(), &vis));
+                    emit(crate::agent::watch_meta(&account, &pr, plan, clock(), &vis));
                     first = Some(state.clone());
                 }
                 if last.as_ref() != Some(&state) {
@@ -244,13 +264,43 @@ pub async fn run<P: crate::provider::Provider>(
                     e.log_text()
                 );
             }
+            Err(e) if crate::session::token_refused(&e) && !token_reread => {
+                token_reread = true;
+                tracing::info!("watch: the token was refused; reading it again");
+                // The timeout covers this connect too, as the first one.
+                let left = plan
+                    .timeout_ms
+                    .saturating_sub(u64::try_from(clock() - start).unwrap_or(0));
+                let again = tokio::time::timeout(Duration::from_millis(left), reconnect()).await;
+                match again {
+                    Ok(Ok(c)) if c.same_account(&cache) => {
+                        // The connect's own handle: it may have rebuilt
+                        // the cache for other token scopes.
+                        (provider, cache) = (c.provider, c.cache);
+                        continue;
+                    }
+                    Ok(Ok(_)) => {
+                        tracing::warn!("watch: the token is another account's now");
+                        return Err(e);
+                    }
+                    Ok(Err(failed)) => {
+                        tracing::warn!(
+                            code = failed.code().as_str(),
+                            "watch: cannot connect again: {}",
+                            failed.log_text()
+                        );
+                        return Err(e);
+                    }
+                    Err(_) => break Outcome::Timeout,
+                }
+            }
             Err(e) => return Err(e),
         }
         let elapsed = u64::try_from(clock() - start).unwrap_or(0);
         if elapsed + plan.interval_ms > plan.timeout_ms {
             break Outcome::Timeout;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(plan.interval_ms)).await;
+        tokio::time::sleep(Duration::from_millis(plan.interval_ms)).await;
     };
     let elapsed = u64::try_from(clock() - start).unwrap_or(0);
     emit(crate::agent::watch_end(plan.until, outcome, polls, elapsed));

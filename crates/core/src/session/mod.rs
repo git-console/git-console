@@ -1329,6 +1329,26 @@ pub struct Connected<P> {
     pub label: String,
 }
 
+impl<P> Connected<P> {
+    /// Whether this connect is for the account of `cache`: the same host
+    /// and user. Each account has its own cache file. A connect after a
+    /// refused token goes on only for the same account (NEX-76, #665).
+    pub fn same_account(&self, cache: &Cache) -> bool {
+        self.cache.path() == cache.path()
+    }
+}
+
+/// The host refused the token itself (HTTP 401). The token may have
+/// changed since connect (`gh auth refresh`, a token that expires): gh
+/// can have a new one (#665). An organization that keeps its data from a
+/// working token is no such refusal: a new token changes nothing there.
+pub(crate) fn token_refused(e: &Error) -> bool {
+    matches!(e, Error::Auth { .. }) && !e.is_org_denial()
+}
+
+/// What a refused write says while the loop connects again (#665).
+const TOKEN_READ_AGAIN: &str = "ngt reads the token again";
+
 /// A failed sync and what it means for the schedule.
 #[derive(Debug)]
 pub struct Failure {
@@ -3008,8 +3028,15 @@ struct Session<P> {
     /// whose first sync started.
     others_wanted: Vec<usize>,
     /// A refused token was read from gh again since the last good sync
-    /// (NEX-76): a second refusal blocks.
+    /// (NEX-76): a second refusal blocks. Every refusal goes through
+    /// `reread_token` (#665).
     token_reread: bool,
+    /// A refused detail read, or a refused prefetch, asked for that
+    /// re-read and runs again after it (#665). Refused again, it says so
+    /// and asks no more, whatever the sync got: only its own good read
+    /// allows the next ask.
+    detail_again: bool,
+    prefetch_again: bool,
     /// Drawn once per attempt, so the interval does not wander.
     jitter_unit: f64,
     focused: Option<bool>,
@@ -3468,12 +3495,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // A refused token may have changed since connect (`gh auth
             // refresh`, short-lived tokens): read it from gh again and sync
             // once more before blocking (NEX-76). The cache keeps its data.
-            Err(f) if matches!(f.error, Error::Auth { .. }) && !self.token_reread => {
-                tracing::info!("the token was refused; reading it again");
-                self.token_reread = true;
-                self.provider = None;
-                self.refresh_wanted = true;
-            }
+            Err(f) if matches!(f.error, Error::Auth { .. }) && self.reread_token() => {}
             // Another ngt rebuilt the cache: the loop connects again.
             Err(f) if matches!(f.error, Error::CacheReplaced) => {}
             Err(f) => {
@@ -3488,6 +3510,29 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.send_values().await
     }
 
+    /// The host refused the token of a sync, a read or a write. Ask the
+    /// loop for one reconnect: it reads the token from gh again, checks
+    /// the account (`connected`) and syncs the section, as after `r`.
+    /// `true`: the reconnect is asked for, now or by an earlier refusal
+    /// of the same token. `false`: the token was read again since the
+    /// last good sync and is refused again, so the caller says so. Never
+    /// a loop: a good sync allows the next re-read (NEX-76, #665).
+    fn reread_token(&mut self) -> bool {
+        // No provider: a refusal before this one asked already, and this
+        // request still had the old token.
+        if self.provider.is_none() {
+            return true;
+        }
+        if self.token_reread {
+            return false;
+        }
+        tracing::info!("the token was refused; reading it again");
+        self.token_reread = true;
+        self.provider = None;
+        self.refresh_wanted = true;
+        true
+    }
+
     /// Connected: show the account and its own cache at once, before any
     /// sync, so no row of an old account stays under the new name.
     async fn connected(&mut self, c: Connected<P>) -> bool {
@@ -3495,7 +3540,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let same_account = self
             .shown
             .as_ref()
-            .is_some_and(|(cache, _)| cache.path() == c.cache.path());
+            .is_some_and(|(cache, _)| c.same_account(cache));
         // The same file, rebuilt for other token scopes since it was shown
         // (here or by another ngt): show the new cache (NEX-125).
         let same = same_account
@@ -4084,7 +4129,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(e) if e.code() == ErrorCode::Usage => {
                 Self::write_failed(target, kind, e.to_string())
             }
-            Err(e) => Self::write_failed(target, kind, logged("cannot prepare the write", &e)),
+            Err(e) => {
+                let said = logged("cannot prepare the write", &e);
+                // The front-end adds that nothing was sent.
+                let said = if token_refused(&e) && self.reread_token() {
+                    format!("{said} ({TOKEN_READ_AGAIN}: try again)")
+                } else {
+                    said
+                };
+                Self::write_failed(target, kind, said)
+            }
         };
         self.send(u).await
     }
@@ -4426,11 +4480,21 @@ impl<P: Provider + Send + Sync> Session<P> {
             },
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "write failed: {}", e.log_text());
+                // GitHub refuses a write with a refused token before it
+                // runs. The loop connects again; the write is never sent
+                // again by itself (#665).
+                let message = if !token_refused(&e) {
+                    e.to_string()
+                } else if self.reread_token() {
+                    format!("{e}; nothing was sent ({TOKEN_READ_AGAIN}: send it again)")
+                } else {
+                    format!("{e}; nothing was sent")
+                };
                 Update::WriteFailed {
                     target,
                     kind,
                     unknown: e.may_have_applied(),
-                    message: e.to_string(),
+                    message,
                     refresh_failed,
                 }
             }
@@ -7583,7 +7647,16 @@ impl<P: Provider + Send + Sync> Session<P> {
     fn prefetched<T>(&mut self, result: &Result<T>) {
         let now = (self.clock)();
         match result {
-            Ok(_) => self.prefetch_next_ms = Some(now),
+            Ok(_) => {
+                self.prefetch_again = false;
+                self.prefetch_next_ms = Some(now);
+            }
+            // A refused token (#665): the loop connects again, and the
+            // queue looks for work at once after it.
+            Err(e) if token_refused(e) && !self.prefetch_again && self.reread_token() => {
+                self.prefetch_again = true;
+                self.prefetch_next_ms = Some(now);
+            }
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -7823,6 +7896,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let still_open = self.open_pr.as_ref().is_some_and(|(open, _)| *open == id);
         match result {
             Ok(()) => {
+                self.detail_again = false;
                 if still_open {
                     self.detail_next_ms = Some(now + ms(schedule::DETAIL_FOCUSED));
                     // A failed read skips the fast retry below; the next
@@ -7856,6 +7930,19 @@ impl<P: Provider + Send + Sync> Session<P> {
                         }
                         return self.show_fresh_pr(Box::new(pr)).await;
                     }
+                }
+                true
+            }
+            // The token was refused, and gh may have a new one (#665): the
+            // loop connects again, and the read runs again after it. For
+            // the same account only: `connected` closes another account's
+            // PR. In the user lane: the sync that follows the connect must
+            // not hold it.
+            Err(e) if token_refused(&e) && !self.detail_again && self.reread_token() => {
+                self.detail_again = true;
+                if still_open {
+                    self.detail_next_ms = Some(now);
+                    self.detail_user = Some(crate::provider::next_turn());
                 }
                 true
             }
@@ -8022,6 +8109,8 @@ pub async fn run<P, C, F>(
         round: Vec::new(),
         others_wanted: Vec::new(),
         token_reread: false,
+        detail_again: false,
+        prefetch_again: false,
         jitter_unit: schedule::random_unit(),
         focused: None,
         last_active_ms: clock(),
@@ -8127,6 +8216,10 @@ pub async fn run<P, C, F>(
     let mut commit_pending: Option<Pending<'_, P>> = None;
     let mut version_colour_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
+    // The log that is read, and the one to read again after the reconnect
+    // a refused token asked for (#665): its repo and job.
+    let mut log_for: Option<(String, u64)> = None;
+    let mut log_again: Option<(String, u64)> = None;
     let mut jobs_pending: Option<Pending<'_, P>> = None;
     // `:xray path` (NEX-234): one read at a time, and the path it is for.
     let mut path_pending: Option<Pending<'_, P>> = None;
@@ -8746,19 +8839,9 @@ pub async fn run<P, C, F>(
                 Some(Command::JobLog { repo, job_id }) => match s.provider.clone() {
                     Some(provider) => {
                         // A newer request replaces one still running.
-                        // The user waits for the log (NEX-154).
-                        log_pending = Some(Box::pin(as_user(async move {
-                            let result = async {
-                                let log = provider.job_log(&repo, job_id).await?;
-                                tokio::task::spawn_blocking(move || {
-                                    crate::ci_log::LogRows::new(&log)
-                                })
-                                .await
-                                .map_err(|e| Error::stopped("the log worker", &e))
-                            }
-                            .await;
-                            Done::Logged(job_id, result)
-                        })));
+                        log_for = Some((repo.clone(), job_id));
+                        log_again = None;
+                        log_pending = Some(read_log(provider, repo, job_id));
                         true
                     }
                     None => {
@@ -9227,10 +9310,43 @@ pub async fn run<P, C, F>(
                 connect_pending = false;
                 match done {
                     Done::Connected(Ok(c)) => {
-                        let same = s.shown.as_ref().is_some_and(|(cache, _)| cache.path() == c.cache.path());
-                        s.connected(c).await && s.issues_reconnected(same).await
+                        let same = s.shown.as_ref().is_some_and(|(cache, _)| c.same_account(cache));
+                        let alive = s.connected(c).await && s.issues_reconnected(same).await;
+                        // The log the old token was refused for (#665):
+                        // read again, for the same account only.
+                        match (log_again.take(), s.provider.clone().filter(|_| same)) {
+                            (Some((repo, job_id)), Some(provider)) => {
+                                log_pending = Some(read_log(provider, repo, job_id));
+                                alive
+                            }
+                            (Some((_, job_id)), None) => {
+                                alive
+                                    && s.send(Update::JobLogFailed {
+                                        job_id,
+                                        not_ready: false,
+                                        message: "the account changed; the log was not read".into(),
+                                    })
+                                    .await
+                            }
+                            (None, _) => alive,
+                        }
                     }
-                    Done::Connected(Err(err)) => s.connect_failed(&err).await,
+                    Done::Connected(Err(err)) => {
+                        let alive = s.connect_failed(&err).await;
+                        // No new token: the log's read says so.
+                        match log_again.take() {
+                            Some((_, job_id)) => {
+                                alive
+                                    && s.send(Update::JobLogFailed {
+                                        job_id,
+                                        not_ready: false,
+                                        message: err.to_string(),
+                                    })
+                                    .await
+                            }
+                            None => alive,
+                        }
+                    }
                     Done::Synced(result) => {
                         let ok = result.is_ok();
                         let alive = s.synced(result).await;
@@ -9494,6 +9610,17 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Logged(job_id, Ok(rows)) => {
                         s.send(Update::JobLog { job_id, log: std::sync::Arc::new(rows) }).await
+                    }
+                    // A refused token (#665): the loop connects again,
+                    // and the log is read again after it.
+                    // Once: the read after it says what it got.
+                    Done::Logged(job_id, Err(e))
+                        if token_refused(&e)
+                            && log_for.as_ref().is_some_and(|(_, id)| *id == job_id)
+                            && s.reread_token() =>
+                    {
+                        log_again = log_for.take();
+                        true
                     }
                     Done::Logged(job_id, Err(e)) => {
                         tracing::warn!(code = e.code().as_str(), "job log failed: {}", e.log_text());
@@ -10080,6 +10207,25 @@ fn stored_next_problems(
         }
     }
     out
+}
+
+/// Read a job's log and cut it into rows, off the loop. The user waits
+/// for it (NEX-154).
+fn read_log<'a, P: Provider + Send + Sync + 'a>(
+    provider: Arc<P>,
+    repo: String,
+    job_id: u64,
+) -> Pending<'a, P> {
+    Box::pin(as_user(async move {
+        let result = async {
+            let log = provider.job_log(&repo, job_id).await?;
+            tokio::task::spawn_blocking(move || crate::ci_log::LogRows::new(&log))
+                .await
+                .map_err(|e| Error::stopped("the log worker", &e))
+        }
+        .await;
+        Done::Logged(job_id, result)
+    }))
 }
 
 fn connecting<'a, P, C, F>(connect: &mut C, rebuild: crate::cache::Rebuild) -> Pending<'a, P>

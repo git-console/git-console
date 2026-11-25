@@ -2223,6 +2223,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A token that expires no longer leaves the PR view, a write or
+  `ngt watch pr` with an auth error (#665). gh can use tokens that
+  expire after 8 hours, and it renews them. Before, only a section sync
+  read the token from gh again. Now a PR's detail read, a job's log and
+  a prefetch that GitHub refuses (HTTP 401) ask for the same reconnect
+  and run again after it: once, and only for the same account. A
+  refused write says that nothing was sent and that ngt reads the token
+  again; ngt never sends a write again by itself. `ngt watch pr`
+  connects again once and goes on. A token that is refused again, or
+  that belongs to another account, still ends it with the auth error
+  (exit 3).
 - Above the first file of a diff (the row of generated files), `T`, `E`
   and `V` act on the first file on screen; before, they said "no file on
   screen" (#664).

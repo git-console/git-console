@@ -396,6 +396,21 @@ actionable.
   turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
   any loop over host requests: stop there, every next request fails too.
+- A refused token (`session::token_refused`: an `Error::Auth` that is
+  no organization's denial) goes through `Session::reread_token` (#665,
+  NEX-76): it drops the provider and asks for `r`'s reconnect, once per
+  good sync. `connected` then checks the account. While the provider is
+  gone, a second refusal is the old token's and counts for nothing. A
+  read that runs again after the reconnect (the detail, a log, the
+  prefetch) keeps its own mark (`detail_again`, `prefetch_again`, the
+  loop's `log_again`): the sync's success must not allow its next ask,
+  or a read that alone stays refused connects again every 5 s. A write
+  only asks and says that nothing was sent; it is never sent again. The
+  re-run, the Viewed marks, triage and the other reads (diff, x-ray,
+  feeds, issue tabs) do not ask yet: they work again after the next
+  section sync. `watch::run` has the same rule with its own flag and
+  takes the connect as a closure. In session tests one `State` is one
+  token: give each connect its own (`expiring_token::token`).
 - A write reads the PR before it checks the plan, so after `plan_stale`
   the rows are the same but their read times moved. Compare the rows
   without read times there; after a rate limit or a refused token,

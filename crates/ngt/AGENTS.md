@@ -168,6 +168,12 @@ actionable.
 - `serde_json::Value`'s `IndexMut` adds a missing key as `null`: a
   golden test that masks `item["key"]` on rows without that key adds a
   field to the snapshot. Use `get_mut` (NEX-403).
+- `FakeGitHub` knows tokens (#665): `expiring` maps a token to the
+  requests it is still good for (then HTTP 401), `other_account` names
+  a token whose viewer is another user, and `bearers` lists each
+  request's token. `renewing_gh` is a gh whose second `gh auth token`
+  prints another token, for a test of a token that changes while a
+  command runs. Use test words, never a real token.
 - `FakeGitHub` in `crates/ngt/tests/cli.rs` serves issues too (NEX-425):
   astral-sh/uv#22579 from `issue_detail_uv_22579.json` (made private),
   its write context built from it, label, assignee, duplicate and repo

@@ -5064,6 +5064,29 @@ mod mcp {
         /// A failure for the issue mutation at this position (0: the
         /// first), instead of its answer.
         fail_issue_step: Option<(usize, Answer)>,
+        /// The token of the request that is answered now, and of each
+        /// request so far (#665).
+        bearer: String,
+        bearers: Vec<String>,
+        /// Tokens that expire: each is good for this many more requests,
+        /// then GitHub refuses it (HTTP 401).
+        expiring: std::collections::HashMap<String, usize>,
+        /// A token of another account: its viewer is not `fixture::LOGIN`.
+        other_account: Option<String>,
+    }
+
+    impl FakeState {
+        /// GitHub's answer when the request's token has expired (#665).
+        fn refused_token(&mut self) -> Option<Answer> {
+            self.bearers.push(self.bearer.clone());
+            let left = self.expiring.get_mut(&self.bearer)?;
+            if *left > 0 {
+                *left -= 1;
+                return None;
+            }
+            let body = serde_json::json!({ "message": "Bad credentials" });
+            Some((401, None, body.to_string()))
+        }
     }
 
     /// A fake GitHub on a loopback port (NEX-174). A debug build of ngt
@@ -5100,6 +5123,10 @@ mod mcp {
                 issue_mutations: Vec::new(),
                 moved: false,
                 fail_issue_step: None,
+                bearer: String::new(),
+                bearers: Vec::new(),
+                expiring: std::collections::HashMap::new(),
+                other_account: None,
             }));
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!(
@@ -5198,9 +5225,19 @@ mod mcp {
                 serde_json::from_slice(&buf[head_end..head_end + length]).unwrap_or_default();
             buf.drain(..head_end + length);
             let line = head.lines().next().unwrap_or_default().to_owned();
-            let (status, header, answer) = match line.strip_prefix("get ") {
-                Some(rest) => rest_answer(rest, &mut state.lock().unwrap()),
-                None => answer(&body, &mut state.lock().unwrap()),
+            let bearer = head
+                .lines()
+                .find_map(|l| l.strip_prefix("authorization: bearer "))
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let (status, header, answer) = {
+                let mut state = state.lock().unwrap();
+                state.bearer = bearer;
+                match line.strip_prefix("get ") {
+                    Some(rest) => rest_answer(rest, &mut state),
+                    None => answer(&body, &mut state),
+                }
             };
             // NEX-425: status 0 drops the connection with no answer;
             // 1 waits 3 s first, past a short read timeout.
@@ -5241,6 +5278,9 @@ mod mcp {
             "other"
         };
         s.requests.push(kind);
+        if let Some(refused) = s.refused_token() {
+            return refused;
+        }
         if s.fail.as_ref().is_some_and(|f| f.0 == kind) {
             return s.fail.take().unwrap().1;
         }
@@ -5294,6 +5334,9 @@ mod mcp {
             "other"
         };
         s.requests.push(kind);
+        if let Some(refused) = s.refused_token() {
+            return refused;
+        }
         if s.fail.as_ref().is_some_and(|f| f.0 == kind) {
             return s.fail.take().unwrap().1;
         }
@@ -5307,10 +5350,15 @@ mod mcp {
         }
         let data = match kind {
             "viewer" => {
+                let (login, id) = if s.other_account.as_ref() == Some(&s.bearer) {
+                    ("hubot", 4243)
+                } else {
+                    (fixture::LOGIN, 4242)
+                };
                 return (
                     200,
                     Some(("x-oauth-scopes", "repo, read:org")),
-                    serde_json::json!({ "data": { "viewer": { "login": fixture::LOGIN, "databaseId": 4242 } } })
+                    serde_json::json!({ "data": { "viewer": { "login": login, "databaseId": id } } })
                         .to_string(),
                 );
             }
@@ -5661,6 +5709,114 @@ mod mcp {
                 "{args:?}"
             );
             assert_eq!(searches(), 1, "{args:?}: a search during the hold");
+        }
+    }
+
+    /// A gh whose token changes (#665): the first `gh auth token` prints
+    /// `first`, each later one `later`. Returns the PATH to use.
+    #[cfg(unix)]
+    fn renewing_gh(sb: &Sandbox, first: &str, later: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = sb.root.join("renewing-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+case "$*" in
+  "auth token --hostname github.com") ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; fi
+"#,
+            called = sb.root.join("gh-called").display()
+        );
+        let path = bin.join("gh");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin.display().to_string()
+    }
+
+    /// #665: gh can use tokens that expire after 8 hours, and it renews
+    /// them. `watch pr` holds its token for up to 25 minutes. A read
+    /// GitHub refuses (401) resolves the token again through the normal
+    /// connect, once, and goes on for the same account: 401 then 200 with
+    /// the new token. 401 twice, or another account's token, ends the
+    /// watch with the auth error (exit 3), as before. No token is printed
+    /// or logged.
+    #[cfg(unix)]
+    #[test]
+    fn watch_pr_reads_an_expired_token_again_once() {
+        const OLD: &str = "ngt-test-not-a-token-old";
+        const NEW: &str = "ngt-test-not-a-token-new";
+        let watch = ["watch", "pr", PR, "--until", "merged"];
+        for (case, exit, asked, tokens) in [
+            (
+                "renewed",
+                0,
+                &["viewer", "pr", "viewer", "pr"][..],
+                &[OLD, OLD, NEW, NEW][..],
+            ),
+            (
+                "refused twice",
+                3,
+                &["viewer", "pr", "viewer", "pr"],
+                &[OLD, OLD, NEW, NEW],
+            ),
+            (
+                "another account",
+                3,
+                &["viewer", "pr", "viewer"],
+                &[OLD, OLD, NEW],
+            ),
+        ] {
+            let sb = Sandbox::new(&format!("watch-token-{}", case.replace(' ', "-")));
+            let gh = FakeGitHub::start();
+            gh.edit_node(|n| n["state"] = "MERGED".into());
+            {
+                let mut s = gh.state.lock().unwrap();
+                // Good for the connect's read of the viewer, then expired.
+                s.expiring.insert(OLD.to_owned(), 1);
+                match case {
+                    "refused twice" => {
+                        s.expiring.insert(NEW.to_owned(), 1);
+                    }
+                    "another account" => s.other_account = Some(NEW.to_owned()),
+                    _ => {}
+                }
+            }
+            let path = renewing_gh(&sb, OLD, NEW);
+            let env = [
+                ("PATH", path.as_str()),
+                ("NGT_DEBUG_GITHUB_URL", gh.url.as_str()),
+            ];
+            let out = sb.run(&watch, &env);
+            assert_eq!(out.status.code(), Some(exit), "{case}: {out:?}");
+            assert_eq!(gh.requests(), asked, "{case}");
+            assert_eq!(gh.state.lock().unwrap().bearers, tokens, "{case}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let lines: Vec<serde_json::Value> = stdout
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            let types: Vec<&str> = lines.iter().map(|l| l["type"].as_str().unwrap()).collect();
+            if exit == 0 {
+                assert_eq!(types, ["meta", "state", "end"], "{case}");
+                assert_eq!(lines[2]["outcome"], "reached", "{case}");
+                assert_eq!(lines[2]["polls"], 1, "{case}");
+            } else {
+                assert!(types.is_empty(), "{case}: a cut stream has no line");
+                let e = json_error(&out);
+                assert_eq!(e["error"]["code"], "auth", "{case}");
+                assert_eq!(
+                    e["error"]["message"], "github.com rejected the token",
+                    "{case}"
+                );
+            }
+            let said = format!(
+                "{stdout}{}{}",
+                String::from_utf8_lossy(&out.stderr),
+                sb.log_text()
+            );
+            assert!(!said.contains(OLD) && !said.contains(NEW), "{case}");
         }
     }
 

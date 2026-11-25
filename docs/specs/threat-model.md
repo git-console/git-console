@@ -55,6 +55,22 @@ Controls:
   `[redacted]`. ngt never writes the token to disk or injects the resolved
   token into a child's environment. Children can inherit token variables
   already in the user's environment; see T7.
+- A token the host refuses (HTTP 401) is resolved again the same way,
+  never kept or stored: gh can renew a token that expires (#665,
+  NEX-76). A sync, a detail read, a log read, a prefetch or a write
+  that meets the refusal asks for one reconnect
+  (`Session::reread_token`), and `watch pr` connects again once per
+  row of refusals (`watch::run`). Each reconnect runs
+  `gh auth token` once and reads the account again. A token of another
+  account gets its own cache: the old account's open PR, log and
+  prepared write are never read or sent with it
+  (`Connected::same_account`, `Session::connected`), and a watch ends.
+  A refused write is never sent again by itself. A read that runs
+  again and is refused again asks no more until it works, so nothing
+  loops. An organization's denial is no refusal
+  (`session::token_refused`). Tests: `expiring_token` in
+  `crates/core/src/session/tests.rs`,
+  `watch_pr_reads_an_expired_token_again_once`.
 - Requests go only to URLs ngt builds: the host's GraphQL endpoint
   (`graphql_endpoint`) and REST paths that `checked_path` accepts (no
   other host, no `.` or `..` segment, no `\`). https only; no

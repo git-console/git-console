@@ -494,7 +494,8 @@ async fn token_before_no_cache(selector: Option<&Selector>, last_host: Option<Ho
 }
 
 /// `ngt watch pr` (NEX-81): connect as the token's account, then read
-/// the PR every interval until the state comes (`watch::run`).
+/// the PR every interval until the state comes (`watch::run`). A refused
+/// token is resolved again through the same connect (#665).
 pub async fn watch_pr(
     dirs: Dirs,
     selector: Option<Selector>,
@@ -515,17 +516,19 @@ pub async fn watch_pr(
     // a locked keyring. The watch then ends as at its timeout, with no
     // read.
     let limit = std::time::Duration::from_millis(plan.timeout_ms);
-    let connected = tokio::time::timeout(
-        limit,
+    let host = gh_host.or(last.map(|o| o.account.host));
+    // The first connect, and each one after a refused token (#665): the
+    // token is resolved the same way, and the account is read again.
+    let connect = || {
         connect(
-            dirs,
-            selector,
-            gh_host.or(last.map(|o| o.account.host)),
+            dirs.clone(),
+            selector.clone(),
+            host.clone(),
             read_only,
             Rebuild::Allowed,
-        ),
-    )
-    .await;
+        )
+    };
+    let connected = tokio::time::timeout(limit, connect()).await;
     let Ok(c) = connected else {
         tracing::warn!("watch: could not connect within the timeout");
         let outcome = ngt_core::watch::Outcome::Timeout;
@@ -540,16 +543,7 @@ pub async fn watch_pr(
         timeout_ms: plan.timeout_ms.saturating_sub(spent),
         ..plan
     };
-    ngt_core::watch::run(
-        &c.provider,
-        &c.cache,
-        &target,
-        plan,
-        ngt_core::time::now_ms,
-        emit,
-        &c.label,
-    )
-    .await
+    ngt_core::watch::run(c, connect, &target, plan, ngt_core::time::now_ms, emit).await
 }
 
 /// `ngt next --sync` (NEX-64): see [`ngt_core::next::sync`].
