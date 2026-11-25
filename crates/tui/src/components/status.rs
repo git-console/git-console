@@ -327,7 +327,9 @@ impl Fresh<'_> {
             Some(d) => format!(" {state} · {d}"),
             None => format!(" {state}"),
         };
-        if let Some(why) = self.failed {
+        // Nothing is read while the session cannot reach the account.
+        let failed = ctx.blocked.map(|b| b.header()).or(self.failed);
+        if let Some(why) = failed {
             // Narrow: no room for why; the view says it.
             let text = match &data {
                 Some(d) if !ctx.narrow => format!(" {} {d} · {}", t.icons.bad, clean(why)),

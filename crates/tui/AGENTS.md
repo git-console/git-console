@@ -1002,16 +1002,19 @@ actionable.
   `placed` finds the item in the rows of now. The list and the issues
   keep `ListCursor` and `Viewport` and fill a `Place` from them; their
   rows come later, so they put it back when the rows come.
-- `Update::Blocked` comes once, when the connect fails (NEX-224). The app
-  keeps it (`App::blocked`) and gives it to a view that opens or comes
-  back later (`share_blocked`); a view that says it clears it on
-  `Reading { connecting }`. `cache_read` is a failed read of the list's
-  rows while the session can be connected (not kept, never "not
-  connected"); the code alone does not tell: a connect that cannot open
-  the cache has code `cache` too. `rate_limited` offers no `r`. The banner is the
-  one place for the cause and the hint (`form::Blocked::lines`); the
-  header says only `Blocked::header`. A key hint of such a view must
-  reconnect: check its session command while `provider` is `None`.
+- Not connected (`Update::Blocked`, #774): the app holds it
+  (`App::blocked`), draws the banner over every view (`form::Blocked::lines`)
+  and sends `Command::Refresh` on `r` in every view (`App::retries`). A view
+  never keeps it: it asks `Ctx::blocked`, shows a wait only through
+  `form::waiting`, and `Fresh` says the header's words. The contract's
+  `10 not connected` checks each view. `cache_read` is a failed read of the
+  list's rows while the session can be connected: the list's alone
+  (`PrListView::unread`); the code does not tell, as a connect that cannot
+  open the cache has code `cache` too. Code `rate_limited` offers no `r`.
+  With no account the session answers no read of the cache; the app asks
+  the `reopen` of each view on the stack again at the first
+  `Update::Account`. A view whose data is this machine's says so with
+  `Component::local`.
 - `Component::subject` (NEX-441, `subject.rs`) says what the cursor is
   on, from what the view holds; it is asked for in each frame, so it
   allocates nothing. A view whose rows name PRs lists its entries in

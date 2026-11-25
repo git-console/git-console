@@ -1250,10 +1250,7 @@ impl LandedView {
         let Some(f) = &self.feed else {
             let line = match &self.error {
                 Some(e) => super::form::failed(e, t),
-                None => Line::styled(
-                    self.wait.label("what landed", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ),
+                None => super::form::waiting(&self.wait, "what landed", ctx),
             };
             return vec![line];
         };

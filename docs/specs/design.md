@@ -597,17 +597,20 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   in alert. The rows move down a line while it shows. The row under the
   list shows only what makes the list incomplete (and the account when
   narrow); the count is in the tab.
-- No connection (not logged in, refused, no network; NEX-224): the
-  banner is the one place that says the cause and what helps. With no
-  rows under it, it shows whole, on as many lines as it needs; the text
-  under it says only the key (`Not read yet · r retries`; no key after a
-  rate limit: ngt connects by itself when it ends, and `r` waits for it
-  too). Over rows it takes at most three lines; if it needs more, the
-  cause is cut to the first line and what helps has the others. A wide
-  header says `not connected`, a narrow one `failed`. The same in the
-  issues view, Triage too. A failed read of the cache while ngt is
-  connected has the banner in the list alone, and the header says `read
-  failed`; a connect that cannot open the cache is not connected.
+- No connection (not logged in, refused, no network; NEX-224, #774): one
+  banner, the app's, over every view but doctor, above its tabs: the one
+  place that says the cause and what helps. With no rows in the view it
+  shows whole, on the lines it needs; the view says only the key
+  (`Not read yet · r retries`; no key after a rate limit: ngt connects by
+  itself when it ends, and `r` waits for it too), never that it reads.
+  With rows it takes at most three lines; if it needs more, the cause is
+  cut to the first line and what helps has the others. A wide header says
+  `not connected`, a narrow one `failed`, beside the age. `r` connects
+  again in every view, and a view opened before the account came reads
+  then. A failed read of the cache while ngt is connected has the banner in
+  the list alone, and the header says `read failed`; a connect that cannot
+  open the cache is not connected. The banner never takes more than half of
+  the view.
 - An empty list says why and names the keys that help.
 - Where the preview is (founder, 2026-11-24, #642): one rule for every
   view with a pane (`preview::place`), by the terminal's width. From 150

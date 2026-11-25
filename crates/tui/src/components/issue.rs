@@ -236,6 +236,8 @@ struct RowsKey {
     /// The rows say ages: built again each second.
     second: i64,
     wait: i64,
+    /// Nothing can be read: the waits say so (#774).
+    blocked: bool,
 }
 
 /// The rows of one layout.
@@ -609,6 +611,7 @@ impl IssueView {
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
             wait: self.wait.step(ctx.now_ms),
+            blocked: ctx.blocked.is_some(),
         };
         if let Some((k, built)) = self.built.borrow().as_ref()
             && *k == key
@@ -624,14 +627,14 @@ impl IssueView {
         let t = ctx.theme;
         let c = Columns::of(width);
         let Some(issue) = self.issue() else {
-            let words = if self.missing {
-                " This issue is not in this account's cache, and GitHub did not give it. \
-                 Press r to read it again."
-                    .to_owned()
+            let said = if self.missing {
+                let words = " This issue is not in this account's cache, and GitHub did not give \
+                             it. Press r to read it again.";
+                Line::styled(words, t.muted)
             } else {
-                self.wait.label("the issue", t.icons.ellipsis, ctx.now_ms)
+                super::form::waiting(&self.wait, "the issue", ctx)
             };
-            let mut over = super::text::wrap_indented(&Line::styled(words, t.muted), width);
+            let mut over = super::text::wrap_indented(&said, width);
             if let Some(f) = self.failed.as_ref().filter(|_| !self.reading) {
                 over.extend(super::text::wrap_indented(
                     &Line::styled(
@@ -1473,8 +1476,7 @@ impl IssueView {
             return vec![
                 Line::styled(" DESCRIPTION", t.faint),
                 Line::styled(
-                    self.wait
-                        .label("the description", t.icons.ellipsis, ctx.now_ms),
+                    super::form::waiting_part(&self.wait, "the description", ctx),
                     t.muted,
                 ),
                 Line::raw(""),
@@ -1527,7 +1529,15 @@ impl IssueView {
     ) {
         let t = ctx.theme;
         let Some(d) = self.page.as_ref().and_then(|p| p.detail.as_ref()) else {
-            let words = if self.reading || (self.page.is_none() && !self.missing) {
+            let reads = self.reading || (self.page.is_none() && !self.missing);
+            // Nothing is read now (#774): the key that tries again, once.
+            let words = if let Some(blocked) = ctx.blocked.filter(|_| reads) {
+                let keys = blocked
+                    .keys()
+                    .iter()
+                    .map(|(k, does)| format!(" · {k} {does}"));
+                format!("not read yet{}", keys.collect::<String>())
+            } else if reads {
                 self.wait
                     .label("the conversation", t.icons.ellipsis, ctx.now_ms)
                     .trim_start()

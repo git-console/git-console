@@ -264,7 +264,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.issue_tabs.queue(index, Ask::Manual);
             // Not connected: `r` connects again, as the list's does
             // (NEX-224).
-            if self.provider.is_none() || self.blocked {
+            if !self.reads_host() {
                 self.refresh_wanted = true;
                 self.want_slot();
             }

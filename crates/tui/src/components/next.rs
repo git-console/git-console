@@ -2181,10 +2181,7 @@ impl NextView {
         }
         let Some(s) = &self.shown else {
             // Nothing read yet: no count, which would claim 0 PRs.
-            let mut out = vec![Line::styled(
-                self.wait.label("the queue", t.icons.ellipsis, ctx.now_ms),
-                t.muted,
-            )];
+            let mut out = vec![super::form::waiting(&self.wait, "the queue", ctx)];
             if let Some(p) = &self.problem {
                 out.push(super::form::failed(p, t));
             }

@@ -900,6 +900,31 @@ fn over_rows_the_banner_always_says_what_helps() {
             );
         }
     }
+    // With no rows it shows whole, in more lines than that.
+    for mut h in [Harness::new(IconSet::Unicode), {
+        let mut h = Harness::new(IconSet::Unicode);
+        h.press(KeyCode::Char('A'));
+        h
+    }] {
+        h.app.update(&long);
+        let screen = h.screen(40, 24);
+        let text = screen
+            .lines()
+            .map(|l| l.trim_matches('"').trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for said in ["Server, not for github.com)", "may ask for its password."] {
+            assert!(text.contains(said), "{said}\n{screen}");
+        }
+    }
+    // Never more than half of the view: a low terminal keeps the rest.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.app.update(&long);
+    let screen = h.screen(40, 12);
+    let next = screen.lines().position(|l| l.contains("Not read yet"));
+    // The header, five lines, the tabs.
+    assert_eq!(next, Some(7), "{screen}");
+    assert!(screen.contains("Run `gh auth login`"), "{screen}");
     // Nothing helps: the cause is cut at three lines.
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     h.app.update(&Update::Blocked {

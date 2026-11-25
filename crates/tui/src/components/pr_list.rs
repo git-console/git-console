@@ -313,7 +313,8 @@ pub struct PrListView {
     /// What the last key did, for the header: the drafts switch names
     /// the key that undoes it (NEX-231).
     note: Option<Message>,
-    blocked: Option<form::Blocked>,
+    /// The cache read of the list failed (the app has the other causes).
+    unread: Option<form::Blocked>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
@@ -384,7 +385,7 @@ impl PrListView {
             connecting: false,
             left: None,
             note: None,
-            blocked: None,
+            unread: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             prefetch: Default::default(),
@@ -753,7 +754,6 @@ impl PrListView {
             self.outside = 0;
             self.sizes.clear();
             self.counts.clear();
-            self.blocked = None;
             self.syncing = false;
             self.cursor = ListCursor::new(0);
             self.viewport.set(Viewport::default());
@@ -1121,10 +1121,10 @@ impl PrListView {
     }
 
     /// The header's freshness line (NEX-157). The banner over the rows
-    /// says why a sync failed (NEX-254), or why none can run (NEX-224).
+    /// says why a sync failed (NEX-254).
     fn fresh_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let s = self.sync();
-        let failed = match (&self.blocked, s.and_then(|s| s.last_error.as_ref())) {
+        let failed = match (&self.unread, s.and_then(|s| s.last_error.as_ref())) {
             (Some(b), _) => Some(b.header()),
             (None, Some(_)) => Some(super::status::SYNC_FAILED),
             (None, None) => None,
@@ -1142,19 +1142,23 @@ impl PrListView {
         .line(ctx)
     }
 
-    /// The banner over the rows (NEX-254): why the list cannot be read,
-    /// in red; or, when a sync failed, that the rows are the last good
-    /// ones and how old they are, why it failed and when it tries again.
-    /// The rows stay (cooldeck's STALE banner).
-    fn banner(&self, ctx: &Ctx<'_>, cols: u16) -> Vec<Line<'static>> {
+    /// The banner over the rows (NEX-254): why the cache read failed, in
+    /// red; or, when a sync failed, that the rows are the last good ones
+    /// and how old they are, why it failed and when it tries again. The
+    /// rows stay (cooldeck's STALE banner).
+    fn banner(&self, ctx: &Ctx<'_>, area: Rect) -> Vec<Line<'static>> {
         let rows = !self.shown.is_empty();
-        match &self.blocked {
-            Some(blocked) => blocked.lines(rows, cols, ctx.theme),
-            None => form::banner_lines(self.sync_banner(ctx), rows, cols),
+        match &self.unread {
+            Some(blocked) => blocked.lines(rows, area, ctx.theme),
+            None => form::banner_lines(self.sync_banner(ctx), rows, area.width),
         }
     }
 
     fn sync_banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        // The app's banner says why no sync runs now (#774).
+        if ctx.blocked.is_some() {
+            return None;
+        }
         let t = ctx.theme;
         // Why first: a narrow banner cuts at the right end, and the
         // header already says how old the data is.
@@ -1168,7 +1172,7 @@ impl PrListView {
         let t = ctx.theme;
         let i = &t.icons;
         let now = ctx.now_ms;
-        if self.blocked.is_some() {
+        if ctx.blocked.is_some() {
             return Line::default();
         }
         let Some(s) = self.sync() else {
@@ -1232,15 +1236,16 @@ impl PrListView {
 
     /// A list with no rows.
     fn empty_text(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let blocked = ctx.blocked.or(self.unread.as_ref());
         let reading = self.syncing || self.connecting;
-        if self.view.is_none() && self.blocked.is_none() && !reading {
+        if self.view.is_none() && blocked.is_none() && !reading {
             return vec![form::loading("the stored PRs", ctx.theme)];
         }
         form::NoRows {
             what: "PR",
             name: self.title(),
             sync: self.sync(),
-            blocked: self.blocked.as_ref(),
+            blocked,
             reading,
             stale: self.is_stale(ctx.now_ms),
             host: &self.host,
@@ -1905,16 +1910,19 @@ impl Component for PrListView {
             Update::Reading(r) => {
                 self.connecting = r.connecting;
                 if r.connecting {
-                    self.blocked = None;
+                    self.unread = None;
                 }
             }
             Update::Syncing(on) => {
                 self.syncing = *on;
                 if *on {
-                    self.blocked = None;
+                    self.unread = None;
                 }
             }
-            Update::Blocked { .. } => self.blocked = form::Blocked::of(event),
+            // The app says the other causes, over every view.
+            Update::Blocked { .. } => {
+                self.unread = form::Blocked::of(event).filter(form::Blocked::is_read);
+            }
             Update::Account { label, .. } => self.set_account(label),
             Update::PreviewRefresh { .. }
             | Update::Preview { .. }
@@ -1957,7 +1965,7 @@ impl Component for PrListView {
         self.size.set((screen.width, screen.height));
         // The banner and the row under the list take a line only when
         // they have something to say (NEX-254).
-        let banner = self.banner(ctx, area.width);
+        let banner = self.banner(ctx, area);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
         let has_status = super::text::line_width(&status_line) > 0

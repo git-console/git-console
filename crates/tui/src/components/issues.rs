@@ -383,7 +383,6 @@ pub struct IssuesView {
     /// The session connects (NEX-182).
     connecting: bool,
     note: Option<Message>,
-    blocked: Option<form::Blocked>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     /// Rows a read changed (NEX-255): marked until selected.
@@ -450,7 +449,6 @@ impl IssuesView {
             syncing: None,
             connecting: false,
             note: None,
-            blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             marks: HashSet::new(),
@@ -679,7 +677,6 @@ impl IssuesView {
             self.outside = 0;
             self.sizes.clear();
             self.counts.clear();
-            self.blocked = None;
             self.syncing = None;
             self.cursor = ListCursor::new(0);
             self.viewport.set(Viewport::default());
@@ -848,18 +845,11 @@ impl IssuesView {
         } else {
             self.sync()
         };
-        let failed = match (
-            &self.blocked,
-            &self.failed,
-            s.and_then(|s| s.last_error.as_ref()),
-        ) {
-            (Some(b), _, _) => Some(b.header()),
-            (None, Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED),
-            (None, ..) if self.on_triage() && self.triage.failed() => {
-                Some(super::status::READ_FAILED)
-            }
-            (None, _, Some(_)) => Some(super::status::SYNC_FAILED),
-            (None, _, None) => None,
+        let failed = match (&self.failed, s.and_then(|s| s.last_error.as_ref())) {
+            (Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED),
+            _ if self.on_triage() && self.triage.failed() => Some(super::status::READ_FAILED),
+            (_, Some(_)) => Some(super::status::SYNC_FAILED),
+            (_, None) => None,
         };
         Fresh {
             at_ms: s.and_then(|s| s.last_synced_at_ms),
@@ -980,21 +970,17 @@ impl IssuesView {
 
     /// Why the tab cannot be read, or that a sync failed: the rows are
     /// the last good ones, and how old they are (as the PR list's).
-    fn banner(&self, ctx: &Ctx<'_>, cols: u16) -> Vec<Line<'static>> {
-        let rows = !self.shown.is_empty();
-        match &self.blocked {
-            Some(blocked) => blocked.lines(rows, cols, ctx.theme),
-            None => form::banner_lines(self.own_banner(ctx), rows, cols),
-        }
-    }
-
-    fn own_banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+    fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
         if let Some(why) = &self.failed {
             return Some(form::banner(
                 &format!("cannot read the cache: {}", clean(why)),
                 t,
             ));
+        }
+        // The app's banner says that nothing can be read (#774).
+        if ctx.blocked.is_some() {
+            return None;
         }
         form::sync_banner(self.sync()?, ctx.now_ms, t)
     }
@@ -1003,7 +989,7 @@ impl IssuesView {
     fn status_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let now = ctx.now_ms;
-        let Some(s) = self.sync().filter(|_| self.blocked.is_none()) else {
+        let Some(s) = self.sync().filter(|_| ctx.blocked.is_none()) else {
             return Line::default();
         };
         let warn = |text: String| Span::styled(text, t.warn);
@@ -1052,12 +1038,9 @@ impl IssuesView {
     fn empty_text(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(view) = &self.view else {
-            return vec![match (&self.failed, &self.blocked) {
-                // The banner says why (NEX-224), and has room for one.
-                (Some(_), None) => form::says("Not read", &[], t),
-                (Some(why), Some(_)) => {
-                    form::says(&format!("Not read: cannot read the cache: {why}"), &[], t)
-                }
+            return vec![match (&self.failed, ctx.blocked) {
+                // The banner says why (NEX-224).
+                (Some(_), _) => form::says("Not read", &[], t),
                 (None, Some(blocked)) => blocked.not_read(t),
                 (None, None) => form::loading("the stored issues", t),
             }];
@@ -1066,7 +1049,7 @@ impl IssuesView {
             what: "issue",
             name: &self.tab().title,
             sync: view.sync.as_ref(),
-            blocked: self.blocked.as_ref(),
+            blocked: ctx.blocked,
             reading: self.reading() || self.connecting,
             stale: self.is_stale(ctx.now_ms),
             host: &self.host,
@@ -1995,10 +1978,6 @@ impl Component for IssuesView {
         Some(cmd)
     }
 
-    fn share_blocked(&mut self, blocked: Option<&form::Blocked>) {
-        self.blocked = blocked.cloned();
-    }
-
     fn share_preview(&mut self, pane: &super::preview::Shared) {
         self.pane = pane.clone();
     }
@@ -2237,9 +2216,6 @@ impl Component for IssuesView {
             }
             Update::IssueSyncing(key) => {
                 self.syncing = key.clone();
-                if key.as_deref() == Some(self.tab().key.as_str()) {
-                    self.blocked = None;
-                }
             }
             Update::IssuePreview { id, preview } => {
                 if self.sent.as_ref().is_some_and(|(k, _)| k == id) {
@@ -2269,16 +2245,6 @@ impl Component for IssuesView {
             }
             Update::Reading(r) => {
                 self.connecting = r.connecting;
-                if r.connecting {
-                    self.blocked = None;
-                }
-            }
-            // A failed read of the cache is the list's; this view's own
-            // is `IssueTabFailed`.
-            Update::Blocked { .. } => {
-                if let Some(b) = form::Blocked::of(event).filter(|b| !b.is_read()) {
-                    self.blocked = Some(b);
-                }
             }
             Update::Account { label, .. } => self.set_account(label),
             Update::Prefs(prefs) => self.pane.set_hidden(prefs.hide_preview),
@@ -2306,16 +2272,8 @@ impl Component for IssuesView {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
         if self.on_triage() {
-            // Its own too: what `u` did, or that the cache read failed.
             let rows = self.triage.has_rows();
-            let mut banner = (self.blocked.as_ref())
-                .map(|b| b.lines(rows, area.width, t))
-                .unwrap_or_default();
-            banner.extend(form::banner_lines(
-                self.triage.banner(ctx),
-                rows,
-                area.width,
-            ));
+            let banner = form::banner_lines(self.triage.banner(ctx), rows, area.width);
             let [title, banner_area, body] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Length(u16::try_from(banner.len()).unwrap_or(u16::MAX)),
@@ -2329,12 +2287,10 @@ impl Component for IssuesView {
             for (line, row) in banner.into_iter().zip(banner_area.rows()) {
                 frame.render_widget(crate::components::text::Row(line), row);
             }
-            let blocked = self.blocked.as_ref();
-            self.triage
-                .render(frame, body, ctx, self.preview_on(), blocked);
+            self.triage.render(frame, body, ctx, self.preview_on());
             return;
         }
-        let banner = self.banner(ctx, area.width);
+        let banner = form::banner_lines(self.banner(ctx), !self.shown.is_empty(), area.width);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
         let has_status = super::text::line_width(&status_line) > 0;

@@ -655,7 +655,11 @@ impl Following {
                 None => "What is followed is not read yet".to_owned(),
             };
             let outside = self.outside_line(usize::MAX, t);
-            let lines = std::iter::once(form::says(&says, &[], t)).chain(outside);
+            let says = match ctx.blocked.filter(|_| self.view.read_at_ms.is_none()) {
+                Some(blocked) => blocked.not_read(t),
+                None => form::says(&says, &[], t),
+            };
+            let lines = std::iter::once(says).chain(outside);
             form::draw(frame, body, lines.collect());
             return;
         }

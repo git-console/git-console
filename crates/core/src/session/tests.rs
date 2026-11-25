@@ -21050,10 +21050,10 @@ async fn seen_hunks_are_saved_and_come_back_with_the_diff() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
-/// NEX-64: with no connection, `:next` shows the stored queue and says
-/// why it cannot sync; it does not claim to sync.
+/// NEX-64: with no connection, `:next` shows the stored queue and does
+/// not claim to sync; `Blocked` said why (#774).
 #[tokio::test(start_paused = true)]
-async fn next_without_a_connection_says_why_it_cannot_sync() {
+async fn next_without_a_connection_claims_no_sync() {
     fresh_clock();
     let dir = Dir::new("next-offline");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -21064,23 +21064,111 @@ async fn next_without_a_connection_says_why_it_cannot_sync() {
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
     run.until(|u| matches!(u, Update::Blocked { .. })).await;
     run.send(Command::Next { sync: false }).await;
-    let mut seen = Vec::new();
-    for _ in 0..2 {
-        let Update::Next {
-            syncing, problem, ..
-        } = run.until(|u| matches!(u, Update::Next { .. })).await
+    let Update::Next {
+        syncing, problem, ..
+    } = run.until(|u| matches!(u, Update::Next { .. })).await
+    else {
+        unreachable!()
+    };
+    // `Blocked` said why: no second cause, and no sync that runs (#774).
+    assert_eq!((syncing, problem), (false, None));
+    run.send(Command::Next { sync: true }).await;
+    let Update::Next {
+        syncing, problem, ..
+    } = run.until(|u| matches!(u, Update::Next { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!((syncing, problem), (false, None));
+}
+
+/// #774: not logged in and no cache: a view that asks gets no answer that
+/// blames something else, and the same ask after `r` connected gets its
+/// answer.
+#[tokio::test(start_paused = true)]
+async fn views_get_their_answer_after_r_connected() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("no-account-views");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, count) = connects(vec![
+            err(Error::Auth {
+                message: "gh is not logged in to github.com".into(),
+                remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+            }),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(None, connect);
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+        let path = crate::xray::path::Ask::new("org/app", "src", None).unwrap();
+        let asks = [
+            ("Next", Command::Next { sync: true }),
+            (
+                "Activity",
+                Command::Activity {
+                    filter: Default::default(),
+                    pinned: None,
+                },
+            ),
+            (
+                "Landed",
+                Command::Landed {
+                    filter: Default::default(),
+                    pinned: None,
+                },
+            ),
+            ("CiBoard", Command::CiBoard),
+            ("Overlap", Command::Overlap(None)),
+            (
+                "Searched",
+                Command::Search {
+                    seq: 1,
+                    query: "app".into(),
+                },
+            ),
+            (
+                "XrayPath",
+                Command::XrayPath {
+                    ask: path,
+                    refresh: false,
+                },
+            ),
+        ];
+        let from = run.seen.len();
+        for (_, cmd) in &asks {
+            run.send(cmd.clone()).await;
+        }
+        // An answer of a later command: the ones before it are handled.
+        run.send(Command::Find(PrTarget::Ref {
+            host: None,
+            full_name: "org/app".into(),
+            number: 1,
+        }))
+        .await;
+        let Update::FindFailed { message, .. } =
+            run.until(|u| matches!(u, Update::FindFailed { .. })).await
         else {
             unreachable!()
         };
-        seen.push((syncing, problem));
-    }
-    assert_eq!(
-        seen,
-        [
-            (false, None),
-            (false, Some("cannot sync: not connected to the host".into()))
-        ]
-    );
+        assert_eq!(message, "not connected to the host");
+        let said: Vec<&str> = (run.seen[from..].iter().map(Update::kind))
+            .filter(|k| *k != "Reading")
+            .collect();
+        assert_eq!(said, ["FindFailed"]);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        for (name, cmd) in asks {
+            run.send(cmd).await;
+            run.until(|u| u.kind() == name).await;
+        }
+    })
+    .await;
 }
 
 /// NEX-81: `ci failures` reads each failed Actions job's log. A log that

@@ -945,11 +945,7 @@ impl ActivityView {
         let Some(f) = &self.feed else {
             let line = match &self.error {
                 Some(e) => super::form::failed(e, t),
-                None => Line::styled(
-                    self.wait
-                        .label("the activity", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ),
+                None => super::form::waiting(&self.wait, "the activity", ctx),
             };
             return (line, None);
         };

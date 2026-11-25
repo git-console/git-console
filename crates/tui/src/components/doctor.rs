@@ -360,6 +360,10 @@ impl Component for DoctorView {
         }
     }
 
+    fn local(&self) -> bool {
+        true
+    }
+
     /// When the checks ran, or that they run now (NEX-157).
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;

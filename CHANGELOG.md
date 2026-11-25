@@ -2352,6 +2352,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Not logged in, or no network: every view says why and what helps, once,
+  in one banner over it (#774). `:next` said "Reading the queue" for ever,
+  and Activity, Landed, the CI board, overlap and search said `no account
+  yet`. `r` connects again in every view, and the view then reads.
 - Not logged in, or no network, on a list with no rows: the cause and
   what helps were on screen three times, and cut at 80 columns. Now the
   banner says them once, whole, and the text under it says only

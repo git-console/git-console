@@ -3,8 +3,8 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 12)"
 ---
 " ngt                                                                   ✗ failed "
-" [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " ✗ gh is not logged in to github.com · Run `gh auth login`, or set GH_TOKEN.    "
+" [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 "   Not read yet · r retries                                                     "
 "                                                                                "
 "                                                                                "

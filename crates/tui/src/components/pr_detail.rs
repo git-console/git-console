@@ -622,6 +622,8 @@ struct HeadKey {
     second: i64,
     /// The wait label's step: it can change within a second.
     wait: i64,
+    /// Nothing can be read: the waits say so (#774).
+    blocked: bool,
     /// The next step of a change tint (NEX-409): each step builds again.
     tint: Option<i64>,
 }
@@ -1425,6 +1427,7 @@ impl PrDetailView {
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
             wait: self.wait.step(ctx.now_ms),
+            blocked: ctx.blocked.is_some(),
             tint: self.tint_step(ctx.now_ms, ctx.theme),
         };
         let cached = self
@@ -1707,8 +1710,7 @@ impl PrDetailView {
                 t.alert,
             )),
             None => head.push(Line::styled(
-                self.wait
-                    .label("the description", t.icons.ellipsis, ctx.now_ms),
+                super::form::waiting_part(&self.wait, "the description", ctx),
                 t.muted,
             )),
             Some(_) if empty => {
@@ -2653,10 +2655,10 @@ impl PrDetailView {
             // Before the checks load, the landing still shows.
             out.extend(landed);
             if self.detail_error.is_none() && !self.missing {
-                out.push(Line::styled(
-                    self.wait
-                        .label("checks and review threads", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
+                out.push(super::form::waiting(
+                    &self.wait,
+                    "checks and review threads",
+                    ctx,
                 ));
             }
             return (out, None);
@@ -4359,6 +4361,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         let shown = v.head_rows(&ctx, cols);

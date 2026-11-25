@@ -237,7 +237,7 @@ impl Card {
     /// A part still on its way, as every view says it: blank for 300 ms.
     fn waiting(&self, what: &str, room: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let ell = ctx.theme.icons.ellipsis;
-        let label = self.wait.label(what, ell, ctx.now_ms);
+        let label = super::form::waiting_part(&self.wait, what, ctx);
         Line::styled(short_of(label.trim_start(), room, ell), ctx.theme.muted)
     }
 
@@ -779,6 +779,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         for o in parts {

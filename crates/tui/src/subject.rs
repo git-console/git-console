@@ -87,6 +87,18 @@ pub fn no_fix(issue: &StoredIssue) -> &'static str {
 }
 
 impl<'a> Subject<'a> {
+    /// The cursor is on nothing: the view holds no row.
+    pub fn is_empty(&self) -> bool {
+        self.pr.is_none()
+            && self.issue.is_none()
+            && self.path.is_none()
+            && self.author.is_none()
+            && self.landed.is_none()
+            && self.landing.is_none()
+            && self.landed_at.is_none()
+            && self.holds.is_none()
+    }
+
     /// A row's PR.
     pub fn of_pr(pr: &'a PrSummary) -> Self {
         Self {

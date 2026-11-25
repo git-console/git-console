@@ -563,10 +563,7 @@ impl CiView {
                     t.warn,
                 ));
             } else if self.error.is_none() {
-                out.push(Line::styled(
-                    self.wait.label("the checks", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ));
+                out.push(super::form::waiting(&self.wait, "the checks", ctx));
             }
             return out;
         };

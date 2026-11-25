@@ -1705,6 +1705,37 @@ const CHECKS: &[(&str, Check)] = &[
         says(&s, "rate limited")?;
         aged(&s)
     }),
+    // #774: while nothing can be read, the cause and what helps once, no
+    // read claimed, and `r` connects again; with rows, the rows stay.
+    ("10 not connected", |v| not_connected(v, &not_logged_in())),
+    // A connect that cannot open the cache is none either.
+    ("10 no cache", |v| not_connected(v, &cache_locked())),
+    // The last sync's failure is not a second cause.
+    ("10 failed and not connected", |v| {
+        if !["list", "issues", "triage", "ci board"].contains(&v.name) {
+            return Ok(());
+        }
+        let mut h = filled(v, &items());
+        match v.name {
+            "triage" => {
+                let mut q = triage_queue(&items());
+                q.sync = Some(synced(20 * MIN, Some("boom")));
+                h.app.update(&Update::TriageQueue(Arc::new(q)));
+            }
+            "ci board" => {
+                let mut b = board(&items());
+                b.mine_sync = Some(synced(20 * MIN, Some("boom")));
+                h.app.update(&Update::CiBoard(Arc::new(b)));
+            }
+            _ => fail_read(v, &mut h),
+        }
+        says(&small(&h), "boom")?;
+        let s = blocked(&mut h, &not_logged_in());
+        if s.text().contains("boom") {
+            return Err(format!("two causes\n{}", s.text()));
+        }
+        told(&s, "gh is not logged in")
+    }),
     // Rule 13: each footer key runs, and `?` lists it.
     ("13 footer", |v| {
         footer(v, v.fill)?;
@@ -1771,6 +1802,128 @@ fn aged(s: &Shot) -> Result<(), String> {
 fn says(s: &Shot, words: &str) -> Result<(), String> {
     s.body()
         .contains(words)
+        .then_some(())
+        .ok_or_else(|| format!("the view does not say {words:?}\n{}", s.text()))
+}
+
+/// A connect that cannot open the cache (`cache_read` is false).
+fn cache_locked() -> Update {
+    Update::Blocked {
+        code: "cache",
+        message: "cache error: open: database is locked".into(),
+        remediation: Some("Check that the disk has room.".into()),
+        cache_read: false,
+    }
+}
+
+/// The frame after `event`, past the quiet time of a wait.
+fn blocked(h: &mut Harness, event: &Update) -> Shot {
+    h.app.update(event);
+    small(h);
+    h.app.set_now(NOW + ngt_tui::components::status::QUIET_MS);
+    small(h)
+}
+
+/// The cause is said once, and the header says that it failed.
+fn told(s: &Shot, cause: &str) -> Result<(), String> {
+    let words = ["failed", "not connected"];
+    let n = s.body().matches(cause).count();
+    (n == 1 && words.iter().any(|w| s.status().contains(w)))
+        .then_some(())
+        .ok_or_else(|| format!("the cause {n} times\n{}", s.text()))
+}
+
+/// `r` sends one reconnect.
+fn connects(h: &mut Harness) -> Result<(), String> {
+    let _ = commands_of(h);
+    h.press(KeyCode::Char('r'));
+    let sent = commands_of(h);
+    let n = sent.iter().filter(|c| **c == Command::Refresh).count();
+    (n == 1)
+        .then_some(())
+        .ok_or_else(|| format!("`r` asks {n} times to connect"))
+}
+
+/// A view before its first answer, while nothing can be read: the cause
+/// and what helps once, no read claimed, the key once if it holds no rows.
+fn not_read(h: &mut Harness, event: &Update, rows: bool) -> Result<(), String> {
+    let Update::Blocked {
+        message,
+        remediation,
+        ..
+    } = event
+    else {
+        unreachable!()
+    };
+    let s = blocked(h, event);
+    told(&s, message)?;
+    let words = s.body().split_whitespace().collect::<Vec<_>>().join(" ");
+    let keys = words.matches("r retries").count();
+    if words.contains("Reading") || keys != usize::from(!rows) {
+        return Err(format!("a read that does not run\n{}", s.text()));
+    }
+    says_all(&s, remediation.as_deref().unwrap_or_default())?;
+    connects(h)
+}
+
+/// #774: while nothing can be read, the cause and what helps once, no read
+/// claimed, and `r` connects again; with rows, the rows stay.
+fn not_connected(v: &View, event: &Update) -> Result<(), String> {
+    let mut h = (v.open)();
+    if v.name == "search" {
+        key(&mut h, KeyCode::Esc);
+    }
+    let rows = small(&h).chosen;
+    not_read(&mut h, event, rows)?;
+    let mut h = filled(v, &items());
+    let before = small(&h);
+    let s = blocked(&mut h, event);
+    let Update::Blocked { message, .. } = event else {
+        unreachable!()
+    };
+    told(&s, message)?;
+    aged(&s)?;
+    if s.items.len() + 3 < before.items.len() || s.items.is_empty() {
+        return Err(format!("the rows are gone\n{}", s.text()));
+    }
+    connects(&mut h)
+}
+
+/// #774 in the views that hold no rows: the PR view and the issue view,
+/// opened from a row, before the detail came.
+#[test]
+fn a_view_with_no_rows_says_that_it_is_not_connected() {
+    type Open = fn() -> Harness;
+    let opened: [(&str, Open); 3] = [
+        ("PR", || {
+            let mut h = under();
+            h.press(KeyCode::Enter);
+            h
+        }),
+        ("issue", || {
+            let mut h = issues();
+            fill_issues(&mut h, &items());
+            h.press(KeyCode::Enter);
+            h
+        }),
+        ("issue by its number", || {
+            bar(under(), "issue show org/app#1")
+        }),
+    ];
+    for (name, open) in opened {
+        for event in [not_logged_in(), cache_locked()] {
+            let mut h = open();
+            let _ = commands_of(&mut h);
+            not_read(&mut h, &event, false).unwrap_or_else(|why| panic!("{name}: {why}"));
+        }
+    }
+}
+
+/// `words` in the view's own lines, also over a line's end.
+fn says_all(s: &Shot, words: &str) -> Result<(), String> {
+    let body = s.body();
+    let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.contains(words)
         .then_some(())
         .ok_or_else(|| format!("the view does not say {words:?}\n{}", s.text()))
 }

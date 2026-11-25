@@ -616,6 +616,14 @@ impl SearchView {
         }
         let waiting = self.sent.get() > 0 && self.shown != self.input.value().trim();
         let Some(found) = &self.found else {
+            // Nothing can answer (#774). The input has the letters.
+            if waiting && let Some(b) = ctx.blocked {
+                let mut keys = b.keys().to_vec();
+                if self.editing && !keys.is_empty() {
+                    keys.insert(0, ("esc", "leaves the input"));
+                }
+                return super::form::says("Not read yet", &keys, t);
+            }
             return Line::styled(
                 if waiting {
                     super::status::reading("the matches", t.icons.ellipsis)
@@ -874,7 +882,7 @@ impl Component for SearchView {
             .filter(|_| !self.usage)
             .map(|_| super::status::READ_FAILED);
         let found = match (&self.found, failed) {
-            (None, None) => return Line::default(),
+            (None, None) if ctx.blocked.is_none() => return Line::default(),
             (found, _) => found.as_deref(),
         };
         let age = found.map(|f| f.age).unwrap_or_default();

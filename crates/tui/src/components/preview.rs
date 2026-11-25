@@ -1241,7 +1241,12 @@ impl Preview {
             self.wait.end();
             self.waiting.replace(Some(key.clone()));
         }
-        self.wait.label(what, ctx.theme.icons.ellipsis, ctx.now_ms)
+        let label = self.wait.label(what, ctx.theme.icons.ellipsis, ctx.now_ms);
+        // Nothing is read now (#774); the banner has the key.
+        if ctx.blocked.is_some() && !label.is_empty() {
+            return " Not read yet".to_owned();
+        }
+        label
     }
 
     /// A commit with no PR: its stored runs, worst first, as the runs
@@ -2315,6 +2320,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         term.draw(|f| draw(f, &ctx)).unwrap();

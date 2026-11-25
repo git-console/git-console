@@ -362,8 +362,10 @@ fn shows_selected(screen: &vt100::Screen, number: &str) -> bool {
     selected_row(screen).is_some_and(|r| row(screen, r).contains(number))
 }
 
+/// The section line is the first row under the header, or under the
+/// banner that says why ngt is not connected (#774).
 fn shows_the_list(screen: &vt100::Screen) -> bool {
-    row(screen, HEADER_ROWS).contains(LOADED)
+    (HEADER_ROWS..HEADER_ROWS + 3).any(|r| row(screen, r).contains(LOADED))
 }
 
 #[test]

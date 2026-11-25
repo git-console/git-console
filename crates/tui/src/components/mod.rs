@@ -347,6 +347,9 @@ pub struct Ctx<'a> {
     /// The header is narrow (below `WIDE_HEADER`): a status line uses its
     /// short words (NEX-157).
     pub narrow: bool,
+    /// Why the session cannot reach the account, and what helps: the app
+    /// says both, over every view (#774). Nothing is read now.
+    pub blocked: Option<&'a form::Blocked>,
     /// Where the view drew refs that are links (NEX-84).
     pub links: &'a Links,
     /// Where the view drew its selected row (NEX-85).
@@ -586,6 +589,12 @@ pub trait Component {
         self.view_key().is_some()
     }
 
+    /// It shows this machine, not the host, and says itself that there is
+    /// no token: no banner over it (#774).
+    fn local(&self) -> bool {
+        false
+    }
+
     /// What the session must hear when this view comes back with `]`:
     /// the PR view asks for its PR again, to keep it fresh.
     fn reopen(&self) -> Option<ngt_core::session::Command> {
@@ -629,10 +638,6 @@ pub trait Component {
     /// The account's `p` choice for the preview pane and the terminal's
     /// size: one for every view that has a pane (founder, 2026-11-05).
     fn share_preview(&mut self, _pane: &preview::Shared) {}
-
-    /// Why the session cannot reach the account, or that it can again: a
-    /// view that opens or comes back missed the update (NEX-224).
-    fn share_blocked(&mut self, _blocked: Option<&form::Blocked>) {}
 
     /// The app's memory of this kind of view's `f` picker (NEX-270): a
     /// view opened again reopens the picker on the value chosen before.

@@ -646,11 +646,7 @@ impl OverlapView {
         let Some(map) = &self.map else {
             return vec![match &self.error {
                 Some(e) => super::form::failed(e, t),
-                None => Line::styled(
-                    self.wait
-                        .label("the files of open PRs", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ),
+                None => super::form::waiting(&self.wait, "the files of open PRs", ctx),
             }];
         };
         let scope = match &self.repo {

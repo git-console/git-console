@@ -622,7 +622,8 @@ pub struct App {
     account: Option<String>,
     /// Accounts of its host on this machine (`Update::AccountsOnHost`).
     accounts: usize,
-    /// Why the session cannot reach the account, while it cannot.
+    /// Why the session cannot reach the account, while it cannot: over
+    /// every view (#774).
     blocked: Option<crate::components::form::Blocked>,
     /// The last session's account, when this session shows another one.
     previous_account: Option<String>,
@@ -1262,6 +1263,7 @@ impl App {
         if self.goto.is_some() {
             return self.goto_key(key);
         }
+        let retry = self.retries(&key) && !self.top().typing();
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
@@ -1274,9 +1276,18 @@ impl App {
             },
             action => action,
         };
+        if retry && !matches!(action, Action::Send(Command::Refresh)) {
+            self.send(Command::Refresh);
+        }
         self.tell_stopped();
         self.handle_action(action);
         self.ask_colour();
+    }
+
+    /// Not connected: `r` connects again in every view, whatever the view
+    /// does with it (#774).
+    fn retries(&self, key: &KeyEvent) -> bool {
+        self.blocked.is_some() && key.code == KeyCode::Char('r') && key.modifiers.is_empty()
     }
 
     /// Send the top view's preview read, the PRs it would open next, when
@@ -2949,7 +2960,6 @@ impl App {
             view.update(&Update::Prefs(prefs.clone()));
         }
         view.update(&Update::Scope(self.scope.clone()));
-        view.share_blocked(self.blocked.as_ref());
         if let Some(followed) = &self.followed {
             view.update(&Update::Followed(followed.clone()));
         }
@@ -3592,6 +3602,9 @@ impl App {
                     // entry runs the view's `o` (NEX-133).
                     Some(Row::View(i)) => {
                         let key = keys::event_of(&self.top().keymap()[*i]);
+                        if self.retries(&key) {
+                            self.send(Command::Refresh);
+                        }
                         keys::dispatch(self.top_mut(), key)
                     }
                     Some(Row::Global(i)) => self.run_global(*i),
@@ -3687,7 +3700,6 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.update(&Update::Scope(self.scope.clone()));
-                view.share_blocked(self.blocked.as_ref());
                 if let Some(followed) = &self.followed {
                     view.update(&Update::Followed(followed.clone()));
                 }
@@ -4108,6 +4120,7 @@ impl App {
                 self.edit = None;
                 self.drafts.clear();
                 self.bar_write = None;
+                self.blocked = None;
                 // The bar, the help and the copy menu belong to the old
                 // account's views; so do its PRs and repos in the palette.
                 self.bar = None;
@@ -4144,6 +4157,17 @@ impl App {
             // Its count comes after what it shows.
             if self.account.as_ref() != Some(label) {
                 self.accounts = 1;
+            }
+            // Views opened before it got no answer: there was no cache to
+            // read (#774).
+            if self.account.is_none() {
+                let asks: Vec<Command> = (self.stack.iter().skip(1))
+                    .filter(|v| !v.local())
+                    .filter_map(|v| v.reopen())
+                    .collect();
+                for cmd in asks {
+                    self.send(cmd);
+                }
             }
             self.account = Some(label.clone());
             self.previous_account = previous.clone();
@@ -4396,9 +4420,8 @@ impl App {
                 }
             }
             Update::AccountsOnHost(n) => self.accounts = *n,
-            // For the views that open while it holds (NEX-224); a new
-            // connect or sync ends it, as in the list. A failed read of
-            // the cache is the list's alone.
+            // Over every view while it holds (#774); a new connect or
+            // sync ends it. A failed read of the cache is the list's alone.
             Update::Blocked { .. } => {
                 let blocked = crate::components::form::Blocked::of(event);
                 if let Some(blocked) = blocked.filter(|b| !b.is_read()) {
@@ -4592,6 +4615,7 @@ impl App {
                 .filter(|_| frame.area().width < WIDE_HEADER),
             narrow: frame.area().width < WIDE_HEADER,
             links: &self.links,
+            blocked: self.blocked.as_ref(),
             selection: &self.selection,
         };
         // Messages and freshness are in the header (NEX-157): a message
@@ -4604,6 +4628,23 @@ impl App {
             Some(footer) => self.render_footer(frame, footer, &hints),
             None => self.render_grid(frame, grid, &hints, &ctx),
         }
+        // Why nothing is read, over every view (#774).
+        let body = match ctx.blocked.filter(|_| !self.top().local()) {
+            Some(blocked) => {
+                let rows = !self.top().subject().is_empty();
+                let lines = blocked.lines(rows, body, ctx.theme);
+                let [top, body] = Layout::vertical([
+                    Constraint::Length(u16::try_from(lines.len()).unwrap_or(u16::MAX)),
+                    Constraint::Fill(1),
+                ])
+                .areas(body);
+                for (line, row) in lines.into_iter().zip(top.rows()) {
+                    frame.render_widget(crate::components::text::Row(line), row);
+                }
+                body
+            }
+            None => body,
+        };
         self.top().render(frame, body, &ctx);
         self.top().render_over(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
@@ -6790,6 +6831,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         for (name, make) in views() {
@@ -6813,6 +6855,72 @@ mod tests {
             panic!("no open command")
         };
         assert_eq!(id.number, 7);
+    }
+
+    /// #774: a view opened before the account came got no answer (there
+    /// was no cache to read): it asks again when the account comes, once.
+    #[test]
+    fn views_opened_before_the_account_ask_again() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Char('A'));
+        press(&mut app, KeyCode::Char('Q'));
+        let drain = |rx: &mut mpsc::Receiver<Command>| -> Vec<Command> {
+            std::iter::from_fn(|| rx.try_recv().ok()).collect()
+        };
+        drain(&mut rx);
+        let account = Update::Account {
+            label: "me@github.com".into(),
+            previous: None,
+        };
+        app.update(&account);
+        let asks = drain(&mut rx);
+        assert!(asks.contains(&Command::Next { sync: false }), "{asks:?}");
+        app.update(&account);
+        assert_eq!(drain(&mut rx), []);
+        // Doctor reads this machine: its answer came.
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Char(':'));
+        for c in "doctor".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.top().local());
+        drain(&mut rx);
+        app.update(&account);
+        assert_eq!(drain(&mut rx), []);
+    }
+
+    /// #774: `r` connects again from the help's list too, and only while
+    /// the session cannot reach the account; in an input it is a letter.
+    #[test]
+    fn r_connects_again_only_while_not_connected() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Char('A'));
+        let mut refreshes = |app: &mut App, keys: &[KeyCode]| {
+            while rx.try_recv().is_ok() {}
+            for k in keys {
+                press(app, *k);
+            }
+            let sent = std::iter::from_fn(|| rx.try_recv().ok());
+            sent.filter(|c| *c == Command::Refresh).count()
+        };
+        let r = KeyCode::Char('r');
+        let mut from_help = vec![KeyCode::Char('?')];
+        from_help.extend("sync".chars().map(KeyCode::Char));
+        from_help.push(KeyCode::Enter);
+        assert_eq!(refreshes(&mut app, &[r]), 0);
+        app.update(&Update::Blocked {
+            code: "auth",
+            message: "gh is not logged in to github.com".into(),
+            remediation: None,
+            cache_read: false,
+        });
+        assert_eq!(refreshes(&mut app, &[r]), 1);
+        assert_eq!(refreshes(&mut app, &from_help), 1);
+        assert_eq!(refreshes(&mut app, &[KeyCode::Char('/'), r]), 0);
+        press(&mut app, KeyCode::Esc);
+        app.update(&Update::Syncing(true));
+        assert_eq!(refreshes(&mut app, &[r]), 0);
     }
 
     /// NEX-84: `y` and `Y` copy what `o` opens: `Y` its ref at once; `y`

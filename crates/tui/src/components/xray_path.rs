@@ -575,10 +575,7 @@ impl PathView {
                 style,
             ));
         } else if self.error.is_none() {
-            out.push(Line::styled(
-                self.wait.label("the path", t.icons.ellipsis, ctx.now_ms),
-                t.muted,
-            ));
+            out.push(super::form::waiting(&self.wait, "the path", ctx));
         }
         if let Some(e) = &self.error {
             out.push(super::form::failed(e, t));

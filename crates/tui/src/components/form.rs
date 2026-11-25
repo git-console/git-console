@@ -51,6 +51,27 @@ pub fn loading(what: &str, t: &Theme) -> Line<'static> {
     Line::styled(super::status::reading(what, t.icons.ellipsis), t.muted)
 }
 
+/// A view that has nothing yet: the wait's words, or, while nothing can
+/// be read, that nothing was and the key that connects again (#774). As
+/// quiet as the wait: an answer from the cache comes first.
+pub fn waiting(wait: &super::status::Wait, what: &str, ctx: &super::Ctx<'_>) -> Line<'static> {
+    let t = ctx.theme;
+    let label = wait.label(what, t.icons.ellipsis, ctx.now_ms);
+    match ctx.blocked {
+        Some(blocked) if !label.is_empty() => blocked.not_read(t),
+        _ => Line::styled(label, t.muted),
+    }
+}
+
+/// `waiting` for a part of a view that has more: the key is at another.
+pub fn waiting_part(wait: &super::status::Wait, what: &str, ctx: &super::Ctx<'_>) -> String {
+    let label = wait.label(what, ctx.theme.icons.ellipsis, ctx.now_ms);
+    if ctx.blocked.is_some() && !label.is_empty() {
+        return " Not read yet".to_owned();
+    }
+    label
+}
+
 /// A read failed: why, under the header that says that it failed.
 pub fn failed(why: &str, t: &Theme) -> Line<'static> {
     Line::styled(format!(" {} {}", t.icons.bad, clean(why)), t.alert)
@@ -146,22 +167,26 @@ impl Blocked {
     }
 
     /// The banner: the one place that says the cause and what helps. With
-    /// no rows under it, it shows whole. Over rows it takes at most
-    /// `OVER_ROWS` lines: the cause then has the first one, so what helps
-    /// is always on screen.
-    pub fn lines(&self, over_rows: bool, cols: u16, t: &Theme) -> Vec<Line<'static>> {
-        let cols = usize::from(cols.max(1));
+    /// no rows under it, it shows whole, in at most half of `area`. Over
+    /// rows it takes at most `OVER_ROWS` lines. If it needs more, the cause
+    /// has the first one, so what helps is always on screen.
+    pub fn lines(&self, over_rows: bool, area: Rect, t: &Theme) -> Vec<Line<'static>> {
+        let cols = usize::from(area.width.max(1));
+        let most = match over_rows {
+            true => OVER_ROWS,
+            false => usize::from(area.height / 2).max(OVER_ROWS),
+        };
         let why = clean(&self.why);
         let text = |why: &str| match &self.hint {
             Some(h) => format!("{why} · {}", clean(h)),
             None => why.to_owned(),
         };
         let rows = wrapped(&banner(&text(&why), t), cols);
-        if !over_rows || rows.len() <= OVER_ROWS {
+        if rows.len() <= most {
             return rows;
         }
         let Some(hint) = &self.hint else {
-            return cut(rows, OVER_ROWS, cols, t);
+            return cut(rows, most, cols, t);
         };
         // The mark and a space at each end.
         let room = cols.saturating_sub(3 + super::text::width(t.icons.bad));
@@ -169,7 +194,7 @@ impl Blocked {
         let mut out = wrapped(&banner(why.trim_end(), t), cols);
         let hint = Line::styled(format!("   {}", clean(hint)), t.surface.patch(t.alert));
         out.extend(wrapped(&hint.style(t.surface), cols));
-        cut(out, OVER_ROWS, cols, t)
+        cut(out, most, cols, t)
     }
 }
 

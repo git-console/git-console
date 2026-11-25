@@ -975,6 +975,7 @@ impl CiBoardView {
             account: None,
             narrow,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         let c = Columns::new(cols, &self.widths);
@@ -1372,10 +1373,7 @@ impl CiBoardView {
         let Some(b) = &self.board else {
             return vec![match &self.error {
                 Some(e) => super::form::failed(e, t),
-                None => Line::styled(
-                    self.wait.label("the board", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ),
+                None => super::form::waiting(&self.wait, "the board", ctx),
             }];
         };
         let count = |f: fn(&CiState) -> bool| b.mine.iter().filter(|r| f(&r.ci)).count();
@@ -1438,7 +1436,7 @@ impl CiBoardView {
         // limit holds the next sync.
         if let Some(e) = &self.error {
             out.push(super::form::failed(e, t));
-        } else if let Some(s) = &b.mine_sync {
+        } else if let Some(s) = b.mine_sync.as_ref().filter(|_| ctx.blocked.is_none()) {
             let held = s.next_allowed_at_ms.filter(|at| *at > ctx.now_ms);
             let why = super::form::sync_failed(s, ctx.now_ms, t);
             let why = why.or(held.map(|at| format!(" {}", super::form::held(at, ctx.now_ms))));

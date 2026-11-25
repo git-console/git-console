@@ -4485,13 +4485,10 @@ impl DiffView {
         let Some(d) = self.diff.as_ref().map(|d| &d.diff) else {
             return match &self.error {
                 Some(e) => super::form::failed(e, t),
-                None => Line::styled(
-                    self.wait.label(
-                        &format!("the diff of {}", self.pr.pr_ref),
-                        t.icons.ellipsis,
-                        ctx.now_ms,
-                    ),
-                    t.muted,
+                None => super::form::waiting(
+                    &self.wait,
+                    &format!("the diff of {}", self.pr.pr_ref),
+                    ctx,
                 ),
             };
         };
@@ -4753,12 +4750,9 @@ impl DiffView {
                 ));
             }
             (None, _) if self.diff.is_none() && self.error.is_none() => {
+                let what = format!("the lines of {}", clean(&v.path));
                 spans.push(Span::styled(
-                    self.wait.label(
-                        &format!("the lines of {}", clean(&v.path)),
-                        t.icons.ellipsis,
-                        ctx.now_ms,
-                    ),
+                    super::form::waiting_part(&self.wait, &what, ctx),
                     t.muted,
                 ));
             }
@@ -8238,6 +8232,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         let m = v.diff.as_ref().unwrap().moves.list[0];
@@ -8474,6 +8469,7 @@ mod tests {
                     account: None,
                     narrow: false,
                     links: &links,
+                    blocked: None,
                     selection: &selection,
                 };
                 term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -8554,6 +8550,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -8591,6 +8588,7 @@ mod tests {
                     account: None,
                     narrow: false,
                     links: &links,
+                    blocked: None,
                     selection: &selection,
                 };
                 term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -8653,6 +8651,7 @@ mod tests {
                 account: None,
                 narrow: false,
                 links: &links,
+                blocked: None,
                 selection: &selection,
             };
             term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -8725,6 +8724,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
@@ -8917,6 +8917,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         let row = v.thread_row(0, false, false, &ctx, 1, 80);
@@ -9150,6 +9151,7 @@ mod tests {
                 account: None,
                 narrow: false,
                 links: &links,
+                blocked: None,
                 selection: &selection,
             };
             let text = |piece| {
@@ -9854,6 +9856,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         v.top.set(
@@ -9892,6 +9895,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -10319,6 +10323,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -10668,6 +10673,7 @@ mod tests {
                 account: None,
                 narrow: false,
                 links: &links,
+                blocked: None,
                 selection: &selection,
             };
             term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -10912,6 +10918,7 @@ mod tests {
             account: None,
             narrow: false,
             links: &links,
+            blocked: None,
             selection: &selection,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();

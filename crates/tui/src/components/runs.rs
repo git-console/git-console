@@ -588,10 +588,7 @@ impl RunsView {
         }
         let Some(d) = &self.data else {
             if self.error.is_none() {
-                out.push(Line::styled(
-                    self.wait.label("the runs", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                ));
+                out.push(super::form::waiting(&self.wait, "the runs", ctx));
             }
             return out;
         };

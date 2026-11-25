@@ -486,6 +486,10 @@ impl CompareView {
             Span::styled(clean(&self.pr.title), t.title),
         ])];
         match &self.compare {
+            // Nothing is read now (#774); the banner says why.
+            None if self.reading && ctx.blocked.is_some() => {
+                out.extend(ctx.blocked.map(|b| b.not_read(t)));
+            }
             None if self.reading => out.push(Line::styled(
                 format!(
                     " comparing {} and {}{}",

@@ -3406,9 +3406,24 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.show_section().await
     }
 
+    /// The session can read the host: it connected, and the host did not
+    /// refuse the account since. Else a read would only fail.
+    fn reads_host(&self) -> bool {
+        self.provider.is_some() && !self.blocked
+    }
+
     fn want_slot(&self) {
         self.slot_wanted
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Why a command that needs the account's cache did nothing.
+    fn no_account(&self) -> &'static str {
+        if self.blocked {
+            "not connected to the host"
+        } else {
+            "no account yet; try again in a moment"
+        }
     }
 
     async fn send(&self, u: Update) -> bool {
@@ -4194,10 +4209,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             message,
         };
         let Some((cache, _)) = self.shown.clone() else {
-            let u = failed(
-                ErrorCode::Usage,
-                "no account yet; try again in a moment".into(),
-            );
+            let u = failed(ErrorCode::Usage, self.no_account().into());
             return (self.send(u).await, None);
         };
         let host = cache.account().host.clone();
@@ -4855,8 +4867,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             filter: asked.clone(),
             message,
         };
+        // No account yet: no answer. `Blocked` says why, and the view asks
+        // again when the account comes (#774); so every read of the cache.
         let Some((cache, _)) = self.shown.clone() else {
-            return self.send(failed("no account yet".into())).await;
+            return true;
         };
         let now = (self.clock)();
         let (world, outside) = match self.scoped_world(&cache, now, filter.repo.is_some()).await {
@@ -4979,7 +4993,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             message,
         };
         let Some((cache, _)) = self.shown.clone() else {
-            return self.send(failed("no account yet".into())).await;
+            return true;
         };
         let now = (self.clock)();
         let (world, outside) = match self.scoped_world(&cache, now, filter.repo.is_some()).await {
@@ -5086,11 +5100,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         P: 'a,
     {
         let Some((cache, _)) = self.shown.clone() else {
-            let failed = Update::XrayPathFailed {
-                ask,
-                message: "no account yet".into(),
-            };
-            return (self.send(failed).await, None);
+            return (true, None);
         };
         let view = match cache.xray_path(ask.clone(), (self.clock)()).await {
             Ok(view) => view,
@@ -5184,9 +5194,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// The overlap map, as stored now (NEX-173).
     async fn overlap(&self, repo: Option<String>) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
-            return self
-                .send(Update::OverlapFailed("no account yet".into()))
-                .await;
+            return true;
         };
         let now = (self.clock)();
         let scope = self.scope.shared();
@@ -7871,8 +7879,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             from_host: true,
         };
         let Some((cache, _)) = self.shown.clone() else {
-            self.send(failed("no account yet; try again in a moment"))
-                .await;
+            self.send(failed(self.no_account())).await;
             return None;
         };
         let Some(provider) = self.provider.clone() else {
@@ -9139,9 +9146,7 @@ pub async fn run<P, C, F>(
                 Some(Command::CiBoard) => {
                     ci_board_pending = s.read_ci_board();
                     refresh_due = false;
-                    if ci_board_pending.is_none() {
-                        s.send(Update::CiBoardFailed("no account yet".into())).await
-                    } else { true }
+                    true
                 },
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::XrayPath { ask, refresh }) => {
@@ -9246,7 +9251,7 @@ pub async fn run<P, C, F>(
                     // A rate limit holds it: it runs when the limit ends,
                     // and the view says why (NEX-350).
                     let held = s.next_held_ms.is_some_and(|h| h > (s.clock)());
-                    if (sync || stale) && !held {
+                    if (sync || stale) && !held && s.reads_host() {
                         if next_pending.is_none() {
                             next_pending = s.start_next_sync(true);
                             // Syncing, or why it cannot.
@@ -9369,14 +9374,7 @@ pub async fn run<P, C, F>(
                         }));
                         true
                     }
-                    None => {
-                        s.send(Update::SearchFailed {
-                            seq,
-                            code: ErrorCode::Auth.as_str(),
-                            message: "no account yet".into(),
-                        })
-                        .await
-                    }
+                    None => true,
                 },
                 Some(Command::OpenDiff(id)) => {
                     s.diff_turn = crate::provider::next_turn();

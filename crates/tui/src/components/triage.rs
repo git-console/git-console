@@ -2609,7 +2609,9 @@ impl TriageTab {
                 t,
             ));
         }
-        let failed = (self.sync()).and_then(|s| super::form::sync_banner(s, ctx.now_ms, t));
+        // The app's banner says that nothing can be read (#774).
+        let failed = (self.sync().filter(|_| ctx.blocked.is_none()))
+            .and_then(|s| super::form::sync_banner(s, ctx.now_ms, t));
         if failed.is_some() {
             return failed;
         }
@@ -2641,23 +2643,15 @@ impl TriageTab {
         !self.rows.is_empty()
     }
 
-    /// The list, the pane and the dialog. `blocked`: nothing can be read
-    /// from the host; the banner says why.
-    pub fn render(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        ctx: &Ctx<'_>,
-        pane_on: bool,
-        blocked: Option<&super::form::Blocked>,
-    ) {
+    /// The list, the pane and the dialog.
+    pub fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, pane_on: bool) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
         let Some(q) = self.queue.as_deref() else {
             super::form::draw(
                 frame,
                 area,
-                vec![match blocked {
+                vec![match ctx.blocked {
                     // The banner says why (NEX-224).
                     _ if self.failed.is_some() => super::form::says("Not read", &[], t),
                     Some(b) => b.not_read(t),
@@ -2668,7 +2662,7 @@ impl TriageTab {
             return;
         };
         if self.rows.is_empty() {
-            super::form::draw(frame, area, self.empty_text(q, ctx, blocked));
+            super::form::draw(frame, area, self.empty_text(q, ctx));
             self.render_dialog(frame, ctx);
             return;
         }
@@ -2800,12 +2794,7 @@ impl TriageTab {
     }
 
     /// The tab with no row: why, never a blank list.
-    fn empty_text(
-        &self,
-        q: &Queue,
-        ctx: &Ctx<'_>,
-        blocked: Option<&super::form::Blocked>,
-    ) -> Vec<Line<'static>> {
+    fn empty_text(&self, q: &Queue, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
@@ -2813,7 +2802,7 @@ impl TriageTab {
         let line = |s: String, style: Style| Line::styled(format!("   {s}"), style);
         let says = |s: &str, hints: &[(&'static str, &str)]| super::form::says(s, hints, t);
         if q.triaged() == 0 {
-            match (synced, blocked) {
+            match (synced, ctx.blocked) {
                 // No read runs, so none is claimed (NEX-224).
                 (None, Some(b)) => out.push(b.not_read(t)),
                 (None, None) if q.unknown_repos > 0 || q.repos.is_empty() => {
