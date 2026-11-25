@@ -240,6 +240,16 @@ const SORT_KEYS: &[(&str, &str)] = &[
     ("esc/q", "close"),
 ];
 
+/// A row's comment count moved (NEX-268).
+struct Moved {
+    way: ngt_core::changes::Count,
+    /// Its cell is tinted: not when the read moved more than
+    /// `TINTS_AT_MOST` counts.
+    tinted: bool,
+    /// The first frame that drew the row; `None`: not drawn yet.
+    since: Cell<Option<i64>>,
+}
+
 /// At most this many rows changed by one sync get a tint (doc 39 §10).
 const TINTS_AT_MOST: usize = 8;
 
@@ -316,6 +326,9 @@ pub struct PrListView {
     /// Their tints: why, and when the fade started (the first frame that
     /// drew the row; `None`: not drawn yet).
     tints: std::collections::HashMap<PrId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
+    /// The comment counts a sync moved (NEX-268), until the user chose
+    /// the row with the arrow on screen.
+    moved: std::collections::HashMap<PrId, Moved>,
     /// The last known conflict answer of each row's head, across reads
     /// (NEX-412): GitHub's UNKNOWN between two answers is skipped.
     merges: ngt_core::changes::Merges,
@@ -377,6 +390,7 @@ impl PrListView {
             marks: Default::default(),
             marks_shown: 0,
             tints: Default::default(),
+            moved: Default::default(),
             merges: Default::default(),
             burst: false,
             hold: None,
@@ -753,6 +767,7 @@ impl PrListView {
             self.marks.clear();
             self.marks_shown = 0;
             self.tints.clear();
+            self.moved.clear();
             self.merges.clear();
             self.burst = false;
             self.hold = None;
@@ -782,7 +797,7 @@ impl PrListView {
         // section's first sync are one first load: a read changes rows
         // only once the section had a whole sync (NEX-278, H2: else each
         // page marked the next as changes and held the order).
-        let changed = match &self.view {
+        let (changed, moved) = match &self.view {
             Some(old)
                 if old.key == view.key
                     && old
@@ -790,18 +805,27 @@ impl PrListView {
                         .as_ref()
                         .is_some_and(|s| s.last_synced_at_ms.is_some()) =>
             {
-                ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get(), &mut self.merges)
+                (
+                    ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get(), &mut self.merges),
+                    ngt_core::changes::comments(&old.prs, &view.prs),
+                )
             }
             _ => {
                 // Not compared, but its answers stay known (NEX-412).
                 self.merges.keep(&view.prs);
-                Vec::new()
+                (Vec::new(), Vec::new())
             }
         };
         // Marks and tints of rows that left the list go too.
         let listed: std::collections::HashSet<&PrId> = view.prs.iter().map(|p| &p.id).collect();
         self.marks.retain(|id| listed.contains(id));
         self.tints.retain(|id, _| listed.contains(id));
+        self.moved.retain(|id, _| listed.contains(id));
+        let tinted = moved.len() <= TINTS_AT_MOST;
+        for (id, way) in moved {
+            let since = Cell::new(None);
+            self.moved.insert(id, Moved { way, tinted, since });
+        }
         // More than a handful at once: no tints, a chip (doc 39 §10).
         let tinted = changed.len() <= TINTS_AT_MOST;
         // `marks_shown` still counts before this sync: a hidden mark
@@ -879,6 +903,43 @@ impl PrListView {
                 line.style(style)
             }
             None => line,
+        }
+    }
+
+    /// The arrow of a row whose comment count moved, and its cell's tint
+    /// now (NEX-268). The tint starts at the first frame that draws the
+    /// row, and gives way to the row's own.
+    fn arrow(&self, pr: &PrSummary, selected: bool, ctx: &Ctx<'_>) -> Option<Arrow> {
+        let t = ctx.theme;
+        let m = self.moved.get(&pr.id)?;
+        let start = m.since.get().unwrap_or_else(|| {
+            m.since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        let under = if selected { t.selected.bg } else { None };
+        let row = self.tints.get(&pr.id).is_some_and(|(change, since)| {
+            let since = since.get().unwrap_or(ctx.now_ms);
+            crate::fx::tint(*change, since, ctx.now_ms, None, t)
+                .colour
+                .is_some()
+        });
+        let update = ngt_core::changes::Change::Update;
+        let tint = crate::fx::tint(update, start, ctx.now_ms, under, t).colour;
+        Some(Arrow {
+            glyph: match m.way {
+                ngt_core::changes::Count::Up => t.icons.up,
+                ngt_core::changes::Count::Down => t.icons.down,
+            },
+            tint: tint.filter(|_| m.tinted && !row),
+        })
+    }
+
+    /// The chosen row's arrow was on screen: the next key takes it.
+    fn arrow_seen(&mut self) {
+        if let Some(id) = self.selected().map(|p| p.id.clone())
+            && self.moved.get(&id).is_some_and(|m| m.since.get().is_some())
+        {
+            self.moved.remove(&id);
         }
     }
 
@@ -1427,7 +1488,9 @@ fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
         [
             col(w.area, 4, AREA_CAP).good().when(total >= AREA_FROM),
             col(w.files.max(1), 5, 5).good().when(full),
-            col(w.comments.max(1), 3, 5).good().when(wide),
+            // A cell for the arrow of a count that moved (NEX-268): it
+            // moves no column.
+            col(w.comments.max(1) + 1, 3, 6).good().when(wide),
             Col::fixed(4).gap(1).good().when(wide),
             col(w.labels, 6, LABELS_CAP).good().when(wide),
             w.sizes.col().gap(1).good().when(wide),
@@ -1561,11 +1624,16 @@ impl Component for PrListView {
                 self.preview
                     .next_frame_ms(&super::preview::Key::Id(pr.id.clone()), now_ms)
             });
+        let update = ngt_core::changes::Change::Update;
+        let moved = (self.moved.values())
+            .filter(|m| m.tinted)
+            .filter_map(|m| crate::fx::tint(update, m.since.get()?, now_ms, None, t).next_ms);
         self.tints
             .iter()
             .filter_map(|(_, (change, since))| {
                 crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
             })
+            .chain(moved)
             .chain(wait)
             .min()
     }
@@ -1711,6 +1779,7 @@ impl Component for PrListView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        self.arrow_seen();
         match index {
             OPEN => {
                 return self
@@ -2064,8 +2133,14 @@ impl Component for PrListView {
             .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
             .map(|(pos, pr)| {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
-                let mut line = row(pr, &c, &self.widest, ctx, &marks, me, synced);
                 let selected = Some(pos) == self.cursor.selected();
+                // Without its column the arrow was not on screen.
+                let arrow = if c.comments > 0 {
+                    self.arrow(pr, selected, ctx)
+                } else {
+                    None
+                };
+                let mut line = row(pr, &c, &self.widest, ctx, &marks, me, synced, arrow);
                 let line = if selected {
                     ctx.select_row(rows, pos - view.range().start);
                     // The cursor in the first cell (NEX-254).
@@ -2205,6 +2280,14 @@ fn unseen(pr: &PrSummary, synced: Option<i64>) -> bool {
     matches!((pr.seen_ms, synced), (Some(seen), Some(synced)) if seen < synced)
 }
 
+/// After a comment count that moved (NEX-268).
+#[derive(Clone, Copy)]
+struct Arrow {
+    glyph: &'static str,
+    tint: Option<ratatui::style::Color>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn row(
     pr: &PrSummary,
     c: &Columns,
@@ -2213,6 +2296,7 @@ fn row(
     marks: &[(&str, bool)],
     me: Option<&str>,
     synced: Option<i64>,
+    arrow: Option<Arrow>,
 ) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
@@ -2390,7 +2474,21 @@ fn row(
     }
     let mut text = String::new();
     if c.comments > 0 {
-        text.push_str(&right(&pr.comments_count.to_string(), c.comments, ell));
+        let count = pr.comments_count.to_string();
+        // The last cell is the arrow's; a count that needs it keeps it.
+        let cell = match (width(&count) < c.comments, arrow) {
+            (true, Some(a)) => format!("{}{}", right(&count, c.comments - 1, ell), a.glyph),
+            (true, None) => format!("{} ", right(&count, c.comments - 1, ell)),
+            (false, _) => right(&count, c.comments, ell),
+        };
+        let mut style = t.muted;
+        if let Some(a) = arrow {
+            style = t.accent;
+            if let Some(tint) = a.tint {
+                style = style.bg(tint);
+            }
+        }
+        spans.push(Span::styled(cell, style));
         text.push(' ');
     }
     if c.created > 0 {

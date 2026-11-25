@@ -347,6 +347,9 @@ actionable.
   Only marks on rows shown hold the order, count in the chip and keep
   a burst going (`marks_shown`, counted in `refilter`). The title row holds `sort updated`: a chip test
   looks for `✦`, not for the word.
+- The list's count arrows (NEX-268, `Moved`) start only at a frame that
+  shows CMT, so a narrow list runs no timer. `↑` and `↓` are East Asian
+  Ambiguous: the icon set has `⇡` and `⇣`.
 - The badge's pulse (NEX-268) is `fx::pulse`, from the first frame that
   shows the badge (`App::pulse_ms`): the app's time at an update can be
   as old as the last frame. The session says `MainTurnedRed`, after the

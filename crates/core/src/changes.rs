@@ -113,6 +113,39 @@ fn row(old: &PrSummary, new: &PrSummary, now_ms: i64, merges: &Merges) -> Option
     (pushed(a, b) || new.comments_count > old.comments_count).then_some(Change::Update)
 }
 
+/// How a count moved between two reads (NEX-268).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Count {
+    Up,
+    Down,
+}
+
+/// How a count moved. `None`: it did not, or one of the reads does not
+/// know it.
+pub fn count(was: Option<u64>, now: Option<u64>) -> Option<Count> {
+    match now?.cmp(&was?) {
+        std::cmp::Ordering::Greater => Some(Count::Up),
+        std::cmp::Ordering::Less => Some(Count::Down),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// The rows of `new` whose comment count moved since `old`, a read of the
+/// same section. A row new to the section has no count to compare.
+pub fn comments<'a>(
+    old: impl IntoIterator<Item = &'a PrSummary>,
+    new: impl IntoIterator<Item = &'a PrSummary>,
+) -> Vec<(PrId, Count)> {
+    let before: std::collections::HashMap<&PrId, u64> =
+        old.into_iter().map(|p| (&p.id, p.comments_count)).collect();
+    new.into_iter()
+        .filter_map(|p| {
+            let moved = count(before.get(&p.id).copied(), Some(p.comments_count))?;
+            Some((p.id.clone(), moved))
+        })
+        .collect()
+}
+
 fn head(p: &PrSummary) -> Option<&String> {
     p.details.as_ref()?.head_sha.as_ref()
 }
@@ -472,6 +505,35 @@ mod tests {
         let mut p = summary(1, n, NOW);
         p.details = d;
         p
+    }
+
+    /// NEX-268: a count moved only between two reads that know it.
+    #[test]
+    fn a_count_moves_between_two_known_reads() {
+        assert_eq!(count(Some(3), Some(4)), Some(Count::Up));
+        assert_eq!(count(Some(4), Some(3)), Some(Count::Down));
+        assert_eq!(count(Some(0), Some(1)), Some(Count::Up));
+        for same in [(Some(3), Some(3)), (None, Some(3)), (Some(3), None)] {
+            assert_eq!(count(same.0, same.1), None, "{same:?}");
+        }
+    }
+
+    /// NEX-268: comment counts compare by the PR's ID, not by its place: a
+    /// row that is new, gone or in another place has no count that moved.
+    #[test]
+    fn comment_counts_compare_by_id() {
+        let with = |n: u64, comments: u64| {
+            let mut p = pr(n, None);
+            p.comments_count = comments;
+            p
+        };
+        let old = [with(1, 3), with(2, 5), with(3, 0), with(4, 9)];
+        let new = [with(9, 7), with(3, 2), with(2, 4), with(1, 3)];
+        assert_eq!(
+            comments(&old, &new),
+            [(with(3, 0).id, Count::Up), (with(2, 0).id, Count::Down),]
+        );
+        assert_eq!(comments([], &new), []);
     }
 
     /// NEX-255: escalations (CI turned red, changes requested, a new

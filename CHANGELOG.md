@@ -15,6 +15,10 @@ tool copies the matching section into the GitHub release notes.
   GitHub only when you press the key, and once per file. What is not
   known (a binary file, a commit GitHub links to no PR, a release older
   than the stored history, a failed read) says so.
+- The PR list shows `⇡` or `⇣` after a comment count (CMT) that a sync
+  moved, until you choose the row (NEX-268). Its cell is tinted for a
+  moment, as `[ui] motion` says. The column keeps a cell for the arrow, so
+  no column moves.
 - A landing's runs show the failing jobs of each failing run as rows
   under it, and Enter on one opens its log (NEX-304). In that log `}` and
   `{` go to the run's next failing job and the one before, and the head

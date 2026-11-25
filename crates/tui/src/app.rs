@@ -563,6 +563,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.mark.into(), "touch your files: not a conflict check"),
         ("C R  M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
+        // NEX-268.
+        (
+            format!("{} {}", i.up, i.down),
+            "comments went up, down (CMT)",
+        ),
         // NEX-258: the diff's overview rail at the right edge.
         (
             format!("{}{}+{}{}", i.rail_here, i.pending, i.minus, i.rail_both),

@@ -40592,6 +40592,335 @@ mod change_marks {
         assert_eq!(buf[(0, row(&buf, "#4807"))].symbol(), "✦");
     }
 
+    /// `v` with these comment counts, by PR number.
+    fn commented(mut v: SectionView, counts: &[(u64, u64)]) -> SectionView {
+        for (n, c) in counts {
+            let p = v.prs.iter_mut().find(|p| p.id.number == *n).unwrap();
+            p.comments_count = *c;
+        }
+        v
+    }
+
+    /// Before the sync that moved counts, and after it: #4807 up, #311
+    /// down, the rest the same.
+    fn counted(theme: Theme) -> Harness {
+        let before = commented(normal(), &[(4807, 3), (311, 12)]);
+        let mut h = Harness::themed(theme).no_preview().with(before);
+        wide(&h);
+        let after = commented(normal(), &[(4807, 4), (311, 11)]);
+        h.app.update(&Update::Section(after));
+        h
+    }
+
+    fn wide(h: &Harness) -> Buffer {
+        h.drawn(200, 30).buffer().clone()
+    }
+
+    /// The cells of the CMT column on `number`'s row, from its head.
+    fn cmt(buf: &Buffer, number: &str) -> Vec<ratatui::buffer::Cell> {
+        let line = |y: u16| -> String { (0..200).map(|x| buf[(x, y)].symbol()).collect() };
+        let head = row(buf, "CMT");
+        let at = line(head).find("CMT").expect("the column");
+        let at = line(head)[..at].chars().count() as u16;
+        let y = row(buf, number);
+        (at..at + 3).map(|x| buf[(x, y)].clone()).collect()
+    }
+
+    fn cmt_text(buf: &Buffer, number: &str) -> String {
+        let cells = cmt(buf, number);
+        cells.iter().map(|c| c.symbol()).collect()
+    }
+
+    /// NEX-268: a sync that moved a comment count shows which way, after
+    /// the number. The columns keep their place.
+    #[test]
+    fn a_count_that_moved_shows_which_way() {
+        let before = commented(normal(), &[(4807, 3), (311, 12)]);
+        let mut h = Harness::themed(toned()).no_preview().with(before);
+        let first = wide(&h);
+        assert_eq!(cmt_text(&first, "#4807"), " 3 ", "a first load");
+        assert_eq!(cmt_text(&first, "#311"), "12 ");
+        let after = commented(normal(), &[(4807, 4), (311, 11)]);
+        h.app.update(&Update::Section(after.clone()));
+        let buf = wide(&h);
+        assert_eq!(cmt_text(&buf, "#4807"), " 4⇡");
+        assert_eq!(cmt_text(&buf, "#311"), "11⇣");
+        for n in ["#1204", "#9921"] {
+            assert!(!cmt_text(&buf, n).contains(['⇡', '⇣']), "{n}");
+        }
+        let heads = |b: &Buffer| -> String {
+            let y = row(b, "CMT");
+            (0..200).map(|x| b[(x, y)].symbol()).collect()
+        };
+        assert_eq!(heads(&buf), heads(&first), "no column moved");
+        // The same read again, and a narrower list: no change of state.
+        h.app.update(&Update::Section(after));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 4⇡");
+        let narrow = h.screen(80, 24);
+        assert!(!narrow.contains(['⇡', '⇣']), "{narrow}");
+        assert_eq!(cmt_text(&wide(&h), "#311"), "11⇣");
+        // Down again: the newest move.
+        let down = commented(normal(), &[(4807, 2), (311, 11)]);
+        h.app.update(&Update::Section(down));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 2⇣");
+    }
+
+    #[test]
+    fn counts_that_moved_200x50() {
+        insta::assert_snapshot!(counted(toned()).screen(200, 50));
+    }
+
+    #[test]
+    fn counts_that_moved_80x24() {
+        insta::assert_snapshot!(counted(toned()).screen(80, 24));
+    }
+
+    #[test]
+    fn counts_that_moved_ascii() {
+        let theme = Theme::new(IconSet::Ascii, false);
+        insta::assert_snapshot!(counted(theme).screen(200, 30));
+    }
+
+    #[test]
+    fn counts_that_moved_painted() {
+        let h = counted(Theme::new(IconSet::Unicode, true));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 24));
+    }
+
+    /// Nothing is a change but a newer read of the same section: not the
+    /// pages of a first sync, another section and back, the scope, the
+    /// filter, or another account.
+    #[test]
+    fn only_a_newer_read_of_the_section_moves_a_count() {
+        let arrows = |h: &Harness| {
+            let buf = wide(h);
+            (0..30)
+                .flat_map(|y| (0..200).map(move |x| (x, y)))
+                .filter(|at| matches!(buf[*at].symbol(), "⇡" | "⇣"))
+                .count()
+        };
+        let read = |c| commented(normal(), &[(4807, c)]);
+        // The pages of a first sync.
+        let mut page = read(3);
+        page.sync = Some(SyncStatus {
+            last_synced_at_ms: None,
+            ..synced(MIN, Some("timed out"))
+        });
+        let mut h = Harness::themed(toned()).no_preview().with(page);
+        assert_eq!(arrows(&h), 0);
+        h.app.update(&Update::Section(read(4)));
+        assert_eq!(arrows(&h), 0, "a first load");
+        // Another section and back.
+        h.press(KeyCode::Tab);
+        h.app
+            .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
+        assert_eq!(arrows(&h), 0);
+        h.press(KeyCode::BackTab);
+        h.app.update(&Update::Section(read(5)));
+        assert_eq!(arrows(&h), 0, "another tab");
+        // The filter and the scope hide and show the row.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:nowhere");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        assert_eq!(arrows(&h), 0, "the filter");
+        // A read of the same section: the one change.
+        h.app.update(&Update::Section(read(6)));
+        assert_eq!(arrows(&h), 1);
+        // A row that left and came back has no count to compare.
+        let mut without = read(6);
+        without.prs.retain(|p| p.id.number != 4807);
+        h.app.update(&Update::Section(without));
+        assert_eq!(arrows(&h), 0);
+        h.app.update(&Update::Section(read(9)));
+        assert_eq!(arrows(&h), 0, "new to the list");
+        // Another account: its rows can have the same IDs.
+        h.app.update(&Update::Section(read(10)));
+        assert_eq!(arrows(&h), 1);
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        h.app.update(&Update::Section(read(11)));
+        // The preview is back: without it the list shows CMT.
+        wide(&h);
+        h.press(KeyCode::Char('p'));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), "11 ", "another account");
+    }
+
+    /// As the row's mark, the arrow stays until the user chose the row;
+    /// the arrow was on screen then, so the next key takes it.
+    #[test]
+    fn an_arrow_stays_until_its_row_was_chosen() {
+        let mut h = counted(toned());
+        h.press(KeyCode::Char('g'));
+        for _ in 0..20 {
+            let buf = wide(&h);
+            let y = row(&buf, "#4807");
+            assert_eq!(cmt_text(&buf, "#4807"), " 4⇡");
+            if buf[(0, y)].symbol() == "›" {
+                break;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 4⇡", "chosen, on screen");
+        h.press(KeyCode::Char('k'));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 4 ");
+        assert_eq!(cmt_text(&wide(&h), "#311"), "11⇣", "not chosen");
+        // A count of the chosen row moves under the cursor: it shows.
+        h.press(KeyCode::Char('j'));
+        wide(&h);
+        let more = commented(normal(), &[(4807, 7), (311, 11)]);
+        h.app.update(&Update::Section(more));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 7⇡");
+        h.press(KeyCode::Char('j'));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 7 ");
+        // A key before any frame showed it takes nothing.
+        h.press(KeyCode::Char('k'));
+        wide(&h);
+        let more = commented(normal(), &[(4807, 8), (311, 11)]);
+        h.app.update(&Update::Section(more));
+        h.press(KeyCode::Char('j'));
+        assert_eq!(cmt_text(&wide(&h), "#4807"), " 8⇡");
+    }
+
+    /// The moved count's cell is tinted as an update, fades in the same
+    /// steps, and the app asks for no frame after. With less motion or
+    /// fewer colours the arrow stays, with no fade and no timer.
+    #[test]
+    fn a_moved_counts_cell_fades_and_the_arrow_stays() {
+        use ngt_core::changes::Change;
+        use ngt_core::config::Motion;
+        let t = toned();
+        // A count that went down alone: no tint of the row's own.
+        let down = |theme| {
+            let mut h = Harness::themed(theme)
+                .no_preview()
+                .with(commented(normal(), &[(311, 12)]));
+            wide(&h);
+            let after = commented(normal(), &[(311, 11)]);
+            h.app.update(&Update::Section(after));
+            h
+        };
+        // A list too narrow for the column runs no timer.
+        let mut h = down(t);
+        h.screen(100, 24);
+        assert_eq!(h.app.next_frame_ms(), None);
+        let at = |ms| ngt_tui::fx::tint(Change::Update, NOW, ms, None, &t).colour;
+        let tints = |h: &Harness| {
+            let cells = cmt(&wide(h), "#311");
+            assert!(cells.iter().all(|c| c.bg == cells[0].bg));
+            cells[0].bg
+        };
+        assert_eq!(Some(tints(&h)), at(NOW));
+        let buf = wide(&h);
+        let y = row(&buf, "#311");
+        assert_eq!(
+            buf[(10, y)].bg,
+            ratatui::style::Color::Reset,
+            "the cell alone"
+        );
+        let mut frames = 0;
+        while let Some(next) = h.app.next_frame_ms() {
+            h.app.set_now(next);
+            let now = tints(&h);
+            let want = at(next).unwrap_or(ratatui::style::Color::Reset);
+            assert_eq!(now, want, "{next}");
+            frames += 1;
+            assert!(frames < 40, "it never goes idle");
+        }
+        assert_eq!(tints(&h), ratatui::style::Color::Reset);
+        assert_eq!(cmt_text(&wide(&h), "#311"), "11⇣");
+        for theme in [
+            toned().motion(Motion::None),
+            Theme::new(IconSet::Unicode, true),
+            Theme::new(IconSet::Unicode, false),
+        ] {
+            let h = down(theme);
+            assert_eq!(tints(&h), ratatui::style::Color::Reset);
+            assert_eq!(cmt_text(&wide(&h), "#311"), "11⇣");
+            assert_eq!(h.app.next_frame_ms(), None);
+        }
+        // Reduced: still, then off.
+        let mut h = down(toned().motion(Motion::Reduced));
+        assert_ne!(tints(&h), ratatui::style::Color::Reset);
+        h.app.set_now(NOW + ngt_tui::fx::REDUCED_MS);
+        assert_eq!(tints(&h), ratatui::style::Color::Reset);
+        assert_eq!(h.app.next_frame_ms(), None);
+    }
+
+    /// CI turned red and a comment came: the row's own tint covers the
+    /// count's cell too.
+    #[test]
+    fn a_rows_own_tint_covers_its_count() {
+        let before = commented(normal(), &[(4807, 3)]);
+        let mut h = Harness::themed(toned()).no_preview().with(before);
+        wide(&h);
+        h.app
+            .update(&Update::Section(commented(synced_again(), &[(4807, 4)])));
+        let buf = wide(&h);
+        let y = row(&buf, "#4807");
+        assert_eq!(cmt_text(&buf, "#4807"), " 4⇡");
+        let red = buf[(10, y)].bg;
+        assert_ne!(red, ratatui::style::Color::Reset);
+        assert!(cmt(&buf, "#4807").iter().all(|c| c.bg == red));
+    }
+
+    /// More counts than a handful at once: arrows, and no tints.
+    #[test]
+    fn many_counts_at_once_have_no_tint() {
+        let of = |c: u64| {
+            let mut v = normal();
+            let one = v.prs[0].clone();
+            v.prs = (0..12)
+                .map(|i| {
+                    let mut p = one.clone();
+                    p.id.number = 7_000 + i;
+                    p.pr_ref.number = 7_000 + i;
+                    p.comments_count = c;
+                    p
+                })
+                .collect();
+            v
+        };
+        let mut h = Harness::themed(toned()).no_preview().with(of(5));
+        wide(&h);
+        h.app.update(&Update::Section(of(4)));
+        let buf = wide(&h);
+        for i in 0..12 {
+            let n = format!("#{}", 7_000 + i);
+            assert_eq!(cmt_text(&buf, &n), " 4⇣");
+            // The chosen row has the selection's tone.
+            if buf[(0, row(&buf, &n))].symbol() != "›" {
+                assert_eq!(cmt(&buf, &n)[0].bg, ratatui::style::Color::Reset);
+            }
+        }
+        assert_eq!(h.app.next_frame_ms(), None);
+    }
+
+    /// A count that needs the whole column keeps it: no digit goes for
+    /// the arrow.
+    #[test]
+    fn a_count_with_no_room_keeps_its_digits() {
+        let of = |c| commented(normal(), &[(4807, c)]);
+        let mut h = Harness::themed(toned()).no_preview().with(of(123_456));
+        wide(&h);
+        h.app.update(&Update::Section(of(123_457)));
+        // At its cap the column has the digits alone; with room to spare
+        // it has the arrow's cell too.
+        let mut three = Harness::themed(toned()).no_preview().with(of(100));
+        wide(&three);
+        three.app.update(&Update::Section(of(101)));
+        assert!(three.screen(142, 30).contains(" 101⇡ "));
+        for (cols, want) in [(142, " 123457 "), (200, " 123457⇡ ")] {
+            let backend = h.drawn(cols, 30);
+            let buf = backend.buffer();
+            let y = row(buf, "#4807");
+            let line: String = (0..cols).map(|x| buf[(x, y)].symbol()).collect();
+            assert!(line.contains(want), "{cols}: {line}");
+        }
+    }
+
     /// NEX-412: a new conflict through GitHub's UNKNOWN escalates the
     /// list row too (MERGEABLE, UNKNOWN, CONFLICTING for one head). With
     /// a push in between, only the push is a change: an update.

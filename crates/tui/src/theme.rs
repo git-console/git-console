@@ -83,6 +83,11 @@ pub struct Icons {
     pub hidden: &'static str,
     /// A row a sync changed, until it is selected (NEX-255).
     pub mark: &'static str,
+    /// After a count that went up, and one that went down (NEX-268). `⇡`
+    /// and `⇣`, not the mockup's `↑` and `↓`, which are East Asian
+    /// Ambiguous.
+    pub up: &'static str,
+    pub down: &'static str,
     /// A bar per hour (NEX-262), from none (a space) to the most. The
     /// unicode blocks are East Asian Ambiguous: the one exception to
     /// NEX-55, chosen by the founder (ADR 0005).
@@ -168,6 +173,8 @@ impl Icons {
             wrapped: "↪",
             hidden: "◌",
             mark: "✦",
+            up: "⇡",
+            down: "⇣",
             bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
             not_read: "⋅",
             same_issue: "≃",
@@ -228,6 +235,8 @@ impl Icons {
                 wrapped: ">",
                 hidden: "%",
                 mark: "*",
+                up: "^",
+                down: "v",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
                 not_read: "?",
                 same_issue: "~",
@@ -1396,6 +1405,8 @@ mod tests {
                 i.folded,
                 i.unfolded,
                 i.hidden,
+                i.up,
+                i.down,
                 i.star,
                 i.path.done,
                 i.path.now,
@@ -1642,6 +1653,8 @@ mod tests {
                 i.hidden,
                 i.not_read,
                 i.mark,
+                i.up,
+                i.down,
                 i.rail_track,
                 i.rail_both,
                 i.partly,

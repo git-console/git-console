@@ -3856,6 +3856,70 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     fading("ci view: fading checks", &mut app, &mut term);
 }
 
+/// NEX-268: every comment count of the full list moved: the sync and each
+/// key with the arrows on screen fit the budget. Then 8 counts moved: each
+/// frame of their fade, with a key.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_moved_counts_of_a_full_list_repaint_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_background(
+        Some(ngt_tui::theme::Background::Dark),
+        Some(ngt_tui::theme::Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        }),
+    );
+    // Without the preview the list shows CMT.
+    app.handle_key(KeyEvent::from(KeyCode::Char('p')));
+    let rows = |more: u64, moved: u64| {
+        let prs = (0..ngt_core::session::LIST_LIMIT as u64).map(|i| {
+            let mut p = queue::pr(i);
+            p.comments_count += if i < moved { more } else { 0 };
+            p
+        });
+        queue::review_queue(prs.collect())
+    };
+    let all = u64::MAX;
+    app.update(&rows(0, all));
+    let arrivals: Vec<Duration> = (1..=20)
+        .map(|n| {
+            let read = rows(n % 2 + 1, all);
+            let start = Instant::now();
+            app.update(&read);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let shown = check.backend().to_string();
+    let arrows = shown.matches(['⇡', '⇣']).count();
+    assert!(arrows > 30, "{arrows} arrows on screen");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("moved counts: arrival", arrivals);
+    within_budget("moved counts: key to frame", times);
+    // 8 counts went down: their cells fade.
+    app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+    app.update(&rows(9, 8));
+    app.update(&rows(8, 8));
+    fading("moved counts: fading", &mut app, &mut term);
+}
+
 /// NEX-268: the badge pulses over the full list: each frame of the pulse,
 /// with a key, fits the budget.
 #[test]

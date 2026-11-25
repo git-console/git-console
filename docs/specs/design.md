@@ -34,7 +34,7 @@ contract where the two differ; the table says where.
 | `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back`; moved code (D7) built, with the rule of the spike, not git's; Viewed writes (D3) built: the dialog opens after the diff left, so Esc keeps the marks, not `esc stay` |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
-| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label, the main red badge (NEX-292) and its pulse (NEX-268); count marks and the OS motion setting are NEX-268 |
+| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label, the main red badge (NEX-292) its pulse and the count arrows (NEX-268); the OS motion setting is NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line (since NEX-385 the Journey line) |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
@@ -2318,6 +2318,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the change, so a late frame, a scrolled row and the test clock agree,
   and the view knows the selection and where a row moved; the planned
   effects are all colour over time on known cells.
+- Built in the PR list (NEX-268): a comment count (CMT) that a sync moved
+  has `⇡` or `⇣` after it (ascii `^` `v`), in the accent, until the user
+  chose the row with the arrow on screen; the next key takes it. Not the
+  mockup's `↑` and `↓`, which are East Asian Ambiguous. Core compares two
+  stored reads of the section by the PR's ID (`changes::comments`): a
+  first load, another section, a row new to the list, the scope, the
+  filter and another account move no count, and a count that one read does
+  not know has no arrow (`changes::count`). Its cell has the update tint,
+  which starts at the first frame that draws it; a row's own tint covers
+  it, and more than 8 counts at once have none. Reduced motion holds the
+  tint and drops it; with `"none"`, or without the colours, the arrow
+  alone stays. The column keeps a cell for the arrow, so no column moves;
+  a count that needs that cell keeps its digits and shows no arrow. A list
+  too narrow for CMT shows none. An arrow does not hold the rows' order:
+  only the marks do. No other list shows comments, failed checks, open
+  threads or reactions as a count of a row. The PR view and the preview
+  show such counts in words, and have no marks (NEX-409).
 - A fade has 8 eased steps and draws about 8 frames. A frame timer runs
   only while an effect runs. The last step is the row's normal style.
 - Rows do not re-sort under the user while marks are pending (built,
