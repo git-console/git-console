@@ -641,6 +641,9 @@ pub enum Update {
     NextFailed {
         problem: String,
     },
+    /// What is followed (NEX-438). Until the first one nothing is known of
+    /// it, and no view offers it.
+    Followed(std::sync::Arc<crate::followed::FollowedView>),
     /// Viewed marks ready to confirm (NEX-297).
     ViewedPrepared(Box<crate::viewed::Plan>),
     /// Viewed marks that did not reach the host: the PR moved, the read
@@ -867,6 +870,7 @@ impl Update {
             Self::DiffSearched { .. } => "DiffSearched",
             Self::Next { .. } => "Next",
             Self::NextFailed { .. } => "NextFailed",
+            Self::Followed(_) => "Followed",
             Self::JobLogFailed { .. } => "JobLogFailed",
             Self::LandingRuns(_) => "LandingRuns",
             Self::LandingRunsFailed { .. } => "LandingRunsFailed",

@@ -144,6 +144,25 @@ const VIEWS: &[View] = &[
         slack: 0,
     },
     View {
+        name: "following",
+        open: following,
+        fill: fill_following,
+        narrow: None,
+        sixth: None,
+        tabs: Some(Tabs {
+            away: KeyCode::Char('1'),
+            there: nothing,
+            back: KeyCode::Char('3'),
+        }),
+        opens: Some(nothing),
+        names: "1030",
+        empty: "Nothing is followed",
+        prs: true,
+        slash: false,
+        tail: false,
+        slack: 0,
+    },
+    View {
         name: "landed",
         open: landed,
         fill: fill_landed,
@@ -598,6 +617,22 @@ fn next_shown(ids: &[u64]) -> ngt_core::next::Shown {
 
 fn fill_next(h: &mut Harness, ids: &[u64]) {
     super::next_view::answered(h, next_shown(ids), false, None);
+}
+
+fn following() -> Harness {
+    let mut h = under();
+    super::following_tab::sent(&mut h, Vec::new(), None);
+    pressed(h, "F")
+}
+
+fn followed(ids: &[u64]) -> Vec<ngt_core::followed::FollowedRow> {
+    (ids.iter().enumerate())
+        .map(|(at, n)| super::following_tab::in_review(1000 + n, &token(*n), at as i64 * MIN))
+        .collect()
+}
+
+fn fill_following(h: &mut Harness, ids: &[u64]) {
+    super::following_tab::sent(h, followed(ids), Some(NOW - 3 * MIN));
 }
 
 fn landed() -> Harness {
@@ -1717,7 +1752,7 @@ impl Shot {
     }
 }
 
-/// Rule 11: the status place holds an age.
+/// Rule 11: the status place holds an age, or says that it is not known.
 fn aged(s: &Shot) -> Result<(), String> {
     let status = s.status();
     let age = status.split_whitespace().any(|w| {
@@ -1727,7 +1762,7 @@ fn aged(s: &Shot) -> Result<(), String> {
             && digits.chars().all(|c| c.is_ascii_digit())
             && ["s", "m", "h", "d", "w", "mo", "y"].contains(&unit)
     });
-    (age || status.contains("just now"))
+    (age || status.contains("just now") || status.contains("age not known"))
         .then_some(())
         .ok_or_else(|| format!("no age in {status:?}\n{}", s.text()))
 }
@@ -1755,6 +1790,11 @@ fn fail_read(v: &View, h: &mut Harness) {
         }
         "triage" => Update::TriageFailed(message()),
         "next" => Update::NextFailed { problem: message() },
+        "following" => {
+            let mut view = super::following_tab::view(followed(&items()), Some(NOW - 20 * MIN));
+            view.problem = Some(message());
+            Update::Followed(Arc::new(view))
+        }
         "landed" | "health" => Update::LandedFailed {
             filter: Default::default(),
             message: message(),
@@ -1996,8 +2036,18 @@ fn breaks(
 
 /// The views whose preview takes the place of `preview::place`.
 const PANED: &[&str] = &[
-    "list", "issues", "triage", "next", "landed", "health", "activity", "by PR", "search",
-    "ci board", "overlap",
+    "list",
+    "issues",
+    "triage",
+    "next",
+    "following",
+    "landed",
+    "health",
+    "activity",
+    "by PR",
+    "search",
+    "ci board",
+    "overlap",
 ];
 
 /// Checks with nothing to say with the pane on: one shows it itself, and
@@ -2457,7 +2507,16 @@ fn p_says_when_there_is_no_room_for_the_preview() {
         }
     }
     for name in [
-        "list", "landed", "activity", "next", "search", "overlap", "ci board", "issues", "triage",
+        "list",
+        "landed",
+        "activity",
+        "next",
+        "following",
+        "search",
+        "overlap",
+        "ci board",
+        "issues",
+        "triage",
     ] {
         assert!(said.contains(&name), "{name}: {said:?}");
     }
@@ -2513,6 +2572,8 @@ const LETTER_EXCEPTIONS: &[(&str, char, &str)] = &[
     ("triage", 'i', "needs info"),
     ("triage", 'l', "labels"),
     ("next", 'i', "since you looked"),
+    // Its tab: one table of keys.
+    ("following", 'i', "since you looked"),
     // A landing with no PR, or a red one: its runs (NEX-290, NEX-335).
     ("landed", 'C', "runs  "),
     ("landed", 'i', "the issue it closes"),

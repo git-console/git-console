@@ -66,10 +66,12 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
         MainCi::Failed => Cell::Off,
         MainCi::NotKnown => Cell::Unknown,
     });
-    // An old fact keeps the last standing; its age is in the words.
-    let unknown = match &s.track {
-        Track::Unknown(Unknown::Old { .. }) | Track::On | Track::Off(_) => false,
-        Track::Unknown(_) => true,
+    // Old facts keep the last standing; their age is in the words.
+    let unknown = matches!(s.track, Track::Unknown(_));
+    // A release with no name that is not known is no release.
+    let now = match (s.stage, &s.release) {
+        (Stage::Released, None) if unknown => CELLS - 1,
+        _ => now,
     };
     std::array::from_fn(|i| match (off, ci) {
         (Some(off), _) if i == off => Cell::Off,
@@ -105,17 +107,32 @@ pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
 }
 
 /// Where a change stands, in the long words when `cols` holds them, else
-/// in the short ones, cut. Host texts are cleaned.
+/// in the short ones, cut. Old facts say their age, which is cut last.
+/// Host texts are cleaned.
 pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -> String {
-    let (long, short) = both(standing, now_ms);
+    let (long, short) = both(standing);
+    let cut = |s: &str, cols| fit(s, cols, t.icons.ellipsis).trim_end().to_owned();
+    let Some(at) = standing.and_then(|s| s.old_ms) else {
+        return if width(&long) <= cols {
+            long
+        } else {
+            cut(&short, cols)
+        };
+    };
+    let age = ago(now_ms, at);
+    let long = format!("{long} · as of {age}");
     if width(&long) <= cols {
         return long;
     }
-    fit(&short, cols, t.icons.ellipsis).trim_end().to_owned()
+    let age = format!("({age})");
+    match cols.checked_sub(width(&age) + 1) {
+        Some(room) if room > 1 => format!("{} {age}", cut(&short, room)),
+        _ => cut(&age, cols),
+    }
 }
 
-/// The long words and the short ones.
-fn both(standing: Option<&Standing>, now_ms: i64) -> (String, String) {
+/// The long words and the short ones, of any age.
+fn both(standing: Option<&Standing>) -> (String, String) {
     let same = |s: &str| (s.to_owned(), s.to_owned());
     let pair = |long: &str, short: &str| (long.to_owned(), short.to_owned());
     let Some(s) = standing else {
@@ -138,19 +155,24 @@ fn both(standing: Option<&Standing>, now_ms: i64) -> (String, String) {
     match &s.track {
         Track::On => stage(),
         Track::Off(why) => off(why, s, stage()),
-        Track::Unknown(Unknown::Old { as_of_ms }) => {
-            let (long, short) = stage();
-            let age = ago(now_ms, *as_of_ms);
-            (format!("{long} · as of {age}"), format!("{short} ({age})"))
+        Track::Unknown(why) => {
+            let why = match why {
+                Unknown::NotRead => same(journey::Why::NotRead.words()),
+                Unknown::NotSynced => pair(journey::Why::NotSynced.words(), "main not synced"),
+                Unknown::NotLanded => pair(journey::Why::NotLanded.words(), "not in :landed"),
+                Unknown::Cut => pair(journey::Why::Cut.words(), "not all read"),
+                Unknown::Hidden => pair("hidden from this token", "hidden"),
+                Unknown::ReleaseNotKnown => same("release not known"),
+            };
+            // A release that is known stays: the rest of it is not.
+            match (s.stage, &s.release) {
+                (Stage::Released, Some(_)) => {
+                    let (long, short) = stage();
+                    (format!("{long} · {}", why.1), format!("{short} ?"))
+                }
+                _ => why,
+            }
         }
-        Track::Unknown(why) => match why {
-            Unknown::NotRead | Unknown::Old { .. } => same(journey::Why::NotRead.words()),
-            Unknown::NotSynced => pair(journey::Why::NotSynced.words(), "main not synced"),
-            Unknown::NotLanded => pair(journey::Why::NotLanded.words(), "not in :landed"),
-            Unknown::Cut => pair(journey::Why::Cut.words(), "not all read"),
-            Unknown::Hidden => pair("hidden from this token", "hidden"),
-            Unknown::ReleaseNotKnown => same("release not known"),
-        },
     }
 }
 
@@ -244,6 +266,7 @@ mod tests {
             ci: MainCi::Passed,
             since_ms: None,
             as_of_ms: Some(NOW - 2 * 3_600_000),
+            old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
         }
     }
@@ -268,17 +291,24 @@ mod tests {
             off(Stage::Review, Off::Conflict),
             off(Stage::Queue, Off::Blocked(Blocker::BehindBase)),
             unknown(Stage::Review, Unknown::NotRead),
-            unknown(
-                Stage::Queue,
-                Unknown::Old {
-                    as_of_ms: NOW - 2 * 3_600_000,
-                },
-            ),
+            Standing {
+                old_ms: Some(NOW - 2 * 3_600_000),
+                ..at(Stage::Queue, Track::On)
+            },
+            Standing {
+                old_ms: Some(NOW - 2 * 3_600_000),
+                ..off(Stage::Unreleased, Off::Reverted(None))
+            },
             unknown(Stage::MainCi, Unknown::NotSynced),
             unknown(Stage::MainCi, Unknown::NotLanded),
             unknown(Stage::Review, Unknown::Cut),
             unknown(Stage::Review, Unknown::Hidden),
             unknown(Stage::Unreleased, Unknown::ReleaseNotKnown),
+            unknown(Stage::Released, Unknown::ReleaseNotKnown),
+            Standing {
+                release: None,
+                ..unknown(Stage::Released, Unknown::ReleaseNotKnown)
+            },
         ]);
         for stage in [Stage::Unreleased, Stage::Released] {
             for ci in [MainCi::Failed, MainCi::NoChecks, MainCi::NotKnown] {
@@ -312,7 +342,8 @@ mod tests {
                         (Stage::Unreleased | Stage::Released, ci) => ci.as_str(),
                         _ => "",
                     };
-                    format!("{} {why} {ci}", s.stage.as_str())
+                    let old = if s.old_ms.is_some() { "old" } else { "" };
+                    format!("{} {why} {ci}{old}", s.stage.as_str())
                 },
             );
             format!(
@@ -326,6 +357,22 @@ mod tests {
             .map(|s| row(Some(s)))
             .chain([row(None)])
             .collect()
+    }
+
+    /// The age of old facts is cut last: it shows in each room that holds
+    /// it and one word's start.
+    #[test]
+    fn the_age_of_old_facts_is_cut_last() {
+        let t = Theme::new(IconSet::Unicode, false);
+        for mut s in every() {
+            s.old_ms = Some(NOW - 2 * 3_600_000);
+            for cols in 12..60 {
+                let said = words(Some(&s), cols, NOW, &t);
+                assert!(width(&said) <= cols, "{cols}: {said}");
+                let age = said.ends_with("(2h ago)") || said.ends_with("as of 2h ago");
+                assert!(age, "{cols}: {said}");
+            }
+        }
     }
 
     /// Every standing: its cells, its long words and its short ones.

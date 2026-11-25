@@ -3,7 +3,8 @@
 //! session syncs the three built-in searches when they are stale, and on
 //! `r`. `z` snoozes the chosen PR until its head, CI or review changes.
 //! Two tabs, with the PR list's tab keys (NEX-158): what waits on me, and
-//! the snoozed PRs, where `z` wakes one. `Z` switches too. Stale review
+//! the snoozed PRs, where `z` wakes one. `Z` switches too. A third one,
+//! what is followed, once the session sent it (NEX-438, `following`). Stale review
 //! requests fold into one line at their lane's end; `l` and `h` unfold
 //! and fold them (NEX-341).
 
@@ -12,6 +13,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::changes::Change;
+use ngt_core::followed::What;
 use ngt_core::links::Issue;
 use ngt_core::merge::Blocker;
 use ngt_core::next::{IssueRow, Lane, NextRow, Reason, Shown};
@@ -28,6 +30,7 @@ use ratatui::widgets::Paragraph;
 use super::columns::{self, Col, Grid, Repos, TITLE_GOOD, TITLE_MIN};
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::following::{self, Following};
 use super::form;
 use super::landed::TITLE_CAP;
 use super::rows::{Gone, Kind, Places, Rows};
@@ -41,7 +44,7 @@ use crate::subject::Subject;
 
 pub const NAME: &str = "Next";
 
-const KEYS: &[Entry] = &[
+const KEYS_2: [Entry; XRAY + 1] = [
     Entry {
         keys: &[
             Key::char('j'),
@@ -187,6 +190,25 @@ const KEYS: &[Entry] = &[
     crate::keys::XRAY,
 ];
 
+/// The keys with the third tab, which is there once the session sent what
+/// is followed (NEX-438).
+const KEYS_3: &[Entry] = &{
+    let mut keys = KEYS_2;
+    keys[TABS] = Entry {
+        keys: &[
+            Key::plain(KeyCode::Tab),
+            Key::plain(KeyCode::BackTab),
+            Key::char('1'),
+            Key::char('2'),
+            Key::char('3'),
+        ],
+        hint: "tab/1-3",
+        label: "waiting/snoozed/following",
+        ..keys[TABS]
+    };
+    keys
+};
+
 const MOVE: usize = 0;
 const OPEN: usize = 1;
 const SNOOZE: usize = 2;
@@ -319,6 +341,19 @@ impl Place {
             p => p.kind(),
         }
     }
+}
+
+/// The tabs, in the order of their digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    Waiting,
+    Snoozed,
+    /// Only once the session sent what is followed.
+    Following,
+}
+
+impl Tab {
+    const ALL: [Self; 3] = [Self::Waiting, Self::Snoozed, Self::Following];
 }
 
 /// What the cursor is on: a PR, or one of its group lines, or an issue.
@@ -679,6 +714,8 @@ fn issue_why_width(row: &IssueRow) -> usize {
 
 /// Its `Component::view_key`.
 pub const VIEW_KEY: &str = "next";
+/// The same, for the view that `F` opened.
+const FOLLOWING_KEY: &str = "next following";
 
 pub struct NextView {
     /// The viewer's login.
@@ -686,10 +723,14 @@ pub struct NextView {
     shown: Option<Arc<Shown>>,
     syncing: bool,
     problem: Option<String>,
-    /// The snoozed tab is on screen, not the queue.
-    snoozed: bool,
-    /// Where the user was in each tab, snoozed or not (NEX-257).
-    places: Places<bool, Pick>,
+    tab: Tab,
+    /// `F` opened it, and no tab was chosen since.
+    by_f: bool,
+    /// Where the user was in the queue and the snoozed (NEX-257).
+    places: Places<Tab, Pick>,
+    /// What is followed (NEX-438), with its own cursor. `None` until the
+    /// session sent it: there is no such tab then.
+    followed: Option<Following>,
     /// The lines under the column heads, built with the rows.
     layout: Vec<Place>,
     /// The chosen line and the scroll (NEX-441).
@@ -725,7 +766,7 @@ pub struct NextView {
     /// were measured for; `None`: the rows or the scope changed since
     /// (#643).
     widest: Widest,
-    measured: Option<(bool, bool)>,
+    measured: Option<(Tab, bool)>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
     /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
@@ -986,10 +1027,10 @@ impl NextView {
 
     /// The tab's rows of YOUR ISSUES, before the filter (NEX-426).
     fn tab_issues(&self) -> &[IssueRow] {
-        match &self.shown {
-            Some(s) if self.snoozed => &s.snoozed_issues,
-            Some(s) => &s.queue.issues,
-            None => &[],
+        match (&self.shown, self.tab) {
+            (Some(s), Tab::Waiting) => &s.queue.issues,
+            (Some(s), Tab::Snoozed) => &s.snoozed_issues,
+            (None, _) | (_, Tab::Following) => &[],
         }
     }
 
@@ -1042,13 +1083,21 @@ impl NextView {
         self
     }
 
+    /// The view that `F` opens.
+    pub fn for_followed(mut self) -> Self {
+        self.by_f = true;
+        self
+    }
+
     pub fn new() -> Self {
         Self {
             me: None,
             shown: None,
             syncing: false,
             problem: None,
-            snoozed: false,
+            tab: Tab::Waiting,
+            by_f: false,
+            followed: None,
             places: Places::default(),
             layout: Vec::new(),
             list: Rows::default(),
@@ -1100,16 +1149,75 @@ impl NextView {
 
     /// The tab's rows, before the filter.
     fn tab_rows(&self) -> &[NextRow] {
-        match &self.shown {
-            Some(s) if self.snoozed => &s.snoozed,
-            Some(s) => &s.queue.rows,
-            None => &[],
+        match (&self.shown, self.tab) {
+            (Some(s), Tab::Waiting) => &s.queue.rows,
+            (Some(s), Tab::Snoozed) => &s.snoozed,
+            (None, _) | (_, Tab::Following) => &[],
         }
+    }
+
+    fn snoozed(&self) -> bool {
+        self.tab == Tab::Snoozed
+    }
+
+    /// The Following tab, when it is on screen.
+    fn following(&self) -> Option<&Following> {
+        self.followed
+            .as_ref()
+            .filter(|_| self.tab == Tab::Following)
+    }
+
+    /// The tab beside the one on screen, of those that are there.
+    fn beside(&self, next: bool) -> Tab {
+        let n = if self.followed.is_some() { 3 } else { 2 };
+        let at = self.tab as usize;
+        Tab::ALL[(at + if next { 1 } else { n - 1 }) % n]
+    }
+
+    /// A key of the Following tab; `None`: it is the same in each tab.
+    fn run_following(&mut self, index: usize, code: KeyCode) -> Option<Action> {
+        let f = self.followed.as_mut()?;
+        if matches!(index, MOVE | ENDS | PAGE) {
+            f.moves(code);
+            return Some(Action::Consumed);
+        }
+        let row = f.chosen()?;
+        Some(match index {
+            OPEN => match &row.what {
+                What::Pr(..) => f.subject().pr?.open(Goal::Pr),
+                What::Issue(id, issue) => Action::OpenIssue(
+                    Box::new(ngt_core::grammar::IssueTarget::Id(id.clone())),
+                    issue.clone(),
+                ),
+            },
+            BROWSE => Action::Send(Command::Browse(following::page(row))),
+            DIFF | CHECKS | XRAY => {
+                self.note = following::no_fix(row).map(super::status::Message::info);
+                Action::Consumed
+            }
+            _ => return None,
+        })
+    }
+
+    fn go_to_tab(&mut self, tab: Tab) {
+        if tab == self.tab {
+            return;
+        }
+        let under = super::rows::under(self.query.as_ref().map(FilterLine::text), &self.scope);
+        self.places.leave(self.tab, self.list.park(), under.clone());
+        self.tab = tab;
+        self.list = Rows::default();
+        let mut gone = Gone::Place;
+        if let Some((place, g)) = self.places.back(&tab, &under) {
+            self.list.restore(place);
+            gone = g;
+        }
+        self.refilter(gone);
     }
 
     /// The tab's rows in the scope (NEX-321), before the `/` filter.
     fn tab_held(&self) -> usize {
-        if self.snoozed {
+        if self.snoozed() {
             self.held.1
         } else {
             self.held.0
@@ -1122,7 +1230,7 @@ impl NextView {
         let n = self.outside;
         let hidden = self.scope.scope().filter(|_| n > 0).map(|s| {
             let label = clean(s.label());
-            if self.snoozed {
+            if self.snoozed() {
                 format!("{n} more snoozed outside scope {label}")
             } else {
                 let wait = if n == 1 { "waits" } else { "wait" };
@@ -1191,13 +1299,13 @@ impl NextView {
         // The columns fit the tab's rows under the scope, not what `/`
         // or a fold shows of them (#643).
         let scoped = scope.is_some();
-        if self.measured != Some((self.snoozed, scoped)) {
+        if self.measured != Some((self.tab, scoped)) {
             let widest = Widest::of(
                 self.tab_rows().iter().filter(|r| held(r)),
                 self.tab_issues().iter().filter(|r| held_issue(r)),
             );
             self.widest = widest;
-            self.measured = Some((self.snoozed, scoped));
+            self.measured = Some((self.tab, scoped));
         }
         self.held = self.shown.as_ref().map_or((0, 0), |s| {
             (
@@ -1213,12 +1321,12 @@ impl NextView {
         let all = self.tab_rows();
         passing.sort_by_key(|&i| (all[i].lane(), all[i].stale));
         // The queue's stale requests fold into one line until `l`.
-        let stale = if self.snoozed {
+        let stale = if self.snoozed() {
             0
         } else {
             passing.iter().filter(|&&i| all[i].stale).count()
         };
-        let fold = !self.snoozed && !self.unfolded;
+        let fold = !self.snoozed() && !self.unfolded;
         let folded: Vec<usize> = passing
             .iter()
             .copied()
@@ -1421,7 +1529,7 @@ impl NextView {
             let text = Span::styled(queue.join(" · "), t.muted);
             lines.extend(fact(label, vec![text], cols, t));
         }
-        if self.snoozed {
+        if self.snoozed() {
             lines.extend(fact(
                 "Snoozed",
                 vec![Span::styled(
@@ -1761,7 +1869,7 @@ impl NextView {
             let text = Span::styled(lane.join(" · "), t.muted);
             lines.extend(fact(label, vec![text], cols, t));
         }
-        if self.snoozed {
+        if self.snoozed() {
             lines.extend(fact(
                 "Snoozed",
                 vec![Span::styled(
@@ -2032,8 +2140,45 @@ impl NextView {
         self.refilter(Gone::Place);
     }
 
+    /// The tabs, as landed's (founder, 2026-11-02): one helper. They count
+    /// the rows in the scope (NEX-321).
+    fn tabs(&self, t: &crate::theme::Theme) -> Vec<super::tabs::Tab<'static>> {
+        let tab = |name, count| super::tabs::Tab {
+            name,
+            count,
+            tone: t.muted,
+            short: false,
+        };
+        // A search that never synced may hold PRs that wait on me: the
+        // count is not known, never 0 (NEX-231).
+        let read = self.shown.is_some();
+        let count = |n: usize, known: bool| match known {
+            true => n.to_string(),
+            false => t.icons.unknown.to_owned(),
+        };
+        let waiting = count(self.held.0, read && self.unread_searches().0 == 0);
+        let mut out = vec![
+            tab("Waiting on me", waiting),
+            tab("Snoozed", count(self.held.1, read)),
+        ];
+        if let Some(f) = &self.followed {
+            let held = f.held();
+            out.push(tab("Following", count(held.unwrap_or(0), held.is_some())));
+        }
+        out
+    }
+
     fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
+        if let Some(f) = self.following() {
+            let tabs = self.tabs(t);
+            let at = self.tab as usize;
+            let mut out = vec![super::tabs::line(t, &tabs, at, f.more(t), cols)];
+            // Why the pass failed, and why the last sync did (`r`).
+            let why = f.problem().into_iter().chain(self.problem.as_deref());
+            out.extend(why.map(|p| super::form::failed(p, t)));
+            return out;
+        }
         let Some(s) = &self.shown else {
             // Nothing read yet: no count, which would claim 0 PRs.
             let mut out = vec![Line::styled(
@@ -2046,35 +2191,13 @@ impl NextView {
             return out;
         };
         let q = &s.queue;
-        // A search that never synced may hold PRs that wait on me: the
-        // count is not known, never 0 (NEX-231).
         let (unread, searches) = self.unread_searches();
-        let waiting = if unread > 0 {
-            t.icons.unknown.to_owned()
-        } else {
-            self.held.0.to_string()
-        };
-        // The tabs, as landed's (founder, 2026-11-02): one helper. They
-        // count the rows in the scope (NEX-321).
-        let tabs = [
-            super::tabs::Tab {
-                name: "Waiting on me",
-                count: waiting,
-                tone: t.muted,
-                short: false,
-            },
-            super::tabs::Tab {
-                name: "Snoozed",
-                count: self.held.1.to_string(),
-                tone: t.muted,
-                short: false,
-            },
-        ];
+        let tabs = self.tabs(t);
         let mut spans = Vec::new();
-        if self.snoozed {
+        if self.snoozed() {
             spans.push(Span::raw(" · each comes back when it changes"));
         }
-        if !self.snoozed && unread > 0 {
+        if !self.snoozed() && unread > 0 {
             spans.push(Span::styled(
                 format!(" · {unread} of {searches} searches not read yet"),
                 t.warn,
@@ -2134,25 +2257,24 @@ impl NextView {
             }
         }
         let old = q.old_facts(ctx.now_ms);
-        if !self.snoozed && old > 0 {
+        if !self.snoozed() && old > 0 {
             spans.push(Span::styled(format!(" · {old} with old facts"), t.warn));
         }
         // NEX-255: a read changed too many rows to tint them.
-        if !self.snoozed && self.burst && !self.marks.is_empty() {
+        if !self.snoozed() && self.burst && !self.marks.is_empty() {
             spans.push(Span::styled(
                 format!(" · {} {} new", t.icons.mark, self.marks.len()),
                 t.new,
             ));
         }
         let unseen = q.not_seen();
-        if !self.snoozed && unseen > 0 {
+        if !self.snoozed() && unseen > 0 {
             spans.push(Span::styled(
                 format!(" · {unseen} not in last sync"),
                 t.warn,
             ));
         }
-        let on = usize::from(self.snoozed);
-        let mut out = vec![super::tabs::line(t, &tabs, on, spans, cols)];
+        let mut out = vec![super::tabs::line(t, &tabs, self.tab as usize, spans, cols)];
         // The header says it failed; here is why.
         if let Some(p) = &self.problem {
             out.push(super::form::failed(p, t));
@@ -2224,12 +2346,20 @@ impl Component for NextView {
     }
 
     fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
-        self.query
-            .as_ref()
-            .is_some_and(|q| scope.asked_outside(q.applied()))
+        // The `/` filter is of the other tabs.
+        self.tab != Tab::Following
+            && self
+                .query
+                .as_ref()
+                .is_some_and(|q| scope.asked_outside(q.applied()))
     }
 
     fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+        if let Some(f) = self.following() {
+            let mut tally = ngt_core::scope::Tally::new(std::iter::empty());
+            f.all().for_each(|(repo, who)| tally.add(repo, who));
+            return Some(tally);
+        }
         self.shown.as_ref()?;
         let filter = self.query.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
@@ -2264,7 +2394,11 @@ impl Component for NextView {
 
     /// `d`, `C` and `T` on an issue row with no fix read say why.
     fn answers(&self, index: usize) -> bool {
-        matches!(index, DIFF | CHECKS | XRAY) && !self.typing() && self.chosen_issue().is_some()
+        let no_pr = self.chosen_issue().is_some()
+            || self
+                .following()
+                .is_some_and(|f| f.chosen().is_some_and(|r| r.pr().is_none()));
+        matches!(index, DIFF | CHECKS | XRAY) && !self.typing() && no_pr
     }
 
     /// The chosen row and the rows ahead of it (NEX-94, #460): `:next`
@@ -2290,6 +2424,10 @@ impl Component for NextView {
     /// The chosen row's PR from the cache, when the preview shows
     /// (founder, 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
+        if let Some(f) = self.following() {
+            let want = f.below().want();
+            return self.pane.wants(Some(want));
+        }
         // An issue row's pane reads nothing: its top block is the row's.
         if self.chosen_issue().is_some() {
             return None;
@@ -2315,6 +2453,13 @@ impl Component for NextView {
     /// long the oldest review request waits, and the filter. A search
     /// never synced may hold more: its count is `?`, its wait not known.
     fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        if let Some(f) = self.following() {
+            let known = |fact: Option<String>| fact.unwrap_or_else(|| NOT_KNOWN.to_owned());
+            return vec![
+                Fact::new("showing", known(f.showing())),
+                Fact::new("track", known(f.track())),
+            ];
+        }
         let filter = filter_fact(self.query.as_ref().map(FilterLine::text));
         let Some(_) = &self.shown else {
             return vec![
@@ -2335,7 +2480,7 @@ impl Component for NextView {
             0 => String::new(),
             n => format!(", {n} outside"),
         };
-        let showing = match (self.matched(), self.snoozed) {
+        let showing = match (self.matched(), self.snoozed()) {
             // The tab counts the snoozed: a value has 20 to 28 cells.
             (n, false) if n == self.tab_held() && self.outside > 0 => {
                 format!("{waiting} waiting{outside}")
@@ -2391,11 +2536,17 @@ impl Component for NextView {
         }
     }
 
+    /// `F`'s own place until the user chooses a tab: `-` and Esc leave it
+    /// as any other view, and `Q` opens the queue as it was left.
     fn view_key(&self) -> Option<String> {
-        Some(VIEW_KEY.to_owned())
+        let key = if self.by_f { FOLLOWING_KEY } else { VIEW_KEY };
+        Some(key.to_owned())
     }
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        if let Some(f) = self.following() {
+            return f.chosen_pr();
+        }
         self.chosen().map(|r| &r.pr)
     }
 
@@ -2414,12 +2565,18 @@ impl Component for NextView {
     /// `d`, `C` and `T` keep their cells on an issue row with no fix
     /// (NEX-441), while a PR row or one with a fix is shown.
     fn reserved(&self, index: usize) -> bool {
+        if let Some(f) = self.following() {
+            return matches!(index, DIFF | CHECKS | XRAY) && f.any_pr();
+        }
         matches!(index, DIFF | CHECKS | XRAY)
             && self.here().is_some()
             && (!self.passing.is_empty() || self.any_fix)
     }
 
     fn subject(&self) -> Subject<'_> {
+        if let Some(f) = self.following() {
+            return f.subject();
+        }
         match self.chosen_issue() {
             Some(row) => Subject::of_issue(&row.issue),
             None => self
@@ -2433,10 +2590,23 @@ impl Component for NextView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        KEYS
+        match self.followed {
+            Some(_) => KEYS_3,
+            None => &KEYS_2,
+        }
     }
 
     fn available(&self, index: usize) -> bool {
+        if let Some(f) = self.following() {
+            return match index {
+                SYNC | TABS | SWITCH => true,
+                PREVIEW => self.pane.room(),
+                SCROLL_PREVIEW => self.pane.on() && f.chosen().is_some(),
+                MOVE | ENDS | PAGE | OPEN | BROWSE | COPY => f.chosen().is_some(),
+                // A filter, a snooze and a fold are of the queue's rows.
+                _ => false,
+            };
+        }
         match index {
             SYNC | TABS | SWITCH | FILTER | FACETS => true,
             FOLD => self.stale > 0,
@@ -2478,12 +2648,22 @@ impl Component for NextView {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         let done = self.key(key);
         self.chosen_is_seen();
+        if let Some(f) = self
+            .followed
+            .as_mut()
+            .filter(|_| self.tab == Tab::Following)
+        {
+            f.chosen_is_seen();
+        }
         done
     }
 
     /// What changed since the last read is marked and tinted until its
     /// row is chosen (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        if let Some(f) = self.following() {
+            return self.pane.next_frame_ms(Some(f.below()), now_ms);
+        }
         // The first read on its way: its wait label's next step.
         if self.shown.is_none() && self.problem.is_none() {
             return self.wait.next_frame_ms(now_ms);
@@ -2519,6 +2699,22 @@ impl Component for NextView {
     /// The stalest search says how old the queue is; one that never
     /// synced makes it "not synced yet" (NEX-157).
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        if let Some(f) = self.following() {
+            return Fresh {
+                at_ms: f.age(),
+                reading: self.syncing,
+                connecting: false,
+                failed: (f.problem().or(self.problem.as_deref()))
+                    .map(|_| super::status::SYNC_FAILED),
+                // Core says which row is old, by its own view's limit: past
+                // the longest of them too, the age itself is STALE.
+                stale_after_ms: STALE_AFTER_MS,
+                ended_ms: None,
+                no_age: Some(following::NO_AGE),
+                no_age_short: Some(following::NO_AGE),
+            }
+            .line(ctx);
+        }
         // The issue searches too (NEX-426): the stalest search says it.
         let synced: Option<Vec<i64>> = self.shown.as_ref().and_then(|s| {
             s.queue
@@ -2543,6 +2739,11 @@ impl Component for NextView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        if self.following().is_some()
+            && let Some(done) = self.run_following(index, key.code)
+        {
+            return done;
+        }
         match (index, key.code) {
             (MOVE, code) => self.move_by(code, false),
             (ENDS | PAGE, code) => self.move_by(code, true),
@@ -2562,7 +2763,7 @@ impl Component for NextView {
                     })),
                     _ => Action::Send(Command::SnoozeIssue {
                         id: i.id.clone(),
-                        fingerprint: (!self.snoozed).then(|| r.fingerprint()),
+                        fingerprint: (!self.snoozed()).then(|| r.fingerprint()),
                     }),
                 };
             }
@@ -2584,30 +2785,22 @@ impl Component for NextView {
                 return self.chosen().map_or(Action::Consumed, |r| {
                     Action::Send(Command::Snooze {
                         id: r.pr.id.clone(),
-                        fingerprint: (!self.snoozed).then(|| r.fingerprint()),
+                        fingerprint: (!self.snoozed()).then(|| r.fingerprint()),
                     })
                 });
             }
             (TABS | SWITCH, code) => {
-                let snoozed = match code {
-                    KeyCode::Char('1') => false,
-                    KeyCode::Char('2') => true,
-                    _ => !self.snoozed,
+                let tab = match code {
+                    KeyCode::Char('1') => Tab::Waiting,
+                    KeyCode::Char('2') => Tab::Snoozed,
+                    KeyCode::Char('3') => Tab::Following,
+                    KeyCode::Char(_) if self.tab == Tab::Waiting => Tab::Snoozed,
+                    KeyCode::Char(_) => Tab::Waiting,
+                    KeyCode::BackTab => self.beside(false),
+                    _ => self.beside(true),
                 };
-                if snoozed != self.snoozed {
-                    let under =
-                        super::rows::under(self.query.as_ref().map(FilterLine::text), &self.scope);
-                    self.places
-                        .leave(self.snoozed, self.list.park(), under.clone());
-                    self.snoozed = snoozed;
-                    self.list = Rows::default();
-                    let mut gone = Gone::Place;
-                    if let Some((place, g)) = self.places.back(&snoozed, &under) {
-                        self.list.restore(place);
-                        gone = g;
-                    }
-                    self.refilter(gone);
-                }
+                self.by_f = false;
+                self.go_to_tab(tab);
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
             (FOLD, code) => self.fold(code == KeyCode::Char('l')),
@@ -2684,7 +2877,19 @@ impl Component for NextView {
             self.problem = problem.clone();
             self.refilter(Gone::Place);
         }
+        if let Update::Followed(view) = event {
+            match &mut self.followed {
+                Some(f) => f.set(Arc::clone(view)),
+                None => self.followed = Some(Following::new(Arc::clone(view), &self.scope)),
+            }
+            if self.tab == Tab::Following {
+                self.pane.refresh();
+            }
+        }
         if let Update::Scope(scope) = event {
+            if let Some(f) = &mut self.followed {
+                f.set_scope(scope);
+            }
             self.scope = scope.clone();
             self.measured = None;
             self.refilter(Gone::Place);
@@ -2700,6 +2905,18 @@ impl Component for NextView {
             );
         }
         self.pane.update(event);
+    }
+
+    fn shows_followed(&self) -> bool {
+        self.following().is_some()
+    }
+
+    fn show_followed(&mut self, at: &[(String, u64)]) {
+        self.go_to_tab(Tab::Following);
+        if let Some(f) = &mut self.followed {
+            let _ = at.iter().any(|(repo, number)| f.show(repo, *number));
+            f.chosen_is_seen();
+        }
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -2737,6 +2954,10 @@ impl Component for NextView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         self.now_ms.set(ctx.now_ms);
+        if let Some(f) = self.following() {
+            f.render(frame, body, ctx, &self.pane);
+            return;
+        }
         if self.shown.is_none() {
             return;
         }
@@ -2791,7 +3012,7 @@ impl Component for NextView {
             } else {
                 snoozed
             };
-            let line = if self.snoozed {
+            let line = if self.snoozed() {
                 form::says(
                     &format!("No PR is snoozed{within}"),
                     &[("z", "on a row snoozes it until it changes")],

@@ -191,6 +191,15 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "CI board",
     },
+    // NEX-438: tab 3 of `:next`, once the session sent what is followed.
+    Entry {
+        keys: &[Key::char('F')],
+        hint: "F",
+        label: "following",
+        priority: 12,
+        group: Group::GoTo,
+        short: "following",
+    },
 ];
 
 /// The palette's key of the PR list, which has no key of its own (Esc goes
@@ -260,6 +269,7 @@ const ISSUES: usize = 13;
 const GOTO: usize = 14;
 const NEXT: usize = 15;
 const BOARD: usize = 16;
+const FOLLOWING: usize = 17;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -698,6 +708,8 @@ pub struct App {
     /// What the bar completes values from, as the session read it
     /// (NEX-159).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// What is followed (NEX-438); `None` until the session sent it.
+    followed: Option<std::sync::Arc<ngt_core::followed::FollowedView>>,
     /// `:xray path` completion (NEX-352): the repo whose paths the bar
     /// asked for since it opened, and the answer for it.
     paths_asked: Option<String>,
@@ -949,6 +961,7 @@ impl App {
             aliases: BTreeMap::new(),
             history: Vec::new(),
             values: std::sync::Arc::default(),
+            followed: None,
             paths_asked: None,
             paths: None,
             prefs: None,
@@ -1961,7 +1974,8 @@ impl App {
             out.push(action(true, note)((label, hint.to_owned(), HOME)));
         }
         for i in [
-            NEXT, ISSUES, LANDED, BOARD, ACTIVITY, SCOPE, back, FORWARD, LAST, HEADER, HELP, QUIT,
+            NEXT, FOLLOWING, ISSUES, LANDED, BOARD, ACTIVITY, SCOPE, back, FORWARD, LAST, HEADER,
+            HELP, QUIT,
         ] {
             if self.q_goes_back(i) {
                 // `q` goes back here: "quit" runs Ctrl-C, which quits from
@@ -1972,7 +1986,10 @@ impl App {
                     KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
                 )));
             } else if self.global_usable(i) && !self.opens_the_top(i) {
-                let note = self.place_key(i).and_then(|k| self.place_note(Some(&k)));
+                let note = match i {
+                    FOLLOWING => self.followed_note(),
+                    _ => self.place_key(i).and_then(|k| self.place_note(Some(&k))),
+                };
                 out.extend(
                     keys::palette_parts(&GLOBAL[i])
                         .into_iter()
@@ -2901,6 +2918,9 @@ impl App {
             view.update(&Update::Prefs(prefs.clone()));
         }
         view.update(&Update::Scope(self.scope.clone()));
+        if let Some(followed) = &self.followed {
+            view.update(&Update::Followed(followed.clone()));
+        }
         // A diff opened from the list keeps its PR fresh, as `d` did; the
         // PR view under a diff does that itself (NEX-278).
         let opens = (view.name() == crate::components::diff::NAME
@@ -3287,6 +3307,7 @@ impl App {
             FORWARD => !self.forward.is_empty(),
             LAST => self.swap || self.stack.len() > 1 || !self.forward.is_empty(),
             GOTO => goto::leads(&self.top().subject(), self.top().name()),
+            FOLLOWING => self.followed.is_some(),
             _ => true,
         }
     }
@@ -3295,6 +3316,9 @@ impl App {
     /// feed, `L` in landed. The key still reads the view again; the header
     /// leaves its hint out (NEX-231).
     fn opens_the_top(&self, index: usize) -> bool {
+        if index == FOLLOWING {
+            return self.top().shows_followed();
+        }
         let key = self.place_key(index);
         key.is_some() && self.top().view_key() == key
     }
@@ -3325,6 +3349,34 @@ impl App {
             text: view.place_note(self.now_ms, &self.scope)?,
             tone: crate::components::NoteTone::Plain,
         })
+    }
+
+    /// What the Following tab holds, from what the session sent.
+    fn followed_note(&self) -> Option<crate::components::ActionNote> {
+        let view = self.followed.as_ref()?;
+        Some(crate::components::ActionNote {
+            text: crate::components::following::note(view, self.now_ms, &self.scope)?,
+            tone: crate::components::NoteTone::Plain,
+        })
+    }
+
+    /// `F`: the Following tab, on the issue or the PR under the cursor, or
+    /// its fix, when it is followed. It is a place of its own: `Q` opens
+    /// the queue as the user left it.
+    fn open_followed(&mut self) {
+        // On the tab the cursor stays.
+        if self.top().shows_followed() {
+            return;
+        }
+        let subject = self.top().subject();
+        let issue = (subject.issue).map(|i| (i.record.repo.full_name.clone(), i.record.number));
+        let pr = (subject.pr).map(|pr| (pr.repo().to_owned(), pr.number()));
+        let at: Vec<(String, u64)> = issue.into_iter().chain(pr).collect();
+        let next = crate::components::next::NextView::new()
+            .with_viewer(self.account.as_deref())
+            .for_followed();
+        self.handle_action(Action::Top(Box::new(next)));
+        self.top_mut().show_followed(&at);
     }
 
     /// Global entry `index` is `q` above the list, where it goes back
@@ -3373,6 +3425,10 @@ impl App {
                 Action::Consumed
             }
             NEXT => self.next_view(),
+            FOLLOWING => {
+                self.open_followed();
+                Action::Consumed
+            }
             BOARD => self.ci_board_view(),
             HELP => {
                 // The row last chosen in this kind of view (NEX-246).
@@ -3594,6 +3650,9 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.update(&Update::Scope(self.scope.clone()));
+                if let Some(followed) = &self.followed {
+                    view.update(&Update::Followed(followed.clone()));
+                }
                 view.share_file_picks(&self.file_picks);
                 view.share_viewed(&self.waiting_marks, self.read_only);
                 view.share_preview(&self.pane);
@@ -4003,6 +4062,7 @@ impl App {
                 // account's views; so do its PRs and repos in the palette.
                 self.bar = None;
                 self.values = std::sync::Arc::default();
+                self.followed = None;
                 self.set_badge(None);
                 self.help = None;
                 self.copy = None;
@@ -4278,6 +4338,7 @@ impl App {
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
+            Update::Followed(view) => self.followed = Some(view.clone()),
             // Only the answer for the repo asked last (NEX-352).
             Update::RepoPaths(paths) => {
                 if self.paths_asked.as_ref() == Some(&paths.repo) {

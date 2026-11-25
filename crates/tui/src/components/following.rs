@@ -1,0 +1,1479 @@
+//! The Following tab of `:next` (NEX-438, doc 69, section 7): what is
+//! followed, off track first, then on the way, then arrived. Its rows, its
+//! cursor and how it draws; `:next` holds its keys.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+use ngt_core::issues::Fix;
+use ngt_core::scope::{Active, People, Who};
+use ngt_core::session::PrNumber;
+use ngt_core::standing::{Follow, Track};
+use ngt_proto::{IssueId, PrId};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::columns::{self, Repos};
+use super::follow::{self, CELLS};
+use super::preview::{self, Below};
+use super::rows::{Gone, Kind, Rows};
+use super::text::{clean, fit, right, width};
+use super::{Ctx, form};
+use crate::format::{AGO_W, ago};
+use crate::subject::{self, PrAt, Subject};
+use crate::theme::Theme;
+
+/// What a row is, across reads.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Pr(PrId),
+    Issue(IssueId),
+}
+
+impl Key {
+    fn of(row: &FollowedRow) -> Self {
+        match &row.what {
+            What::Pr(id, _) => Self::Pr(id.clone()),
+            What::Issue(id, _) => Self::Issue(id.clone()),
+        }
+    }
+
+    fn is(&self, row: &FollowedRow) -> bool {
+        match (self, &row.what) {
+            (Self::Pr(a), What::Pr(b, _)) => a == b,
+            (Self::Issue(a), What::Issue(b, _)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    OffTrack,
+    OnTheWay,
+    Arrived,
+}
+
+impl Group {
+    const ALL: [Self; 3] = [Self::OffTrack, Self::OnTheWay, Self::Arrived];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::OffTrack => "OFF TRACK",
+            Self::OnTheWay => "ON THE WAY",
+            Self::Arrived => "ARRIVED",
+        }
+    }
+}
+
+/// Where a row stands. Off needs a fact, and an end is one: what is not
+/// known after it does not undo it. All else that is not known is on the
+/// way, and says that it is not known.
+fn group(row: &FollowedRow) -> Group {
+    let off = |s: &ngt_core::standing::Standing| matches!(s.track, Track::Off(_));
+    if row.standing.as_ref().is_some_and(off) {
+        Group::OffTrack
+    } else if row.ended() {
+        Group::Arrived
+    } else {
+        Group::OnTheWay
+    }
+}
+
+/// A line of the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Head(Group, usize),
+    Row(usize),
+}
+
+impl Place {
+    fn kind(self) -> Kind {
+        match self {
+            Self::Head(..) => Kind::Head,
+            Self::Row(_) => Kind::Item,
+        }
+    }
+}
+
+/// The lines of the rows at `of`: each group that has rows, the newest
+/// change of a group first; one with no known time is last. Equal ones by
+/// their key, so a read that changes nothing moves nothing.
+fn layout(rows: &[FollowedRow], of: &[usize]) -> Vec<Place> {
+    let since = |i: usize| rows[i].standing.as_ref().and_then(|s| s.since_ms);
+    let key = |i: usize| match &rows[i].what {
+        What::Pr(id, _) => (0, id.repo_db_id, id.number),
+        What::Issue(id, _) => (1, id.repo_db_id, id.number),
+    };
+    let mut out = Vec::with_capacity(of.len() + Group::ALL.len());
+    for g in Group::ALL {
+        let mut of: Vec<usize> = (of.iter().copied())
+            .filter(|&i| group(&rows[i]) == g)
+            .collect();
+        of.sort_by_key(|&i| (std::cmp::Reverse(since(i)), key(i)));
+        if !of.is_empty() {
+            out.push(Place::Head(g, of.len()));
+            out.extend(of.into_iter().map(Place::Row));
+        }
+    }
+    out
+}
+
+/// An issue's fix as the issues view names it: `#4812+1`, with its repo
+/// when that is another one, `?` before it when another PR can come first.
+fn fix_name(row: &FollowedRow) -> Option<String> {
+    let Some(Fix::Pr { others, sure, .. }) = row.fix() else {
+        return None;
+    };
+    let pr = row.fix_pr()?;
+    let repo = if pr.repo.full_name.eq_ignore_ascii_case(&row.repo) {
+        String::new()
+    } else {
+        clean(&pr.repo.full_name)
+    };
+    let sure = if sure { "" } else { "? " };
+    let others = match others {
+        0 => String::new(),
+        n => format!("+{n}"),
+    };
+    Some(format!("{sure}{repo}#{}{others}", pr.number))
+}
+
+/// Where a row is now, in words that fit `cols`. An issue names its fix;
+/// with none, its own state, or why no fix is known.
+fn words(row: &FollowedRow, cols: usize, now_ms: i64, t: &Theme) -> String {
+    let of = |cols| follow::words(row.standing.as_ref(), cols, now_ms, t);
+    let What::Issue(_, issue) = &row.what else {
+        return of(cols);
+    };
+    let own = |long: &str, short: &str| {
+        if width(long) <= cols {
+            return long.to_owned();
+        }
+        fit(short, cols, t.icons.ellipsis).trim_end().to_owned()
+    };
+    if let Some(name) = fix_name(row).filter(|_| !row.ended() || row.standing.is_some()) {
+        // Narrow, it still says that these are the words of a fix.
+        let heads = [format!("fix {name} \u{b7} "), "fix \u{b7} ".to_owned()];
+        let said = |h: &String| format!("{h}{}", of(cols.saturating_sub(width(h))));
+        let named = said(&heads[0]);
+        let cut = width(&named) > cols || named.contains(t.icons.ellipsis);
+        let said = if cut { said(&heads[1]) } else { named };
+        return if width(&said) <= cols {
+            said
+        } else {
+            fit(&said, cols, t.icons.ellipsis).trim_end().to_owned()
+        };
+    }
+    let Some(issue) = issue else {
+        return own(
+            "the issue and its closing PRs were not read",
+            "issue not read",
+        );
+    };
+    if row.ended() {
+        let said = issue.standing().words();
+        return own(said, said.trim_start_matches("closed as "));
+    }
+    let short = match row.fix() {
+        Some(Fix::None) => "no linked PR read",
+        _ => "fixes not read",
+    };
+    own(subject::no_fix(issue), short)
+}
+
+/// The tone of a row's words.
+fn tone(row: &FollowedRow, t: &Theme) -> ratatui::style::Style {
+    match row.standing {
+        Some(_) => follow::tone(row.standing.as_ref(), t),
+        None => t.muted,
+    }
+}
+
+/// The row's cells. An issue that no PR closes has no path: `None`.
+fn cells(row: &FollowedRow, t: &Theme) -> Option<Vec<Span<'static>>> {
+    let path = row.standing.is_some() || row.not_known();
+    path.then(|| follow::path(row.standing.as_ref(), t).to_vec())
+}
+
+/// The widths of the columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    reference: usize,
+    title: usize,
+    words: usize,
+}
+
+/// Cells before the reference: the cursor, a space.
+const LEAD: usize = 2;
+const GAP: usize = columns::GAP;
+const REFERENCE: usize = 24;
+const REFERENCE_MIN: usize = 12;
+/// From `WIDE` cells the title has at least this many.
+const WIDE: usize = 78;
+const TITLE: usize = 20;
+const TITLE_MIN: usize = 12;
+const TITLE_GOOD: usize = 40;
+/// The short words.
+const WORDS_MIN: usize = 18;
+const WORDS: usize = 44;
+
+impl Columns {
+    /// The title first: it says what the row is, and the preview has the
+    /// words in full. Then the words in their short form, then the
+    /// reference; what is left goes to the title until it reads well, to
+    /// the words in their long form, and to the title. `widest` is the
+    /// rows' widest reference and words.
+    fn of(widest: (usize, usize), cols: usize) -> Self {
+        // One free cell at the end.
+        let fixed = LEAD + GAP + CELLS + GAP + GAP + AGO_W + 1;
+        let mut reference = widest.0.clamp(9, REFERENCE);
+        let mut words = widest.1.clamp("WHERE IT IS NOW".len(), WORDS_MIN);
+        let free = cols.saturating_sub(fixed);
+        let title = if cols >= WIDE {
+            let short = (reference + GAP + TITLE + words).saturating_sub(free);
+            reference -= short.min(reference.saturating_sub(REFERENCE_MIN));
+            free.saturating_sub(reference + GAP + words).min(TITLE)
+        } else {
+            match free.saturating_sub(reference + GAP + words) {
+                n if n < TITLE_MIN => 0,
+                n => n.min(TITLE),
+            }
+        };
+        let gap = if title == 0 { 0 } else { GAP };
+        let mut left = free.saturating_sub(reference + gap + title + words);
+        let mut title = title;
+        let mut give = |to: &mut usize, most: usize| {
+            let n = left.min(most.saturating_sub(*to));
+            *to += n;
+            left -= n;
+        };
+        if title > 0 {
+            give(&mut title, TITLE_GOOD);
+        }
+        give(&mut words, widest.1.min(WORDS));
+        if title > 0 {
+            give(&mut title, usize::MAX);
+        } else {
+            give(&mut words, usize::MAX);
+        }
+        // Too narrow for all of it: the words are cut last of all.
+        let used = fixed + reference + gap + title + words;
+        reference -= used.saturating_sub(cols).min(reference);
+        Self {
+            reference,
+            title,
+            words,
+        }
+    }
+
+    /// The heads of the columns.
+    fn heads(self, t: &Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut s = format!("{}{}  ", " ".repeat(LEAD), fit("PR", self.reference, ell));
+        if self.title > 0 {
+            s.push_str(&fit("TITLE", self.title, ell));
+            s.push_str("  ");
+        }
+        s.push_str(&fit("PATH", CELLS, ell));
+        s.push_str("  ");
+        s.push_str(&fit("WHERE IT IS NOW", self.words, ell));
+        s.push_str("  ");
+        s.push_str(&right("SINCE", AGO_W, ell));
+        Line::styled(s, t.faint)
+    }
+}
+
+/// The rows that show, and those that the scope hides. A muted change is
+/// not followed.
+fn held(view: &FollowedView, scope: &Active) -> (Vec<usize>, Vec<usize>) {
+    let scope = scope.scope();
+    (0..view.rows.len())
+        .filter(|&i| view.rows[i].follow != Follow::Muted)
+        .partition(|&i| scope.is_none_or(|s| view.rows[i].in_scope(s)))
+}
+
+/// What is said of some rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Counts {
+    rows: usize,
+    off: usize,
+    not_known: usize,
+}
+
+impl Counts {
+    fn of(view: &FollowedView, of: &[usize]) -> Self {
+        let count =
+            |is: &dyn Fn(&FollowedRow) -> bool| of.iter().filter(|&&i| is(&view.rows[i])).count();
+        Self {
+            rows: of.len(),
+            off: count(&|r| group(r) == Group::OffTrack),
+            not_known: count(&FollowedRow::not_known),
+        }
+    }
+}
+
+/// The age of the rows at `of`: the oldest read from the host that one of
+/// them rests on. A row with old facts says its own age.
+fn age(view: &FollowedView, of: &[usize]) -> Option<i64> {
+    let standing = |i: &usize| view.rows[*i].standing.as_ref();
+    (of.iter().filter_map(standing))
+        .filter(|s| s.old_ms.is_none())
+        .filter_map(|s| s.as_of_ms)
+        .min()
+}
+
+/// The words for an age that is not known.
+pub const NO_AGE: &str = "age not known";
+
+/// `2 off track, 3 ?, 1 off outside, 3m ago`: what the palette says of
+/// the tab. `None`: no pass has read all of it yet.
+pub fn note(view: &FollowedView, now_ms: i64, scope: &Active) -> Option<String> {
+    view.read_at_ms?;
+    let (shown, hidden) = held(view, scope);
+    let (here, out) = (Counts::of(view, &shown), Counts::of(view, &hidden));
+    let mut parts = vec![format!("{} off track", here.off)];
+    if here.not_known > 0 {
+        parts.push(format!("{} ?", here.not_known));
+    }
+    if out.off > 0 {
+        parts.push(format!("{} off outside", out.off));
+    }
+    parts.push(age(view, &shown).map_or(NO_AGE.to_owned(), |at| ago(now_ms, at)));
+    Some(parts.join(", "))
+}
+
+/// The tab, from the last read of what is followed.
+pub struct Following {
+    view: Arc<FollowedView>,
+    /// What the scope narrows the rows to.
+    scope: Active,
+    /// The rows that show, and those that the scope hides.
+    here: Counts,
+    outside: Counts,
+    age: Option<i64>,
+    /// A row shown leads to a PR.
+    any_pr: bool,
+    layout: Vec<Place>,
+    list: Rows<Key>,
+    /// Rows that a read put off track, not chosen since.
+    marks: HashSet<Key>,
+    repos: Repos,
+    /// The widest reference and words; measured at the first frame after a
+    /// change.
+    widest: Cell<Option<(usize, usize)>>,
+}
+
+impl Following {
+    pub fn new(view: Arc<FollowedView>, scope: &Active) -> Self {
+        let mut out = Self {
+            view,
+            scope: scope.clone(),
+            here: Counts::default(),
+            outside: Counts::default(),
+            age: None,
+            any_pr: false,
+            layout: Vec::new(),
+            list: Rows::default(),
+            marks: HashSet::new(),
+            repos: Repos::default(),
+            widest: Cell::new(None),
+        };
+        out.rebuild();
+        out
+    }
+
+    /// A new read. The cursor keeps its change; when it is gone, its
+    /// place. A change that went off track since the read before is
+    /// marked until it is chosen, as the queue's changes.
+    pub fn set(&mut self, view: Arc<FollowedView>) {
+        let off = |v: &FollowedView| -> HashSet<Key> {
+            (v.rows.iter())
+                .filter(|r| group(r) == Group::OffTrack)
+                .map(Key::of)
+                .collect()
+        };
+        let (old, new) = (off(&self.view), off(&view));
+        // Nothing is new in the first whole read.
+        if self.view.read_at_ms.is_some() {
+            self.marks.extend(new.difference(&old).cloned());
+        }
+        self.marks.retain(|k| new.contains(k));
+        self.view = view;
+        self.rebuild();
+    }
+
+    pub fn set_scope(&mut self, scope: &Active) {
+        self.scope = scope.clone();
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        let rows = &self.view.rows;
+        let (shown, hidden) = held(&self.view, &self.scope);
+        self.here = Counts::of(&self.view, &shown);
+        self.outside = Counts::of(&self.view, &hidden);
+        self.age = age(&self.view, &shown);
+        self.any_pr = shown.iter().any(|&i| rows[i].pr().is_some());
+        self.layout = layout(rows, &shown);
+        self.repos = Repos::of(shown.iter().map(|&i| rows[i].repo.as_str()));
+        self.widest.set(None);
+        let kind = |i: usize| self.layout[i].kind();
+        let find = |key: &Key| {
+            (self.layout.iter()).position(|p| matches!(*p, Place::Row(i) if key.is(&rows[i])))
+        };
+        let at = (self.list).placed(Gone::Place, self.layout.len(), kind, find);
+        self.go(at);
+    }
+
+    /// The cursor on line `at`.
+    fn go(&mut self, at: Option<usize>) {
+        let row = at.and_then(|at| self.row_at(at));
+        let key = row.map(|i| Key::of(&self.view.rows[i]));
+        self.list.put(at, key);
+    }
+
+    fn row_at(&self, at: usize) -> Option<usize> {
+        match *self.layout.get(at)? {
+            Place::Row(i) => Some(i),
+            Place::Head(..) => None,
+        }
+    }
+
+    /// A key that moves.
+    pub fn moves(&mut self, code: KeyCode) {
+        let kind = |i: usize| self.layout[i].kind();
+        let at = self.list.moved(code, self.layout.len(), kind);
+        self.go(at);
+    }
+
+    /// The chosen row is seen: its mark goes.
+    pub fn chosen_is_seen(&mut self) {
+        if let Some(key) = self.list.key() {
+            self.marks.remove(key);
+        }
+    }
+
+    /// The cursor on this PR or issue; `false` when no row shows it.
+    pub fn show(&mut self, repo: &str, number: u64) -> bool {
+        let at = self.layout.iter().position(|p| {
+            let Place::Row(i) = *p else { return false };
+            let row = &self.view.rows[i];
+            row.number() == number && row.repo.eq_ignore_ascii_case(repo)
+        });
+        if at.is_some() {
+            self.go(at);
+        }
+        at.is_some()
+    }
+
+    pub fn chosen(&self) -> Option<&FollowedRow> {
+        self.row_at(self.list.at()).map(|i| &self.view.rows[i])
+    }
+
+    /// What the cursor is on.
+    pub fn subject(&self) -> Subject<'_> {
+        let Some(row) = self.chosen() else {
+            return Subject::default();
+        };
+        match &row.what {
+            What::Pr(_, Some(pr)) => Subject::of_pr(pr),
+            What::Issue(_, Some(issue)) => Subject::of_issue(issue),
+            What::Pr(_, None) | What::Issue(_, None) => Subject {
+                pr: row.pr().map(|(repo, number)| PrAt::Number(repo, number)),
+                ..Subject::default()
+            },
+        }
+    }
+
+    /// The stored PR of the chosen row.
+    pub fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        match &self.chosen()?.what {
+            What::Pr(_, pr) => pr.as_deref(),
+            What::Issue(..) => None,
+        }
+    }
+
+    pub fn any_pr(&self) -> bool {
+        self.any_pr
+    }
+
+    /// How many rows show; `None` until a pass read all of them.
+    pub fn held(&self) -> Option<usize> {
+        self.view.read_at_ms.map(|_| self.here.rows)
+    }
+
+    pub fn age(&self) -> Option<i64> {
+        self.age
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        self.view.problem.as_deref()
+    }
+
+    /// The followed changes' repos and authors, in the scope or not.
+    pub fn all(&self) -> impl Iterator<Item = (&str, Who<'_>)> {
+        (self.view.rows.iter())
+            .filter(|r| r.follow != Follow::Muted)
+            .map(|r| (r.repo.as_str(), r.who()))
+    }
+
+    /// `2 off`, or `2 off, 3 ?` when the track of some is not known.
+    /// `None` until a pass read all of them.
+    pub fn track(&self) -> Option<String> {
+        self.view.read_at_ms?;
+        Some(match self.here.not_known {
+            0 => format!("{} off", self.here.off),
+            n => format!("{} off, {n} ?", self.here.off),
+        })
+    }
+
+    /// `7 followed`. With a scope, what it hides first: the header cuts
+    /// the end. `None` until a pass read all of them.
+    pub fn showing(&self) -> Option<String> {
+        self.view.read_at_ms?;
+        Some(match (self.outside.rows, self.outside.off) {
+            (0, _) => format!("{} followed", self.here.rows),
+            (n, 0) => format!("{n} outside, {} here", self.here.rows),
+            (n, off) => format!("{n} outside ({off} off), {} here", self.here.rows),
+        })
+    }
+
+    /// What follows the tabs: what the limit holds out.
+    pub fn more(&self, t: &Theme) -> Vec<Span<'static>> {
+        let text = match self.view.held_out {
+            Some(0) => return Vec::new(),
+            Some(n) => format!(" \u{b7} {n} more held out, the limit is {LIMIT}"),
+            None if self.view.rows.len() >= LIMIT => {
+                format!(" \u{b7} the limit of {LIMIT} can hold out more")
+            }
+            None => return Vec::new(),
+        };
+        vec![Span::styled(text, t.warn)]
+    }
+
+    /// What the scope hides is never silent, and what of it is off track.
+    fn outside_line(&self, cols: usize, t: &Theme) -> Option<Line<'static>> {
+        let scope = self.scope.scope();
+        let Counts { rows, off, .. } = self.outside;
+        let hidden = scope.filter(|_| rows > 0).map(|s| {
+            let off = match off {
+                0 => String::new(),
+                n => format!(" ({n} off track)"),
+            };
+            let label = clean(s.label());
+            format!("{rows} more followed{off} outside scope {label}")
+        });
+        super::scope_line("   ", hidden, scope, People::PRS, cols, t)
+    }
+
+    /// What the pane reads below its top block: the row's PR.
+    pub fn below(&self) -> Below<'static> {
+        Below::Key(self.chosen().and_then(|r| r.pr()).map(|(repo, number)| {
+            preview::Key::Number(PrNumber {
+                repo: repo.to_owned(),
+                number,
+            })
+        }))
+    }
+
+    fn preview_top(&self, row: &FollowedRow, ctx: &Ctx<'_>, w: preview::Cols) -> preview::Top {
+        let t = ctx.theme;
+        let how = match row.follow {
+            Follow::Auto => "yours",
+            Follow::Chosen => "you follow it",
+            Follow::Muted => "muted",
+        };
+        let mut name = vec![format!("{}#{}", clean(&row.repo), row.number())];
+        if let What::Issue(_, issue) = &row.what {
+            name.push("issue".to_owned());
+            name.extend(issue.as_ref().map(|i| i.standing().words().to_owned()));
+        }
+        name.push(how.to_owned());
+        let name = Line::styled(name.join(" \u{b7} "), t.muted);
+        let mut lines = preview::padded(&name, w.whole);
+        lines.push(Line::raw(""));
+        let mut path = cells(row, t).unwrap_or_default();
+        let said = words(row, usize::MAX, ctx.now_ms, t);
+        if !path.is_empty() {
+            path.push(Span::raw("  "));
+        }
+        path.push(Span::styled(said, tone(row, t)));
+        lines.extend(preview::fact("Path", path, w.fact, t));
+        let standing = row.standing.as_ref();
+        let when = [
+            (standing.and_then(|s| s.since_ms), "since"),
+            (standing.and_then(|s| s.as_of_ms), "as of"),
+        ];
+        let when: Vec<String> = (when.into_iter())
+            .filter_map(|(at, what)| Some(format!("{what} {}", ago(ctx.now_ms, at?))))
+            .collect();
+        if !when.is_empty() {
+            let when = vec![Span::styled(when.join(" \u{b7} "), t.muted)];
+            lines.extend(preview::fact("When", when, w.fact, t));
+        }
+        preview::Top {
+            title: row.title().map(str::to_owned),
+            lines,
+            ..preview::Top::default()
+        }
+    }
+
+    /// The widest reference and words, not measured in each frame.
+    fn widest(&self, now_ms: i64, t: &Theme) -> (usize, usize) {
+        if let Some(w) = self.widest.get() {
+            return w;
+        }
+        let rows = (self.layout.iter()).filter_map(|p| match *p {
+            Place::Row(i) => Some(&self.view.rows[i]),
+            Place::Head(..) => None,
+        });
+        let mut w = (0, 0);
+        for r in rows {
+            let reference = columns::cells(self.repos.shown(&r.repo)) + columns::number(r.number());
+            w.0 = w.0.max(reference);
+            w.1 = w.1.max(width(&words(r, usize::MAX, now_ms, t)));
+        }
+        self.widest.set(Some(w));
+        w
+    }
+
+    pub fn render(&self, frame: &mut Frame, body: Rect, ctx: &Ctx<'_>, pane: &preview::Pane) {
+        let t = ctx.theme;
+        if self.here.rows == 0 {
+            let within = match self.scope.scope().filter(|_| self.outside.rows > 0) {
+                Some(s) => format!(" in scope {}", clean(s.label())),
+                None => String::new(),
+            };
+            let says = match self.view.read_at_ms {
+                Some(_) => format!("Nothing is followed{within}"),
+                None => "What is followed is not read yet".to_owned(),
+            };
+            let outside = self.outside_line(usize::MAX, t);
+            let lines = std::iter::once(form::says(&says, &[], t)).chain(outside);
+            form::draw(frame, body, lines.collect());
+            return;
+        }
+        let outside = self.outside_line(usize::from(body.width), t);
+        let [body, below] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(outside.is_some())),
+        ])
+        .areas(body);
+        if let Some(line) = outside {
+            frame.render_widget(line, below);
+        }
+        let body = match self.chosen() {
+            Some(row) if pane.on() => pane.render(
+                frame,
+                body,
+                |w| self.preview_top(row, ctx, w),
+                self.below(),
+                ctx,
+            ),
+            _ => body,
+        };
+        let c = Columns::of(self.widest(ctx.now_ms, t), usize::from(body.width.max(1)));
+        let [heads, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(c.heads(t), heads);
+        let height = usize::from(body.height).max(1);
+        let kind = |i: usize| self.layout[i].kind();
+        let window = (self.list).window(height, self.layout.len(), kind, |_| 1);
+        let chosen = self.chosen().map(|_| self.list.at());
+        let lines: Vec<Line> = (window.clone().enumerate())
+            .map(|(y, at)| {
+                let mut line = self.line(self.layout[at], c, ctx.now_ms, t);
+                if chosen != Some(at) {
+                    return line;
+                }
+                ctx.select_row(body, y);
+                line.spans[0] = Span::styled(t.icons.cursor, t.accent);
+                line.style(t.selected)
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+        for (at, y) in window.zip(body.y..body.bottom()) {
+            let Some(i) = self.row_at(at) else { continue };
+            let row = &self.view.rows[i];
+            let area = Rect {
+                y,
+                height: 1,
+                ..body
+            };
+            ctx.link(area, self.reference(row, c.reference, t), page(row));
+        }
+    }
+
+    /// `web-app#9921`, as the tab's rows name their repos.
+    fn reference(&self, row: &FollowedRow, cols: usize, t: &Theme) -> String {
+        (self.repos).numbered(&row.repo, row.number(), cols, t.icons.ellipsis)
+    }
+
+    /// One line of the tab, with the cursor's cell first: the mark of a
+    /// row that went off track, until the cursor was on it.
+    fn line(&self, place: Place, c: Columns, now_ms: i64, t: &Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let row = match place {
+            Place::Head(g, n) => {
+                let tone = match g {
+                    Group::OffTrack => t.alert,
+                    Group::OnTheWay | Group::Arrived => t.muted,
+                };
+                return Line::from(vec![
+                    Span::styled(format!("  {}", g.name()), t.muted),
+                    Span::styled(format!("  {n}"), tone),
+                ]);
+            }
+            Place::Row(i) => &self.view.rows[i],
+        };
+        let mark = match self.marks.contains(&Key::of(row)) {
+            true => Span::styled(t.icons.mark, t.new),
+            false => Span::raw(" "),
+        };
+        let mut spans = vec![
+            mark,
+            Span::raw(" ".repeat(LEAD - 1)),
+            Span::styled(
+                fit(&self.reference(row, c.reference, t), c.reference, ell),
+                t.muted,
+            ),
+            Span::raw(" ".repeat(GAP)),
+        ];
+        if c.title > 0 {
+            let issue = match row.what {
+                What::Issue(..) => "[issue] ",
+                What::Pr(..) => "",
+            };
+            let (title, style) = match row.title() {
+                Some(title) => (clean(title), t.body),
+                None => ("title not read".to_owned(), t.faint),
+            };
+            spans.push(Span::styled(issue, t.muted));
+            spans.push(Span::styled(fit(&title, c.title - issue.len(), ell), style));
+            spans.push(Span::raw(" ".repeat(GAP)));
+        }
+        spans.extend(cells(row, t).unwrap_or_else(|| vec![Span::raw(" ".repeat(CELLS))]));
+        let said = words(row, c.words, now_ms, t);
+        let since = row.standing.as_ref().and_then(|s| s.since_ms);
+        let since = since.map_or_else(String::new, |at| ago(now_ms, at));
+        spans.extend([
+            Span::raw(" ".repeat(GAP)),
+            Span::styled(fit(&said, c.words, ell), tone(row, t)),
+            Span::raw(" ".repeat(GAP)),
+            Span::styled(right(&since, AGO_W, ell), t.muted),
+        ]);
+        Line::from(spans)
+    }
+}
+
+/// The row's page on the host.
+pub fn page(row: &FollowedRow) -> ngt_core::web::Page {
+    let (repo, number) = (row.repo.clone(), row.number());
+    match row.what {
+        What::Pr(..) => ngt_core::web::Page::Pr {
+            repo,
+            number,
+            files: false,
+        },
+        What::Issue(..) => ngt_core::web::Page::Issue { repo, number },
+    }
+}
+
+/// Why `d`, `C` and `T` open nothing on the row.
+pub fn no_fix(row: &FollowedRow) -> Option<&'static str> {
+    match &row.what {
+        What::Issue(_, Some(issue)) => row.pr().is_none().then(|| subject::no_fix(issue)),
+        What::Issue(_, None) => Some("the issue and its closing PRs were not read"),
+        What::Pr(..) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::text::line_width;
+    use super::*;
+    use ngt_core::cache::{PrSummary, StoredIssue};
+    use ngt_core::config::IconSet;
+    use ngt_core::issues::{FixPr, Fixes, IssueRecord, Ship, StateReason};
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Unknown};
+    use ngt_proto::{AuthorKind, Host, IssueState, PrRef, PrState};
+
+    const NOW: i64 = 1_800_000_000_000;
+    const MIN: i64 = 60_000;
+    const HOUR: i64 = 60 * MIN;
+
+    fn id(number: u64) -> PrId {
+        PrId {
+            host: Host::github_com(),
+            repo_db_id: 1,
+            number,
+        }
+    }
+
+    fn pr(number: u64, repo: &str, title: &str, standing: Option<Standing>) -> FollowedRow {
+        let repo = format!("org/{repo}");
+        let pr = PrSummary {
+            id: id(number),
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: repo.clone(),
+                number,
+            },
+            title: title.into(),
+            author_login: Some("lena".into()),
+            author_kind: AuthorKind::User,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            fetched_at_ms: 0,
+            details: None,
+            seen_ms: None,
+        };
+        FollowedRow {
+            what: What::Pr(id(number), Some(Box::new(pr))),
+            repo,
+            follow: Follow::Auto,
+            standing,
+        }
+    }
+
+    fn fix(repo: &str, number: u64, state: PrState) -> FixPr {
+        FixPr {
+            node_id: format!("PR_{number}"),
+            repo: ngt_core::issues::IssueLinkRepo {
+                full_name: repo.into(),
+                db_id: 1,
+            },
+            number,
+            title: None,
+            state,
+            is_draft: false,
+            created_at_ms: 0,
+            merged_at_ms: None,
+            merge_oid: None,
+            review_decision: None,
+            review_known: true,
+            ci_state: None,
+            ci_known: true,
+            row: None,
+            author_login: None,
+            author_kind: AuthorKind::User,
+        }
+    }
+
+    fn fixes(prs: Vec<FixPr>, total: u64) -> Option<Fixes> {
+        Some(Fixes { prs, total })
+    }
+
+    /// An issue of `org/api-gateway` with these closing PRs (`None`: not
+    /// read), closed for `closed`.
+    fn issue(
+        number: u64,
+        fixes: Option<Fixes>,
+        closed: Option<StateReason>,
+        standing: Option<Standing>,
+    ) -> FollowedRow {
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 1,
+            number,
+        };
+        let record = IssueRecord {
+            repo: ngt_core::cache::RepoRecord {
+                db_id: 1,
+                node_id: String::new(),
+                full_name: "org/api-gateway".into(),
+                is_private: false,
+            },
+            number,
+            node_id: String::new(),
+            title: "Requests time out".into(),
+            body: None,
+            state: match closed {
+                Some(_) => IssueState::Closed,
+                None => IssueState::Open,
+            },
+            state_reason: closed,
+            state_reason_known: true,
+            issue_type: None,
+            fields: None,
+            author_login: Some("lena".into()),
+            author_kind: AuthorKind::User,
+            author_association: String::new(),
+            labels: vec![],
+            labels_total: 0,
+            assignees: vec![],
+            assignees_total: 0,
+            comments_total: None,
+            thumbs_up: None,
+            sub_issues: None,
+            dependencies: None,
+            parent: None,
+            duplicate_of: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            host_updated_at: String::new(),
+            closed_at_ms: None,
+            fixes,
+            closer: None,
+        };
+        let stored = StoredIssue {
+            id: id.clone(),
+            record,
+            fetched_at_ms: 0,
+            fixes_at_ms: None,
+            moved_to: None,
+            ship: Ship::NoFix,
+            ship_at: None,
+            state_read: None,
+        };
+        FollowedRow {
+            what: What::Issue(id, Some(Box::new(stored))),
+            repo: "org/api-gateway".into(),
+            follow: Follow::Chosen,
+            standing,
+        }
+    }
+
+    fn at(stage: Stage, track: Track, ago: i64) -> Option<Standing> {
+        Some(Standing {
+            stage,
+            track,
+            ci: MainCi::Passed,
+            since_ms: Some(NOW - ago),
+            as_of_ms: Some(NOW - 3 * MIN),
+            old_ms: None,
+            release: (stage == Stage::Released).then(|| "v6.14.0".into()),
+        })
+    }
+
+    fn off(stage: Stage, why: Off, ago: i64) -> Option<Standing> {
+        at(stage, Track::Off(why), ago)
+    }
+
+    /// Doc 69's mockup, with issues, old facts and what is not known.
+    fn rows() -> Vec<FollowedRow> {
+        let left = Off::LeftQueue(Some("failed checks".into()));
+        let mut muted = pr(5, "docs", "Muted", at(Stage::Review, Track::On, MIN));
+        muted.follow = Follow::Muted;
+        let mut old = off(Stage::Unreleased, Off::Reverted(None), 3 * HOUR);
+        if let Some(s) = &mut old {
+            s.old_ms = Some(NOW - 2 * HOUR);
+            s.as_of_ms = Some(NOW - 2 * HOUR);
+        }
+        let open = fix("org/api-gateway", 4801, PrState::Open);
+        vec![
+            pr(
+                2210,
+                "mobile-ios",
+                "Cache avatar images on disk",
+                at(Stage::Unreleased, Track::On, HOUR),
+            ),
+            pr(
+                1204,
+                "billing",
+                "Retry Stripe webhooks once",
+                off(Stage::Review, left, 22 * MIN),
+            ),
+            pr(
+                311,
+                "infra",
+                "Bump aws provider to 6.14",
+                at(Stage::Released, Track::On, 2 * HOUR),
+            ),
+            pr(
+                9921,
+                "web-app",
+                "Move settings to new router",
+                off(Stage::Unreleased, Off::MainRedSince, 14 * MIN),
+            ),
+            pr(
+                4801,
+                "api-gateway",
+                "Split the middleware",
+                at(Stage::Queue, Track::On, 6 * MIN),
+            ),
+            pr(77, "docs", "Explain the retry rules", None),
+            pr(
+                78,
+                "docs",
+                "Say why a retry waits",
+                at(Stage::Review, Track::Unknown(Unknown::Hidden), 5 * MIN),
+            ),
+            FollowedRow {
+                what: What::Pr(id(312), None),
+                ..pr(
+                    312,
+                    "infra",
+                    "",
+                    at(
+                        Stage::Released,
+                        Track::Unknown(Unknown::ReleaseNotKnown),
+                        130 * MIN,
+                    ),
+                )
+            },
+            issue(801, fixes(vec![], 0), None, None),
+            issue(802, None, None, None),
+            issue(
+                803,
+                fixes(vec![open], 1),
+                None,
+                at(Stage::Queue, Track::On, 6 * MIN),
+            ),
+            issue(804, fixes(vec![], 0), Some(StateReason::NotPlanned), None),
+            pr(90, "docs", "Reverted, and not read for long", old),
+            muted,
+        ]
+    }
+
+    fn view(rows: Vec<FollowedRow>) -> Arc<FollowedView> {
+        Arc::new(FollowedView {
+            rows,
+            read_at_ms: Some(NOW - MIN),
+            held_out: Some(0),
+            problem: None,
+        })
+    }
+
+    fn tab(rows: Vec<FollowedRow>) -> Following {
+        Following::new(view(rows), &Active::Off)
+    }
+
+    fn lines(f: &Following, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+        let c = Columns::of(f.widest(NOW, t), cols);
+        std::iter::once(c.heads(t))
+            .chain(f.layout.iter().map(|p| f.line(*p, c, NOW, t)))
+            .collect()
+    }
+
+    fn text(l: &Line<'_>) -> String {
+        l.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    fn table(cols: usize, set: IconSet) -> String {
+        let t = Theme::new(set, false);
+        (lines(&tab(rows()), cols, &t).iter())
+            .map(|l| format!("|{}|\n", text(l)))
+            .collect()
+    }
+
+    #[test]
+    fn following_60() {
+        insta::assert_snapshot!(table(60, IconSet::Unicode));
+    }
+
+    #[test]
+    fn following_80() {
+        insta::assert_snapshot!(table(80, IconSet::Unicode));
+    }
+
+    #[test]
+    fn following_120() {
+        insta::assert_snapshot!(table(120, IconSet::Unicode));
+    }
+
+    #[test]
+    fn following_80_ascii() {
+        insta::assert_snapshot!(table(80, IconSet::Ascii));
+    }
+
+    fn order(f: &Following) -> Vec<String> {
+        (f.layout.iter())
+            .map(|p| match *p {
+                Place::Head(g, n) => format!("{} {n}", g.name()),
+                Place::Row(i) => {
+                    let row = &f.view.rows[i];
+                    format!("{}#{}", row.repo, row.number())
+                }
+            })
+            .collect()
+    }
+
+    /// Off track first, the newest of a group first. What is not known is
+    /// on the way, never off; an end stays an end; old facts keep their
+    /// group. A muted row is not there. The order does not depend on the
+    /// order of the read.
+    #[test]
+    fn the_groups_hold_their_rows_in_one_order() {
+        let want = [
+            "OFF TRACK 3",
+            "org/web-app#9921",
+            "org/billing#1204",
+            "org/docs#90",
+            "ON THE WAY 7",
+            "org/docs#78",
+            "org/api-gateway#4801",
+            "org/api-gateway#803",
+            "org/mobile-ios#2210",
+            "org/docs#77",
+            "org/api-gateway#801",
+            "org/api-gateway#802",
+            "ARRIVED 3",
+            "org/infra#311",
+            "org/infra#312",
+            "org/api-gateway#804",
+        ];
+        let mut all = rows();
+        assert_eq!(order(&tab(all.clone())), want);
+        all.reverse();
+        assert_eq!(order(&tab(all)), want);
+        assert!(order(&tab(Vec::new())).is_empty());
+    }
+
+    fn scope(filter: &str) -> Active {
+        let scope = ngt_core::scope::Scope::parse(None, filter).expect("a scope");
+        Active::On(Arc::new(scope))
+    }
+
+    fn set_author(row: &mut FollowedRow, author: Option<&str>) {
+        if let What::Pr(_, Some(pr)) = &mut row.what {
+            pr.author_login = author.map(str::to_owned);
+        }
+    }
+
+    /// The counts say what is not known, what the scope hides and how
+    /// much of it is off track, and leave the muted out. An issue that no
+    /// PR closes is no unknown.
+    #[test]
+    fn the_counts_hold_only_what_is_known() {
+        let f = tab(rows());
+        assert_eq!(f.held(), Some(13));
+        assert_eq!(f.showing().as_deref(), Some("13 followed"));
+        // #77, #78, #312 and the issue whose closing PRs were not read.
+        assert_eq!(f.track().as_deref(), Some("3 off, 4 ?"));
+        let some = scope("repo:org/web-app|org/mobile-ios");
+        let f = Following::new(view(rows()), &some);
+        // What is hidden comes first: the header cuts the end.
+        assert_eq!(f.showing().as_deref(), Some("11 outside (2 off), 2 here"));
+        assert_eq!(f.track().as_deref(), Some("1 off"));
+        assert_eq!(
+            note(&view(rows()), NOW, &some).as_deref(),
+            Some("1 off track, 2 off outside, 3m ago")
+        );
+        let all = note(&view(rows()), NOW, &Active::Off);
+        assert_eq!(all.as_deref(), Some("3 off track, 4 ?, 3m ago"));
+        let t = Theme::new(IconSet::Unicode, false);
+        let hidden = |f: &Following| f.outside_line(200, &t).map(|l| text(&l));
+        let said = hidden(&f).expect("a line");
+        assert!(
+            said.contains("11 more followed (2 off track) outside scope "),
+            "{said}"
+        );
+        let f = Following::new(view(rows()), &scope("-repo:org/mobile-ios"));
+        let said = hidden(&f).expect("a line");
+        assert!(said.contains("1 more followed outside scope"), "{said}");
+        assert_eq!(f.showing().as_deref(), Some("1 outside, 12 here"));
+        // A people scope: by the author, and one not known is not shown.
+        let mut some = rows();
+        set_author(&mut some[0], Some("Ana"));
+        set_author(&mut some[1], None);
+        let lena = Following::new(view(some.clone()), &scope("@lena"));
+        // #312 is not in the cache.
+        assert_eq!(
+            lena.showing().as_deref(),
+            Some("3 outside (1 off), 10 here")
+        );
+        let ana = Following::new(view(some), &scope("@ana repo:org/mobile-ios"));
+        assert_eq!(ana.showing().as_deref(), Some("12 outside (3 off), 1 here"));
+        // With no whole pass yet there is no count.
+        let mut none = (*view(rows())).clone();
+        none.read_at_ms = None;
+        assert_eq!(note(&none, NOW, &Active::Off), None);
+        let f = Following::new(Arc::new(none), &Active::Off);
+        assert_eq!((f.held(), f.showing(), f.track()), (None, None, None));
+    }
+
+    /// The age is the oldest read of the rows shown that are not old. A
+    /// pass over the cache reads nothing from the host.
+    #[test]
+    fn the_age_is_that_of_the_facts() {
+        let read = |mut s: Option<Standing>, ago: Option<i64>, old: bool| {
+            if let Some(s) = &mut s {
+                s.as_of_ms = ago.map(|ago| NOW - ago);
+                s.old_ms = s.as_of_ms.filter(|_| old);
+            }
+            pr(1, "web-app", "One", s)
+        };
+        let on = || at(Stage::Review, Track::On, MIN);
+        let age = |rows: Vec<FollowedRow>| tab(rows).age();
+        let all = vec![
+            read(on(), Some(5 * MIN), false),
+            read(on(), Some(40 * MIN), false),
+            read(on(), Some(9 * HOUR), true),
+            read(on(), None, false),
+            read(None, None, false),
+        ];
+        assert_eq!(age(all.clone()), Some(NOW - 40 * MIN));
+        assert_eq!(age(all[2..].to_vec()), None);
+        assert_eq!(age(Vec::new()), None);
+        let noted = |rows| note(&view(rows), NOW, &Active::Off).expect("a note");
+        assert!(noted(all.clone()).ends_with(", 40m ago"));
+        assert!(noted(all[2..].to_vec()).ends_with(", age not known"));
+    }
+
+    /// The limit's words: a count only when it is known.
+    #[test]
+    fn what_the_limit_holds_out_is_said() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |n: usize, held_out| {
+            let one = pr(1, "docs", "One", None);
+            let f = Following::new(
+                Arc::new(FollowedView {
+                    held_out,
+                    ..(*view(vec![one; n])).clone()
+                }),
+                &Active::Off,
+            );
+            (f.more(&t).iter())
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        assert_eq!(said(500, Some(0)), "");
+        assert_eq!(said(500, Some(3)), " · 3 more held out, the limit is 500");
+        assert_eq!(said(500, None), " · the limit of 500 can hold out more");
+        assert_eq!(said(499, None), "");
+    }
+
+    /// A read keeps the cursor on its change, also when it goes to another
+    /// group; when it is gone the cursor keeps its place.
+    #[test]
+    fn a_read_keeps_the_cursor_on_its_change() {
+        let mut f = tab(rows());
+        assert!(f.show("ORG/Billing", 1204));
+        let chosen = |f: &Following| f.chosen().map(|r| (r.repo.clone(), r.number()));
+        let billing = Some(("org/billing".to_owned(), 1204));
+        assert_eq!(chosen(&f), billing);
+        let mut next = rows();
+        next[1].standing = at(Stage::Released, Track::On, 0);
+        f.set(view(next.clone()));
+        assert_eq!(chosen(&f), billing);
+        next.remove(1);
+        f.set(view(next));
+        assert_eq!(chosen(&f), Some(("org/infra".to_owned(), 311)));
+        // A PR that nobody follows moves nothing.
+        assert!(!f.show("org/none", 1));
+        assert_eq!(chosen(&f), Some(("org/infra".to_owned(), 311)));
+        f.set_scope(&scope("repo:org/none"));
+        assert_eq!(chosen(&f), None);
+    }
+
+    /// A row that a read put off track is marked until it is chosen; the
+    /// first read marks nothing, and one that is on track again loses it.
+    #[test]
+    fn what_went_off_track_is_marked_until_it_is_chosen() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let marked = |f: &Following| -> Vec<u64> {
+            let c = Columns::of(f.widest(NOW, &t), 100);
+            (f.layout.iter())
+                .filter_map(|p| match *p {
+                    Place::Row(i) => Some((i, f.line(*p, c, NOW, &t))),
+                    Place::Head(..) => None,
+                })
+                .filter(|(_, l)| l.spans[0].content == t.icons.mark)
+                .map(|(i, _)| f.view.rows[i].number())
+                .collect()
+        };
+        let mut none = (*view(Vec::new())).clone();
+        none.read_at_ms = None;
+        let mut f = Following::new(Arc::new(none), &Active::Off);
+        f.set(view(rows()));
+        assert!(marked(&f).is_empty());
+        let mut next = rows();
+        next[0].standing = off(Stage::Unreleased, Off::MainFailing, 0);
+        next[4].standing = off(Stage::Review, Off::Conflict, 0);
+        f.set(view(next.clone()));
+        assert_eq!(marked(&f), [2210, 4801]);
+        f.set(view(next.clone()));
+        assert_eq!(marked(&f), [2210, 4801]);
+        f.show("org/mobile-ios", 2210);
+        f.chosen_is_seen();
+        assert_eq!(marked(&f), [4801]);
+        next[4].standing = at(Stage::Queue, Track::On, 0);
+        f.set(view(next));
+        assert!(marked(&f).is_empty());
+    }
+
+    /// An issue says its fix, with its repo when that is another one and
+    /// `?` when another PR can come first, at each width. What was not
+    /// read is never "no PR", and nothing says "no fix" (issues.md).
+    #[test]
+    fn an_issue_says_its_fix() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |row: &FollowedRow, cols| words(row, cols, NOW, &t);
+        let queue = || at(Stage::Queue, Track::On, MIN);
+        let one = || fix("org/api-gateway", 4812, PrState::Open);
+        let row = issue(1, fixes(vec![one()], 1), None, queue());
+        assert_eq!(said(&row, 44), "fix #4812 · in the merge queue");
+        assert_eq!(said(&row, 28), "fix #4812 · in queue");
+        assert_eq!(said(&row, 18), "fix · in queue");
+        assert_eq!(said(&row, 10), "fix · in ⋯");
+        let row = issue(
+            1,
+            fixes(vec![fix("org/web-app", 4812, PrState::Open)], 3),
+            None,
+            queue(),
+        );
+        assert_eq!(
+            said(&row, 60),
+            "fix ? org/web-app#4812+2 · in the merge queue"
+        );
+        assert_eq!(row.pr(), Some(("org/web-app", 4812)));
+        // A fix whose standing is not known.
+        let row = issue(1, fixes(vec![one()], 1), None, None);
+        assert_eq!(said(&row, 44), "fix #4812 · not read yet");
+        assert_eq!(text(&Line::from(cells(&row, &t).expect("cells"))), "????");
+        assert!(row.not_known());
+        // No PR closes it: no path, and no unknown.
+        let row = issue(1, fixes(vec![], 0), None, None);
+        let none = "no PR that GitHub links as closing it was read";
+        assert_eq!(said(&row, 60), none);
+        assert_eq!(said(&row, 18), "no linked PR read");
+        assert_eq!(cells(&row, &t), None);
+        assert!(!row.not_known());
+        assert_eq!((row.pr(), no_fix(&row)), (None, Some(none)));
+        let row = issue(1, fixes(vec![], 0), Some(StateReason::NotPlanned), None);
+        assert_eq!(said(&row, 18), "not planned");
+        // Not read is another thing.
+        for (fixes, long) in [
+            (None, "its closing PRs were not read"),
+            (fixes(vec![], 2), "the PRs that close it were not read"),
+        ] {
+            let row = issue(1, fixes, None, None);
+            assert_eq!(said(&row, 44), long);
+            assert_eq!(said(&row, 18), "fixes not read");
+            assert_eq!(text(&Line::from(cells(&row, &t).expect("cells"))), "????");
+            assert!(row.not_known());
+            assert_eq!(no_fix(&row), Some(long));
+        }
+        let row = FollowedRow {
+            what: What::Issue(
+                IssueId {
+                    host: Host::github_com(),
+                    repo_db_id: 1,
+                    number: 1,
+                },
+                None,
+            ),
+            ..row_of_issue()
+        };
+        assert_eq!(said(&row, 18), "issue not read");
+        assert!(row.not_known() && row.title().is_none());
+        for row in rows() {
+            for cols in 1..60 {
+                assert!(!said(&row, cols).contains("no fix"), "{cols}");
+            }
+        }
+    }
+
+    fn row_of_issue() -> FollowedRow {
+        issue(1, None, None, None)
+    }
+
+    /// An issue that is closed with no fix on its way has arrived, and
+    /// says how it was closed; one that a fix can still close has not.
+    #[test]
+    fn a_closed_issue_with_no_open_fix_has_ended() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let with = |state| fixes(vec![fix("org/api-gateway", 7, state)], 1);
+        let (gone, done) = (Some(StateReason::NotPlanned), Some(StateReason::Completed));
+        let dup = Some(StateReason::Duplicate);
+        for (fixes, closed, ended, says) in [
+            (fixes(vec![], 0), gone, true, "closed as not planned"),
+            (fixes(vec![], 0), dup, true, "closed as a duplicate"),
+            (fixes(vec![], 0), done, true, "closed as done"),
+            (fixes(vec![], 0), None, false, "no PR that GitHub"),
+            (with(PrState::Closed), gone, true, "closed as not planned"),
+            (with(PrState::Closed), None, false, "fix #7 · "),
+            (with(PrState::Open), gone, false, "fix #7 · "),
+            (with(PrState::Merged), done, false, "fix #7 · "),
+            // Not read: only a close for good ends it.
+            (None, gone, true, "closed as not planned"),
+            (None, done, false, "its closing PRs were not read"),
+        ] {
+            let row = issue(1, fixes, closed, None);
+            let what = format!("{closed:?} {:?}", row.fix());
+            assert_eq!(row.ended(), ended, "{what}");
+            assert!(!(ended && row.not_known()), "{what}");
+            let said = words(&row, 60, NOW, &t);
+            assert!(said.starts_with(says), "{what}: {said}");
+            let want = if ended {
+                Group::Arrived
+            } else {
+                Group::OnTheWay
+            };
+            assert_eq!(group(&row), want, "{what}");
+        }
+        // It follows its fix until the fix's end.
+        let on = |stage| issue(1, with(PrState::Merged), done, at(stage, Track::On, 0));
+        assert!(!on(Stage::Unreleased).ended());
+        assert!(on(Stage::Released).ended());
+    }
+
+    /// The title keeps 20 cells from 80 columns on, with any words and any
+    /// reference; below, the words keep their short form. The words are
+    /// cut last.
+    #[test]
+    fn the_title_comes_first() {
+        for (reference, said) in [(9, 18), (24, 60), (60, 400), (9, 400), (60, 15)] {
+            for cols in 78..260 {
+                let c = Columns::of((reference, said), cols);
+                assert!(c.title >= TITLE, "{cols}: {c:?}");
+                assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
+            }
+            for cols in 50..78 {
+                let c = Columns::of((reference, said), cols);
+                assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
+            }
+        }
+        // Room for all: the long words.
+        assert_eq!(Columns::of((18, 33), 130).words, 33);
+    }
+
+    /// No row passes the width, at any width; host texts are cleaned.
+    #[test]
+    fn no_row_passes_its_width() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let mut rows = rows();
+        let long = Off::LeftQueue(Some("a reason ".repeat(20)));
+        rows.push(pr(
+            5,
+            "a-repo-with-a-very-long-name-that-goes-on\u{202e}",
+            "evil\u{1b}[31m title \u{202e}with a long text that goes on and on",
+            off(Stage::Review, long, 90 * 24 * HOUR),
+        ));
+        let f = tab(rows);
+        for cols in 42..160 {
+            for l in lines(&f, cols, &t) {
+                assert!(line_width(&l) <= cols, "{cols}: {l:?}");
+                let text = text(&l);
+                assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
+            }
+        }
+    }
+
+    /// The columns are measured again after a read and after a scope.
+    #[test]
+    fn a_read_measures_the_columns_again() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let mut f = tab(vec![pr(1, "a", "One", None)]);
+        let before = f.widest(NOW, &t);
+        f.set(view(rows()));
+        let read = f.widest(NOW, &t);
+        assert!(
+            read.0 > before.0 && read.1 > before.1,
+            "{before:?} {read:?}"
+        );
+        f.set_scope(&scope("repo:org/docs"));
+        assert!(f.widest(NOW, &t).0 < read.0);
+    }
+}

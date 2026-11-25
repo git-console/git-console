@@ -4677,6 +4677,92 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     );
 }
 
+/// NEX-438: the Following tab at its limit, with the longest words, as
+/// the list and beside its preview. Its arrival and every key fit the
+/// budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
+    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let rows: Vec<FollowedRow> = (0..LIMIT as u64)
+        .map(|i| {
+            let number = 10_000 + i;
+            let track = match i % 3 {
+                0 => Track::Off(Off::LeftQueue(Some("failed checks ".repeat(20)))),
+                1 => Track::Unknown(Unknown::NotLanded),
+                _ => Track::On,
+            };
+            let repo = format!("example-org-{}/service-{:02}", i % 7, i % 40);
+            let what = if i % 5 == 0 {
+                let mut issue = full_issue(i as usize);
+                issue.id.number = number;
+                issue.record.number = number;
+                What::Issue(issue.id.clone(), Some(Box::new(issue)))
+            } else {
+                let mut pr = queue::pr(i);
+                pr.id.number = number;
+                pr.title = "Retry token refresh on 401 with a backoff that grows ".repeat(5);
+                What::Pr(pr.id.clone(), Some(Box::new(pr)))
+            };
+            FollowedRow {
+                what,
+                repo,
+                follow: Follow::Chosen,
+                standing: Some(Standing {
+                    stage: Stage::Queue,
+                    track,
+                    ci: MainCi::NotKnown,
+                    since_ms: Some(queue::NOW - (i as i64 * 7_919 % 500) * 60_000),
+                    as_of_ms: Some(queue::NOW),
+                    old_ms: (i % 4 == 0).then_some(queue::NOW - 3_600_000),
+                    release: None,
+                }),
+            }
+        })
+        .collect();
+    let view = std::sync::Arc::new(FollowedView {
+        rows,
+        read_at_ms: Some(queue::NOW),
+        held_out: None,
+        problem: None,
+    });
+    let update = ngt_core::session::Update::Followed(view);
+    app.update(&update);
+    app.handle_key(KeyEvent::from(KeyCode::Char('F')));
+    assert_eq!(app.view_name(), "Next");
+    let arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("following: arrival", arrivals);
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Tab,
+        KeyCode::Char('F'),
+        KeyCode::Char('p'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("following: key to frame", times);
+}
+
 /// NEX-426: `:next` at its limit with YOUR ISSUES full too: both issue
 /// searches at `LIST_LIMIT` issues, each row with every rule (two
 /// failing fixes, a review asked, and three who asked me), over the full

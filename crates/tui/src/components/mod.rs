@@ -20,6 +20,7 @@ pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
 pub mod follow;
+pub mod following;
 pub(crate) mod form;
 pub(crate) mod goto;
 pub mod input;
@@ -678,6 +679,15 @@ pub trait Component {
     fn place_note(&self, _now_ms: i64, _scope: &ngt_core::scope::Active) -> Option<String> {
         None
     }
+
+    /// It shows what is followed (NEX-438): `F` leads here.
+    fn shows_followed(&self) -> bool {
+        false
+    }
+
+    /// `F` came to this view: show what is followed, on the first of these
+    /// PRs and issues that is.
+    fn show_followed(&mut self, _at: &[(String, u64)]) {}
 
     /// What the cursor is on (NEX-441), from what the view holds. Asked
     /// for in each frame: it allocates nothing.

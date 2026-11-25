@@ -1,0 +1,147 @@
+//! What is followed, as the Following tab shows it (NEX-438,
+//! `docs/specs/follow.md`, section 2). Types alone: the pass that fills
+//! them comes with the log.
+
+use ngt_proto::{IssueId, PrId};
+
+use crate::cache::{PrSummary, StoredIssue};
+use crate::issues::{self, Fix, FixPr, FixState};
+use crate::scope::{People, Scope, Who};
+use crate::standing::{Follow, Standing};
+
+/// At most this many changes are followed.
+pub const LIMIT: usize = 500;
+
+/// Everything followed, as of the last good read of the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedView {
+    /// Muted rows too, so that a view can wake one. In no order.
+    pub rows: Vec<FollowedRow>,
+    /// When the last whole pass ended: no age of the facts, which the rows
+    /// hold (`Standing::as_of_ms`). `None`: no pass has ended yet, so
+    /// `rows` may miss some.
+    pub read_at_ms: Option<i64>,
+    /// How many changes the limit holds out. `None`: not known, never 0.
+    pub held_out: Option<u64>,
+    /// Why the last read or pass failed: the rest is then that of the last
+    /// good one. `None`: it did not fail. Can hold host text: clean it.
+    pub problem: Option<String>,
+}
+
+/// One followed, or muted, change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedRow {
+    pub what: What,
+    /// `owner/name` of its repo, as last read. Host text.
+    pub repo: String,
+    pub follow: Follow,
+    /// Where it stands; for an issue, where its fix stands. `None`: not
+    /// known. An issue without a known fix has none.
+    pub standing: Option<Standing>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    /// As stored. `None`: not in the cache, so its title and its author
+    /// are not known.
+    Pr(PrId, Option<Box<PrSummary>>),
+    /// An issue follows its fix, the PR that `issues::fix_of` shows, which
+    /// can change between two reads. As stored, with its own state and its
+    /// closing PRs. `None`: not in the cache.
+    Issue(IssueId, Option<Box<StoredIssue>>),
+}
+
+impl FollowedRow {
+    /// Its own number: the PR's, or the issue's.
+    pub fn number(&self) -> u64 {
+        match &self.what {
+            What::Pr(id, _) => id.number,
+            What::Issue(id, _) => id.number,
+        }
+    }
+
+    /// Host text. `None`: not known.
+    pub fn title(&self) -> Option<&str> {
+        match &self.what {
+            What::Pr(_, pr) => pr.as_ref().map(|p| p.title.as_str()),
+            What::Issue(_, i) => i.as_ref().map(|i| i.record.title.as_str()),
+        }
+    }
+
+    /// Who wrote it, for the scope. Not known: no people term shows it.
+    pub fn who(&self) -> Who<'_> {
+        match &self.what {
+            What::Pr(_, Some(pr)) => Who::of_pr(pr),
+            What::Issue(_, Some(i)) => Who::of_issue(i),
+            What::Pr(_, None) | What::Issue(_, None) => {
+                Who::author(None, ngt_proto::AuthorKind::Unknown)
+            }
+        }
+    }
+
+    /// Whether it is in the scope: its repo and its author.
+    pub fn in_scope(&self, scope: &Scope) -> bool {
+        scope.holds(&self.repo) && scope.holds_who(People::PRS, self.who())
+    }
+
+    /// An issue's fix; `None` for a PR.
+    pub fn fix(&self) -> Option<Fix> {
+        match &self.what {
+            What::Pr(..) => None,
+            What::Issue(_, i) => Some(issues::fix_of(
+                i.as_ref().and_then(|i| i.record.fixes.as_ref()),
+            )),
+        }
+    }
+
+    /// The PR that an issue's fix is.
+    pub fn fix_pr(&self) -> Option<&FixPr> {
+        let (What::Issue(_, Some(i)), Some(Fix::Pr { at, .. })) = (&self.what, self.fix()) else {
+            return None;
+        };
+        i.record.fixes.as_ref()?.prs.get(at)
+    }
+
+    /// The PR to open: itself, or an issue's fix. `None`: none is known.
+    pub fn pr(&self) -> Option<(&str, u64)> {
+        match &self.what {
+            What::Pr(id, _) => Some((&self.repo, id.number)),
+            What::Issue(..) => {
+                let fix = self.fix_pr()?;
+                Some((&fix.repo.full_name, fix.number))
+            }
+        }
+    }
+
+    /// Its path ended. A change where its standing is an end. An issue
+    /// follows its fix; with none that can still land, its close ends it.
+    pub fn ended(&self) -> bool {
+        if let Some(s) = &self.standing {
+            return s.stage.ended();
+        }
+        let What::Issue(_, Some(i)) = &self.what else {
+            return false;
+        };
+        use issues::Standing as Is;
+        // Closed for good, whatever was not read; else a fix that was not
+        // read can still be on its way.
+        let given_up = matches!(i.standing(), Is::NotPlanned | Is::Duplicate);
+        let closed = given_up || matches!(i.standing(), Is::Done | Is::Closed);
+        match self.fix() {
+            None => false,
+            Some(Fix::None) => closed,
+            Some(Fix::NotRead | Fix::Unread { .. }) => given_up,
+            Some(Fix::Pr { state, .. }) => closed && state == FixState::Closed,
+        }
+    }
+
+    /// Where it stands is not known. An issue that no PR closes is no such
+    /// one: its own state says where it stands.
+    pub fn not_known(&self) -> bool {
+        use crate::standing::Track;
+        match &self.standing {
+            Some(s) => matches!(s.track, Track::Unknown(_)),
+            None => !self.ended() && self.fix() != Some(Fix::None),
+        }
+    }
+}

@@ -540,7 +540,8 @@ actionable.
   sync it counts, and read under the scope in use (`read_under`). It
   asks only views on the stack or kept (`left`, `tops`), never the
   cache; Activity only on the stack, as leaving it is looking at it.
-- `Q` and `M` have priority 11, after the row verbs (10): a global key
+- `Q` and `M` have priority 11 (`F`, Following: 12), after the row verbs
+  (10): a global key
   before them takes `T`'s cell in a full MORE column.
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",

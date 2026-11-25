@@ -3,16 +3,16 @@
 Status: plan (NEX-438, NEX-440; ADRs 0036 and 0037). Each build step
 changes this page to what it built. Built: the types of section 1
 (`ngt_core::standing`, no `of` yet), and the star, cells and words of
-section 4 (`components/follow.rs`). No view draws them yet.
+section 4 (`components/follow.rs`); the Following tab, which no view offers
+until core sends `Update::Followed`.
 
 ## 1. Standing
 
 `core::standing::of(change) -> Standing { stage, track, ci, since_ms,
-as_of_ms, release }`, a pure function of stored facts. Every view, the
+as_of_ms, old_ms, release }`, a pure function of stored facts. Every view, the
 JSON, the alerts and the log read it. `release` is the first release that
 holds a `released` change; a reason holds what its words need (the number
-of the revert, the count of checks, GitHub's reason, the blocker; `old`
-its time).
+of the revert, the count of checks, GitHub's reason, the blocker).
 
 `ci` is how CI on the change's commit on the default branch ended. It has
 a meaning from `unreleased` on.
@@ -51,7 +51,7 @@ the first that holds, in this order.
 
 | `why` (unknown) | Words |
 | --- | --- |
-| `not_read`, `old` | not read yet; as of 2h ago |
+| `not_read` | not read yet |
 | `not_synced`, `not_landed`, `cut` | as the journey says |
 | `hidden` | hidden from this token |
 | `release_not_known` | release not known; the placement's five reasons: `not_placed`, `revert_not_known`, `revert_reverted`, `revert_undone_not_known`, `revert_release_not_known` |
@@ -65,8 +65,11 @@ Rules
 - Unknown never alerts and never replaces a known end.
 - No word says who or what broke main, that a change was not reverted,
   or when something will happen.
-- `old`: a fact older than its view's stale limit; the last standing
-  stays, with its age.
+- `old_ms`: a fact is older than its view's stale limit, and this is the
+  last standing, as of this time. It is no reason of its own: the track and
+  its reason stay, so an off change stays off track, and the words add
+  `as of 2h ago`. Old never alerts. `as_of_ms` is when the oldest fact was
+  read from the host.
 
 ## 2. What is followed
 
@@ -77,6 +80,29 @@ its fix at each read. End: section 1's end stages, or 30 days after the
 merge; a row leaves Following when the user has seen its end. At most
 500 followed; the oldest ended leave first, and the header says when the
 limit holds new ones out. A followed repo stays in my world.
+
+`Update::Followed(FollowedView)` (`core::followed`) is one whole read of
+it. What a field says when it is not known:
+
+| Field | Not known |
+| --- | --- |
+| `read_at_ms`: when the last whole pass ended | `None`: no pass has ended, so rows can miss. The tab and the header have no count. It is no age: a pass reads nothing from the host |
+| `held_out`: how many the limit holds out | `None`, never 0: at 500 rows the header says that the limit can hold out more |
+| `problem`: why the last read failed | `None`: it did not fail. With one, the rest is that of the last good read |
+| the stored PR or issue of a row | `None`: not in the cache ("title not read"); its author is not known, and no people term of a scope shows it |
+| `standing` of a row | `None`: four `?`, "not read yet"; for an issue, that of its fix |
+
+An issue's fix is `issues::fix_of` of its stored closing PRs, with its
+`sure` and `others`. `FollowedRow::ended` is the one rule of an end: the
+standing's stage; for an issue without one, that it is closed and no PR can
+still close it (`closed as not planned`). With closing PRs that were not
+read, only a close as not planned or as a duplicate ends it.
+
+The age that the tab says is that of the facts: the oldest `as_of_ms` of
+the rows shown that are not old, else "age not known". An old row says its
+own age.
+
+Muted rows are in it, so that a view can wake one. The tab leaves them out.
 
 ## 3. Events
 
@@ -119,19 +145,52 @@ The cells
   released change whose CI failed is `✓✓✗✓` and can be on track: a failing
   check after the release does not change the track (section 1), and a
   `✓` would say that CI passed.
-- Not known: `?` from the stage on. `old` keeps the last standing; its age
-  is in the words. With no standing, four `?`: never a guess.
-- `released`: each done, but main CI as `ci` says. `merged_elsewhere`: two
-  done, two later. `closed`: four later.
+- Not known: `?` from the stage on. With no standing, four `?`: never a
+  guess. Old facts keep their cells; their age is in the words.
+- `released`: each done, but main CI as `ci` says; not known and with no
+  release named, its release is `?`. `merged_elsewhere`: two done, two
+  later. `closed`: four later.
+- An issue that no PR closes has no path: four blanks.
 
 The words are those of section 1; on its path a change says `draft`, `in
 review`, `in the merge queue`, `CI on main runs`, `not released`,
 `released in <tag>`, `closed without a merge`, `merged into another
 branch`. Where the long words do not fit, shorter ones (`left queue`, `2
-failing`, `in <tag>`), then cut.
+failing`, `in <tag>`), then cut; the age of old facts (`(2h ago)`) is cut
+last. A named release stays when the rest is not known: `released in
+v6.14.0 · release not known`, short `in v6.14.0 ?`.
 
 The tabs of `:next`: 1 waiting, 2 snoozed, 3 Following, 4 Shipped. Digits
 are additive: 1 and 2 keep their tabs (the mockup has Following at 2).
+Until the session sent what is followed there is no tab 3, and `3` and `F`
+are in no footer, help or palette.
+
+The Following tab: off track, on the way, arrived; in each the newest
+change first, one with no known time last. Off needs a fact. An end stays
+an end, also when its track is not known. Anything else that is not known
+is on the way, and says so. A row that a read put off track is marked until
+it is chosen, as the queue's changes (in this session: the marks of another
+day need the log's cursor).
+
+The scope applies, people too. What it hides is counted, with what of it is
+off track: `2 more followed (2 off track) outside scope @lena`; the header
+says it first (`2 outside (2 off), 5 here`) and cuts the rest.
+
+The title keeps 20 cells from 80 columns on; the words take the rest, in
+their short form where it must be, and the reference gives its cells before
+them. The preview has the words in full, since when, and as of when.
+
+An issue names its fix (`fix #4812+1 · in the merge queue`; with its repo
+when that is another one, `?` before it when another PR can come first);
+with none it says what the issues view says (`no PR that GitHub links as
+closing it was read`), which is no unknown, or how it was closed.
+
+`d`, `C` and `T` act on the PR, or on the issue's fix; Enter opens the PR
+or the issue. `/`, `f` and `z` are of tabs 1 and 2. `F` from a followed row
+opens on that row: the issue, else its PR. `F` is a place of its own: Esc
+and `-` leave it as `L` and `M`, and `Q` opens the tab that the user chose
+last by a digit or Tab.
+
 The PR view's Path block keeps the stage times as its second line.
 
 ## 5. Shipped

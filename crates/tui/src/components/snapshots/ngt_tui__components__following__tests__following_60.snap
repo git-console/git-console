@@ -1,0 +1,21 @@
+---
+source: crates/tui/src/components/following.rs
+expression: "table(60, IconSet::Unicode)"
+---
+|  PR                PATH  WHERE IT IS NOW             SINCE|
+|  OFF TRACK  3|
+|  web-app#9921      ✓✓✗◦  main red since            14m ago|
+|  billing#1204      ◉✗◦◦  left queue                22m ago|
+|  docs#90           ✓✓✓✗  reverted · as of 2h ago    3h ago|
+|  ON THE WAY  7|
+|  docs#78           ????  hidden from this token     5m ago|
+|  api-gateway#4801  ✓◉◦◦  in the merge queue         6m ago|
+|  api-gateway#803   ✓◉◦◦  fix #4801 · in queue       6m ago|
+|  mobile-ios#2210   ✓✓✓◉  not released               1h ago|
+|  docs#77           ????  not read yet                     |
+|  api-gateway#801         no linked PR read                |
+|  api-gateway#802   ????  fixes not read                   |
+|  ARRIVED  3|
+|  infra#311         ✓✓✓✓  released in v6.14.0        2h ago|
+|  infra#312         ✓✓✓✓  in v6.14.0 ?               2h ago|
+|  api-gateway#804         closed as not planned            |

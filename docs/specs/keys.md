@@ -8,7 +8,7 @@ same change as a key.
 ## Rules
 
 - A lowercase letter acts on the chosen item. Shift and a letter opens a
-  view (`A`, `L`, `I`, `Q`, `M`, `C`, `T`, `O`). Ctrl and a letter switches something on
+  view (`A`, `L`, `I`, `Q`, `M`, `F`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
   `J`, `K`, `P`, `S` and the diff's `V` act and open no view. `N` and `G` go the other way of `n`
@@ -103,6 +103,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `.` | go to (NEX-441): a picker of where the thing under the cursor leads, in every view whose row leads somewhere: the landed row, its CI runs, the PR's checks, the PR it reverts or that reverted it, the issues it fixes or the PRs that fix it, the parent, blockers and sub-issues (issue view), the stack's other layers, the author's PRs in the cache, the path view, and from the diff's line card the merged PRs that hold the line's commit (NEX-234). It lists only what ngt knows and reads nothing to build the list; a fact older than 5 minutes says its age, and a state with no stored read time (a landing's CI) is not said. A kind shows 20 entries and says how many more. The palette lists it under THIS ROW. Typing finds: a letter alone puts its entry first, and only Enter opens, so a letter never jumps. Esc closes, and Esc from the view it opened comes back to the same row. It opens again on the kind last chosen in that view |
 | `Q` | `:next`, the queue (NEX-441; as you left it; it reads again). With `M` the last of all keys in the header's grid and footer, after `d` `C` `T`: no key gives way to them |
 | `M` | the CI board, `:ci` (NEX-441; as you left it; it reads again) |
+| `F` | Following, tab 3 of `:next` (NEX-438), on the row of the issue or the PR under the cursor, or the issue's fix, when it is followed. A place of its own, as `L` and `M`: `Q` still opens the tab that you chose last by a digit or Tab. Only once the session sent what is followed (then the tabs' hint is `tab/1-3`); after `M` the last key in the grid and footer |
 | `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context` (NEX-441): the command `ngt agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine |
 | `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |

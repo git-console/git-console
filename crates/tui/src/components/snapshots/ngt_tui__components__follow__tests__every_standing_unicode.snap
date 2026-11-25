@@ -24,12 +24,15 @@ review changes_requested            ✗◦◦◦  changes requested             
 review conflict                     ✗◦◦◦  conflicts                                 conflicts
 queue blocked                       ✗◦◦◦  waits: behind the base branch             waits: blocked
 review not_read                     ????  not read yet                              not read yet
-queue old                           ✓◉◦◦  in the merge queue · as of 2h ago         in queue (2h ago)
+queue on old                        ✓◉◦◦  in the merge queue · as of 2h ago         in queue (2h ago)
+unreleased reverted old             ✓✓✓✗  reverted · as of 2h ago                   reverted (2h ago)
 main_ci not_synced                  ✓✓??  its default branch is not synced          main not synced
 main_ci not_landed                  ✓✓??  not in :landed, which holds 30 days       not in :landed
 review cut                          ????  GitHub holds more than ngt read           not all read
 review hidden                       ????  hidden from this token                    hidden
 unreleased release_not_known        ✓✓✓?  release not known                         release not known
+released release_not_known          ✓✓✓✓  released in v6.14.0 · release not known   in v6.14.0 ?
+released release_not_known          ✓✓✓?  release not known                         release not known
 unreleased on failed                ✓✓✗◉  not released                              not released
 unreleased on no_checks             ✓✓✓◉  not released                              not released
 unreleased on not_known             ✓✓?◉  not released                              not released

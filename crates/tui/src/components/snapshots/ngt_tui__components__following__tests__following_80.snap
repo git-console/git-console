@@ -1,0 +1,21 @@
+---
+source: crates/tui/src/components/following.rs
+expression: "table(80, IconSet::Unicode)"
+---
+|  PR                TITLE                    PATH  WHERE IT IS NOW        SINCE|
+|  OFF TRACK  3|
+|  web-app#9921      Move settings to new r⋯  ✓✓✗◦  main red since       14m ago|
+|  billing#1204      Retry Stripe webhooks ⋯  ◉✗◦◦  left queue           22m ago|
+|  docs#90           Reverted, and not read⋯  ✓✓✓✗  reverted (2h ago)     3h ago|
+|  ON THE WAY  7|
+|  docs#78           Say why a retry waits    ????  hidden                5m ago|
+|  api-gateway#4801  Split the middleware     ✓◉◦◦  in the merge queue    6m ago|
+|  api-gateway#803   [issue] Requests time ⋯  ✓◉◦◦  fix · in queue        6m ago|
+|  mobile-ios#2210   Cache avatar images on⋯  ✓✓✓◉  not released          1h ago|
+|  docs#77           Explain the retry rules  ????  not read yet                |
+|  api-gateway#801   [issue] Requests time ⋯        no linked PR read           |
+|  api-gateway#802   [issue] Requests time ⋯  ????  fixes not read              |
+|  ARRIVED  3|
+|  infra#311         Bump aws provider to 6⋯  ✓✓✓✓  in v6.14.0            2h ago|
+|  infra#312         title not read           ✓✓✓✓  in v6.14.0 ?          2h ago|
+|  api-gateway#804   [issue] Requests time ⋯        not planned                 |

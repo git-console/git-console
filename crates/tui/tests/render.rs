@@ -20137,6 +20137,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("overlap", change_areas::shown(IconSet::Unicode)),
         // NEX-441: the views the size and key tests did not start in.
         ("next", next_view::with_queue(IconSet::Unicode)),
+        ("following", following_tab::shown(IconSet::Unicode)),
         ("issues", issues_view::open(IconSet::Unicode)),
         ("triage", triage_view::open(IconSet::Unicode)),
         ("checks", ci_view::shown(IconSet::Unicode)),
@@ -20304,6 +20305,7 @@ fn the_cursor_glyph_is_in_the_first_cell() {
         ("landed", landed_view::opened(IconSet::Unicode)),
         ("activity", activity_view::opened(IconSet::Unicode)),
         ("next", next_view::with_queue(IconSet::Unicode)),
+        ("following", following_tab::shown(IconSet::Unicode)),
         ("checks", ci_view::shown(IconSet::Unicode)),
         ("ci board", ci_board::shown(IconSet::Unicode)),
         ("search", {
@@ -52507,5 +52509,837 @@ mod fitted_columns {
         assert_eq!(buf[(head, rows[2])].symbol(), "a");
         assert_eq!(buf[(head, rows[3])].symbol(), "山");
         assert!(at(rows[1], "日") < head);
+    }
+}
+
+/// NEX-438: the Following tab of `:next` (`docs/specs/follow.md`).
+mod following_tab {
+    use super::*;
+    use ngt_core::followed::{FollowedRow, FollowedView, What};
+    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+    use ngt_proto::PrId;
+
+    fn id(number: u64) -> PrId {
+        PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 1,
+            number,
+        }
+    }
+
+    fn at(stage: Stage, track: Track, ago: i64) -> Option<Standing> {
+        Some(Standing {
+            stage,
+            track,
+            ci: MainCi::Passed,
+            since_ms: Some(NOW - ago),
+            as_of_ms: Some(NOW - 3 * MIN),
+            old_ms: None,
+            release: (stage == Stage::Released).then(|| "v6.14.0".into()),
+        })
+    }
+
+    fn row(repo: &str, number: u64, title: &str, standing: Option<Standing>) -> FollowedRow {
+        let repo = format!("org/{repo}");
+        let mut pr = pr(&repo, number, title, Some("lena"), MIN, None);
+        pr.id = id(number);
+        FollowedRow {
+            what: What::Pr(id(number), Some(Box::new(pr))),
+            repo,
+            follow: Follow::Auto,
+            standing,
+        }
+    }
+
+    /// An issue of `ochre-labs/api-gateway` with these closing PRs.
+    fn issue(number: u64, fixes: &[(&str, u64)]) -> FollowedRow {
+        use super::issues_view;
+        let mut i = issues_view::issue("api-gateway", number, "Requests time out", MIN);
+        i.record.fixes = Some(ngt_core::issues::Fixes {
+            total: fixes.len() as u64,
+            prs: (fixes.iter())
+                .map(|(repo, n)| issues_view::fix(repo, *n, "lena"))
+                .collect(),
+        });
+        FollowedRow {
+            repo: i.record.repo.full_name.clone(),
+            what: What::Issue(i.id.clone(), Some(Box::new(i))),
+            follow: Follow::Chosen,
+            standing: None,
+        }
+    }
+
+    pub(super) fn in_review(number: u64, title: &str, ago: i64) -> FollowedRow {
+        row("app", number, title, at(Stage::Review, Track::On, ago))
+    }
+
+    fn rows() -> Vec<FollowedRow> {
+        let left = Off::LeftQueue(Some("failed checks".into()));
+        vec![
+            row(
+                "web-app",
+                9921,
+                "Move settings to new router",
+                at(Stage::Unreleased, Track::Off(Off::MainRedSince), 14 * MIN),
+            ),
+            row(
+                "billing",
+                1204,
+                "Retry Stripe webhooks once",
+                at(Stage::Review, Track::Off(left), 22 * MIN),
+            ),
+            row(
+                "api-gateway",
+                4812,
+                "Split the middleware",
+                at(Stage::Queue, Track::On, 6 * MIN),
+            ),
+            row(
+                "docs",
+                78,
+                "Say why a retry waits",
+                at(Stage::Review, Track::Unknown(Unknown::Hidden), 30 * MIN),
+            ),
+            issue(801, &[]),
+            issue(802, &[("api-gateway", 4829)]),
+            row(
+                "infra",
+                311,
+                "Bump aws provider to 6.14",
+                at(Stage::Released, Track::On, 120 * MIN),
+            ),
+        ]
+    }
+
+    pub(super) fn view(rows: Vec<FollowedRow>, read_at_ms: Option<i64>) -> FollowedView {
+        FollowedView {
+            rows,
+            read_at_ms,
+            held_out: Some(0),
+            problem: None,
+        }
+    }
+
+    pub(super) fn sent(h: &mut Harness, rows: Vec<FollowedRow>, read_at_ms: Option<i64>) {
+        h.app.update(&Update::Followed(std::sync::Arc::new(view(
+            rows, read_at_ms,
+        ))));
+    }
+
+    fn send(h: &mut Harness) {
+        sent(h, rows(), Some(NOW - 3 * MIN));
+    }
+
+    /// The tab, opened with `F` from the list.
+    fn opened(mut h: Harness) -> Harness {
+        send(&mut h);
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    pub(super) fn shown(icons: IconSet) -> Harness {
+        opened(Harness::new(icons).with(normal()))
+    }
+
+    fn cursor(h: &Harness) -> String {
+        let screen = h.screen(200, 50);
+        let row = screen.lines().find(|l| l.starts_with("\"›"));
+        row.unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn following_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn following_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn following_120x35() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn following_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn following_painted() {
+        let h = opened(Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal()));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
+    }
+
+    /// Until the session sent what is followed there is no tab and no key
+    /// for it: not in the footer, `?`, the palette or the tabs, and they
+    /// do nothing.
+    #[test]
+    fn there_is_no_dead_tab() {
+        let offers = |h: &mut Harness| {
+            let header = h.screen(200, 50);
+            h.press(KeyCode::Char('?'));
+            type_text(h, "follow");
+            let help = h.screen(200, 50);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char(':'));
+            type_text(h, "follow");
+            let palette = h.screen(200, 50);
+            h.press(KeyCode::Esc);
+            let says = |s: &str| s.to_lowercase().contains("following");
+            (says(&header), says(&help), says(&palette))
+        };
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        let before = h.screen(200, 50);
+        assert_eq!(offers(&mut h), (false, false, false), "{before}");
+        for key in ['3', 'F'] {
+            h.press(KeyCode::Char(key));
+            assert_eq!(h.screen(200, 50), before, "{key}");
+        }
+        // Tab goes round the two.
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Tab);
+        assert_eq!(h.screen(200, 50), before);
+        send(&mut h);
+        assert_eq!(offers(&mut h), (true, true, true));
+        // In the list.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        assert_eq!(offers(&mut h), (false, false, false));
+        send(&mut h);
+        let (_, help, palette) = offers(&mut h);
+        assert_eq!((help, palette), (true, true));
+    }
+
+    /// `F` takes only cells that the other keys leave free: no key moves
+    /// or leaves the footer or the grid when it comes.
+    #[test]
+    fn f_takes_no_cell_of_another_key() {
+        let mut shows = 0;
+        for (w, rows) in [(80, 24), (120, 35), (160, 40), (200, 50), (260, 60)] {
+            for mut h in [
+                Harness::new(IconSet::Unicode).with(normal()),
+                opened_with(with_detail(MIN)),
+                super::landed_view::opened(IconSet::Unicode),
+                super::ci_board::shown(IconSet::Unicode),
+            ] {
+                let name = h.app.view_name();
+                h.screen(w, rows);
+                let keys = |h: &Harness| -> Vec<String> {
+                    let screen = h.screen(w, rows);
+                    let lines: Vec<&str> = screen.lines().collect();
+                    let n = if w >= 120 && rows >= 35 {
+                        2..7
+                    } else {
+                        lines.len() - 1..lines.len()
+                    };
+                    lines[n].iter().map(|l| (*l).to_owned()).collect()
+                };
+                let before = keys(&h);
+                send(&mut h);
+                let after = keys(&h);
+                for (b, a) in before.iter().zip(&after) {
+                    let moved =
+                        (b.chars().zip(a.chars())).any(|(b, a)| b != a && !matches!(b, ' ' | '"'));
+                    assert!(!moved, "{name} {w}x{rows}\n{b}\n{a}");
+                }
+                shows += usize::from(before != after);
+            }
+        }
+        assert!(shows > 0, "F shows somewhere");
+    }
+
+    /// The digits, Tab, Shift-Tab and `Z`.
+    #[test]
+    fn the_tab_keys_go_round_the_tabs() {
+        let on = |h: &Harness| {
+            let screen = h.screen(200, 50);
+            let of = |what: &str| screen.contains(what);
+            match (of("WHERE IT IS NOW"), of("each comes back when it changes")) {
+                (true, false) => 3,
+                (false, true) => 2,
+                (false, false) => 1,
+                both => panic!("{both:?}\n{screen}"),
+            }
+        };
+        let mut h = shown(IconSet::Unicode);
+        assert_eq!(on(&h), 3);
+        let keys = [
+            (KeyCode::Tab, 1),
+            (KeyCode::Tab, 2),
+            (KeyCode::Tab, 3),
+            (KeyCode::BackTab, 2),
+            (KeyCode::BackTab, 1),
+            (KeyCode::BackTab, 3),
+            (KeyCode::Char('2'), 2),
+            (KeyCode::Char('3'), 3),
+            (KeyCode::Char('1'), 1),
+            (KeyCode::Char('Z'), 2),
+            (KeyCode::Char('Z'), 1),
+            (KeyCode::Char('F'), 3),
+            (KeyCode::Char('Z'), 1),
+        ];
+        for (i, (key, tab)) in keys.into_iter().enumerate() {
+            h.press(key);
+            assert_eq!(on(&h), tab, "{i}: {key:?}");
+        }
+    }
+
+    /// `F` from a view goes to the row of what its cursor is on, opens
+    /// `:next` as it was left, and Esc goes back.
+    #[test]
+    fn f_opens_the_row_under_the_cursor() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        send(&mut h);
+        // The list's first row is followed.
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('G'));
+        assert!(cursor(&h).contains("#311 "), "{}", cursor(&h));
+        // Already there: the cursor stays, also on an issue whose fix is
+        // another row.
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#311 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('k'));
+        assert!(cursor(&h).contains("#802 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#802 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('j'));
+        // The tab stays as it was left; from a row that nobody follows,
+        // its cursor too.
+        h.press(KeyCode::Char('M'));
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#311 "), "{}", cursor(&h));
+        // From the queue's own row.
+        h.press(KeyCode::Char('Q'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        h.press(KeyCode::Char('1'));
+        h.press(KeyCode::Char('g'));
+        assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
+        assert_eq!(h.app.view_name(), "Next");
+    }
+
+    /// `F` on an issue goes to the issue's row when it is followed, else to
+    /// its fix's.
+    #[test]
+    fn f_on_an_issue_goes_to_the_issue_or_its_fix() {
+        let one = super::issues_view::rows().remove(0);
+        let fixes = one.record.fixes.as_ref().expect("read");
+        let ngt_core::issues::Fix::Pr { at: shown, .. } = ngt_core::issues::fix_of(Some(fixes))
+        else {
+            panic!("no fix");
+        };
+        let fix = fixes.prs[shown].clone();
+        let opened = |issue: bool| {
+            let mut h = super::issues_view::open(IconSet::Unicode);
+            let mut all = rows();
+            // The fix comes first.
+            let mut pr = in_review(fix.number, "The fix", 0);
+            pr.repo = fix.repo.full_name.clone();
+            all.push(pr);
+            if issue {
+                all.push(FollowedRow {
+                    repo: one.record.repo.full_name.clone(),
+                    what: What::Issue(one.id.clone(), Some(Box::new(one.clone()))),
+                    follow: Follow::Chosen,
+                    standing: at(Stage::Review, Track::On, 0),
+                });
+            }
+            sent(&mut h, all, Some(NOW));
+            h.press(KeyCode::Char('F'));
+            cursor(&h)
+        };
+        let number = |n: u64| format!("#{n} ");
+        assert!(
+            opened(true).contains(&number(one.record.number)),
+            "{}",
+            opened(true)
+        );
+        assert!(
+            opened(false).contains(&number(fix.number)),
+            "{}",
+            opened(false)
+        );
+    }
+
+    /// `F` is a place of its own, as `M`: Esc goes to the list, `-` back to
+    /// what it took the place of, and `Q` opens the tab that the user chose
+    /// last.
+    #[test]
+    fn f_is_left_as_any_other_place() {
+        let from = |key: char| {
+            let mut h = super::next_view::with_queue(IconSet::Unicode);
+            send(&mut h);
+            h.press(KeyCode::Enter);
+            let pr = h.app.view_name();
+            h.press(KeyCode::Char(key));
+            h.screen(120, 34);
+            (h, pr)
+        };
+        for key in ['M', 'F'] {
+            let (mut h, pr) = from(key);
+            assert_ne!(h.app.view_name(), pr, "{key}");
+            h.press(KeyCode::Char('-'));
+            assert_eq!(h.app.view_name(), pr, "{key}");
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), "Next", "{key}");
+            assert!(!on_tab(&h, 3), "{key}: the queue as it was");
+            let (mut h, _) = from(key);
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), "PR list", "{key}");
+        }
+        // Esc, then `Q`: the queue, not what `F` opened.
+        let (mut h, _) = from('F');
+        assert!(on_tab(&h, 3));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('Q'));
+        assert!(on_tab(&h, 1), "{}", h.screen(120, 34));
+        h.press(KeyCode::Char('F'));
+        h.press(KeyCode::Char('Q'));
+        assert!(on_tab(&h, 1));
+        // A tab chosen by digit or Tab is what `Q` opens, also there.
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        h.press(KeyCode::Char('2'));
+        h.press(KeyCode::Char('M'));
+        h.press(KeyCode::Char('Q'));
+        assert!(on_tab(&h, 2), "{}", h.screen(120, 34));
+        h.press(KeyCode::Char('3'));
+        h.press(KeyCode::Char('M'));
+        h.press(KeyCode::Char('Q'));
+        assert!(on_tab(&h, 3), "{}", h.screen(120, 34));
+    }
+
+    fn on_tab(h: &Harness, n: usize) -> bool {
+        let screen = h.screen(200, 50);
+        let names = ["1 Waiting on me", "2 Snoozed", "3 Following"];
+        screen.contains(&format!("[{} ", names[n - 1]))
+    }
+
+    /// A view that was hidden gets what was sent meanwhile; the preview of
+    /// the row on screen reads again.
+    #[test]
+    fn a_new_read_reaches_a_hidden_tab_and_the_preview() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('M'));
+        let mut next = rows();
+        next[0].standing = at(Stage::Released, Track::On, MIN);
+        sent(&mut h, next.clone(), Some(NOW));
+        h.press(KeyCode::Char('F'));
+        let row = cursor(&h);
+        assert!(row.contains("#9921 "), "{row}");
+        assert!(row.contains("released in v6.14.0"), "{row}");
+        let reads = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            let asked = commands_of(h);
+            (asked.iter())
+                .filter(|c| matches!(c, Command::PreviewNumber(_)))
+                .count()
+        };
+        assert_eq!(reads(&mut h), 1);
+        h.app.update(&Update::PreviewNumber {
+            pr: ngt_core::session::PrNumber {
+                repo: "org/web-app".into(),
+                number: 9921,
+            },
+            view: None,
+        });
+        assert_eq!(reads(&mut h), 0, "read once");
+        sent(&mut h, next, Some(NOW));
+        assert_eq!(reads(&mut h), 1, "a new read");
+    }
+
+    /// A row that went off track is marked until the cursor was on it.
+    #[test]
+    fn a_row_off_track_is_marked_until_it_is_chosen() {
+        let mut h = shown(IconSet::Unicode);
+        let mut next = rows();
+        next[6].standing = at(Stage::Released, Track::Off(Off::Reverted(None)), 20 * MIN);
+        sent(&mut h, next.clone(), Some(NOW));
+        let mark = Theme::new(IconSet::Unicode, false).icons.mark;
+        let marked_row = |h: &Harness, number: &str| {
+            let screen = h.screen(120, 34);
+            let rows: Vec<&str> = screen.lines().filter(|l| l.contains(number)).collect();
+            rows[0].starts_with(&format!("\"{mark}"))
+        };
+        let marked = |h: &Harness| marked_row(h, "#311 ");
+        assert!(marked(&h), "{}", h.screen(120, 34));
+        for _ in 0..4 {
+            if !cursor(&h).contains("#311 ") {
+                h.press(KeyCode::Char('k'));
+            }
+        }
+        assert!(cursor(&h).contains("#311 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('j'));
+        assert!(!marked(&h), "{}", h.screen(120, 34));
+        // While the tab is away; `F` on the row itself is a look at it.
+        h.press(KeyCode::Esc);
+        for i in [0, 1, 2] {
+            next[i].standing = at(Stage::Review, Track::Off(Off::Conflict), MIN);
+        }
+        sent(&mut h, next, Some(NOW));
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
+        h.press(KeyCode::Char('k'));
+        assert!(!marked_row(&h, "#4812 "), "{}", h.screen(120, 34));
+    }
+
+    /// A failed sync says so here too, beside a failed pass.
+    #[test]
+    fn a_failed_sync_is_said_in_the_tab() {
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::NextFailed {
+            problem: "GitHub said 502".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("GitHub said 502"), "{screen}");
+        assert!(
+            screen.lines().next().unwrap().contains("sync failed"),
+            "{screen}"
+        );
+    }
+
+    /// The age is the facts', never the pass's; not known, it says so.
+    #[test]
+    fn the_header_says_the_age_of_the_facts() {
+        let top = |read: Option<i64>, as_of: Option<i64>, w: u16| {
+            let mut all = rows();
+            for r in &mut all {
+                if let Some(s) = &mut r.standing {
+                    s.as_of_ms = as_of;
+                }
+            }
+            let mut h = shown(IconSet::Unicode);
+            sent(&mut h, all, read);
+            h.screen(w, 50)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let ago = |min: i64| top(Some(NOW), Some(NOW - min * MIN), 200);
+        assert!(ago(4).contains("synced 4m ago"), "{}", ago(4));
+        assert!(
+            ago(300).contains("STALE · data from 5h ago"),
+            "{}",
+            ago(300)
+        );
+        assert!(top(Some(NOW), None, 200).contains("age not known"));
+        assert!(top(Some(NOW), None, 80).contains("age not known"));
+    }
+
+    /// With no whole pass the header states no count.
+    #[test]
+    fn no_whole_pass_no_counts() {
+        let mut h = shown(IconSet::Unicode);
+        sent(&mut h, rows(), None);
+        let screen = h.screen(200, 50);
+        for said in ["showing  not known", "track    not known", "Following ?"] {
+            assert!(screen.contains(said), "{said}\n{screen}");
+        }
+        assert!(!screen.contains("7 followed"), "{screen}");
+    }
+
+    /// The other tabs' `/` filter is not of this one: the header does not
+    /// say that it asks outside the scope.
+    #[test]
+    fn a_filter_of_the_queue_asks_nothing_here() {
+        let s = ngt_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::Scope(ngt_core::scope::Active::On(
+            std::sync::Arc::new(s),
+        )));
+        let before = h.screen(200, 50);
+        h.press(KeyCode::Char('1'));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:org/billing");
+        h.press(KeyCode::Enter);
+        let queue = h.screen(200, 50);
+        assert!(
+            queue.lines().next().unwrap().contains("outside scope"),
+            "{queue}"
+        );
+        h.press(KeyCode::Char('3'));
+        let top = |s: &str| s.lines().next().unwrap_or_default().to_owned();
+        assert_eq!(top(&h.screen(200, 50)), top(&before));
+        // What the scope hides of it, and how much of that is off track.
+        assert!(
+            before.contains("6 more followed (1 off track) outside scope"),
+            "{before}"
+        );
+        assert!(
+            before.contains("showing  6 outside (1 off), 1 here"),
+            "{before}"
+        );
+        let small = h.screen(120, 35);
+        assert!(small.contains("showing  6 outside (1 off)"), "{small}");
+    }
+
+    /// The hints follow the number of tabs.
+    #[test]
+    fn the_hints_follow_the_tabs() {
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        let hint = |h: &Harness| -> Vec<String> {
+            (h.app.keymap().iter())
+                .filter(|e| e.hint.starts_with("tab/") || e.hint == "3")
+                .map(|e| format!("{} {}", e.hint, e.label))
+                .collect()
+        };
+        assert_eq!(hint(&h), ["tab/1-2 waiting/snoozed"]);
+        send(&mut h);
+        assert_eq!(hint(&h), ["tab/1-3 waiting/snoozed/following"]);
+        // No row of the palette does nothing: not the place it is on.
+        h.press(KeyCode::Char('3'));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "following");
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains(" F "), "{screen}");
+    }
+
+    /// `.` and the copy menu know the row: an issue with no fix leads to
+    /// its author, and a PR's title can be copied.
+    #[test]
+    fn go_to_and_the_copy_menu_know_the_row() {
+        let on = |number: &str| {
+            let mut h = shown(IconSet::Unicode);
+            for _ in 0..10 {
+                if cursor(&h).contains(number) {
+                    return h;
+                }
+                h.press(KeyCode::Char('j'));
+            }
+            panic!("no {number}");
+        };
+        let mut h = on("#801 ");
+        h.press(KeyCode::Char('.'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("your PRs in the cache"), "{screen}");
+        let mut h = on("#4812 ");
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("Split the middleware"), "{screen}");
+        assert!(screen.contains("title"), "{screen}");
+    }
+
+    /// A row's keys act on its PR, an issue's on its fix; an issue with no
+    /// known fix says so. A filter, a snooze and a fold are the queue's.
+    #[test]
+    fn the_keys_act_on_the_row() {
+        use ngt_core::grammar::{IssueTarget, PrTarget};
+        use ngt_core::web::Page;
+        let on = |number: &str| {
+            let mut h = shown(IconSet::Unicode);
+            for _ in 0..10 {
+                if cursor(&h).contains(number) {
+                    return h;
+                }
+                h.press(KeyCode::Char('j'));
+            }
+            panic!("no {number}\n{}", h.screen(200, 50));
+        };
+        for (key, view) in [
+            (KeyCode::Enter, "Pull request"),
+            (KeyCode::Char('d'), "Diff"),
+            (KeyCode::Char('C'), "CI"),
+            (KeyCode::Char('T'), "x-ray"),
+        ] {
+            let mut h = on("#4812 ");
+            h.press(key);
+            assert_eq!(h.app.view_name(), view, "{key:?}");
+            let crumb = h.screen(200, 50);
+            assert!(crumb.lines().next().unwrap().contains("#4812"), "{crumb}");
+        }
+        // A PR that is not in the cache, and a fix: by the number.
+        let find = |repo: &str, number| {
+            Command::Find(PrTarget::Ref {
+                host: None,
+                full_name: repo.into(),
+                number,
+            })
+        };
+        let mut h = on("#802 ");
+        h.press(KeyCode::Char('d'));
+        assert_eq!(commands_of(&mut h), [find("ochre-labs/api-gateway", 4829)]);
+        let mut all = rows();
+        all[2].what = What::Pr(id(4812), None);
+        let mut h = on("#4812 ");
+        sent(&mut h, all, Some(NOW));
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), [find("org/api-gateway", 4812)]);
+        let mut h = on("#801 ");
+        h.press(KeyCode::Char('d'));
+        assert_eq!(commands_of(&mut h), []);
+        let screen = h.screen(200, 50);
+        let top = screen.lines().next().expect("a header");
+        let none = "no PR that GitHub links as closing it was read";
+        assert!(top.contains(none), "{top}");
+        h.press(KeyCode::Char('o'));
+        let browse = Command::Browse(Page::Issue {
+            repo: "ochre-labs/api-gateway".into(),
+            number: 801,
+        });
+        assert_eq!(commands_of(&mut h), [browse]);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Issue");
+        assert!(commands_of(&mut h).iter().any(|c| matches!(
+            c,
+            Command::OpenIssue { target: IssueTarget::Id(id), .. } if id.number == 801
+        )));
+        let mut h = on("#4812 ");
+        let before = h.screen(200, 50);
+        for key in ['/', 'f', 'z', 'l', 'h', 'i', 'n', 'x', '*'] {
+            h.press(KeyCode::Char(key));
+            assert_eq!(commands_of(&mut h), [], "{key}");
+            assert_eq!(h.screen(200, 50), before, "{key}");
+        }
+    }
+
+    /// What is followed is the account's: after a switch there is no tab
+    /// until the new account's comes.
+    #[test]
+    fn another_account_has_its_own() {
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        h.press(KeyCode::Char('F'));
+        assert_eq!(h.app.view_name(), "PR list");
+        h.press(KeyCode::Char('Q'));
+        h.press(KeyCode::Char('3'));
+        let screen = h.screen(200, 50);
+        assert!(!screen.to_lowercase().contains("following"), "{screen}");
+        assert!(!screen.contains("#9921"), "{screen}");
+    }
+
+    /// A failed read keeps the rows and their age, and says why; what is
+    /// not read is never "nothing". The scope says what it hides.
+    #[test]
+    fn the_tab_says_what_it_does_not_know() {
+        let mut h = shown(IconSet::Unicode);
+        let mut failed = view(rows(), Some(NOW - 50 * MIN));
+        failed.problem = Some("the cache is locked".into());
+        failed.held_out = Some(3);
+        h.app.update(&Update::Followed(std::sync::Arc::new(failed)));
+        let screen = h.screen(200, 50);
+        for said in [
+            "the cache is locked",
+            "#9921",
+            "data from 3m ago",
+            "3 more held out, the limit is 500",
+        ] {
+            assert!(screen.contains(said), "{said}\n{screen}");
+        }
+        sent(&mut h, Vec::new(), None);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("What is followed is not read yet"),
+            "{screen}"
+        );
+        assert!(screen.contains("Following ?"), "{screen}");
+        sent(&mut h, Vec::new(), Some(NOW));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Nothing is followed"), "{screen}");
+        assert!(screen.contains("Following 0"), "{screen}");
+        let scope = |filter: &str| {
+            let s = ngt_core::scope::Scope::parse(None, filter).expect("a scope");
+            Update::Scope(ngt_core::scope::Active::On(std::sync::Arc::new(s)))
+        };
+        send(&mut h);
+        h.app.update(&scope("repo:org/web-app"));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("#9921"), "{screen}");
+        assert!(!screen.contains("#1204"), "{screen}");
+        assert!(
+            screen.contains("6 more followed (1 off track) outside scope"),
+            "{screen}"
+        );
+        h.app.update(&scope("repo:org/none"));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Nothing is followed in scope"), "{screen}");
+        assert!(
+            screen.contains("7 more followed (2 off track) outside scope"),
+            "{screen}"
+        );
+    }
+
+    /// The scope picker counts the tab's rows; the queue's filter, kept for
+    /// its own tab, shows nothing here.
+    #[test]
+    fn the_tab_has_its_own_counts_and_no_filter() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('S'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("7 shown"), "{screen}");
+        type_text(&mut h, "org/infra");
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("1 in, 6 outside"), "{screen}");
+        h.press(KeyCode::Esc);
+        let before = h.screen(120, 34);
+        h.press(KeyCode::Char('1'));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "author:lena");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('3'));
+        assert_eq!(h.screen(120, 34), before);
+        // Its Esc is the app's: back.
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "PR list");
+    }
+
+    /// The palette says what the tab holds, with its age.
+    #[test]
+    fn the_palette_says_what_is_off_track() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        send(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "following");
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("2 off track, 2 ?, 3m ago"), "{screen}");
+    }
+
+    /// The preview shows the PR of the row, and the issue's fix.
+    #[test]
+    fn the_preview_reads_the_rows_pr() {
+        let reads = |h: &mut Harness| -> Vec<Command> {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            let mut asked = commands_of(h);
+            asked.retain(|c| matches!(c, Command::PreviewNumber(_)));
+            asked
+        };
+        let number = |repo: &str, number| {
+            Command::PreviewNumber(ngt_core::session::PrNumber {
+                repo: repo.into(),
+                number,
+            })
+        };
+        let mut h = shown(IconSet::Unicode);
+        assert_eq!(reads(&mut h), [number("org/api-gateway", 4812)]);
+        h.press(KeyCode::Char('g'));
+        assert_eq!(reads(&mut h), [number("org/web-app", 9921)]);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("org/web-app#9921 · yours"), "{screen}");
+        assert!(
+            screen.contains("✓✓✗◦  main is red since it landed"),
+            "{screen}"
+        );
+        // The issue's fix.
+        while !cursor(&h).contains("#802 ") {
+            h.press(KeyCode::Char('j'));
+        }
+        assert_eq!(reads(&mut h), [number("ochre-labs/api-gateway", 4829)]);
     }
 }

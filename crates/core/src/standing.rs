@@ -15,8 +15,13 @@ pub struct Standing {
     pub ci: MainCi,
     /// When it came to this stage, or left its path. `None`: not known.
     pub since_ms: Option<i64>,
-    /// When the oldest fact this rests on was read. `None`: not read.
+    /// When the oldest fact this rests on was read from the host. `None`:
+    /// not read.
     pub as_of_ms: Option<i64>,
+    /// A fact is older than its view's stale limit: this is the last
+    /// standing, as of this time, with its track and reason. It never
+    /// alerts. `None`: not old.
+    pub old_ms: Option<i64>,
     /// The first release that holds it: `released` only.
     pub release: Option<String>,
 }
@@ -52,6 +57,14 @@ impl Stage {
         Self::Closed,
         Self::MergedElsewhere,
     ];
+
+    /// The change's path ends here.
+    pub fn ended(self) -> bool {
+        match self {
+            Self::Released | Self::Closed | Self::MergedElsewhere => true,
+            Self::Draft | Self::Review | Self::Queue | Self::MainCi | Self::Unreleased => false,
+        }
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -140,11 +153,6 @@ impl Off {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unknown {
     NotRead,
-    /// A fact older than its view's stale limit: the standing is the last
-    /// one, as of this time.
-    Old {
-        as_of_ms: i64,
-    },
     /// As the journey says.
     NotSynced,
     NotLanded,
@@ -159,7 +167,6 @@ impl Unknown {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NotRead => journey::Why::NotRead.as_str(),
-            Self::Old { .. } => "old",
             Self::NotSynced => journey::Why::NotSynced.as_str(),
             Self::NotLanded => journey::Why::NotLanded.as_str(),
             Self::Cut => journey::Why::Cut.as_str(),
@@ -181,6 +188,16 @@ pub enum Follow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ends are the spec's.
+    #[test]
+    fn a_path_ends_at_three_stages() {
+        let ends: Vec<_> = Stage::ALL.into_iter().filter(|s| s.ended()).collect();
+        assert_eq!(
+            ends,
+            [Stage::Released, Stage::Closed, Stage::MergedElsewhere]
+        );
+    }
 
     /// The codes are the spec's: a view, the JSON and the log share them.
     #[test]
@@ -227,7 +244,6 @@ mod tests {
         );
         let unknown = [
             Unknown::NotRead,
-            Unknown::Old { as_of_ms: 0 },
             Unknown::NotSynced,
             Unknown::NotLanded,
             Unknown::Cut,
@@ -238,7 +254,6 @@ mod tests {
             unknown.map(Unknown::as_str),
             [
                 "not_read",
-                "old",
                 "not_synced",
                 "not_landed",
                 "cut",
