@@ -113,12 +113,28 @@ pub struct Icons {
     /// A line of code that moved, in place of its sign (NEX-300, founder
     /// 2026-11-03: D7 a); ascii `>`.
     pub moved: &'static str,
+    /// A followed change (NEX-438). `✶`, not `★`, which is East Asian
+    /// Ambiguous.
+    pub star: &'static str,
+    /// The cells of a change's path (NEX-438). Each differs without
+    /// colour.
+    pub path: PathIcons,
     /// Around the chosen one of a row of choices (the `:theme` picker's
     /// depths and modes, founder 2026-11-05): `‹hard›`.
     pub chosen: [&'static str; 2],
     /// The ascii set: its pass mark `+` reads as a wait beside `+18m`, so
     /// the PR view's Journey line says CI in words (NEX-385).
     pub ascii: bool,
+}
+
+/// The cells of a change's path: done, now, off, later, not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathIcons {
+    pub done: &'static str,
+    pub now: &'static str,
+    pub off: &'static str,
+    pub later: &'static str,
+    pub unknown: &'static str,
 }
 
 impl Icons {
@@ -164,6 +180,14 @@ impl Icons {
             hunk_here: "▌",
             hunk_track: "╎",
             moved: "⇄",
+            star: "✶",
+            path: PathIcons {
+                done: "✓",
+                now: "◉",
+                off: "✗",
+                later: "◦",
+                unknown: "?",
+            },
             chosen: ["‹", "›"],
             ascii: false,
         };
@@ -215,6 +239,14 @@ impl Icons {
                 hunk_here: "|",
                 hunk_track: ":",
                 moved: ">",
+                star: "*",
+                path: PathIcons {
+                    done: "o",
+                    now: ">",
+                    off: "x",
+                    later: ".",
+                    unknown: "?",
+                },
                 chosen: ["<", ">"],
                 ascii: true,
             },
@@ -1364,6 +1396,12 @@ mod tests {
                 i.folded,
                 i.unfolded,
                 i.hidden,
+                i.star,
+                i.path.done,
+                i.path.now,
+                i.path.off,
+                i.path.later,
+                i.path.unknown,
             ] {
                 assert_eq!(crate::components::text::width(g), 1, "{set:?} {g:?}");
             }
@@ -1610,6 +1648,12 @@ mod tests {
                 i.same_issue,
                 i.hunk_track,
                 i.moved,
+                i.star,
+                i.path.done,
+                i.path.now,
+                i.path.off,
+                i.path.later,
+                i.path.unknown,
                 i.chosen[0],
                 i.chosen[1],
             ] {

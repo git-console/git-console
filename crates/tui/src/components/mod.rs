@@ -19,6 +19,7 @@ mod drift;
 pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
+pub mod follow;
 pub(crate) mod form;
 pub(crate) mod goto;
 pub mod input;

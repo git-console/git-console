@@ -1,0 +1,40 @@
+---
+source: crates/tui/src/components/follow.rs
+expression: "table(IconSet::Ascii)"
+---
+draft on                            >...  draft                                     draft
+review on                           >...  in review                                 in review
+queue on                            o>..  in the merge queue                        in the merge queue
+main_ci on                          oo>.  CI on main runs                           CI on main runs
+unreleased on                       ooo>  not released                              not released
+released on                         oooo  released in v6.14.0                       in v6.14.0
+closed on                           ....  closed without a merge                    closed
+merged_elsewhere on                 oo..  merged into another branch                other branch
+unreleased reverted                 ooox  reverted by #4830                         reverted by #4830
+main_ci reverted                    oox.  reverted                                  reverted
+released reverted                   ooox  released in v6.14.0 · reverted by #4830   reverted by #4830
+released main_failing               ooxo  its CI on main fails                      main CI fails
+unreleased main_red_since           oox.  main is red since it landed               main red since
+unreleased main_failing             oox.  its CI on main fails                      main CI fails
+review left_queue                   >x..  left the queue: failed checks             left queue
+review left_queue                   >x..  left the queue                            left the queue
+review checks_fail                  x...  1 check fails                             1 check fails
+review checks_fail                  x...  2 checks fail                             2 checks fail
+review changes_requested            x...  changes requested                         changes requested
+review conflict                     x...  conflicts                                 conflicts
+queue blocked                       x...  waits: behind the base branch             waits: blocked
+review not_read                     ????  not read yet                              not read yet
+queue old                           o>..  in the merge queue · as of 2h ago         in queue (2h ago)
+main_ci not_synced                  oo??  its default branch is not synced          main not synced
+main_ci not_landed                  oo??  not in :landed, which holds 30 days       not in :landed
+review cut                          ????  GitHub holds more than ngt read           not all read
+review hidden                       ????  hidden from this token                    hidden
+unreleased release_not_known        ooo?  release not known                         release not known
+unreleased on failed                oox>  not released                              not released
+unreleased on no_checks             ooo>  not released                              not released
+unreleased on not_known             oo?>  not released                              not released
+released on failed                  ooxo  released in v6.14.0                       in v6.14.0
+released on no_checks               oooo  released in v6.14.0                       in v6.14.0
+released on not_known               oo?o  released in v6.14.0                       in v6.14.0
+unreleased reverted not_known       oo?x  reverted by #4830                         reverted by #4830
+no standing                         ????  not read yet                              not read yet

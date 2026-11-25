@@ -1,13 +1,28 @@
 # Follow and Shipped
 
 Status: plan (NEX-438, NEX-440; ADRs 0036 and 0037). Each build step
-changes this page to what it built. Nothing here is built yet.
+changes this page to what it built. Built: the types of section 1
+(`ngt_core::standing`, no `of` yet), and the star, cells and words of
+section 4 (`components/follow.rs`). No view draws them yet.
 
 ## 1. Standing
 
-`core::standing::of(change) -> Standing { stage, track, since_ms, as_of_ms }`,
-a pure function of stored facts. Every view, the JSON, the alerts and the
-log read it.
+`core::standing::of(change) -> Standing { stage, track, ci, since_ms,
+as_of_ms, release }`, a pure function of stored facts. Every view, the
+JSON, the alerts and the log read it. `release` is the first release that
+holds a `released` change; a reason holds what its words need (the number
+of the revert, the count of checks, GitHub's reason, the blocker; `old`
+its time).
+
+`ci` is how CI on the change's commit on the default branch ended. It has
+a meaning from `unreleased` on.
+
+| `ci` | Means |
+| --- | --- |
+| `passed` | each check and run of it passed |
+| `failed` | one failed |
+| `no_checks` | the host says that the commit has no check and no run |
+| `not_known` | not read, not settled when the release came, or its history is gone; never a default for "passed" |
 
 | `stage` | Means |
 | --- | --- |
@@ -76,13 +91,52 @@ tag, or the host's event time. Alerts on by default: `main_failed` with
 
 The star, the four cells (review, merge, main CI, release) and the words
 come from one function at two widths. Places and keys: doc 69, section 7;
-`*` follows or mutes, `F` opens the Following tab. Ascii cells: `o` done,
-`>` now, `x` off, `.` later, `?` not known. Colour is never the only
-sign.
+`*` follows or mutes, `F` opens the Following tab. Colour is never the
+only sign.
+
+| | done | now | off | later | not known | star |
+| --- | --- | --- | --- | --- | --- | --- |
+| unicode | `✓` | `◉` | `✗` | `◦` | `?` | `✶` |
+| ascii | `o` | `>` | `x` | `.` | `?` | `*` |
+
+Each is one cell wide, also where a terminal draws East Asian Ambiguous
+glyphs wide (the mockup's `●`, `○`, `★` are). The star and its blank take
+two cells, so no column moves. In lists the star and the cells show for
+followed rows only; in `:next` each row has cells.
+
+The cells
+- Before the stage: done. At it: now. After it: later.
+- Off is at the cell of its reason: review (`checks_fail`,
+  `changes_requested`, `conflict`, `blocked`: not mergeable yet, also with
+  auto-merge on), merge (`left_queue`), main CI (`main_red_since`,
+  `main_failing`), or where it stands (`reverted`; the release of a
+  released change). What comes after it is later; a release that came
+  first stays done.
+- Past its stage (`unreleased`, `released`), the main CI cell is off where
+  its reason marks it (above), and `ci` in every other case, on track, off
+  it or not known: done for `passed` and `no_checks`, off for `failed`,
+  `?` for `not_known`. The cell says the fact, the words say the track. So a
+  released change whose CI failed is `✓✓✗✓` and can be on track: a failing
+  check after the release does not change the track (section 1), and a
+  `✓` would say that CI passed.
+- Not known: `?` from the stage on. `old` keeps the last standing; its age
+  is in the words. With no standing, four `?`: never a guess.
+- `released`: each done, but main CI as `ci` says. `merged_elsewhere`: two
+  done, two later. `closed`: four later.
+
+The words are those of section 1; on its path a change says `draft`, `in
+review`, `in the merge queue`, `CI on main runs`, `not released`,
+`released in <tag>`, `closed without a merge`, `merged into another
+branch`. Where the long words do not fit, shorter ones (`left queue`, `2
+failing`, `in <tag>`), then cut.
+
+The tabs of `:next`: 1 waiting, 2 snoozed, 3 Following, 4 Shipped. Digits
+are additive: 1 and 2 keep their tabs (the mockup has Following at 2).
+The PR view's Path block keeps the stage times as its second line.
 
 ## 5. Shipped
 
-A tab of `:next` beside Following; `ngt shipped [--since 7d|30d|90d]
+Tab 4 of `:next`, beside Following; `ngt shipped [--since 7d|30d|90d]
 [--json|--ndjson|--format md|--receipt] [--public]`; `ngt status --line`.
 Counts in this order: opened, merged, released, reverted, closed, open
 (and how many wait on me). Each count keeps its rows. "Not known" and

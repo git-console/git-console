@@ -1,0 +1,496 @@
+//! How a followed change shows (NEX-438, `docs/specs/follow.md`, section
+//! 4): the star, the four cells of its path and its words. Every view
+//! draws them through these functions, so they are the same everywhere.
+
+use std::collections::HashMap;
+
+use ngt_core::journey;
+use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+use ngt_proto::{IssueId, PrId};
+use ratatui::style::Style;
+use ratatui::text::Span;
+
+use super::status::count;
+use super::text::{clean, fit, width};
+use crate::format::ago;
+use crate::theme::Theme;
+
+/// A cell of the path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell {
+    Done,
+    Now,
+    Off,
+    Later,
+    Unknown,
+}
+
+/// Cells of a path: review, merge, CI on main, release.
+pub const CELLS: usize = 4;
+
+/// Cells a star takes in a row: its glyph and a space.
+pub const STAR_W: usize = 2;
+
+/// The path of a change. With no known standing each cell is not known:
+/// never a guess.
+pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
+    let Some(s) = standing else {
+        return [Cell::Unknown; CELLS];
+    };
+    let now = match s.stage {
+        // Ended: nothing is now.
+        Stage::Closed => return [Cell::Later; CELLS],
+        Stage::MergedElsewhere => return [Cell::Done, Cell::Done, Cell::Later, Cell::Later],
+        Stage::Draft | Stage::Review => 0,
+        Stage::Queue => 1,
+        Stage::MainCi => 2,
+        Stage::Unreleased => 3,
+        Stage::Released => CELLS,
+    };
+    let off = match &s.track {
+        // Not mergeable yet: that is the review's end, also with
+        // auto-merge on.
+        Track::Off(
+            Off::ChecksFail(_) | Off::ChangesRequested | Off::Conflict | Off::Blocked(_),
+        ) => Some(0),
+        Track::Off(Off::LeftQueue(_)) => Some(1),
+        Track::Off(Off::MainRedSince | Off::MainFailing) => Some(2),
+        // Where it stands: a released change ends at its release.
+        Track::Off(Off::Reverted(_)) => Some(now.min(CELLS - 1)),
+        Track::On | Track::Unknown(_) => None,
+    };
+    // Past its stage, the main CI cell is how CI ended, whatever the track
+    // says: a change can be released and on track with CI that failed.
+    let ci = (now > 2).then_some(match s.ci {
+        MainCi::Passed | MainCi::NoChecks => Cell::Done,
+        MainCi::Failed => Cell::Off,
+        MainCi::NotKnown => Cell::Unknown,
+    });
+    // An old fact keeps the last standing; its age is in the words.
+    let unknown = match &s.track {
+        Track::Unknown(Unknown::Old { .. }) | Track::On | Track::Off(_) => false,
+        Track::Unknown(_) => true,
+    };
+    std::array::from_fn(|i| match (off, ci) {
+        (Some(off), _) if i == off => Cell::Off,
+        (_, Some(ci)) if i == 2 => ci,
+        // A release that came first stays.
+        (Some(off), _) if i > off && i >= now => Cell::Later,
+        _ if i < now => Cell::Done,
+        _ if unknown => Cell::Unknown,
+        _ if i == now => Cell::Now,
+        _ => Cell::Later,
+    })
+}
+
+/// The path's cells as drawn, one cell each.
+pub fn path(standing: Option<&Standing>, t: &Theme) -> [Span<'static>; CELLS] {
+    let p = &t.icons.path;
+    cells(standing).map(|c| match c {
+        Cell::Done => Span::styled(p.done, t.good),
+        Cell::Now => Span::styled(p.now, t.pending),
+        Cell::Off => Span::styled(p.off, t.alert),
+        Cell::Later => Span::styled(p.later, t.faint),
+        Cell::Unknown => Span::styled(p.unknown, t.muted),
+    })
+}
+
+/// The tone of a change's words.
+pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
+    match standing.map(|s| &s.track) {
+        Some(Track::Off(_)) => t.alert,
+        Some(Track::On) => t.body,
+        Some(Track::Unknown(_)) | None => t.muted,
+    }
+}
+
+/// Where a change stands, in the long words when `cols` holds them, else
+/// in the short ones, cut. Host texts are cleaned.
+pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -> String {
+    let (long, short) = both(standing, now_ms);
+    if width(&long) <= cols {
+        return long;
+    }
+    fit(&short, cols, t.icons.ellipsis).trim_end().to_owned()
+}
+
+/// The long words and the short ones.
+fn both(standing: Option<&Standing>, now_ms: i64) -> (String, String) {
+    let same = |s: &str| (s.to_owned(), s.to_owned());
+    let pair = |long: &str, short: &str| (long.to_owned(), short.to_owned());
+    let Some(s) = standing else {
+        return same(journey::Why::NotRead.words());
+    };
+    let stage = || match (s.stage, &s.release) {
+        (Stage::Draft, _) => same("draft"),
+        (Stage::Review, _) => same("in review"),
+        (Stage::Queue, _) => pair("in the merge queue", "in queue"),
+        (Stage::MainCi, _) => pair("CI on main runs", "main CI"),
+        (Stage::Unreleased, _) => same("not released"),
+        (Stage::Released, Some(tag)) => {
+            let tag = clean(tag);
+            pair(&format!("released in {tag}"), &format!("in {tag}"))
+        }
+        (Stage::Released, None) => same("released"),
+        (Stage::Closed, _) => pair("closed without a merge", "closed"),
+        (Stage::MergedElsewhere, _) => pair("merged into another branch", "other branch"),
+    };
+    match &s.track {
+        Track::On => stage(),
+        Track::Off(why) => off(why, s, stage()),
+        Track::Unknown(Unknown::Old { as_of_ms }) => {
+            let (long, short) = stage();
+            let age = ago(now_ms, *as_of_ms);
+            (format!("{long} · as of {age}"), format!("{short} ({age})"))
+        }
+        Track::Unknown(why) => match why {
+            Unknown::NotRead | Unknown::Old { .. } => same(journey::Why::NotRead.words()),
+            Unknown::NotSynced => pair(journey::Why::NotSynced.words(), "main not synced"),
+            Unknown::NotLanded => pair(journey::Why::NotLanded.words(), "not in :landed"),
+            Unknown::Cut => pair(journey::Why::Cut.words(), "not all read"),
+            Unknown::Hidden => pair("hidden from this token", "hidden"),
+            Unknown::ReleaseNotKnown => same("release not known"),
+        },
+    }
+}
+
+/// The words of a change off its path.
+fn off(why: &Off, s: &Standing, stage: (String, String)) -> (String, String) {
+    let same = |s: String| (s.clone(), s);
+    match why {
+        Off::Reverted(by) => {
+            let reverted = match by {
+                Some(n) => format!("reverted by #{n}"),
+                None => "reverted".to_owned(),
+            };
+            // A release that came first stays.
+            match s.stage {
+                Stage::Released => (format!("{} · {reverted}", stage.0), reverted),
+                _ => same(reverted),
+            }
+        }
+        Off::MainRedSince => (
+            "main is red since it landed".into(),
+            "main red since".into(),
+        ),
+        Off::MainFailing => ("its CI on main fails".into(), "main CI fails".into()),
+        Off::LeftQueue(None) => ("left the queue".into(), "left queue".into()),
+        Off::LeftQueue(Some(reason)) => {
+            let reason = clean(reason);
+            (format!("left the queue: {reason}"), "left queue".into())
+        }
+        Off::ChecksFail(n) => {
+            let checks = count(*n, "check", "checks");
+            let verb = if *n == 1 { "fails" } else { "fail" };
+            (format!("{checks} {verb}"), format!("{n} failing"))
+        }
+        Off::ChangesRequested => ("changes requested".into(), "changes asked".into()),
+        Off::Conflict => same("conflicts".into()),
+        Off::Blocked(b) => (format!("waits: {}", b.words()), "waits: blocked".into()),
+    }
+}
+
+/// A followed change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    pub follow: Follow,
+    /// `None`: not known.
+    pub standing: Option<Standing>,
+}
+
+/// What is followed, for every view: a lookup per row, never a search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Follows {
+    pub prs: HashMap<PrId, Followed>,
+    pub issues: HashMap<IssueId, Followed>,
+}
+
+impl Follows {
+    /// The followed PR; `None`: not followed, or muted.
+    pub fn pr(&self, id: &PrId) -> Option<&Followed> {
+        self.prs.get(id).filter(|f| f.follow != Follow::Muted)
+    }
+
+    pub fn issue(&self, id: &IssueId) -> Option<&Followed> {
+        self.issues.get(id).filter(|f| f.follow != Follow::Muted)
+    }
+}
+
+/// The star of a row, or its blank: it always takes `STAR_W` cells, so no
+/// column moves. The one function for the star.
+pub fn star(followed: Option<&Followed>, t: &Theme) -> Span<'static> {
+    match followed {
+        Some(f) if f.follow != Follow::Muted => {
+            Span::styled(format!("{} ", t.icons.star), t.accent)
+        }
+        _ => Span::raw(" ".repeat(STAR_W)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ngt_core::config::IconSet;
+    use ngt_core::merge::Blocker;
+
+    /// The room of a narrow column.
+    const SHORT: usize = 18;
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn at(stage: Stage, track: Track) -> Standing {
+        Standing {
+            stage,
+            track,
+            ci: MainCi::Passed,
+            since_ms: None,
+            as_of_ms: Some(NOW - 2 * 3_600_000),
+            release: (stage == Stage::Released).then(|| "v6.14.0".into()),
+        }
+    }
+
+    /// Each stage on its path, each reason off it and each one not known.
+    fn every() -> Vec<Standing> {
+        let off = |stage, why| at(stage, Track::Off(why));
+        let unknown = |stage, why| at(stage, Track::Unknown(why));
+        let mut all: Vec<Standing> = Stage::ALL.map(|s| at(s, Track::On)).into();
+        all.extend([
+            off(Stage::Unreleased, Off::Reverted(Some(4830))),
+            off(Stage::MainCi, Off::Reverted(None)),
+            off(Stage::Released, Off::Reverted(Some(4830))),
+            off(Stage::Released, Off::MainFailing),
+            off(Stage::Unreleased, Off::MainRedSince),
+            off(Stage::Unreleased, Off::MainFailing),
+            off(Stage::Review, Off::LeftQueue(Some("failed checks".into()))),
+            off(Stage::Review, Off::LeftQueue(None)),
+            off(Stage::Review, Off::ChecksFail(1)),
+            off(Stage::Review, Off::ChecksFail(2)),
+            off(Stage::Review, Off::ChangesRequested),
+            off(Stage::Review, Off::Conflict),
+            off(Stage::Queue, Off::Blocked(Blocker::BehindBase)),
+            unknown(Stage::Review, Unknown::NotRead),
+            unknown(
+                Stage::Queue,
+                Unknown::Old {
+                    as_of_ms: NOW - 2 * 3_600_000,
+                },
+            ),
+            unknown(Stage::MainCi, Unknown::NotSynced),
+            unknown(Stage::MainCi, Unknown::NotLanded),
+            unknown(Stage::Review, Unknown::Cut),
+            unknown(Stage::Review, Unknown::Hidden),
+            unknown(Stage::Unreleased, Unknown::ReleaseNotKnown),
+        ]);
+        for stage in [Stage::Unreleased, Stage::Released] {
+            for ci in [MainCi::Failed, MainCi::NoChecks, MainCi::NotKnown] {
+                all.push(Standing {
+                    ci,
+                    ..at(stage, Track::On)
+                });
+            }
+        }
+        all.push(Standing {
+            ci: MainCi::NotKnown,
+            ..off(Stage::Unreleased, Off::Reverted(Some(4830)))
+        });
+        all
+    }
+
+    fn table(set: IconSet) -> String {
+        let t = Theme::new(set, false);
+        let row = |s: Option<&Standing>| {
+            let cells: String = path(s, &t).iter().map(|c| c.content.as_ref()).collect();
+            let name = s.map_or_else(
+                || "no standing".to_owned(),
+                |s| {
+                    let why = match &s.track {
+                        Track::On => "on",
+                        Track::Off(why) => why.as_str(),
+                        Track::Unknown(why) => why.as_str(),
+                    };
+                    let ci = match (s.stage, s.ci) {
+                        (Stage::Unreleased | Stage::Released, MainCi::Passed) => "",
+                        (Stage::Unreleased | Stage::Released, ci) => ci.as_str(),
+                        _ => "",
+                    };
+                    format!("{} {why} {ci}", s.stage.as_str())
+                },
+            );
+            format!(
+                "{name:<36}{cells}  {:<42}{}\n",
+                words(s, 60, NOW, &t),
+                words(s, SHORT, NOW, &t)
+            )
+        };
+        every()
+            .iter()
+            .map(|s| row(Some(s)))
+            .chain([row(None)])
+            .collect()
+    }
+
+    /// Every standing: its cells, its long words and its short ones.
+    #[test]
+    fn every_standing_unicode() {
+        insta::assert_snapshot!(table(IconSet::Unicode));
+    }
+
+    #[test]
+    fn every_standing_ascii() {
+        insta::assert_snapshot!(table(IconSet::Ascii));
+    }
+
+    /// The short words of ngt's own texts fit a narrow column uncut.
+    #[test]
+    fn the_short_words_fit_a_narrow_column() {
+        let t = Theme::new(IconSet::Unicode, false);
+        for s in every() {
+            let w = words(Some(&s), SHORT, NOW, &t);
+            assert!(!w.contains(t.icons.ellipsis), "{s:?}: {w:?}");
+        }
+    }
+
+    /// A cell never says more than the standing does.
+    #[test]
+    fn a_cell_is_never_a_guess() {
+        use Cell::{Done, Later, Now, Off as Out, Unknown as Not};
+        let of = |stage, why| cells(Some(&at(stage, Track::Off(why))));
+        // Past its stage, the cell is how CI ended, on track or off it.
+        for (ci, cell) in [
+            (MainCi::Passed, Done),
+            (MainCi::NoChecks, Done),
+            (MainCi::Failed, Out),
+            (MainCi::NotKnown, Not),
+        ] {
+            let with = |stage, track| {
+                cells(Some(&Standing {
+                    ci,
+                    ..at(stage, track)
+                }))
+            };
+            let reverted = || Track::Off(Off::Reverted(None));
+            assert_eq!(
+                with(Stage::Unreleased, Track::On),
+                [Done, Done, cell, Now],
+                "{ci:?}"
+            );
+            assert_eq!(
+                with(Stage::Released, Track::On),
+                [Done, Done, cell, Done],
+                "{ci:?}"
+            );
+            for stage in [Stage::Unreleased, Stage::Released] {
+                assert_eq!(with(stage, reverted()), [Done, Done, cell, Out], "{ci:?}");
+            }
+            let unknown = Track::Unknown(Unknown::ReleaseNotKnown);
+            assert_eq!(
+                with(Stage::Unreleased, unknown),
+                [Done, Done, cell, Not],
+                "{ci:?}"
+            );
+            // Before that stage it has no meaning.
+            assert_eq!(
+                with(Stage::MainCi, Track::On),
+                [Done, Done, Now, Later],
+                "{ci:?}"
+            );
+        }
+        assert_eq!(
+            of(Stage::MainCi, Off::Reverted(None)),
+            [Done, Done, Out, Later]
+        );
+        // Its release stays; with none, it is later.
+        let failing = Off::MainFailing;
+        assert_eq!(of(Stage::Released, failing), [Done, Done, Out, Done]);
+        let failing = Off::MainFailing;
+        assert_eq!(of(Stage::Unreleased, failing), [Done, Done, Out, Later]);
+        // Auto-merge can be on before the approval.
+        let blocked = Off::Blocked(Blocker::ReviewRequired(Some(1)));
+        assert_eq!(of(Stage::Queue, blocked), [Out, Later, Later, Later]);
+        assert_eq!(
+            of(Stage::Review, Off::LeftQueue(None)),
+            [Now, Out, Later, Later]
+        );
+        assert_eq!(cells(None), [Not; CELLS]);
+    }
+
+    /// The cells say what is known, in every set: each takes one cell, and
+    /// each of the five differs without colour.
+    #[test]
+    fn the_cells_differ_without_colour() {
+        for set in [IconSet::Unicode, IconSet::Nerd, IconSet::Ascii] {
+            let t = Theme::new(set, false);
+            let p = t.icons.path;
+            let all = [p.done, p.now, p.off, p.later, p.unknown];
+            for (i, a) in all.iter().enumerate() {
+                assert_eq!(width(a), 1, "{set:?} {a:?}");
+                assert!(!all[..i].contains(a), "{set:?} {a:?}");
+            }
+            let drawn = path(None, &t);
+            assert_eq!(drawn.len(), CELLS);
+            assert!(drawn.iter().all(|c| c.content == p.unknown), "{set:?}");
+        }
+    }
+
+    /// The star and its blank take the same cells. A muted change has
+    /// none.
+    #[test]
+    fn the_star_keeps_its_place() {
+        let t = Theme::new(IconSet::Unicode, true);
+        let of = |follow| Followed {
+            follow,
+            standing: None,
+        };
+        for (f, shown) in [
+            (Some(of(Follow::Auto)), true),
+            (Some(of(Follow::Chosen)), true),
+            (Some(of(Follow::Muted)), false),
+            (None, false),
+        ] {
+            let s = star(f.as_ref(), &t);
+            assert_eq!(width(&s.content), STAR_W, "{f:?}");
+            assert_eq!(s.content.contains(t.icons.star), shown, "{f:?}");
+        }
+    }
+
+    /// Words never pass their room, and a host's text is cleaned: at each
+    /// width the long words or the short ones.
+    #[test]
+    fn words_keep_to_their_room() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let mut all = every();
+        all.push(at(
+            Stage::Review,
+            Track::Off(Off::LeftQueue(Some("evil\u{202e}\u{1b}[31m text".into()))),
+        ));
+        let mut tag = at(Stage::Released, Track::On);
+        tag.release = Some("v1\u{202e}\u{1b}]0;x".into());
+        all.push(tag);
+        for s in &all {
+            let long = words(Some(s), 1_000, NOW, &t);
+            assert!(!long.contains(['\u{202e}', '\u{1b}']), "{long:?}");
+            for cols in 0..60 {
+                let w = words(Some(s), cols, NOW, &t);
+                assert!(width(&w) <= cols, "{cols}: {w:?}");
+                assert!(cols < width(&long) || w == long, "{cols}: {w:?}");
+            }
+        }
+    }
+
+    /// A muted change is not followed, for the views.
+    #[test]
+    fn a_muted_change_is_no_followed_one() {
+        let id = |number| PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 1,
+            number,
+        };
+        let mut f = Follows::default();
+        for (n, follow) in [(1, Follow::Auto), (2, Follow::Muted)] {
+            let standing = None;
+            f.prs.insert(id(n), Followed { follow, standing });
+        }
+        assert!(f.pr(&id(1)).is_some());
+        assert!(f.pr(&id(2)).is_none());
+        assert!(f.pr(&id(3)).is_none());
+    }
+}

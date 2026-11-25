@@ -87,6 +87,9 @@ most of 645 snapshots) is not worth it.
 | Review and approve | two dialogs at the end | one dialog for both writes |
 | Find an issue | search holds PRs and commits only | one search, three kinds |
 
+`F` opens Following, tab 3 of `:next`; Shipped is tab 4
+(`docs/specs/follow.md`, section 4).
+
 ## 5. One word per fact
 
 | Fact | Wide | Narrow |

@@ -55,6 +55,7 @@ pub mod session;
 pub mod skill;
 pub mod sort;
 pub mod stack;
+pub mod standing;
 pub mod syntax;
 pub mod text;
 pub mod threads;
