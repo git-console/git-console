@@ -35,6 +35,7 @@ expression: v
       "changes_requested_by_people": 0,
       "checked_at_ms": "[time]",
       "ci": "failure",
+      "ci_at_ms": "[time]",
       "draft": false,
       "drift": "unknown",
       "drift_error": null,

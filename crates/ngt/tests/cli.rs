@@ -1339,6 +1339,9 @@ mod agent {
             row["read_at_ms"] = "[time]".into();
             if !row["checked_at_ms"].is_null() {
                 row["checked_at_ms"] = "[time]".into();
+                if !row["ci_at_ms"].is_null() {
+                    row["ci_at_ms"] = "[time]".into();
+                }
             }
         }
         insta::assert_json_snapshot!(v);
@@ -2277,6 +2280,9 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        if !v["items"][0]["ci_at_ms"].is_null() {
+            v["items"][0]["ci_at_ms"] = "[time]".into();
+        }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         insta::assert_json_snapshot!(v);
         // NDJSON: meta, the record, end; a stable ID names the same PR.
@@ -2472,6 +2478,9 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        if !v["items"][0]["ci_at_ms"].is_null() {
+            v["items"][0]["ci_at_ms"] = "[time]".into();
+        }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         let pr = &v["items"][0];
         assert_eq!(
@@ -2531,6 +2540,9 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        if !v["items"][0]["ci_at_ms"].is_null() {
+            v["items"][0]["ci_at_ms"] = "[time]".into();
+        }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         let pr = &v["items"][0];
         assert_eq!(
@@ -3178,6 +3190,7 @@ mod agent {
                 "updated_at_ms",
                 "read_at_ms",
                 "facts_read_at_ms",
+                "ci_at_ms",
             ] {
                 if item[key].is_i64() {
                     item[key] = "[time]".into();
@@ -6328,6 +6341,9 @@ mod mcp {
             let mut v = v.clone();
             v["meta"]["synced_at_ms"] = "[time]".into();
             v["items"][0]["checked_at_ms"] = "[time]".into();
+            if !v["items"][0]["ci_at_ms"].is_null() {
+                v["items"][0]["ci_at_ms"] = "[time]".into();
+            }
             v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
             v
         };

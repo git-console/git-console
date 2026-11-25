@@ -250,6 +250,7 @@ expression: v
     "checks_stale": false,
     "checks_total": 11,
     "ci": "failure",
+    "ci_at_ms": "[time]",
     "command": "ci checks",
     "counts": {
       "cancelled": 0,

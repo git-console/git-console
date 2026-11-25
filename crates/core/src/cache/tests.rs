@@ -918,11 +918,19 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
         .record_section_fetch(fetch("s", 400, true, vec![none]))
         .await
         .unwrap();
-    let d = summary(&cache, 1, 1).await.details.unwrap();
+    let kept = summary(&cache, 1, 1).await;
+    let d = kept.details.clone().unwrap();
     assert_eq!(
         (d.ci_state, d.ci_at_ms, d.review_decision, d.fetched_at_ms),
         (Some(CiState::Success), 200, None, 400)
     );
+    // An agent record gives the state with its own age: the read's time
+    // is newer than the state it kept.
+    let vis = crate::records::Visibility::default();
+    let row = crate::agent::pr_list_row(&kept, Some(400), 1_000, &vis);
+    assert_eq!(row["ci"], "success");
+    assert_eq!(row["ci_at_ms"], 200, "when the state was seen");
+    assert_eq!(row["facts_read_at_ms"], 400, "the read that kept it");
     // An answer that does not say keeps it too.
     let mut unsure = with_ci(pr(1, 1, "a", 35), None, None);
     unsure.details.as_mut().unwrap().ci_known = false;
@@ -944,8 +952,14 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
         .record_section_fetch(fetch("s", 500, true, vec![moved]))
         .await
         .unwrap();
-    let d = summary(&cache, 1, 1).await.details.unwrap();
+    let moved = summary(&cache, 1, 1).await;
+    let d = moved.details.clone().unwrap();
     assert_eq!((d.ci_state, d.ci_known, d.ci_at_ms), (None, true, 500));
+    let row = crate::agent::pr_list_row(&moved, Some(500), 1_000, &vis);
+    assert_eq!(
+        (&row["ci"], &row["ci_at_ms"]),
+        (&"none".into(), &500.into())
+    );
     assert_eq!(
         d.head_at_ms,
         Some(123),

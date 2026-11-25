@@ -592,7 +592,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `meta.checks_at_ms` in `ci <PR>`; each row's
   `read_at_ms` and `matched_read_at_ms` in `search`: the first is the age
   of the PR row, the second that of the text that matched, which for a
-  comment or a commit message is the last detail read, #693). `--sync`
+  comment or a commit message is the last detail read, #693). A PR's
+  `ci` has its own age, `ci_at_ms`, in `next`, `pr list`, `pr status`,
+  `ci`, `ci <PR>` and `xray path`: when GitHub no longer gives a head's
+  CI, a read keeps the state that ngt saw, and only this field says how
+  old it is. `--sync`
   reads the host first; a sync that stops
   (rate limit, refused token) is the command's error. Without a cache for
   the account yet: `not_found` (exit 4). A cache this ngt cannot read as it

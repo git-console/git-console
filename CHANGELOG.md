@@ -2223,6 +2223,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Agent records say how old a PR's `ci` state is. GitHub deletes old CI
+  history, and ngt then keeps the state it saw for that head. The TUI
+  showed that state with its own age (`as of 3 months ago`), but the
+  records gave it beside the time of the latest read. `next`, `pr list`,
+  `pr status`, `ci`, `ci <PR>` and `xray path` now have `ci_at_ms`: when
+  ngt last saw the state.
 - `:next` no longer reads the CI history of a repo for each of my PRs.
   It showed no check median, and in a repo with much CI the read of one
   PR's medians was 12,000 rows, each time `:next` opened, after each

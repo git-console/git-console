@@ -2031,6 +2031,14 @@
             "ci": {
               "$ref": "#/$defs/OrUnknown"
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -2129,6 +2137,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "ci",
+            "ci_at_ms",
             "checked_at_ms",
             "journey",
             "drift",
@@ -3315,6 +3324,14 @@
               "description": "Its CI, as `pr list` gives it: `failure` or `error` (failing),\n`pending` (running) or `expected` (waiting: workflows wait for\napproval, or a required check has not reported yet).",
               "type": "string"
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -3374,6 +3391,7 @@
             "draft",
             "head",
             "ci",
+            "ci_at_ms",
             "waiting",
             "facts_read_at_ms",
             "checks",
@@ -3920,6 +3938,14 @@
               "$ref": "#/$defs/OrUnknown",
               "description": "The PR's CI, as `pr status` gives it."
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "command": {
               "type": "string"
             },
@@ -4004,6 +4030,7 @@
             "pr_id",
             "head",
             "ci",
+            "ci_at_ms",
             "checks_head",
             "checks_stale",
             "checks_at_ms",
@@ -9142,6 +9169,14 @@
               "$ref": "#/$defs/OrUnknown",
               "description": "The head's CI as the TUI row shows it, as in `pr list` (NEX-345):\n`success`, `failure`, `pending`, `error`, `expected`, `none` (no\nchecks). `unknown`: not read, or no checks on a head older than\nthe repo keeps CI history."
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -9276,6 +9311,7 @@
             "gates",
             "url",
             "ci",
+            "ci_at_ms",
             "review",
             "approvals",
             "approvals_by_people",
@@ -10053,6 +10089,14 @@
               "$ref": "#/$defs/OrUnknown",
               "description": "The head's CI as the list shows it: `success`, `failure`,\n`pending`, `error`, `expected`, `none` (no checks)."
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -10156,6 +10200,7 @@
             "head",
             "head_at_ms",
             "ci",
+            "ci_at_ms",
             "review",
             "approvals",
             "changes_requested",
@@ -12051,6 +12096,14 @@
             "ci": {
               "$ref": "#/$defs/OrUnknown"
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -12149,6 +12202,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "ci",
+            "ci_at_ms",
             "checked_at_ms",
             "journey",
             "drift",
@@ -15169,6 +15223,14 @@
               "$ref": "#/$defs/OrUnknown",
               "description": "As in `pr list`."
             },
+            "ci_at_ms": {
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -15216,6 +15278,7 @@
             "author_kind",
             "draft",
             "ci",
+            "ci_at_ms",
             "review",
             "mergeable",
             "paths",

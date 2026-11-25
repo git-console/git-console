@@ -157,6 +157,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "head",
             "head_at_ms",
             "ci",
+            "ci_at_ms",
             "review",
             "approvals",
             "changes_requested",
@@ -1300,6 +1301,7 @@ pub fn next_row(
             &pr.pr_ref.host,
         ),
         ci: ci_code(details, now_ms),
+        ci_at_ms: ci_at(details),
         review: review_code(details),
         approvals: details.and_then(|d| d.opinions).map(|o| o.approved),
         approvals_by_people: details.and_then(|d| d.opinions?.approved_by_people()),
@@ -1727,6 +1729,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
             crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),
             crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
         }),
+        ci_at_ms: ci_at(row),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         journey: journey_record(pr, now_ms),
         drift: drift_record(pr),
@@ -3119,6 +3122,7 @@ pub fn xray_path_records(
             author_kind: p.pr.author_kind.as_str(),
             draft: p.pr.is_draft,
             ci: ci_code(row, now),
+            ci_at_ms: ci_at(row),
             review: review_code(row),
             mergeable: mergeable_record(crate::merge::mergeable(&p.pr, None)),
             paths: p.paths.iter().map(|x| clean(x)).collect(),
@@ -4346,6 +4350,15 @@ fn ci_code(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> OrUnknown<
     })
 }
 
+/// When the row's CI state was last seen, for each record that gives
+/// `ci` from a PR row. Each list sync moves the row's other times; an
+/// answer with no rollup for the head of a stored state keeps that state
+/// and this time (NEX-75), so only this field says how old `ci` is.
+/// `None`: no row, or its CI was not read.
+fn ci_at(row: Option<&crate::cache::PrDetailsView>) -> Option<i64> {
+    row.filter(|r| r.ci_known).map(|r| r.ci_at_ms)
+}
+
 /// GitHub's review decision as its code; no decision is `unknown`
 /// (NEX-168): only the PR's detail can say "none".
 fn review_code(row: Option<&crate::cache::PrDetailsView>) -> OrUnknown<&'static str> {
@@ -4486,6 +4499,7 @@ pub fn pr_list_row(
         head: row.and_then(|d| d.head_sha.clone()),
         head_at_ms: row.and_then(|d| d.head_at_ms),
         ci: ci_code(row, now_ms),
+        ci_at_ms: ci_at(row),
         review: review_code(row),
         approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
         changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
@@ -4750,6 +4764,7 @@ pub fn ci_board_records(
             checks_stale: checks_stale(head.as_deref(), checks_head.as_deref()),
             head,
             ci: row.ci.as_str(),
+            ci_at_ms: ci_at(details),
             waiting: details.and_then(|d| d.waiting),
             facts_read_at_ms: details.map(|d| d.fetched_at_ms),
             checks,
@@ -4956,6 +4971,7 @@ pub fn ci_checks_records(
         checks_stale: checks_stale(head.as_deref(), detail.head_sha.as_deref()),
         head,
         ci: ci_code(row, now_ms),
+        ci_at_ms: ci_at(row),
         checks_head: detail.head_sha.clone(),
         checks_at_ms: detail.checks_at_ms,
         synced_at_ms: detail.fetched_at_ms,
