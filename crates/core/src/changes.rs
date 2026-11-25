@@ -572,6 +572,7 @@ mod tests {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: crate::landed::RevertState::None,
             retention: crate::ci::Retention { days: Some(90) },
             pr_facts: None,
             size: None,

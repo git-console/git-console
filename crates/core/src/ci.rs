@@ -301,6 +301,11 @@ pub fn board_rank(ci: CiNow) -> Option<(u8, ngt_proto::CiState)> {
 /// Landed commits the board reads per repo, newest first.
 pub const BRANCH_ROWS: usize = 20;
 
+/// Landed commits it reads when none of the newest settles the branch
+/// (#662): a busy branch can have more than `BRANCH_ROWS` commits whose CI
+/// still runs, and is red or green all the same.
+pub const BRANCH_ROWS_DEEP: usize = 200;
+
 /// The board's PR parts from my open PRs (in the search's order, newest
 /// update first) and their stored details.
 pub fn mine(
@@ -384,6 +389,77 @@ pub fn branch(rows: &[crate::landed::LandedRow], now_ms: i64) -> Option<BranchRo
     })
 }
 
+/// Each default branch by its repo: the commit that says it, and whether
+/// that commit's CI failed.
+pub type MainStates = std::collections::BTreeMap<String, (String, bool)>;
+
+/// The default branches now, for the badge and the alert (#662): one read,
+/// so both say the same.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AllMains {
+    /// Those red, red the longest first, with their repo's ID.
+    pub red: Vec<(u64, RedMain)>,
+    pub states: MainStates,
+    /// The ID of each repo in `states`.
+    pub ids: std::collections::BTreeMap<String, u64>,
+}
+
+impl AllMains {
+    /// The repos of `scope` alone, for the badge: the alert reads more
+    /// than the scope holds, and a branch outside it never turns the badge
+    /// red (NEX-268).
+    pub fn scoped(&self, scope: &std::collections::HashSet<u64>) -> Mains {
+        let within = |repo: &String| self.ids.get(repo).is_some_and(|id| scope.contains(id));
+        let (mut passing, mut red_tips) = (Vec::new(), std::collections::HashMap::new());
+        for (repo, (oid, red)) in self.states.iter().filter(|(r, _)| within(r)) {
+            if *red {
+                red_tips.insert(repo.clone(), oid.clone());
+            } else {
+                passing.push(repo.clone());
+            }
+        }
+        Mains {
+            red: self
+                .red
+                .iter()
+                .filter(|(id, _)| scope.contains(id))
+                .map(|(_, r)| r.clone())
+                .collect(),
+            passing,
+            red_tips,
+        }
+    }
+}
+
+/// Whether each repo's default branch is red (#662), by `branch`: the one
+/// rule of the badge, `:ci` and the alert. `repos`: each repo's newest
+/// landed commits, newest first. A repo with no settled CI is left out.
+pub fn main_states(repos: &[Vec<crate::landed::LandedRow>], now_ms: i64) -> MainStates {
+    repos
+        .iter()
+        .filter_map(|rows| branch(rows, now_ms))
+        .map(|b| {
+            let red = b.tip.ci_at(now_ms) == crate::landed::Ci::Fail;
+            (b.tip.repo, (b.tip.oid, red))
+        })
+        .collect()
+}
+
+/// Whether an older row than `rows` can settle the branch (`branch`):
+/// `rows` is a whole first read, none of them settles it, and the CI of one
+/// runs or was cancelled. A repo without CI has none to find, and one whose
+/// CI is not known (a failed sync, old rows) stays so at any depth.
+pub fn read_deeper(rows: &[crate::landed::LandedRow], now_ms: i64) -> bool {
+    use crate::landed::Ci;
+    rows.len() == BRANCH_ROWS
+        && rows
+            .iter()
+            .all(|r| !matches!(r.ci_at(now_ms), Ci::Pass | Ci::Fail))
+        && rows
+            .iter()
+            .any(|r| matches!(r.ci_at(now_ms), Ci::Running | Ci::Cancelled))
+}
+
 /// The board's branch parts: red branches, branches that passed on a
 /// retry, and how many repos had no settled CI.
 pub fn branches(
@@ -423,6 +499,43 @@ mod board_tests {
 
     const NOW: i64 = 1_790_000_000_000;
     const HOUR: i64 = 3_600_000;
+
+    /// #662: the alert's read holds more than the scope. A branch outside
+    /// the scope turns red in the same read: the badge does not pulse. One
+    /// within the scope does.
+    #[test]
+    fn a_branch_outside_the_scope_never_turns_the_badge_red() {
+        let read = |inside: bool, outside: bool| {
+            let red = |id: u64, repo: &str, on: bool| {
+                on.then(|| {
+                    let r = RedMain {
+                        repo: repo.into(),
+                        since_ms: None,
+                        synced_at_ms: Some(NOW),
+                    };
+                    (id, r)
+                })
+            };
+            AllMains {
+                red: [red(1, "org/in", inside), red(2, "org/out", outside)]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                states: [("org/in", inside), ("org/out", outside)]
+                    .map(|(r, red)| (r.to_owned(), (format!("{r}{red}"), red)))
+                    .into(),
+                ids: [("org/in".to_owned(), 1), ("org/out".to_owned(), 2)].into(),
+            }
+            .scoped(&[1].into())
+        };
+        let mut seen = Mains::default();
+        assert!(!seen.next(read(false, false)));
+        let outside = read(false, true);
+        assert_eq!(outside.passing, ["org/in"]);
+        assert!(outside.red.is_empty() && outside.red_tips.is_empty());
+        assert!(!seen.next(outside), "outside the scope");
+        assert!(seen.next(read(true, true)), "within the scope");
+    }
 
     /// NEX-268: a re-run of the red commit. While it runs, the commit
     /// before decides and the branch reads passing; that it fails again is
@@ -645,6 +758,7 @@ mod board_tests {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: crate::landed::RevertState::None,
             retention: Retention { days: Some(90) },
             pr_facts: None,
             size: None,
@@ -787,6 +901,53 @@ mod board_tests {
             30_000
         ));
         assert!(red_mains_news(&[unknown], &[known], NOW, 30_000));
+    }
+
+    /// #662: per repo, the newest landed commit with settled CI decides;
+    /// a repo with none is left out.
+    #[test]
+    fn the_newest_settled_landing_decides() {
+        let repos = [
+            // Newest first: o/a runs, then failed; o/b passed, then failed.
+            vec![
+                landed("o/a", 'b', NOW, Ci::Running),
+                landed("o/a", 'a', NOW - HOUR, Ci::Fail),
+            ],
+            vec![
+                landed("o/b", 'b', NOW, Ci::Pass),
+                landed("o/b", 'a', NOW - HOUR, Ci::Fail),
+            ],
+            vec![landed("o/c", 'a', NOW, Ci::Unknown)],
+            vec![],
+        ];
+        let red = repos[0][1].oid.clone();
+        let green = repos[1][0].oid.clone();
+        let want = [
+            ("o/a".to_owned(), (red, true)),
+            ("o/b".to_owned(), (green, false)),
+        ];
+        assert_eq!(main_states(&repos, NOW), want.into());
+    }
+
+    /// Review of #707: the deeper read is for a branch whose newest commits
+    /// run or were cancelled; CI that is not known, or no CI, stays so at
+    /// any depth.
+    #[test]
+    fn only_running_or_cancelled_ci_reads_deeper() {
+        let rows = |ci: Ci, n: usize| vec![landed("o/a", 'a', NOW, ci); n];
+        for (ci, deeper) in [
+            (Ci::Running, true),
+            (Ci::Cancelled, true),
+            (Ci::Unknown, false),
+            (Ci::NoRuns, false),
+            (Ci::Pass, false),
+        ] {
+            assert_eq!(read_deeper(&rows(ci, BRANCH_ROWS), NOW), deeper, "{ci:?}");
+        }
+        assert!(!read_deeper(&rows(Ci::Running, BRANCH_ROWS - 1), NOW));
+        let mut mixed = rows(Ci::Unknown, BRANCH_ROWS - 1);
+        mixed.extend(rows(Ci::Running, 1));
+        assert!(read_deeper(&mixed, NOW));
     }
 
     /// NEX-292: what the badge says goes out at once. A newer sync time

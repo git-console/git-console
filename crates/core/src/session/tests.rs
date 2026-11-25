@@ -11987,6 +11987,7 @@ mod landed {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            reverts: Default::default(),
             sizes: Vec::new(),
             closes: Default::default(),
             run_facts: Default::default(),
@@ -13222,6 +13223,105 @@ mod landed {
         assert!(clock() < far, "it waited for a world sync of its own");
     }
 
+    /// #662: the alert reads the badge's rows: a quiet repo whose main
+    /// turns red alerts while another repo landed more since than one
+    /// feed read holds.
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_repos_red_main_alerts() {
+        fresh_clock();
+        ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::MainRed]);
+        let (_dir, cache, state) = setup("red-main-quiet").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), in_repo(8)]);
+        first_sync(&state);
+        // Green: workflow 2 passed on `c`.
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs[1].conclusion = Some("success".into());
+        }
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        ALERTS.with(|a| a.borrow_mut().clear());
+        s.sync_done().await;
+        landed_after_sync(&mut s).await;
+        // Repo 8 lands more, and later.
+        let at = clock();
+        let key = "activity:800".to_owned();
+        let mut event = ev(800, "push", "refs/heads/main", 'a', 'b', MIN);
+        event.repo_db_id = 8;
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 8,
+                    events: vec![event],
+                    etag: None,
+                    complete_since_ms: Some(0),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                at,
+                at,
+            )
+            .await
+            .unwrap();
+        let commits = (0..=crate::landed::FEED_LIMIT)
+            .map(|i| crate::landed::LandedCommit {
+                oid: format!("{:040x}", i + 1),
+                event_key: key.clone(),
+                position: i as u32,
+                headline: "Land".into(),
+                author_login: None,
+                pr: PrLink::None,
+                pr_facts: None,
+                reverts: None,
+            })
+            .collect();
+        cache
+            .record_landed(
+                crate::landed::RepoLanded {
+                    repo_db_id: 8,
+                    branch: Some("main".into()),
+                    commits,
+                    events: vec![(key, crate::landed::EventState::Done)],
+                    runs: vec![],
+                    push: None,
+                    queue: None,
+                    runs_full: false,
+                    chain: None,
+                    releases: None,
+                    frontier: crate::landed::Frontier::Keep,
+                    chain_below: None,
+                    reverts: Default::default(),
+                    sizes: Vec::new(),
+                    closes: Default::default(),
+                    run_facts: Default::default(),
+                    rollups: Default::default(),
+                },
+                at,
+                at,
+            )
+            .await
+            .unwrap();
+        // The quiet repo's main turns red. Either repo may read first.
+        for _ in 0..2 {
+            let mut activity = state.activity.lock().unwrap();
+            activity.push_back(Ok(ActivityPage::NotModified));
+            let mut runs = state.runs.lock().unwrap();
+            for _ in 0..2 {
+                runs.push_back(Ok(RunsPage::Page {
+                    runs: vec![run(14, 2, 'c', "failure", 40 * MIN)],
+                    last: true,
+                    etag: None,
+                }));
+            }
+        }
+        s.send(Command::Focus(false)).await;
+        let Update::Alert { text } = s.until(|u| matches!(u, Update::Alert { .. })).await else {
+            unreachable!()
+        };
+        assert_eq!(text, "ngt: default branch turned red in org/app");
+        let red = red_said(&s);
+        assert_eq!(red.last().unwrap()[0].repo, "org/app", "the badge too");
+    }
+
     /// NEX-321: the red badge and landed count only what the scope
     /// holds. A scope that hides the red repo takes the badge away at
     /// once; off, it is back.
@@ -13424,6 +13524,7 @@ mod landed {
                     releases: None,
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
+                    reverts: Default::default(),
                     sizes: Vec::new(),
                     closes: Default::default(),
                     run_facts: Default::default(),
@@ -13456,11 +13557,11 @@ mod landed {
         store_red(&cache, 7).await;
         tokio::time::sleep(MIN).await;
         store_red(&cache, 8).await;
-        let red = cache.red_mains(vec![7, 8], clock()).await.unwrap().red;
+        let red = cache.mains(vec![7, 8], clock()).await.unwrap().red;
         let time_of = |repo: &str| {
             red.iter()
-                .find(|r| r.repo == repo)
-                .and_then(|r| r.synced_at_ms)
+                .find(|(_, r)| r.repo == repo)
+                .and_then(|(_, r)| r.synced_at_ms)
                 .expect("a stored time")
         };
         assert_eq!(red.len(), 2, "{red:?}");
@@ -13535,7 +13636,8 @@ mod landed {
             let a = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
             seed(&a, vec![in_repo(7)], 10 * MIN).await;
             store_main(&a, 7, "success").await;
-            let mains = a.red_mains(vec![7], clock()).await.unwrap();
+            let mains = a.mains(vec![7], clock()).await.unwrap();
+            let mains = mains.scoped(&[7].into());
             assert_eq!(mains.passing, ["org/repo7"]);
             let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
             seed(&b, vec![in_repo(7)], 10 * MIN).await;
@@ -13627,6 +13729,122 @@ mod landed {
         assert_eq!(oids(&feed(&cache).await), before, "the same history");
     }
 
+    /// #662, review of #707: the walk reads the message of every first
+    /// parent, also of one no event landed (below a force push's tip, or an
+    /// event GitHub never sent): no gap. A chain stored before step 90
+    /// holds such a commit unread: the next sync reads it, once.
+    #[tokio::test(start_paused = true)]
+    async fn a_chain_commit_without_a_landing_is_read() {
+        fresh_clock();
+        let (dir, cache, state) = setup("landed-chain-reverts").await;
+        first_sync(&state);
+        {
+            // A force push of `c` and `e`: only `c` lands. `e` reverts `b`.
+            let mut a = state.activity.lock().unwrap();
+            let ActivityPage::Page { events, .. } = a.front_mut().unwrap().as_mut().unwrap() else {
+                unreachable!()
+            };
+            events[0].kind = "force_push".into();
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            page.commits = vec![
+                commit('c', 'e'),
+                commit('e', 'b'),
+                commit('b', 'a'),
+                commit('a', '9'),
+            ];
+            page.commits[1].reverts = Some(o('b'));
+        }
+        let sync = async || {
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+        };
+        sync().await;
+        let chain = async || {
+            let path = cache.path().to_owned();
+            tokio::task::spawn_blocking(move || {
+                let conn = rusqlite::Connection::open(path).unwrap();
+                let mut s = conn
+                    .prepare(
+                        "SELECT substr(oid, 1, 1), reverts_known, reverts_oid IS NOT NULL
+                         FROM main_chain ORDER BY seq DESC",
+                    )
+                    .unwrap();
+                s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<(String, bool, bool)>>>()
+                    .unwrap()
+            })
+            .await
+            .unwrap()
+        };
+        let read = [
+            ("c".to_owned(), true, false),
+            ("e".to_owned(), true, true),
+            ("b".to_owned(), true, false),
+        ];
+        assert_eq!(chain().await, read);
+        let next = async || {
+            tokio::time::sleep(HOUR_AGO).await;
+            let same = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(same);
+            quiet_runs(&state);
+            sync().await;
+        };
+        // As a cache from before step 90 holds it.
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute(
+                    "UPDATE main_chain SET reverts_known = 0, reverts_oid = NULL WHERE oid = ?1",
+                    [o('e')],
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        // A failed read changes nothing, and fails no sync.
+        next().await;
+        assert!(!chain().await[1].1);
+        assert_eq!(feed(&cache).await.failing, 0);
+        let mut e = commit('e', 'b');
+        e.reverts = Some(o('b'));
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(crate::landed::HistoryPage {
+                commits: vec![e, commit('b', 'a')],
+                next: None,
+            })));
+        next().await;
+        assert_eq!(chain().await, read);
+        let asked = || state.below_calls.lock().unwrap().clone();
+        assert_eq!(asked(), [(o('e'), None), (o('e'), None)]);
+        next().await;
+        assert_eq!(asked().len(), 2, "read once");
+        // The host has no such commit any more: asked once.
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute(
+                    "UPDATE main_chain SET reverts_known = 0, reverts_oid = NULL WHERE oid = ?1",
+                    [o('e')],
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        state.below.lock().unwrap().push_back(Ok(None));
+        next().await;
+        next().await;
+        assert_eq!(asked().len(), 3, "a gone commit is asked once");
+        drop(dir);
+    }
+
     /// NEX-69: the merge `c` reverts the push `b`: `c` says what it
     /// reverts, `b` what reverted it. A commit off the stored branch is
     /// no link. A row stored before revert links makes "reverted by"
@@ -13685,17 +13903,31 @@ mod landed {
         tokio::task::spawn_blocking(move || {
             rusqlite::Connection::open(path)
                 .unwrap()
-                .execute(
+                .execute_batch(&format!(
                     "UPDATE landed_commits SET reverts_known = 0, reverts_oid = NULL
-                     WHERE oid = ?1",
-                    [o('c')],
-                )
+                     WHERE oid = '{c}';
+                     UPDATE main_chain SET reverts_known = 0, reverts_oid = NULL
+                     WHERE oid = '{c}';",
+                    c = o('c')
+                ))
                 .unwrap();
         })
         .await
         .unwrap();
         let f = feed(&cache).await;
         assert_eq!(f.rows[0].reverts, RevertLink::Unknown);
+        assert_eq!(f.rows[1].reverted_by, RevertLink::Unknown);
+        // The same without a stored chain: the landing alone says so.
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute("DELETE FROM main_chain", [])
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        let f = feed(&cache).await;
         assert_eq!(f.rows[1].reverted_by, RevertLink::Unknown);
         drop(dir);
     }
@@ -17066,6 +17298,7 @@ mod landing_runs {
             releases: None,
             frontier: Frontier::Keep,
             chain_below: None,
+            reverts: Default::default(),
             sizes: Vec::new(),
             closes: Default::default(),
             run_facts: Default::default(),

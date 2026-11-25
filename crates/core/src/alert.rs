@@ -108,30 +108,6 @@ pub fn complete_kinds(shown: &crate::next::Shown, on: &[Kind]) -> Vec<Kind> {
         .collect()
 }
 
-/// Per repo, whether its newest landed commit's CI is red, from one read
-/// of `:landed` (rows newest first). Only settled CI counts: running or
-/// unknown CI says nothing.
-pub fn of_landed(rows: &[crate::landed::LandedRow], now_ms: i64) -> BTreeMap<String, bool> {
-    use crate::landed::Ci;
-    let mut out = BTreeMap::new();
-    for row in rows {
-        if out.contains_key(&row.repo) {
-            continue;
-        }
-        match row.ci_at(now_ms) {
-            Ci::Pass => {
-                out.insert(row.repo.clone(), false);
-            }
-            Ci::Fail => {
-                out.insert(row.repo.clone(), true);
-            }
-            // The newest is not settled: the one before may be.
-            _ => {}
-        }
-    }
-    out
-}
-
 /// The repo an alert item names: a branch's repo, or a PR ref's.
 pub fn repo_of(name: &str) -> &str {
     name.split_once('#').map_or(name, |(repo, _)| repo)
@@ -142,7 +118,15 @@ pub fn repo_of(name: &str) -> &str {
 #[derive(Debug, Default)]
 pub struct Seen {
     prs: Option<BTreeSet<(Kind, String)>>,
-    red: Option<BTreeMap<String, bool>>,
+    red: Option<BTreeMap<String, RedState>>,
+}
+
+/// What the last reads said of one default branch.
+#[derive(Debug, Default)]
+struct RedState {
+    red: bool,
+    /// The commit it was last red on.
+    on: Option<String>,
 }
 
 impl Seen {
@@ -168,17 +152,32 @@ impl Seen {
 
     /// The repos whose default branch went from green to red. A repo this
     /// read does not settle keeps its last state.
-    pub fn new_red(&mut self, now: BTreeMap<String, bool>) -> Vec<(Kind, String)> {
-        let Some(before) = &mut self.red else {
-            self.red = Some(now);
-            return Vec::new();
-        };
+    ///
+    /// `now`: the commit that says each branch, and whether it is red. A
+    /// branch that is red again on the same commit (its CI ran again, and
+    /// an older commit's green stood for the branch meanwhile) is no new
+    /// red (#662). That commit's own green is: a re-run passed, and then
+    /// failed.
+    pub fn new_red(&mut self, now: crate::ci::MainStates) -> Vec<(Kind, String)> {
+        let first = self.red.is_none();
+        let before = self.red.get_or_insert_default();
         let mut new = Vec::new();
-        for (repo, red) in now {
-            if red && before.get(&repo) == Some(&false) {
-                new.push((Kind::MainRed, repo.clone()));
+        for (repo, (oid, red)) in now {
+            let known = before.contains_key(&repo);
+            let was = before.entry(repo.clone()).or_default();
+            let same = was.on.as_deref() == Some(oid.as_str());
+            if !red {
+                was.red = false;
+                was.on.take_if(|_| same);
+                continue;
             }
-            before.insert(repo, red);
+            if !first && known && !was.red && !same {
+                new.push((Kind::MainRed, repo));
+            }
+            *was = RedState {
+                red: true,
+                on: Some(oid),
+            };
         }
         new
     }
@@ -294,13 +293,43 @@ mod tests {
         );
     }
 
+    /// Reviews of #707: red, running, red again on the same commit is one
+    /// alert, whatever an older commit's green said meanwhile. A re-run
+    /// that passed and then failed is a new red, and so is another commit.
+    /// The baseline's red counts too.
+    #[test]
+    fn red_again_on_the_same_commit_alerts_once() {
+        let now = |oid: &str, red: bool| -> crate::ci::MainStates {
+            [("o/a".to_owned(), (oid.to_owned(), red))].into()
+        };
+        let one = [(Kind::MainRed, "o/a".to_owned())];
+        let mut seen = Seen::default();
+        assert!(seen.new_red(now("a", false)).is_empty(), "the baseline");
+        assert_eq!(seen.new_red(now("b", true)), one);
+        assert!(seen.new_red(now("a", false)).is_empty(), "b runs again");
+        assert!(seen.new_red(now("b", true)).is_empty(), "the same commit");
+        assert!(seen.new_red(now("b", false)).is_empty(), "a re-run passed");
+        assert_eq!(seen.new_red(now("b", true)), one, "and then failed");
+        assert!(seen.new_red(now("a", false)).is_empty());
+        assert_eq!(seen.new_red(now("c", true)), one, "another commit");
+        let mut seen = Seen::default();
+        assert!(seen.new_red(now("b", true)).is_empty(), "the baseline");
+        assert!(seen.new_red(now("a", false)).is_empty());
+        assert!(seen.new_red(now("b", true)).is_empty(), "the same commit");
+    }
+
     /// Green to red alerts; red to red, unknown to red, or a repo the read
     /// does not settle, do not.
     #[test]
     fn only_green_to_red_alerts() {
         let mut seen = Seen::default();
-        let red = |pairs: &[(&str, bool)]| -> BTreeMap<String, bool> {
-            pairs.iter().map(|(r, v)| ((*r).to_owned(), *v)).collect()
+        // A repo is red on one commit and green on another.
+        let red = |pairs: &[(&str, bool)]| -> crate::ci::MainStates {
+            let on = |r: &str, v: bool| (format!("{r}@{v}"), v);
+            pairs
+                .iter()
+                .map(|(r, v)| ((*r).to_owned(), on(r, *v)))
+                .collect()
         };
         assert!(
             seen.new_red(red(&[("o/a", false), ("o/b", true)]))
@@ -312,57 +341,6 @@ mod tests {
         );
         assert!(seen.new_red(red(&[])).is_empty(), "nothing settled");
         assert!(seen.new_red(red(&[("o/a", true)])).is_empty(), "still red");
-    }
-
-    /// Per repo, the newest landed commit with settled CI decides.
-    #[test]
-    fn the_newest_settled_landing_decides() {
-        use crate::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
-        let row = |repo: &str, ci| LandedRow {
-            closes: Vec::new(),
-            repo_db_id: 1,
-            mapped_seq: 1,
-            new: false,
-            seq: None,
-            released_after_ms: None,
-            fetched_at_ms: 0,
-            repo: repo.into(),
-            oid: "a".repeat(40),
-            headline: String::new(),
-            author_login: None,
-            landed_at_ms: 0,
-            kind: "push".into(),
-            actor_login: None,
-            position: 0,
-            pr: PrLink::None,
-            ci,
-            failed: vec![],
-            release: Release::Unknown,
-            red: vec![],
-            reverts: RevertLink::None,
-            reverted_by: RevertLink::None,
-            retention: crate::ci::Retention::default(),
-            pr_facts: None,
-            size: None,
-            ci_on: None,
-            cancelled: vec![],
-            checks: Vec::new(),
-            passed_on_retry: vec![],
-            timing: Default::default(),
-            failed_checks: Vec::new(),
-        };
-        // Newest first: o/a runs, then failed; o/b passed, then failed.
-        let rows = [
-            row("o/a", Ci::Running),
-            row("o/a", Ci::Fail),
-            row("o/b", Ci::Pass),
-            row("o/b", Ci::Fail),
-            row("o/c", Ci::Unknown),
-        ];
-        let got = of_landed(&rows, 0);
-        let want: BTreeMap<String, bool> =
-            [("o/a".to_owned(), true), ("o/b".to_owned(), false)].into();
-        assert_eq!(got, want);
     }
 
     #[test]

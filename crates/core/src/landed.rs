@@ -84,6 +84,287 @@ pub enum RevertLink {
     },
 }
 
+/// Whether a landed commit's change is still in, by the stored chain and
+/// landings (NEX-69, #662): what reverts it, and whether a commit that
+/// could do so was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevertState {
+    /// No stored commit reverts it, and none that could is unread.
+    None,
+    /// Its release holds it, and a commit above the release's place
+    /// reverts it: the release has the change, a later one may not.
+    AfterRelease,
+    /// A stored commit reverts it, and every commit after that revert was
+    /// read: none undid it. No release holds the change.
+    Reverted,
+    /// A stored commit reverts it, and another reverts that revert:
+    /// whether the change is in now is not known.
+    RevertReverted,
+    /// A stored commit reverts it, and whether a later one undid that, or
+    /// whether its release came before, is not known: the message of a
+    /// commit after it on the chain was not read, or the revert is off
+    /// the stored chain.
+    UndoneNotKnown,
+    /// A stored commit reverts it, and nothing undid that. Its release is
+    /// not known: one may have held it before the revert.
+    ReleaseNotKnown,
+    /// The message of a commit that could revert it was not read: one of
+    /// the chain between it and its release (or the tip).
+    NotKnown,
+}
+
+/// The stored commits that revert one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reverts {
+    /// Another stored commit reverts one of them.
+    pub undone: bool,
+    /// The chain number of the lowest of them.
+    pub first: Option<i64>,
+    /// When the first of them landed. `None`: not known of one.
+    pub landed_ms: Option<i64>,
+    /// One of them is off the stored chain: its place is not known.
+    pub off: bool,
+    /// The newest of them and its PR, as stored.
+    pub by: (String, PrLink),
+}
+
+/// One repo's reverts, for the rule below: one read answers every commit
+/// of the repo.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoReverts {
+    /// By the commit they revert.
+    pub of: HashMap<String, Reverts>,
+    /// The numbers of the chain commits whose message was not read, lowest
+    /// first.
+    pub gaps: Vec<i64>,
+    /// It holds a landing whose revert link was not read (NEX-69).
+    pub landing_unread: bool,
+    /// The commits of its releases that are on the stored chain. Another
+    /// release is cut from a branch, which can hold a backported revert.
+    pub chain_tags: HashSet<String>,
+}
+
+/// Each repo's reverts, by its ID.
+#[derive(Debug, Default)]
+pub struct AllReverts {
+    pub repos: HashMap<i64, RepoReverts>,
+    none: RepoReverts,
+}
+
+impl AllReverts {
+    pub fn of(&self, repo: i64) -> &RepoReverts {
+        self.repos.get(&repo).unwrap_or(&self.none)
+    }
+}
+
+impl RepoReverts {
+    /// Whether the message of a chain commit above `after`, up to `upto`,
+    /// was not read.
+    fn gap(&self, after: i64, upto: i64) -> bool {
+        let next = self.gaps.partition_point(|g| *g <= after);
+        self.gaps.get(next).is_some_and(|g| *g <= upto)
+    }
+
+    /// Whether release `name` can hold a backport of one of `r`: its commit
+    /// is on a release branch, and it was published after the first landed.
+    fn may_backport(&self, r: &Reverts, name: &str, tags: &[StoredTag]) -> bool {
+        tag_of(name, tags).is_some_and(|t| {
+            !self.chain_tags.contains(&t.tag.commit_oid)
+                && r.landed_ms.is_none_or(|at| t.tag.at_ms >= at)
+        })
+    }
+
+    /// Whether a commit above `seq` could revert it, unread.
+    pub fn unread_above(&self, seq: Option<i64>) -> bool {
+        seq.is_some_and(|s| self.gap(s, i64::MAX))
+    }
+
+    /// Where the change of commit `oid` stands: the one rule (#662) of
+    /// Landed, its release heads, the PR's journey, `pr status`, x-ray and
+    /// the issue path. `seq`: its number on the stored chain; `landed_ms`
+    /// and `fetched_ms`: as for `first_release`.
+    ///
+    /// Only commits up to the claim's end matter: "in v1" ends at v1's
+    /// place, and a revert above it leaves the change in v1. "Not
+    /// released" and "reverted" end at the tip. The release of a reverted
+    /// change is the first published whose place is below the lowest
+    /// revert: one published before it can hold the revert too (a nightly,
+    /// while the release is cut from an older commit).
+    pub fn place(
+        &self,
+        oid: &str,
+        seq: Option<i64>,
+        landed_ms: i64,
+        fetched_ms: i64,
+        tags: &[StoredTag],
+        state: &TagState,
+    ) -> Placed {
+        let first = |below: Option<i64>| release_in(seq, below, landed_ms, fetched_ms, tags, state);
+        let Some(r) = self.of.get(oid) else {
+            let release = first(None);
+            let end = match &release {
+                Release::Tag { name, .. } => place_of(name, tags),
+                Release::NotYet => Some(i64::MAX),
+                Release::NoReleases | Release::Unknown => None,
+            };
+            let revert = match (seq, end) {
+                (Some(seq), Some(end)) if self.gap(seq, end) => RevertState::NotKnown,
+                _ => RevertState::None,
+            };
+            // A commit not read yet could name it: unknown, not "none".
+            let by = match self.landing_unread || self.unread_above(seq) {
+                true => RevertLink::Unknown,
+                false => RevertLink::None,
+            };
+            return Placed {
+                release,
+                revert,
+                by,
+            };
+        };
+        let by = RevertLink::Commit {
+            oid: r.by.0.clone(),
+            pr: r.by.1,
+        };
+        // In a release that came before every revert: `Placed::of` that
+        // release, with the revert beside it.
+        let before = r.first.map_or(Release::Unknown, |f| first(Some(f)));
+        let base = match (&before, seq) {
+            (Release::Tag { name, .. }, Some(seq)) => {
+                place_of(name, tags).map(|b| (name.as_str(), seq, b))
+            }
+            _ => None,
+        };
+        if let Some((name, seq, base)) = base {
+            let (revert, by) = if r.off {
+                // The one off the chain may be in the release too.
+                (RevertState::UndoneNotKnown, by)
+            } else if self.gap(seq, base) || self.may_backport(r, name, tags) {
+                (RevertState::ReleaseNotKnown, by)
+            } else if r.undone {
+                // One may stand all the same: undone once, reverted again.
+                (RevertState::AfterRelease, RevertLink::Unknown)
+            } else {
+                (RevertState::AfterRelease, by)
+            };
+            return Placed {
+                release: before,
+                revert,
+                by,
+            };
+        }
+        let revert = match r.first {
+            _ if r.undone => RevertState::RevertReverted,
+            // A revert off the stored chain has no "after" to check.
+            None => RevertState::UndoneNotKnown,
+            // From the lowest: one between two reverts may have undone the
+            // first, and a release there then holds the change.
+            Some(first) if self.gap(first, i64::MAX) => RevertState::UndoneNotKnown,
+            Some(_) if before == Release::Unknown => RevertState::ReleaseNotKnown,
+            Some(_) => RevertState::Reverted,
+        };
+        Placed {
+            release: first(None),
+            revert,
+            by,
+        }
+    }
+}
+
+/// The place of release `name` on the chain.
+fn place_of(name: &str, tags: &[StoredTag]) -> Option<i64> {
+    tag_of(name, tags).and_then(|t| t.base_seq)
+}
+
+fn tag_of<'a>(name: &str, tags: &'a [StoredTag]) -> Option<&'a StoredTag> {
+    tags.iter().find(|t| !t.moving && t.tag.name == name)
+}
+
+/// What `RepoReverts::place` says of one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The release that ships it (`AfterRelease`), else the first that
+    /// holds the commit.
+    pub release: Release,
+    pub revert: RevertState,
+    /// The commit that reverts it. `None`: none does. `Unknown`: a commit
+    /// that could do so was not read, or a release holds the change and a
+    /// later revert of it was reverted: whether one stands is not known.
+    pub by: RevertLink,
+}
+
+impl Placed {
+    pub fn placement(&self) -> Placement {
+        Placement::of(self.revert, &self.release)
+    }
+}
+
+/// Where a landed change stands (#662): its first release, or that it
+/// was reverted, or that this is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    /// A stored commit of the branch reverts it, and nothing undid that: no
+    /// release holds it.
+    Reverted,
+    /// It was reverted, and the revert was reverted: whether the change
+    /// is in now is not known (second review of NEX-422).
+    RevertReverted,
+    /// It was reverted; whether a later commit undid that is not known
+    /// (NEX-422 follow-up).
+    RevertUndoneNotKnown,
+    /// It was reverted; whether a release held it before is not known
+    /// (review of #707).
+    RevertReleaseNotKnown,
+    /// Whether a later commit reverts it is not known.
+    RevertNotKnown,
+    /// Its first release. A commit above a release's place may revert the
+    /// change (`reverted_by`): that release holds it all the same.
+    Release(Release),
+}
+
+impl Placement {
+    pub fn of(revert: RevertState, release: &Release) -> Self {
+        match (revert, release) {
+            (RevertState::Reverted, _) => Self::Reverted,
+            (RevertState::RevertReverted, _) => Self::RevertReverted,
+            (RevertState::UndoneNotKnown, _) => Self::RevertUndoneNotKnown,
+            (RevertState::ReleaseNotKnown, _) => Self::RevertReleaseNotKnown,
+            // Only a claim needs to know of a revert: "no releases" and
+            // "not known" claim nothing.
+            (RevertState::NotKnown, Release::Tag { .. } | Release::NotYet) => Self::RevertNotKnown,
+            (_, release) => Self::Release(release.clone()),
+        }
+    }
+
+    /// Why it is not known whether the change shipped. `None`: known.
+    pub fn unknown(&self) -> Option<crate::issues::ShipUnknown> {
+        use crate::issues::ShipUnknown;
+        match self {
+            Self::RevertReverted => Some(ShipUnknown::RevertReverted),
+            Self::RevertUndoneNotKnown => Some(ShipUnknown::RevertUndoneNotKnown),
+            Self::RevertReleaseNotKnown => Some(ShipUnknown::RevertReleaseNotKnown),
+            Self::RevertNotKnown => Some(ShipUnknown::RevertNotKnown),
+            Self::Release(Release::Unknown) => Some(ShipUnknown::NotPlaced),
+            Self::Reverted | Self::Release(_) => None,
+        }
+    }
+
+    /// Its word in JSON's `ship`, as an issue's (NEX-425).
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Reverted => "reverted",
+            Self::Release(Release::Tag { .. }) => "released",
+            Self::Release(Release::NotYet) => "unreleased",
+            Self::Release(Release::NoReleases) => "no_releases",
+            Self::RevertReverted
+            | Self::RevertUndoneNotKnown
+            | Self::RevertReleaseNotKnown
+            | Self::RevertNotKnown
+            | Self::Release(Release::Unknown) => "unknown",
+        }
+    }
+}
+
 /// One page of the default branch's history, newest first. It holds
 /// every ancestor, not only first parents.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -626,6 +907,11 @@ pub struct Mapped {
     pub gone: Vec<String>,
 }
 
+/// What each commit of `chain` reverts, as its message says (#662).
+fn reverts_in(chain: &[MainCommit]) -> impl Iterator<Item = (String, Option<String>)> {
+    chain.iter().map(|c| (c.oid.clone(), c.reverts.clone()))
+}
+
 /// The first-parent chain from `tip`, within `history`.
 pub fn first_parents(tip: &str, history: &[MainCommit]) -> Vec<MainCommit> {
     let by: HashMap<&str, &MainCommit> = history.iter().map(|c| (c.oid.as_str(), c)).collect();
@@ -799,15 +1085,19 @@ pub struct LandedRow {
     pub ci: Ci,
     /// The workflows whose newest run failed, by name.
     pub failed: Vec<String>,
-    /// The first release that holds it (NEX-65).
+    /// The first release that holds it, by ancestry (NEX-65): also after
+    /// a revert. `placement` says whether the change is in it.
     pub release: Release,
+    /// Whether its change is still in (#662).
+    pub revert: RevertState,
     /// Its number on the stored first-parent chain (NEX-65); `None`: not
     /// on it. Release heads go between rows by it (NEX-313).
     pub seq: Option<i64>,
     /// How long after it landed its first release was published: only a
     /// GitHub Release has a publish time (NEX-313). `None` for a tag, an
-    /// unreleased or unknown commit, and a release published before it
-    /// landed (cut on another line).
+    /// unreleased or unknown commit, one reverted before its release, or
+    /// one that may be (#662), and a release published before it landed
+    /// (cut on another line).
     pub released_after_ms: Option<i64>,
     /// When ngt fetched its landing's event, on ngt's clock: the tip's is
     /// compared with the last good read of releases (NEX-313).
@@ -1024,6 +1314,12 @@ impl LandingRuns {
 }
 
 impl LandedRow {
+    /// Where its change stands: the answer every view and record gives
+    /// (#662).
+    pub fn placement(&self) -> Placement {
+        Placement::of(self.revert, &self.release)
+    }
+
     /// It reached the branch without a PR (NEX-162): a direct push the
     /// host links to no PR, or a force push. Such a change skipped review;
     /// a supply-chain attack was once found only so (community #197873).
@@ -1447,6 +1743,10 @@ pub struct LandedWork {
     /// The stored first-parent chain: oid to number, and the top number.
     pub chain: HashMap<String, i64>,
     pub chain_top: Option<i64>,
+    /// The highest chain commit whose message was not read (#662): stored
+    /// before step 90, and no event landed it. Not one the host's repo
+    /// does not have any more.
+    pub chain_unread: Option<String>,
     pub tags: Vec<StoredTag>,
     /// The last read of the tag list, successful or not.
     pub tags_attempt_ms: Option<i64>,
@@ -1511,6 +1811,8 @@ pub struct RepoLanded {
     pub frontier: Frontier,
     /// The chain read below the stored chain, if any (NEX-175).
     pub chain_below: Option<ChainBelow>,
+    /// What this sync read of the chain's messages (#662).
+    pub reverts: ChainReverts,
     /// The merged PR sizes read in this sync.
     pub sizes: Vec<PrSize>,
     /// The closing links of merged PRs read in this sync (#613).
@@ -1716,6 +2018,18 @@ pub fn first_release(
     tags: &[StoredTag],
     state: &TagState,
 ) -> Release {
+    release_in(seq, None, landed_ms, fetched_ms, tags, state)
+}
+
+/// `first_release`, of the releases placed below `below` only.
+fn release_in(
+    seq: Option<i64>,
+    below: Option<i64>,
+    landed_ms: i64,
+    fetched_ms: i64,
+    tags: &[StoredTag],
+    state: &TagState,
+) -> Release {
     let Some(synced) = state.synced_ms else {
         return Release::Unknown;
     };
@@ -1732,7 +2046,7 @@ pub fn first_release(
     }
     for t in tags.iter().filter(|t| !t.moving) {
         match t.base_seq {
-            Some(base) if base >= seq => {
+            Some(base) if base >= seq && below.is_none_or(|b| base < b) => {
                 return Release::Tag {
                     name: t.tag.name.clone(),
                     prerelease: t.tag.prerelease,
@@ -2021,40 +2335,49 @@ pub struct ReleaseFixes {
     pub whole: bool,
 }
 
-/// One commit of the stored chain for `release_fixes`: its number and,
-/// when its landing is stored, its PR link and the landing's times
-/// (GitHub's, ngt's).
-pub type ChainCommit = (i64, Option<(PrLink, i64, i64)>);
+/// One commit of the stored chain for `release_fixes`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainCommit {
+    pub seq: i64,
+    /// Its PR link. `None`: its landing is not stored.
+    pub pr: Option<PrLink>,
+    /// Where its change stands, by the rows' rule (#662). `None`: its
+    /// landing is not stored.
+    pub placed: Option<Placement>,
+}
 
-/// The release that holds `c` first, by the rows' rule; `None`: its
-/// landing is not stored.
-fn first_of(c: &ChainCommit, tags: &[StoredTag], state: &TagState) -> Option<Release> {
-    let (seq, landing) = c;
-    let (_, landed_ms, fetched_ms) = landing.as_ref()?;
-    Some(first_release(
-        Some(*seq),
-        *landed_ms,
-        *fetched_ms,
-        tags,
-        state,
-    ))
+impl ChainCommit {
+    /// `landing`: its PR link and the landing's times (GitHub's, ngt's).
+    pub fn new(
+        oid: &str,
+        seq: i64,
+        landing: Option<(PrLink, i64, i64)>,
+        tags: &[StoredTag],
+        state: &TagState,
+        reverts: &RepoReverts,
+    ) -> Self {
+        Self {
+            seq,
+            pr: landing.map(|l| l.0),
+            placed: landing.map(|(_, landed_ms, fetched_ms)| {
+                reverts
+                    .place(oid, Some(seq), landed_ms, fetched_ms, tags, state)
+                    .placement()
+            }),
+        }
+    }
 }
 
 /// The PRs of the chain commits whose first release is one of `placed`
 /// (NEX-426): the only PRs whose closing links `release_fixes` reads.
-pub fn release_prs(
-    placed: &[StoredTag],
-    tags: &[StoredTag],
-    state: &TagState,
-    chain: &[ChainCommit],
-) -> std::collections::BTreeSet<u64> {
+pub fn release_prs(placed: &[StoredTag], chain: &[ChainCommit]) -> std::collections::BTreeSet<u64> {
     chain
         .iter()
-        .filter_map(|c| match (first_of(c, tags, state)?, &c.1) {
-            (Release::Tag { name, .. }, Some((PrLink::Pr(n), ..)))
-                if placed.iter().any(|p| p.tag.name == name) =>
+        .filter_map(|c| match (&c.placed, c.pr) {
+            (Some(Placement::Release(Release::Tag { name, .. })), Some(PrLink::Pr(n)))
+                if placed.iter().any(|p| p.tag.name == *name) =>
             {
-                Some(*n)
+                Some(n)
             }
             _ => None,
         })
@@ -2065,12 +2388,12 @@ pub fn release_prs(
 /// stored first-parent chain, newest first; `closes`: each PR's issues;
 /// `read`: the PRs whose closing links are stored whole for their last
 /// update. A release's own commits are those whose first release
-/// (`first_release`, the rows' rule) is it, wherever they sit on the
-/// chain: a patch release published later can tag an older commit.
+/// (`Placement`, the rows' rule) is it, wherever they sit on the chain: a
+/// patch release published later can tag an older commit. A change
+/// reverted before its release is no release's own (#662).
 pub fn release_fixes(
     placed: &[StoredTag],
     tags: &[StoredTag],
-    state: &TagState,
     chain: &[ChainCommit],
     closes: &std::collections::HashMap<u64, Vec<(String, u64)>>,
     read: &std::collections::HashSet<u64>,
@@ -2087,7 +2410,7 @@ pub fn release_fixes(
             // may be this release's, and they are not stored. The lowest
             // row is the oldest landing, not 1: the prune drops the rows
             // below it (#613).
-            let Some(bottom) = chain.iter().map(|c| c.0).min() else {
+            let Some(bottom) = chain.iter().map(|c| c.seq).min() else {
                 return ReleaseFixes::default();
             };
             let at = tags.iter().position(|t| t.tag.name == p.tag.name);
@@ -2107,25 +2430,40 @@ pub fn release_fixes(
             };
             let mut held = 0;
             for c in chain {
-                let seq = c.0;
+                let seq = c.seq;
                 // Only a commit this release holds, and no release before
                 // it holds, can be its own (#613: a chain commit with no
                 // stored landing under the release before).
                 held += usize::from(seq <= base);
                 let mine_maybe = seq <= base && older_base.is_none_or(|b| seq > b);
-                match first_of(c, tags, state) {
-                    Some(Release::Tag { name, .. }) if name == p.tag.name => {}
-                    Some(Release::Tag { .. }) => continue,
-                    // No landing stored, or its first release not known.
+                // A reverted change (or one whose revert is not known) can be
+                // this release's own, also when one published before holds
+                // it with its revert.
+                let reverted_maybe = seq <= base
+                    && matches!(
+                        c.placed,
+                        Some(
+                            Placement::RevertReverted
+                                | Placement::RevertUndoneNotKnown
+                                | Placement::RevertReleaseNotKnown
+                                | Placement::RevertNotKnown
+                        )
+                    );
+                match &c.placed {
+                    Some(Placement::Release(Release::Tag { name, .. })) if *name == p.tag.name => {}
+                    Some(Placement::Release(Release::Tag { .. }) | Placement::Reverted) => {
+                        continue;
+                    }
+                    // No landing stored, or its place not known.
                     _ => {
-                        out.whole &= !mine_maybe;
+                        out.whole &= !mine_maybe && !reverted_maybe;
                         continue;
                     }
                 }
-                match c.1.as_ref().map(|l| &l.0) {
+                match c.pr {
                     Some(PrLink::Pr(n)) => {
-                        out.whole &= read.contains(n);
-                        for i in closes.get(n).into_iter().flatten() {
+                        out.whole &= read.contains(&n);
+                        for i in closes.get(&n).into_iter().flatten() {
                             if !out
                                 .issues
                                 .iter()
@@ -2165,6 +2503,17 @@ pub fn released_after(
     }
     let t = tags.iter().find(|t| t.tag.name == *name)?;
     (t.tag.at_ms >= landed_ms).then(|| t.tag.at_ms - landed_ms)
+}
+
+/// The first parents whose message a sync read (#662): also those no event
+/// landed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChainReverts {
+    /// Each commit, and the commit it reverts.
+    pub read: Vec<(String, Option<String>)>,
+    /// A stored chain commit that the host's repo does not have any more:
+    /// it stays unread and is not asked again.
+    pub gone: Option<String>,
 }
 
 /// How to bring the stored chain up to a chain read from the tip.
@@ -2380,6 +2729,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         releases: None,
         frontier: Frontier::Keep,
         chain_below: None,
+        reverts: ChainReverts::default(),
         sizes: Vec::new(),
         closes: ClosesRead::default(),
         run_facts: RunFacts::default(),
@@ -2409,6 +2759,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             }
         };
         steps.mark("walk");
+        out.reverts.read.extend(reverts_in(&chain));
         let by: HashMap<&str, &MainCommit> = chain.iter().map(|c| (c.oid.as_str(), c)).collect();
         let cut: HashSet<&str> = m.cut.iter().map(String::as_str).collect();
         let landed: Vec<&Landing> = m
@@ -2479,6 +2830,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             reader = Some(Reader::start(provider, &work.node_id).await?);
         }
         out.commits.extend(b.commits.iter().cloned());
+        out.reverts.read.extend(b.reverts.iter().cloned());
         deep = Some(b);
         steps.mark("below");
     }
@@ -2520,7 +2872,8 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             )
             .await
             {
-                Ok((chain, read)) => {
+                Ok((chain, read, reverts)) => {
+                    out.reverts.read.extend(reverts);
                     // The chain no longer holds where the walk below began:
                     // a force push replaced it. What it found is not the
                     // branch's.
@@ -2576,6 +2929,30 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         {
             out.chain_below = b.chain_below;
         }
+    }
+    // #662: a chain stored before step 90 holds commits whose message was
+    // not read and that no event landed: each reads as a gap until then.
+    // One page a sync, from the highest down.
+    if let Some(from) = work.chain_unread.as_deref()
+        && !out.reverts.read.iter().any(|(oid, _)| oid == from)
+    {
+        match provider.history_from(&work.node_id, from, None).await {
+            Ok(page) => {
+                let read = page.map_or(Vec::new(), |p| p.commits);
+                let read = first_parents(from, &read);
+                if read.is_empty() {
+                    out.reverts.gone = Some(from.to_owned());
+                }
+                out.reverts.read.extend(reverts_in(&read));
+            }
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "unread commits of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
+        steps.mark("unread");
     }
     // The size of each merged PR, new landings first. The merged
     // lists do not carry it (up to 2 s more a page, NEX-162), and most
@@ -2845,6 +3222,7 @@ struct Below {
     events: Vec<(String, EventState)>,
     frontier: Frontier,
     chain_below: Option<ChainBelow>,
+    reverts: Vec<(String, Option<String>)>,
 }
 
 /// Read the history below the frontier `from`, at most `budget` pages,
@@ -2875,6 +3253,7 @@ async fn below<P: crate::provider::Provider>(
                 events: Vec::new(),
                 frontier: Frontier::Clear,
                 chain_below: None,
+                reverts: Vec::new(),
             });
         };
         pages += 1;
@@ -2940,6 +3319,7 @@ async fn below<P: crate::provider::Provider>(
         events: done,
         frontier,
         chain_below,
+        reverts: reverts_in(&chain).collect(),
     })
 }
 
@@ -2975,7 +3355,7 @@ async fn releases<P: crate::provider::Provider>(
     reader: Option<Reader>,
     now_ms: i64,
     host: &str,
-) -> crate::Result<(ChainUpdate, ReleasesRead)> {
+) -> crate::Result<(ChainUpdate, ReleasesRead, Vec<(String, Option<String>)>)> {
     let from = tags_from(now_ms);
     let mut list = provider.tags(&work.node_id, from).await?;
     // A release published before the reach cannot hold a commit that
@@ -3015,6 +3395,7 @@ async fn releases<P: crate::provider::Provider>(
                 tags,
                 complete_from_ms: list.complete_from_ms,
             },
+            Vec::new(),
         ));
     }
     // Read from the tip until the read meets the stored chain, or, with no
@@ -3099,6 +3480,7 @@ async fn releases<P: crate::provider::Provider>(
             tags,
             complete_from_ms: list.complete_from_ms,
         },
+        reverts_in(&chain).collect(),
     ))
 }
 
@@ -4327,6 +4709,82 @@ mod tests {
         );
     }
 
+    /// Review of #707: a reverted change whose place is not known can be a
+    /// later published release's own, also when one published before holds
+    /// more of the chain: that head's list is not whole.
+    #[test]
+    fn a_reverted_change_not_placed_leaves_no_head_whole() {
+        let tag = |name: &str, at_ms, base| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: "a".repeat(40),
+                at_ms,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let tags = [tag("v0", 1, 1), tag("n1", 2, 4), tag("v1", 3, 2)];
+        let chain = |placed: Placement| {
+            let own = |seq, name: &str| ChainCommit {
+                seq,
+                pr: Some(PrLink::None),
+                placed: Some(Placement::Release(Release::Tag {
+                    name: name.into(),
+                    prerelease: false,
+                })),
+            };
+            let mut at_2 = own(2, "n1");
+            at_2.placed = Some(placed);
+            [own(1, "v0"), at_2, own(3, "n1"), own(4, "n1")]
+        };
+        let n1 = Placement::Release(Release::Tag {
+            name: "n1".into(),
+            prerelease: false,
+        });
+        for (placed, whole) in [
+            (n1, true),
+            (Placement::Reverted, true),
+            (Placement::RevertReverted, false),
+            (Placement::RevertUndoneNotKnown, false),
+            (Placement::RevertReleaseNotKnown, false),
+            (Placement::RevertNotKnown, false),
+        ] {
+            let fixed = release_fixes(
+                &tags[2..],
+                &tags,
+                &chain(placed.clone()),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            assert_eq!(fixed[0].whole, whole, "{placed:?}");
+        }
+    }
+
+    /// A chain commit as the fixtures below give it: its number and its
+    /// landing.
+    type Raw = (i64, Option<(PrLink, i64, i64)>);
+
+    fn placed_chain(chain: &[Raw], tags: &[StoredTag], state: &TagState) -> Vec<ChainCommit> {
+        let none = RepoReverts::default();
+        chain
+            .iter()
+            .map(|(seq, l)| ChainCommit::new(&format!("{seq:040x}"), *seq, *l, tags, state, &none))
+            .collect()
+    }
+
+    fn fixes_of(
+        placed: &[StoredTag],
+        tags: &[StoredTag],
+        state: &TagState,
+        chain: &[Raw],
+        closes: &HashMap<u64, Vec<(String, u64)>>,
+        read: &HashSet<u64>,
+    ) -> Vec<ReleaseFixes> {
+        let chain = placed_chain(chain, tags, state);
+        release_fixes(placed, tags, &chain, closes, read)
+    }
+
     /// NEX-426: the issues each release fixed, from the PRs of its own
     /// commits (the rows' first-release rule). Whole only when the
     /// release below bounds it, every commit between is a stored landing
@@ -4347,7 +4805,7 @@ mod tests {
         ];
         let placed: Vec<StoredTag> = tags[1..].to_vec();
         // Seqs 1 to 10, newest first: PR n+100 at seq n; seq 6 a push.
-        let chain = |skip: &[i64], unknown: &[i64]| -> Vec<ChainCommit> {
+        let chain = |skip: &[i64], unknown: &[i64]| -> Vec<Raw> {
             (1..=10)
                 .rev()
                 .filter(|s| !skip.contains(s))
@@ -4368,7 +4826,7 @@ mod tests {
         ]
         .into();
         let all: HashSet<u64> = (101..=110).collect();
-        let fixed = release_fixes(&placed, &tags, &state, &chain(&[], &[]), &closes, &all);
+        let fixed = fixes_of(&placed, &tags, &state, &chain(&[], &[]), &closes, &all);
         // v1.0.0 (seqs 1 to 4): v0.9.0 holds none of the chain, so it
         // bounds nothing: older commits may be v1.0.0's.
         assert_eq!(fixed[0].issues, vec![("x/y".to_owned(), 9)]);
@@ -4383,28 +4841,28 @@ mod tests {
         // A PR whose links were not read: the issues known, not whole.
         let mut some: HashSet<u64> = all.clone();
         some.remove(&108);
-        let fixed = release_fixes(&placed, &tags, &state, &chain(&[], &[]), &closes, &some);
+        let fixed = fixes_of(&placed, &tags, &state, &chain(&[], &[]), &closes, &some);
         assert_eq!(fixed[1].issues.len(), 2);
         assert!(!fixed[1].whole);
         // A commit not stored on the chain, a landing with no stored
         // link, or one whose PR is not known: not whole.
         for (skip, unknown) in [(&[7][..], &[][..]), (&[][..], &[7][..])] {
-            let fixed = release_fixes(&placed, &tags, &state, &chain(skip, unknown), &closes, &all);
+            let fixed = fixes_of(&placed, &tags, &state, &chain(skip, unknown), &closes, &all);
             assert!(!fixed[1].whole, "skip {skip:?}, unknown {unknown:?}");
         }
         let mut no_landing = chain(&[], &[]);
         no_landing[3].1 = None;
-        let fixed = release_fixes(&placed, &tags, &state, &no_landing, &closes, &all);
+        let fixed = fixes_of(&placed, &tags, &state, &no_landing, &closes, &all);
         assert!(!fixed[1].whole, "a chain commit with no landing");
         // A tag not placed yet, published after a commit landed, may hold
         // it: its first release is not known.
         let mut later = tags.clone();
         // The store lists tags by publish time.
         later.insert(1, stored("v1.0.1", 7, None, false));
-        let fixed = release_fixes(&placed, &later, &state, &chain(&[], &[]), &closes, &all);
+        let fixed = fixes_of(&placed, &later, &state, &chain(&[], &[]), &closes, &all);
         assert!(!fixed[1].whole);
         // None known and not whole: an empty, not-whole list, never 0.
-        let fixed = release_fixes(
+        let fixed = fixes_of(
             &placed,
             &tags,
             &state,
@@ -4428,7 +4886,7 @@ mod tests {
             complete_from_ms: Some(0),
         };
         // Seqs 1 to 3 were pruned.
-        let chain: Vec<ChainCommit> = (4..=10)
+        let chain: Vec<Raw> = (4..=10)
             .rev()
             .map(|s| (s, Some((PrLink::Pr(100 + s as u64), s, 50))))
             .collect();
@@ -4438,18 +4896,18 @@ mod tests {
             stored("v1.0.0", 5, Some(4), false),
             stored("v1.1.0", 10, Some(8), false),
         ];
-        let fixed = release_fixes(&tags[1..], &tags, &state, &chain, &closes, &all);
+        let fixed = fixes_of(&tags[1..], &tags, &state, &chain, &closes, &all);
         assert_eq!(fixed[0].issues, vec![("o/r".to_owned(), 6)]);
         assert!(fixed[0].whole, "v1.0.0 holds the lowest stored row");
         let below = vec![
             stored("v1.0.0", 5, Some(3), false),
             stored("v1.1.0", 10, Some(8), false),
         ];
-        let fixed = release_fixes(&below[1..], &below, &state, &chain, &closes, &all);
+        let fixed = fixes_of(&below[1..], &below, &state, &chain, &closes, &all);
         assert!(!fixed[0].whole, "seq 4 may be v1.1.0's");
         let mut gap = chain.clone();
         gap.retain(|c| c.0 != 6);
-        let fixed = release_fixes(&tags[1..], &tags, &state, &gap, &closes, &all);
+        let fixed = fixes_of(&tags[1..], &tags, &state, &gap, &closes, &all);
         assert!(!fixed[0].whole, "a gap in the stored chain");
         // A chain commit with no stored landing that a release published
         // before holds is that release's: it says nothing of v1.1.0
@@ -4458,7 +4916,7 @@ mod tests {
         for (seq, whole) in [(4, true), (5, false)] {
             let mut no_landing = chain.clone();
             no_landing.iter_mut().find(|c| c.0 == seq).unwrap().1 = None;
-            let fixed = release_fixes(&tags[1..], &tags, &state, &no_landing, &closes, &all);
+            let fixed = fixes_of(&tags[1..], &tags, &state, &no_landing, &closes, &all);
             assert_eq!(fixed[0].whole, whole, "no landing at {seq}");
         }
     }
@@ -4482,7 +4940,7 @@ mod tests {
             stored("v2.0.0", 10, Some(8), false),
             stored("v1.9.1", 20, Some(4), false),
         ];
-        let chain: Vec<ChainCommit> = (1..=8)
+        let chain: Vec<Raw> = (1..=8)
             .rev()
             .map(|s| (s, Some((PrLink::Pr(100 + s as u64), s, 50))))
             .collect();
@@ -4494,7 +4952,7 @@ mod tests {
         .into();
         let read: HashSet<u64> = (101..=108).collect();
         let placed = vec![tags[1].clone(), tags[2].clone()];
-        let fixed = release_fixes(&placed, &tags, &state, &chain, &closes, &read);
+        let fixed = fixes_of(&placed, &tags, &state, &chain, &closes, &read);
         assert_eq!(
             fixed[0].issues,
             vec![
@@ -4505,7 +4963,7 @@ mod tests {
         );
         assert!(fixed[0].whole);
         assert!(fixed[1].issues.is_empty() && fixed[1].whole);
-        let prs: Vec<u64> = release_prs(&placed[..1], &tags, &state, &chain)
+        let prs: Vec<u64> = release_prs(&placed[..1], &placed_chain(&chain, &tags, &state))
             .into_iter()
             .collect();
         assert_eq!(prs, [103, 104, 105, 106, 107, 108]);

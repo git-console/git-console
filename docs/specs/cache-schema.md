@@ -1122,7 +1122,48 @@ only when the stored field of its own direction is 0.
     A link shows only to a commit on the stored branch (a landed row or the
     main chain). `reverts_known = 0` marks rows from before the step: their
     link is unknown, and while one is stored, "reverted by" is unknown too,
-    never "none".
+    never "none". So it is for a commit below one of the chain whose
+    message was not read (rule 90).
+    One placement says where a landed change stands (#662,
+    `LandedRow::placement`, `landed::RepoReverts::state`): its first
+    release (rule 20), `reverted`, or not known. Landed and its release
+    heads, the PR's journey and its Landed line, `pr status`, `:xray path`
+    and the issue path (`docs/specs/issues.md`, "Ship") use it, so they
+    give one answer. Only commits up to the claim's end matter: the
+    release's place on the chain for "in v1", the tip for "unreleased" and
+    "reverted".
+    - in a release: no commit up to its place reverts the change, and the
+      message of each was read. A revert above that place leaves the
+      change in the release; `reverted_by` says it beside. When that
+      revert was itself reverted, `reverted_by` is unknown: the change can
+      be reverted again. The release of a reverted change is the
+      first published whose place is at or above the change and below the
+      lowest revert, and `release` names it: one published earlier (a
+      nightly) can hold the change and its revert.
+    - reverted: a commit reverts it, every release that holds it holds a
+      revert too (or there is none), and the message of every chain commit
+      after the lowest revert was read. No release holds the change, and no
+      release head names its issues.
+    - not known: a change reverted that a release may hold without the
+      revert (one not placed yet, a list cut or read before the change, or
+      an unread commit below it); one in a release cut from a branch (its
+      commit is not on the chain) and published after the revert landed,
+      which may hold a backport of the revert; a revert that was reverted; a
+      revert off the chain; a
+      revert with an unread commit after the lowest one, which could undo
+      it; and a
+      release (or "unreleased") with an unread commit below the claim's
+      end. "No releases" and a release not known claim nothing, and stay.
+    `LandedRow::release` is the release that ships the change, else the
+    first that holds the commit by ancestry, also after a revert. A change that is in no release has no
+    time to its release (`released_after_ms`). A release head is `whole`
+    only when no change below its place is "not known" in one of these ways.
+    Limits: a tag seen at another commit counts as moved and places
+    nothing (rule 20); a monorepo's tag of another product counts as a
+    release of every product; and a revert made only on a release branch
+    (none on the default branch) is not seen. The reverts of a repo and
+    its unread chain commits are read once per read (`all_reverts`), from
+    the stored landings and the chain (rule 90).
 
 24. PRs an organization keeps from the token (schema step 15, NEX-63).
     SAML single sign-on and OAuth-app access restrictions hide some PRs
@@ -3241,6 +3282,33 @@ No CLI or MCP command starts this optional work.
       `startup_failure`, as a run fails.
     - `jobs` 0 takes only a cancelled run out of a landing's CI and the
       window's counts (rule 64). A failed run with no job failed.
+90. What each commit of the stored chain reverts (schema step 90, #662).
+    `main_chain.reverts_known` (0: not read; 1; 2: not read, and the host's
+    repo has no such commit: not asked again) and `reverts_oid`, as for
+    landings (rule 23): the sync's walks read the message of every first parent, also of
+    one no event landed. GitHub sends no event for some merges (cli/cli
+    #14837), a force push lands only its tip, and a commit can land
+    between the read of the events and the read of the tip. Before, each
+    was a gap, and every unreleased row below it read "not known" for up
+    to 30 days.
+    - Written with the chain, and from stored landings (a landing can come
+      after its chain row); never changed once known: a commit's message
+      does not change.
+    - A chain from before the step takes its landings' reverts. Another
+      row stays unread until a walk passes it; each sync also reads one
+      page of history from the highest unread commit
+      (`LandedWork::chain_unread`; 1 point), and a failure fails no sync.
+    - Not read from a message: an abbreviated ID, "Reverts owner/repo#12"
+      alone, and the second ID of a squash of several reverts. Such a
+      commit counts as one that reverts nothing (or only the first ID):
+      a change it reverts reads as released or not released (#726).
+    - `main_chain_unread` (`repo_db_id, seq` WHERE `reverts_known <> 1`)
+      holds the gaps, `main_chain_reverts` the reverts.
+      `landed_reverts_unread` on `landed_commits (repo_db_id) WHERE
+      reverts_known = 0`: the repos with a landing whose own link is
+      unread. One read takes the reverts, the gaps and these repos for
+      every repo (`all_reverts`). Before, whether a repo holds an unread
+      link read every landed row of it.
 
 ## Tests the implementation must have
 

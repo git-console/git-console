@@ -28,13 +28,14 @@
 //! - CI on the default branch: when the last workflow run on the landed
 //!   commit ended, as the landed store reads it (NEX-50, NEX-333).
 //! - release: the first release that holds the landed commit, by
-//!   ancestry (NEX-65, NEX-313); its publish time when it is a GitHub
-//!   Release, none for a tag. Its wait counts from the merge (DORA's
+//!   ancestry (NEX-65, NEX-313), unless the change was reverted or that
+//!   is not known (#662, `LandedRow::placement`); its publish time when it
+//!   is a GitHub Release, none for a tag. Its wait counts from the merge (DORA's
 //!   lead time, the "released in" bots).
 
 use ngt_proto::PrState;
 
-use crate::landed::{Ci, PrLanding, Release};
+use crate::landed::{Ci, Placement, PrLanding, PrLink, Release, RevertLink};
 use crate::life::{self, ItemKind, Life};
 
 /// The stages, in order.
@@ -80,6 +81,9 @@ pub enum State {
     NotOnDefaultBranch,
     /// The repo has no release and no tag.
     NoReleases,
+    /// A stored commit reverts the change before any release: none holds
+    /// it (#662).
+    Reverted,
 }
 
 impl State {
@@ -90,6 +94,7 @@ impl State {
             Self::Unknown(_) => "unknown",
             Self::NotOnDefaultBranch => "not_on_default_branch",
             Self::NoReleases => "no_releases",
+            Self::Reverted => "reverted",
         }
     }
 }
@@ -111,6 +116,9 @@ pub enum Why {
     /// The landed store holds the commit but not this fact (`ngt landed`
     /// says `unknown` for it).
     LandedUnknown,
+    /// Whether the change was reverted, or the revert undone, is not
+    /// known (#662), as the issue path says it.
+    Ship(crate::issues::ShipUnknown),
 }
 
 impl Why {
@@ -122,6 +130,7 @@ impl Why {
             Self::NotSynced => "not_synced",
             Self::NotLanded => "not_landed",
             Self::LandedUnknown => "landed_unknown",
+            Self::Ship(why) => why.key(),
         }
     }
 
@@ -134,6 +143,7 @@ impl Why {
             Self::NotSynced => "its default branch is not synced",
             Self::NotLanded => "not in :landed, which holds 30 days",
             Self::LandedUnknown => ":landed has not read it yet",
+            Self::Ship(why) => why.words(),
         }
     }
 }
@@ -212,6 +222,12 @@ pub struct Journey {
     pub ci: Option<Ci>,
     /// The first release that holds it, when it is a release or a tag.
     pub release: Option<(String, bool)>,
+    /// The commit that reverts it, or one of a rebase merge's commits, and
+    /// its PR (#662): also one after its release. `None`: none stored.
+    pub reverted_by: Option<(String, PrLink)>,
+    /// It merged, and whether a commit reverts it is not known: its landing
+    /// is not known, or `RevertLink::Unknown`. `reverted_by` is then `None`.
+    pub reverted_by_unknown: bool,
 }
 
 impl Journey {
@@ -498,6 +514,17 @@ pub fn of(input: &Input<'_>) -> Journey {
     // CI on the default branch and the first release, from Landed.
     let mut ci = None;
     let mut release = None;
+    let reverted_by = input.landing.and_then(|l| {
+        l.commits.iter().find_map(|c| match &c.reverted_by {
+            RevertLink::Commit { oid, pr } => Some((oid.clone(), *pr)),
+            _ => None,
+        })
+    });
+    let reverted_by_unknown = input.state == PrState::Merged
+        && reverted_by.is_none()
+        && input.landing.is_none_or(|l| {
+            l.commits.is_empty() || (l.commits.iter()).any(|c| c.reverted_by == RevertLink::Unknown)
+        });
     let (ci_on_base, released) = match (input.state, input.landing) {
         (PrState::Merged, None) => (NOT_READ, NOT_READ),
         (PrState::Merged, Some(l)) => match l.commits.first() {
@@ -520,14 +547,27 @@ pub fn of(input: &Input<'_>) -> Journey {
                     Ci::Running | Ci::NoRuns => NONE,
                     Ci::Unknown => (State::Unknown(Why::LandedUnknown), None),
                 };
-                let release_stage = match &tip.release {
-                    Release::Tag { name, prerelease } => {
+                let placement = tip.placement();
+                let release_stage = match &placement {
+                    Placement::Release(Release::Tag { name, prerelease }) => {
                         release = Some((name.clone(), *prerelease));
                         done(tip.released_after_ms.map(|after| tip.landed_at_ms + after))
                     }
-                    Release::NotYet => NONE,
-                    Release::NoReleases => (State::NoReleases, None),
-                    Release::Unknown => (State::Unknown(Why::LandedUnknown), None),
+                    Placement::Release(Release::NotYet) => NONE,
+                    Placement::Release(Release::NoReleases) => (State::NoReleases, None),
+                    Placement::Release(Release::Unknown) => {
+                        (State::Unknown(Why::LandedUnknown), None)
+                    }
+                    Placement::Reverted => (State::Reverted, None),
+                    Placement::RevertReverted
+                    | Placement::RevertUndoneNotKnown
+                    | Placement::RevertReleaseNotKnown
+                    | Placement::RevertNotKnown => (
+                        placement
+                            .unknown()
+                            .map_or(NOT_READ.0, |w| State::Unknown(Why::Ship(w))),
+                        None,
+                    ),
                 };
                 (ci_stage, release_stage)
             }
@@ -568,6 +608,8 @@ pub fn of(input: &Input<'_>) -> Journey {
         merged_by,
         ci,
         release,
+        reverted_by,
+        reverted_by_unknown,
     }
 }
 
@@ -984,6 +1026,7 @@ mod tests {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: crate::landed::RevertState::None,
             retention: crate::ci::Retention { days: Some(90) },
             pr_facts: None,
             size: None,

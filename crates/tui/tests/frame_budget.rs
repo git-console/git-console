@@ -2865,6 +2865,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             },
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -3209,6 +3210,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             release: Release::Unknown,
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -3962,6 +3964,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         red: vec![],
         reverts: ngt_core::landed::RevertLink::None,
         reverted_by: ngt_core::landed::RevertLink::None,
+        revert: ngt_core::landed::RevertState::None,
         retention: ngt_core::ci::Retention::default(),
         pr_facts: Some(ngt_core::landed::PrFacts {
             title: "Rewrite the session cache to keep tokens per account".into(),
@@ -5891,6 +5894,8 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
             0 => Ship::In {
                 release: format!("v3.{}.0", i % 20),
                 prerelease: false,
+                reverted_by: None,
+                reverted_unknown: false,
             },
             1 => Ship::NotReleased,
             _ => Ship::NotMerged,

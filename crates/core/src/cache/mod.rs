@@ -1835,9 +1835,10 @@ impl Cache {
             .await
     }
 
-    /// `world`'s default branches red now. See [`read::red_mains`].
-    pub async fn red_mains(&self, world: Vec<u64>, now_ms: i64) -> Result<crate::ci::Mains> {
-        self.read(move |conn| read::red_mains(conn, &world, now_ms))
+    /// `world`'s default branches now: those red, and what each says. See
+    /// [`read::mains`].
+    pub async fn mains(&self, world: Vec<u64>, now_ms: i64) -> Result<crate::ci::AllMains> {
+        self.read(move |conn| read::mains(conn, &world, now_ms))
             .await
     }
 

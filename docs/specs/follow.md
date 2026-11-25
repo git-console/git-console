@@ -25,7 +25,7 @@ the first that holds, in this order.
 
 | `why` (off) | Stored fact | Words |
 | --- | --- | --- |
-| `reverted` | the landing's `reverted_by`, by rule 88's placement | reverted by #N |
+| `reverted` | the landing's `reverted_by`, by rule 23's placement (`cache-schema.md`, #662), when it names a commit | reverted by #N |
 | `main_red_since` | CI of its commit failed, and the branch was green before | main is red since it landed |
 | `main_failing` | CI of its commit failed, the state before is not known | its CI on main fails |
 | `left_queue` | `Journey::left_queue` | left the queue: <GitHub's reason> |
@@ -39,12 +39,14 @@ the first that holds, in this order.
 | `not_read`, `old` | not read yet; as of 2h ago |
 | `not_synced`, `not_landed`, `cut` | as the journey says |
 | `hidden` | hidden from this token |
-| `release_not_known` | release not known |
+| `release_not_known` | release not known; the placement's five reasons: `not_placed`, `revert_not_known`, `revert_reverted`, `revert_undone_not_known`, `revert_release_not_known` |
 
 Rules
 - A released change that is reverted later keeps its release:
   `released`, off, `reverted`. A failing check after the release does
-  not change it.
+  not change it. When that revert was itself reverted, `reverted_by` is
+  `"unknown"`: not `off`, but `unknown` (a third commit may have reverted
+  the change again).
 - Unknown never alerts and never replaces a known end.
 - No word says who or what broke main, that a change was not reverted,
   or when something will happen.

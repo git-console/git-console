@@ -3755,7 +3755,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.send_prefs().await
             && self.show_section().await
             && self.send_values().await
-            && self.send_red_mains().await
+            && self.send_red_mains(false).await
             && self.send_accounts().await
             && match reopen {
                 Some(id) => self.open(id).await,
@@ -3935,27 +3935,51 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// world sync: the top line never reads on its own. A read that fails
     /// keeps what the front-end shows. `FOCUSED` is half the stale limit
     /// the front-end applies to the times it holds.
-    async fn send_red_mains(&mut self) -> bool {
+    ///
+    /// `alert`: after this process's own world sync: a default branch that
+    /// went from green to red alerts (NEX-132), from the same read (#662):
+    /// each repo's newest landings as far back as `:landed` reaches, so a
+    /// quiet repo's last landing still says whether its branch was green
+    /// (NEX-134).
+    async fn send_red_mains(&mut self, alert: bool) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return true;
         };
         let now = (self.clock)();
         let every = ms(schedule::FOCUSED);
-        let red = async {
-            let (world, _) = self.scoped_world(&cache, now, false).await?;
-            cache.red_mains(world, now).await
+        let alert = alert && self.alerts.contains(&crate::alert::Kind::MainRed);
+        let mains = async {
+            let (scoped, _) = self.scoped_world(&cache, now, false).await?;
+            // For the alert every branch, scope or not: `alert` keeps what
+            // the scope holds, and one outside it is seen, so it never
+            // alerts late.
+            let world = match alert {
+                true => cache.world_repos(now - ms(crate::events::STAY)).await?,
+                false => scoped.clone(),
+            };
+            let mains = cache.mains(world, now).await?;
+            let scoped: std::collections::HashSet<u64> = scoped.into_iter().collect();
+            // The badge and its pulse: the scope alone.
+            Ok((mains.scoped(&scoped), mains.states))
         }
         .await;
-        match red {
-            Ok(mains) => {
+        match mains {
+            Ok((mains, states)) => {
                 let red = mains.red.clone();
                 let turned = self.mains.next(mains);
-                if !crate::ci::red_mains_news(&self.red_mains, &red, now, every) {
-                    return true;
+                if crate::ci::red_mains_news(&self.red_mains, &red, now, every) {
+                    self.red_mains.clone_from(&red);
+                    if !self.send(Update::RedMains(red)).await
+                        || (turned && !self.send(Update::MainTurnedRed).await)
+                    {
+                        return false;
+                    }
                 }
-                self.red_mains.clone_from(&red);
-                self.send(Update::RedMains(red)).await
-                    && (!turned || self.send(Update::MainTurnedRed).await)
+                if alert {
+                    let new = self.alert_seen.new_red(states);
+                    self.alert(new).await;
+                }
+                true
             }
             Err(Error::CacheReplaced) => true,
             Err(e) => {
@@ -5738,44 +5762,6 @@ impl<P: Provider + Send + Sync> Session<P> {
         match (auto, self.next_held_ms) {
             (Some(a), Some(h)) => Some(a.min(h)),
             (a, h) => a.or(h),
-        }
-    }
-
-    /// After this process's own world sync: a default branch that went
-    /// from green to red alerts (NEX-132).
-    async fn check_red(&mut self) {
-        if !self.alerts.contains(&crate::alert::Kind::MainRed) {
-            return;
-        }
-        let Some((cache, _)) = self.shown.clone() else {
-            return;
-        };
-        let now = (self.clock)();
-        // As far back as `:landed` reaches: a quiet repo's last landing
-        // still says whether its branch was green (NEX-134).
-        let reach = crate::landed::REACH;
-        let feed = async {
-            // Every branch, scope or not: `alert` keeps what the scope
-            // holds, and one outside it is seen, so it never alerts late.
-            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
-            let filter = crate::landed::Filter {
-                limit: crate::landed::FEED_LIMIT,
-                repo: None,
-                since: crate::events::Since::Ago(reach),
-            };
-            // The alert needs the rows only.
-            cache
-                .landed_feed(filter, now - ms(reach), now, world, false)
-                .await
-        }
-        .await;
-        match feed {
-            Ok(feed) => {
-                let red = crate::alert::of_landed(&feed.rows, now);
-                let new = self.alert_seen.new_red(red);
-                self.alert(new).await;
-            }
-            Err(e) => tracing::warn!("cannot read what landed for alerts: {}", e.log_text()),
         }
     }
 
@@ -8319,7 +8305,7 @@ pub async fn run<P, C, F>(
             || !s.send_prefs().await
             || !s.show_section().await
             || !s.send_values().await
-            || !s.send_red_mains().await
+            || !s.send_red_mains(false).await
             || !s.send_accounts().await)
     {
         return;
@@ -8830,7 +8816,7 @@ pub async fn run<P, C, F>(
                     })
                     .await;
                     // The badge counts the branches in the scope.
-                    s.send_red_mains().await
+                    s.send_red_mains(false).await
                 }
                 Some(Command::DiffWrap(wrap)) => {
                     s.save_prefs(move |p| p.diff_no_wrap = !wrap).await;
@@ -9627,13 +9613,12 @@ pub async fn run<P, C, F>(
                             // New actors for the bar's values (NEX-159).
                             let told = s.send(Update::EventsChanged).await
                                 && s.send_values().await
-                                && s.send_red_mains().await;
+                                && s.send_red_mains(ok).await;
                             (told, left)
                         } else {
                             (true, false)
                         };
                         if ours && ok {
-                            s.check_red().await;
                             s.events_followup(history_left).await;
                         }
                         alive
@@ -10052,7 +10037,7 @@ pub async fn run<P, C, F>(
                         s.resynced(result);
                         s.send(Update::EventsChanged).await
                             && s.send_values().await
-                            && s.send_red_mains().await
+                            && s.send_red_mains(false).await
                     }
                     Done::Resynced(..) => true,
                     _ => unreachable!("only resyncs run here"),
@@ -10211,7 +10196,7 @@ pub async fn run<P, C, F>(
                     events_pending = s.start_events().await;
                     if std::mem::take(&mut s.events_elsewhere) {
                         feed_alive = s.send(Update::EventsChanged).await
-                            && s.send_red_mains().await;
+                            && s.send_red_mains(false).await;
                     }
                 }
                 if issues_wake.is_some_and(|w| w <= now) {

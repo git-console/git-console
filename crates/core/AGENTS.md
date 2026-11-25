@@ -1053,10 +1053,13 @@ actionable.
   The CLI and MCP (NEX-425) read the same `StoredIssue.ship` and
   `issues::fix_of`: never place a fix's release outside
   `Releases::first`. A second path once said `v1.0.0` for a reverted
-  fix and for an open issue's merged fix. Every claim there checks the
-  chain for commits whose revert link was not read (`chain_gap`, or the
-  repo's `unread`): a release after the merge, a revert after the
-  revert (`RevertUndoneNotKnown`). A not-known landing stops
+  fix and for an open issue's merged fix. Every claim there goes
+  through `RepoReverts::state` (#662): it checks the chain for commits
+  whose message was not read (`main_chain.reverts_known`, never "has no
+  landing": GitHub lists no event for some merges) up to the claim's
+  end, and compares each revert's number with the release's place. A
+  revert above it leaves the change in that release. A not-known landing
+  stops
   `ship_placed`'s loop; only a clean `Reverted` lets the next PR decide.
   A sync the user waits for reads through `search_issues_paged` and
   `issues::Showing` (the section's `Early`): each page goes through

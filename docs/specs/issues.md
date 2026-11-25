@@ -107,28 +107,33 @@ config error.
   has stored releases and none holds it yet; nothing when the repo has
   no releases or the chain is not known. Other tags: `not planned`,
   `duplicate`, `moved`, `blocked`, `agent` (the fix PR is a bot's).
-  Built (NEX-422, `issues::ship_of`): the fix is the first merged PR,
+  Built (NEX-422, `issues::ship_placed`): the fix is the first merged PR,
   placed against its repo's releases as Landed places a landed commit
   (`landed::first_release`: its number on the stored first-parent
   chain, its landing's time and when ngt read it). A merge commit Landed
   has not placed (a repo outside my world, or not read so far back),
   and GitHub linking more PRs than read, give no tag: the preview says
-  why it is not known. A merge commit that a stored landing of its
-  repo reverts (NEX-69) is placed in no release: the tag is `reverted`
-  (notable), and the preview says "merged, but its merge was
-  reverted". When another merged PR was read, the next one by merge
-  time is placed instead (a fix reverted, then landed again); a revert
-  that a later commit reverts is not known. So is a revert with a
-  commit after it on the stored chain whose revert link Landed did not
-  read (or a repo that holds such landings): that commit could revert
-  the revert ("its merge was reverted; whether a later commit undid the
-  revert is not known"), and no later merged PR is placed instead. A
-  revert off the stored chain is not known for the same reason. A
-  release (or `not
-  released`) holds only when every commit after the merge on the
-  stored chain, up to the release's base (the tip for `not released`),
-  has a landing whose revert link Landed read: else it is not known,
-  since such a commit could revert the fix. An open issue whose fix merged has no ship tag (GitHub
+  why it is not known. A merge commit that a stored commit of its repo
+  reverts (NEX-69) below its release's place is in no release: the tag
+  is `reverted` (notable), and the preview says "merged, but its merge
+  was reverted". When another merged PR was read, the next one by merge
+  time is placed instead (a fix reverted, then landed again). The first
+  release published that holds the fix and no revert of it keeps the
+  fix (#662): the
+  tags are `in vX` and `reverted`, the preview says `in v1.0 · reverted
+  by #12`, also for an issue opened again; another merged PR that no
+  commit reverts still goes first. A revert that a later commit reverts
+  is not known. So is a revert with a commit after it on the stored
+  chain whose message was not read: that commit could revert the revert
+  ("its merge was reverted; whether a later commit undid the revert is
+  not known"), and no later merged PR is placed instead. A revert off
+  the stored chain is not known for the same reason. A release (or `not
+  released`) holds only when the message of every commit after the merge
+  on the stored chain, up to the release's base (the tip for `not
+  released`), was read: else it is not known, since such a commit could
+  revert the fix. This is the one placement that Landed, the PR's
+  journey, `pr status` and `:xray path` give too (`cache-schema.md`,
+  rule 23; #662). An open issue whose fix merged has no ship tag (GitHub
   closes an issue only on a merge into the default branch, or the
   issue was opened again): the preview says "merged, but the issue is
   open". An issue closed as not planned or as a duplicate shows no

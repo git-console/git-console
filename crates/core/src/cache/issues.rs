@@ -12,9 +12,9 @@ use super::write::{
 };
 use crate::issues::{
     Actor, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord, IssueFields,
-    IssueLink, IssueLinkRepo, IssueRecord, Landing, Ship, StateReason, SubIssues, TabFetch,
-    Timeline,
+    IssueLink, IssueLinkRepo, IssueRecord, Ship, StateReason, SubIssues, TabFetch, Timeline,
 };
+use crate::landed::{Placement, RevertLink};
 use crate::{Error, Result};
 
 pub(super) fn tab_scope(tab_key: &str) -> String {
@@ -1042,7 +1042,7 @@ pub(super) fn read_issues(
                 Ok(r) => r,
                 Err(e) => {
                     failed = Some(e);
-                    Landing::Release(crate::landed::Release::Unknown)
+                    (Placement::Release(crate::landed::Release::Unknown), None)
                 }
             },
         );
@@ -1053,66 +1053,27 @@ pub(super) fn read_issues(
     Ok(out)
 }
 
-/// The stored releases of the repos a read asks about, and whether the
-/// repo holds landed commits whose revert link was not read; each read
-/// once.
+/// The stored releases of the repos a read asks about, each read once,
+/// and the reverts.
 #[derive(Default)]
-struct Releases(
-    std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState, bool)>,
-);
+struct Releases {
+    repos: std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
+    reverts: Option<crate::landed::AllReverts>,
+}
 
 impl Releases {
-    /// Where Landed's store puts merge commit `oid` of `pr`: reverted by
-    /// a stored landed commit of its repo (NEX-69) with no unread commit
-    /// after the revert, or its first stored release, as Landed places a
-    /// landed commit (NEX-65): by its number on the stored first-parent
-    /// chain, its landing's time and when ngt read that landing. A commit
+    /// Where Landed's store puts merge commit `oid` of `pr`, as Landed
+    /// places a landed commit (NEX-65, #662): by its number on the stored
+    /// first-parent chain, its landing's time and when ngt read that
+    /// landing; and the commit that reverts it, if one is stored. A commit
     /// Landed has not placed is not known.
-    fn first(&mut self, conn: &Connection, pr: &FixPr, oid: &str) -> Result<Landing> {
+    fn first(
+        &mut self,
+        conn: &Connection,
+        pr: &FixPr,
+        oid: &str,
+    ) -> Result<(Placement, Option<RevertLink>)> {
         let repo = to_i64(pr.repo.db_id, "repo ID")?;
-        // Both through `landed_reverts` by key: the revert, then a revert
-        // of it (`CROSS JOIN` keeps that order; else the planner can read
-        // every revert of the repo first).
-        let (reverted, undone): (bool, bool) = conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM landed_commits
-                                WHERE repo_db_id = ?1 AND reverts_oid = ?2),
-                        EXISTS (SELECT 1 FROM landed_commits r
-                                CROSS JOIN landed_commits u
-                                  ON u.repo_db_id = r.repo_db_id AND u.reverts_oid = r.oid
-                                WHERE r.repo_db_id = ?1 AND r.reverts_oid = ?2)",
-            )
-            .and_then(|mut s| s.query_row(params![repo, oid], |r| Ok((r.get(0)?, r.get(1)?))))
-            .map_err(|e| Error::cache("read the revert of a fix", e))?;
-        if undone {
-            return Ok(Landing::RevertReverted);
-        }
-        let (tags, state, unread) = self.repo(conn, repo)?;
-        if reverted {
-            // A revert of the revert may be stored unread, as for a
-            // release claim below: a landing whose revert link was not
-            // read, or a commit after the newest revert on the chain with
-            // no read link (NEX-422 follow-up). A revert off the stored
-            // chain has no "after" to check.
-            let revert_seq: Option<i64> = conn
-                .prepare_cached(
-                    "SELECT max(m.seq) FROM landed_commits c
-                     JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.oid
-                     WHERE c.repo_db_id = ?1 AND c.reverts_oid = ?2",
-                )
-                .and_then(|mut s| s.query_row(params![repo, oid], |r| r.get(0)))
-                .map_err(|e| Error::cache("read the place of a fix's revert", e))?;
-            let seen = !*unread
-                && match revert_seq {
-                    Some(seq) => !chain_gap(conn, repo, seq, i64::MAX)?,
-                    None => false,
-                };
-            return Ok(if seen {
-                Landing::Reverted
-            } else {
-                Landing::RevertUndoneNotKnown
-            });
-        }
         let placed: Option<(i64, i64, i64)> = conn
             .prepare_cached(
                 "SELECT m.seq, e.occurred_at_ms, e.fetched_at_ms FROM main_chain m
@@ -1132,77 +1093,21 @@ impl Releases {
             Some((seq, at, fetched)) => (Some(seq), at, fetched),
             None => (None, pr.merged_at_ms.unwrap_or(i64::MAX), i64::MAX),
         };
-        let release = crate::landed::first_release(seq, at, fetched, tags, state);
-        // The chain the claim covers: up to the release's base, or the
-        // tip for "not released".
-        let upto = match &release {
-            crate::landed::Release::Tag { name, .. } => tags
-                .iter()
-                .find(|t| !t.moving && t.tag.name == *name)
-                .and_then(|t| t.base_seq),
-            crate::landed::Release::NotYet => Some(i64::MAX),
-            _ => None,
-        };
-        // A release claimed while a revert may be stored unread: not known,
-        // as Landed's "reverted by" (rule 23). So is one claimed while a
-        // commit after the merge on the chain has no landing whose revert
-        // link was read: Landed did not read what it reverts (second review
-        // of NEX-422).
-        let gap = match (seq, upto) {
-            (Some(seq), Some(upto)) if !*unread => chain_gap(conn, repo, seq, upto)?,
-            _ => false,
-        };
-        Ok(match release {
-            crate::landed::Release::Tag { .. } | crate::landed::Release::NotYet
-                if *unread || gap =>
-            {
-                Landing::RevertNotKnown
-            }
-            release => Landing::Release(release),
-        })
-    }
-
-    /// Repo `repo`'s stored releases, their state, and whether it holds
-    /// landed commits whose revert link was not read; read once.
-    fn repo(
-        &mut self,
-        conn: &Connection,
-        repo: i64,
-    ) -> Result<&mut (Vec<crate::landed::StoredTag>, crate::landed::TagState, bool)> {
-        Ok(match self.0.entry(repo) {
+        let (tags, state) = match self.repos.entry(repo) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let unread: bool = conn
-                    .prepare_cached(
-                        "SELECT EXISTS (SELECT 1 FROM landed_commits
-                                        WHERE repo_db_id = ?1 AND reverts_known = 0)",
-                    )
-                    .and_then(|mut s| s.query_row([repo], |r| r.get(0)))
-                    .map_err(|e| Error::cache("read the revert links of a repo", e))?;
-                e.insert((
-                    super::read::release_tags(conn, repo)?,
-                    super::read::tag_state(conn, repo)?,
-                    unread,
-                ))
-            }
-        })
+            std::collections::hash_map::Entry::Vacant(e) => e.insert((
+                super::read::release_tags(conn, repo)?,
+                super::read::tag_state(conn, repo)?,
+            )),
+        };
+        let reverts = match &mut self.reverts {
+            Some(r) => r,
+            none => none.insert(super::read::all_reverts(conn)?),
+        }
+        .of(repo);
+        let placed = reverts.place(oid, seq, at, fetched, tags, state);
+        Ok((placed.placement(), Some(placed.by)))
     }
-}
-
-/// Whether a commit of repo `repo`'s stored first-parent chain after
-/// number `after`, up to `upto`, has no stored landing whose revert link
-/// was read (NEX-69). It stops at the first one, through the chain's
-/// `(repo_db_id, seq)` index and each landing's key.
-fn chain_gap(conn: &Connection, repo: i64, after: i64, upto: i64) -> Result<bool> {
-    conn.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM main_chain m
-                        WHERE m.repo_db_id = ?1 AND m.seq > ?2 AND m.seq <= ?3
-                          AND NOT EXISTS (SELECT 1 FROM landed_commits c
-                                          WHERE c.repo_db_id = m.repo_db_id
-                                            AND c.oid = m.oid AND c.reverts_known = 1))",
-    )
-    .and_then(|mut s| s.query_row(params![repo, after, upto], |r| r.get(0)))
-    .map_err(|e| Error::cache("read the chain after a fix", e))
 }
 
 fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, StoredIssue)> {

@@ -1710,6 +1710,7 @@ fn landed_row(landing: usize) -> LandedRow {
         },
         reverts: RevertLink::None,
         reverted_by: RevertLink::None,
+        revert: ngt_core::landed::RevertState::None,
         retention: ngt_core::ci::Retention { days: Some(90) },
         pr_facts: Some(PrFacts {
             title: p.title.into(),

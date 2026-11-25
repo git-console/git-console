@@ -9,6 +9,12 @@ use rusqlite::Connection;
 
 use super::*;
 
+/// The default branches red now, as the badge says them.
+async fn reds(cache: &Cache, world: Vec<u64>, now_ms: i64) -> Vec<crate::ci::RedMain> {
+    let mains = cache.mains(world, now_ms).await.unwrap();
+    mains.red.into_iter().map(|(_, r)| r).collect()
+}
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -25,14 +31,29 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 89 (NEX-304): no failed jobs on a run. The other `UNDO_`
-/// texts undo it too, as for `UNDO_85`.
-const UNDO_89: &str = "ALTER TABLE workflow_runs DROP COLUMN failed_jobs;";
+/// Undoes step 90 (#662): no reverts on the chain. Run it first in a test
+/// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
+/// for `UNDO_85`.
+const UNDO_90: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
+";
 
-/// Undoes step 88 (#661): no state read alone. Run it first in a test
-/// that sets `user_version` to 87. The other `UNDO_` texts undo it too,
-/// as for `UNDO_85`.
+/// Undoes steps 90 and 89 (#662, NEX-304): no failed jobs on a run. Run it
+/// first in a test that sets `user_version` to 88. The other `UNDO_` texts
+/// undo it too, as for `UNDO_85`.
+const UNDO_89: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
+";
+
+/// Undoes steps 90 to 88 (#662, NEX-304, #661): no state read alone. Run it
+/// first in a test that sets `user_version` to 87. The other `UNDO_` texts
+/// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -40,10 +61,12 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 ";
 
-/// Undoes steps 88 and 87 (#661, #645): no state checks of triage rows.
+/// Undoes steps 90 to 87 (#662, NEX-304, #661, #645): no state checks of triage rows.
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -52,10 +75,12 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ";
 
-/// Undoes steps 88, 87 and 86 (#661, #645, #634): no `isRequired` of a
+/// Undoes steps 90 to 86 (#662, NEX-304, #661, #645, #634): no `isRequired` of a
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -71,6 +96,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -85,6 +112,8 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -101,6 +130,8 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -119,6 +150,8 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -138,6 +171,8 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -157,6 +192,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -178,6 +215,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -200,6 +239,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -226,6 +267,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -278,6 +321,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -338,6 +383,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP INDEX landed_reverts_unread; DROP INDEX main_chain_unread; DROP INDEX main_chain_reverts;
+ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLUMN reverts_known;
 ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
@@ -1358,6 +1405,7 @@ async fn search_age_is_the_oldest_of_what_was_read() {
         events: vec![],
         runs: vec![],
         rollups: Default::default(),
+        reverts: Default::default(),
         sizes: vec![],
         closes: Default::default(),
         run_facts: Default::default(),
@@ -4840,6 +4888,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
             bottom: o(bottom),
             rows: rows.iter().map(|c| o(*c)).collect(),
         }),
+        reverts: Default::default(),
         sizes: Vec::new(),
         closes: Default::default(),
         run_facts: Default::default(),
@@ -8935,6 +8984,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         releases: None,
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
+        reverts: Default::default(),
         sizes: Vec::new(),
         closes: Default::default(),
         run_facts: Default::default(),
@@ -9006,6 +9056,7 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
         releases: None,
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
+        reverts: Default::default(),
         sizes: Vec::new(),
         closes: Default::default(),
         run_facts: Default::default(),
@@ -9651,6 +9702,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 releases: None,
                 frontier: crate::landed::Frontier::Keep,
                 chain_below: None,
+                reverts: Default::default(),
                 sizes: Vec::new(),
                 closes: Default::default(),
                 run_facts: Default::default(),
@@ -9693,19 +9745,20 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         Some(&Some(at + 10))
     );
     // NEX-268: with the commit it is red at.
-    let mains = cache.red_mains(vec![1, 2], at + 20).await.unwrap();
+    let mains = cache.mains(vec![1, 2], at + 20).await.unwrap();
+    let mains = mains.scoped(&[1, 2].into());
     let repo = &board.red[0].tip.repo;
     assert_eq!(mains.red_tips.get(repo), Some(&"b".repeat(40)));
     // NEX-292: the top line's read says what the board says.
     assert_eq!(
-        cache.red_mains(vec![1, 2], at + 20).await.unwrap().red,
+        reds(&cache, vec![1, 2], at + 20).await,
         board
             .red
             .iter()
             .map(|b| crate::ci::RedMain::of(b, Some(at + 10)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap().red, []);
+    assert_eq!(reds(&cache, vec![2], at + 20).await, []);
     // NEX-406: repo 2 never synced; no sync failed yet.
     assert_eq!((board.failing_repos, board.unsynced_repos), (0, 1));
     // Repo 1's next sync fails: the board counts it as failing, keeps its
@@ -10018,6 +10071,7 @@ mod search_more {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            reverts: Default::default(),
             sizes: Vec::new(),
             closes: Default::default(),
             run_facts: Default::default(),
@@ -11887,7 +11941,7 @@ async fn an_old_busy_cache_reads_fast() {
                             author_login: Some(format!("dev{}", i % 25)),
                             pr: PrLink::Pr(i as u64 + 1),
                             pr_facts: None,
-                            reverts: None,
+                            reverts: (i % 200 == 0).then(|| sha(i + 4)),
                         })
                         .collect(),
                     events: landed.iter().map(|&i| (id(i), EventState::Done)).collect(),
@@ -11926,11 +11980,34 @@ async fn an_old_busy_cache_reads_fast() {
                     chain: Some(crate::landed::ChainUpdate {
                         reset: false,
                         cut_above: None,
-                        rows: landed.iter().map(|&i| (sha(i), 10_000 - i)).collect(),
+                        rows: landed
+                            .iter()
+                            .map(|&i| (sha(i), 10_000 - i))
+                            // Not read: a gap among the oldest.
+                            .chain([(sha(1), 10_000 - 1_101)])
+                            .collect(),
                     }),
-                    releases: None,
+                    // #662: ten releases, so each row's place, its revert
+                    // and the release heads are read as a real cache's.
+                    releases: Some(crate::landed::ReleasesRead::Read {
+                        source: crate::landed::TagSource::Releases,
+                        tags: (1..=10i64)
+                            .map(|k| crate::landed::StoredTag {
+                                tag: crate::landed::Tag {
+                                    name: format!("v1.{k}"),
+                                    commit_oid: sha(0),
+                                    at_ms: NOW - (30 - 3 * k) * DAY,
+                                    prerelease: false,
+                                },
+                                moving: false,
+                                base_seq: Some(8_800 + 110 * k),
+                            })
+                            .collect(),
+                        complete_from_ms: 0,
+                    }),
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
+                    reverts: Default::default(),
                     sizes: Vec::new(),
                     closes: Default::default(),
                     run_facts: Default::default(),
@@ -12891,6 +12968,7 @@ mod flow_rows {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            reverts: Default::default(),
             sizes: Vec::new(),
             closes: Default::default(),
             run_facts: Default::default(),
@@ -14291,7 +14369,9 @@ mod flow_rows {
                     20,
                     Ship::In {
                         release: "v1.0.0".into(),
-                        prerelease: false
+                        prerelease: false,
+                        reverted_by: None,
+                        reverted_unknown: false,
                     }
                 ),
             ]
@@ -14510,7 +14590,9 @@ mod flow_rows {
                     30,
                     Ship::In {
                         release: "v1.0.0".into(),
-                        prerelease: false
+                        prerelease: false,
+                        reverted_by: None,
+                        reverted_unknown: false,
                     },
                     Some(1)
                 ),
@@ -14595,6 +14677,8 @@ mod flow_rows {
         let in_v1 = Ship::In {
             release: "v1.0.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         let not_known = Ship::Unknown(ShipUnknown::RevertUndoneNotKnown);
         assert_eq!(
@@ -14607,21 +14691,24 @@ mod flow_rows {
                 (53, in_v1, Some(1)),
             ]
         );
-        // A landing whose revert link was not read (a row from before
-        // NEX-69) could revert any revert of the repo.
-        rusqlite::Connection::open(cache.path())
-            .unwrap()
-            .execute(
-                "UPDATE landed_commits SET reverts_known = 0 WHERE oid = ?1",
-                [oid('a')],
-            )
-            .unwrap();
-        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
-        let ship = |n: u64| {
-            let i = rows.issues.iter().find(|i| i.record.number == n).unwrap();
-            i.ship.clone()
-        };
-        assert_eq!(ship(52), Ship::Unknown(ShipUnknown::RevertUndoneNotKnown));
+        // A row from before NEX-69, not read: the tip could revert the
+        // revert; a commit below the revert could not (#662).
+        for (c, want) in [
+            ('a', Ship::Reverted),
+            ('f', Ship::Unknown(ShipUnknown::RevertUndoneNotKnown)),
+        ] {
+            let conn = rusqlite::Connection::open(cache.path()).unwrap();
+            for table in ["landed_commits", "main_chain"] {
+                conn.execute(
+                    &format!("UPDATE {table} SET reverts_known = 0 WHERE oid = ?1"),
+                    [oid(c)],
+                )
+                .unwrap();
+            }
+            let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+            let found = rows.issues.iter().find(|i| i.record.number == 52);
+            assert_eq!(found.unwrap().ship, want, "{c}");
+        }
     }
 
     /// Second review of NEX-422: a release claimed for a fix holds only
@@ -14695,12 +14782,1285 @@ mod flow_rows {
                     41,
                     Ship::In {
                         release: "v1.0.0".into(),
-                        prerelease: false
+                        prerelease: false,
+                        reverted_by: None,
+                        // The unread commit above v1.0.0 may revert it.
+                        reverted_unknown: true,
                     }
                 ),
                 (42, Ship::Unknown(ShipUnknown::RevertNotKnown)),
             ]
         );
+    }
+
+    /// #662: the unread revert links of a repo come from their own index,
+    /// also in a cache with statistics; a cache from before step 90 gets
+    /// it.
+    #[tokio::test]
+    async fn unread_revert_links_come_from_their_index() {
+        let main = "refs/heads/main";
+        let (dir, cache) = setup("unread-index", vec![ev(1, "push", main, 'a')]).await;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        cache
+            .record_landed(landed(commits, &[1], vec![]), T, T)
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_90).unwrap();
+        conn.execute_batch("PRAGMA user_version = 89;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let read = || async {
+            cache
+                .call(|c| {
+                    let sql = read::REVERTS_UNREAD_SQL;
+                    let plan = c
+                        .query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |_| Ok(()))
+                        .and_then(|()| {
+                            let mut s = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                            let rows = s.query_map([], |r| r.get::<_, String>(3))?;
+                            rows.collect::<rusqlite::Result<Vec<_>>>()
+                        })
+                        .unwrap();
+                    let unread = c.prepare(sql).unwrap().exists([]).unwrap();
+                    Ok((plan, unread))
+                })
+                .await
+                .unwrap()
+        };
+        let (plan, unread) = read().await;
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("INDEX landed_reverts_unread")),
+            "{plan:?}"
+        );
+        assert!(!unread);
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE landed_commits SET reverts_known = 0", [])
+            .unwrap();
+        assert!(read().await.1);
+    }
+
+    /// What each caller says of one change, as `ship` and why it is not
+    /// known (#662).
+    #[derive(Debug, PartialEq, Eq)]
+    struct Said {
+        issue: String,
+        landed: String,
+        journey: String,
+        status: String,
+        path: String,
+    }
+
+    impl Said {
+        fn all(word: &str) -> Self {
+            let w = || word.to_owned();
+            Self {
+                issue: w(),
+                landed: w(),
+                journey: w(),
+                status: w(),
+                path: w(),
+            }
+        }
+    }
+
+    /// What every caller says of PR `number`, merged as `c`: the release or
+    /// the `ship`, and `, reverted` with a release that a revert came after.
+    async fn said(cache: &Cache, number: u64, c: char) -> Said {
+        use crate::issues::Ship;
+        use crate::journey::{Kind, State};
+        use crate::landed::{Placement, Release, RevertLink};
+        let after = |name: &str, pre: bool, reverted: bool| {
+            let by = if reverted { ", reverted" } else { "" };
+            format!("{name} {pre}{by}")
+        };
+        let word = |r: &crate::landed::LandedRow| {
+            let p = r.placement();
+            match (p.unknown(), &p) {
+                (Some(why), _) => why.key().to_owned(),
+                (None, Placement::Release(Release::Tag { name, prerelease })) => {
+                    let by = matches!(r.reverted_by, RevertLink::Commit { .. });
+                    after(name, *prerelease, by)
+                }
+                (None, p) => p.key().to_owned(),
+            }
+        };
+        let ships = ships_of(cache, vec![(number, vec![(number, c)])]).await;
+        let issue = match &ships[0].1 {
+            Ship::In {
+                release,
+                prerelease,
+                reverted_by,
+                ..
+            } => after(release, *prerelease, reverted_by.is_some()),
+            Ship::NotReleased => "unreleased".into(),
+            Ship::NoReleases => "no_releases".into(),
+            Ship::Reverted => "reverted".into(),
+            Ship::Unknown(why) => why.key().into(),
+            other => format!("{other:?}"),
+        };
+        let filter = crate::landed::Filter {
+            since: crate::events::Since::Ago(crate::landed::REACH),
+            ..Default::default()
+        };
+        let feed = cache
+            .landed_feed(filter, T - 30 * 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        let row = feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+        let landed = word(row);
+        // A time to the release exactly with a release, and the filters.
+        let released = matches!(row.placement(), Placement::Release(Release::Tag { .. }));
+        assert_eq!(row.released_after_ms.is_some(), released, "#{number}");
+        for (line, want) in [
+            ("is:released", released),
+            ("is:unreleased", landed == "unreleased"),
+        ] {
+            let query = crate::filter::Query::parse(line).unwrap();
+            assert_eq!(query.matches(row, T), want, "#{number} {line}");
+        }
+        let view = cache.get_pr(id(1, number)).await.unwrap().unwrap();
+        let j = crate::journey::of_view(&view, T);
+        // The stage's words, as the other callers say them.
+        let stage =
+            |state: &str, why: Option<&str>, tag: Option<(String, bool)>, by: bool| match state {
+                "done" => {
+                    let (name, pre) = tag.expect("a release");
+                    after(&name, pre, by)
+                }
+                "none" => "unreleased".to_owned(),
+                "unknown" => match why.unwrap() {
+                    "landed_unknown" => "not_placed".to_owned(),
+                    why => why.to_owned(),
+                },
+                other => other.to_owned(),
+            };
+        let s = j.stage(Kind::Release);
+        let why = match s.state {
+            State::Unknown(w) => Some(w.as_str()),
+            _ => None,
+        };
+        let by = j.reverted_by.is_some();
+        let journey = stage(s.state.as_str(), why, j.release.clone(), by);
+        let status = crate::agent::pr_status_row(&view, T, &Default::default());
+        let r = serde_json::to_value(&status).unwrap()["journey"]["release"].clone();
+        let status = stage(
+            r["state"].as_str().unwrap(),
+            r["unknown_reason"].as_str(),
+            r["tag"]
+                .as_str()
+                .map(|t| (t.to_owned(), r["prerelease"].as_bool().unwrap())),
+            r["reverted_by"].is_object(),
+        );
+        // No commit named: every caller says whether that is known.
+        let not_known = row.reverted_by == RevertLink::Unknown;
+        assert_eq!(j.reverted_by_unknown, not_known, "#{number} journey");
+        assert_eq!(r["reverted_by_unknown"], not_known, "#{number} status");
+        let of_issue = match &ships[0].1 {
+            Ship::In {
+                reverted_unknown, ..
+            } => *reverted_unknown,
+            _ => not_known,
+        };
+        assert_eq!(of_issue, not_known, "#{number} issue");
+        let ask = crate::xray::path::Ask::new("org/repo1", "a.rs", None).unwrap();
+        let path = cache.xray_path(ask, T).await.unwrap();
+        let merged = path.merged.rows.iter().find(|m| m.pr.number == number);
+        let path = word(merged.unwrap().landed.as_ref().unwrap());
+        Said {
+            issue,
+            landed,
+            journey,
+            status,
+            path,
+        }
+    }
+
+    /// The PRs of the fixtures below as the PR view and `:xray path` read
+    /// them: merged, and each touches `a.rs`.
+    async fn merged_prs(cache: &Cache, numbers: &[(u64, char)]) {
+        use crate::xray::path::{Facts, MergedPr, OwnersFile, PathKind, Slice};
+        let prs = numbers
+            .iter()
+            .map(|(n, _)| {
+                let mut p = pr(1, *n, "Land", 10);
+                p.state = PrState::Merged;
+                p
+            })
+            .collect();
+        cache
+            .record_section_fetch(fetch("placed", T, true, prs))
+            .await
+            .unwrap();
+        let facts = Facts {
+            repo: write::RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "org/repo1".into(),
+                is_private: false,
+            },
+            branch: Some("main".into()),
+            kind: PathKind::File,
+            owners: OwnersFile::None,
+            owner_errors: None,
+        };
+        cache
+            .record_path_facts("a.rs".into(), facts, T)
+            .await
+            .unwrap();
+        let slice = Slice {
+            branch: "main".into(),
+            from_ms: T - 30 * 86_400_000,
+            to_ms: T,
+            prs: numbers
+                .iter()
+                .map(|(n, c)| MergedPr {
+                    number: *n,
+                    title: "Land".into(),
+                    author: Some("lena".into()),
+                    author_kind: ngt_proto::AuthorKind::User,
+                    merged_at_ms: T - 3_600_000,
+                    merge_oid: Some(oid(*c)),
+                    files: vec!["a.rs".into()],
+                    files_total: 1,
+                    reviews: vec![],
+                    reviews_total: 0,
+                })
+                .collect(),
+            fetched_at_ms: T,
+        };
+        assert!(cache.record_merged_slice(1, slice).await.unwrap());
+    }
+
+    /// #662, review of #707: one table, every caller. `chain`: the stored
+    /// first-parent chain, oldest first; `a` merges PR #101. A digit is a
+    /// commit no event landed: its message was read, or not (`0`). `reverts`:
+    /// the commit that reverts, and what. `tags`: each release's place on
+    /// the chain, and whether it moves. `want`: what every caller says.
+    /// `fixes`: whether a release head says it fixed the PR's issue.
+    #[tokio::test]
+    async fn every_caller_places_a_change_by_the_claims_end() {
+        use crate::landed::{
+            ChainUpdate, ClosesRead, PrCloses, ReleasesRead, StoredTag, Tag, TagSource,
+        };
+        struct Case {
+            name: &'static str,
+            chain: &'static str,
+            reverts: &'static [(char, char)],
+            tags: &'static [(&'static str, i64, bool)],
+            want: &'static str,
+            fixes: bool,
+        }
+        const V1: &[(&str, i64, bool)] = &[("v1", 2, false)];
+        const IN_V1: &str = "v1 false";
+        const AFTER: &str = "v1 false, reverted";
+        let case = |name, chain, reverts, tags, want, fixes| Case {
+            name,
+            chain,
+            reverts,
+            tags,
+            want,
+            fixes,
+        };
+        let cases = [
+            case("released", "ab", &[], V1, IN_V1, true),
+            case(
+                "revert after the release",
+                "abc",
+                &[('c', 'a')],
+                V1,
+                AFTER,
+                true,
+            ),
+            case(
+                "revert, then a later release",
+                "abcd",
+                &[('c', 'a')],
+                &[("v1", 2, false), ("v2", 4, false)],
+                AFTER,
+                true,
+            ),
+            case(
+                "revert below the release",
+                "abc",
+                &[('b', 'a')],
+                &[("v1", 3, false)],
+                "reverted",
+                false,
+            ),
+            case(
+                "revert at the release",
+                "abc",
+                &[('b', 'a')],
+                V1,
+                "reverted",
+                false,
+            ),
+            case(
+                "reverted, not released",
+                "xabc",
+                &[('b', 'a')],
+                &[("v0", 1, false)],
+                "reverted",
+                false,
+            ),
+            case(
+                "not released",
+                "xab",
+                &[],
+                &[("v0", 1, false)],
+                "unreleased",
+                false,
+            ),
+            // A force push lands only its tip: 1 and 2 have no landing.
+            case(
+                "force push, not released",
+                "xa12b",
+                &[],
+                &[("v0", 1, false)],
+                "unreleased",
+                false,
+            ),
+            case(
+                "force push, released",
+                "a12b",
+                &[],
+                &[("v1", 4, false)],
+                IN_V1,
+                true,
+            ),
+            case(
+                "force push that reverts",
+                "a12b",
+                &[('1', 'a')],
+                &[("v1", 4, false)],
+                "reverted",
+                false,
+            ),
+            // GitHub sent no event for 1.
+            case(
+                "missing event",
+                "xa1b",
+                &[],
+                &[("v0", 1, false)],
+                "unreleased",
+                false,
+            ),
+            case(
+                "missing event reverts, after",
+                "ab1",
+                &[('1', 'a')],
+                V1,
+                AFTER,
+                true,
+            ),
+            case(
+                "missing event reverts, before",
+                "a1b",
+                &[('1', 'a')],
+                &[("v1", 3, false)],
+                "reverted",
+                false,
+            ),
+            // Gaps: only up to the claim's end.
+            case(
+                "gap below the change",
+                "0xab",
+                &[],
+                &[("v1", 4, false)],
+                IN_V1,
+                true,
+            ),
+            case(
+                "gap below the base",
+                "a0b",
+                &[],
+                &[("v1", 3, false)],
+                "revert_not_known",
+                false,
+            ),
+            case("gap at the base", "a0b", &[], V1, "revert_not_known", false),
+            case("gap between base and tip", "ab0c", &[], V1, IN_V1, true),
+            case(
+                "gap, not released",
+                "xa0b",
+                &[],
+                &[("v0", 1, false)],
+                "revert_not_known",
+                false,
+            ),
+            case(
+                "gap after a revert after the release",
+                "abc0",
+                &[('c', 'a')],
+                V1,
+                AFTER,
+                true,
+            ),
+            case(
+                "gap below the base, revert after the release",
+                "a0bc",
+                &[('c', 'a')],
+                &[("v1", 3, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "gap before a revert after the release",
+                "ab0c",
+                &[('c', 'a')],
+                V1,
+                AFTER,
+                true,
+            ),
+            case(
+                "gap after a revert, not released",
+                "xab0",
+                &[('b', 'a')],
+                &[("v0", 1, false)],
+                "revert_undone_not_known",
+                false,
+            ),
+            case(
+                "gap before a revert, not released",
+                "xa0b",
+                &[('b', 'a')],
+                &[("v0", 1, false)],
+                "reverted",
+                false,
+            ),
+            case(
+                "gap after a revert below the base",
+                "abc0",
+                &[('b', 'a')],
+                &[("v1", 3, false)],
+                "revert_undone_not_known",
+                false,
+            ),
+            // Reverts of reverts.
+            case(
+                "revert undone, after the release",
+                "abcd",
+                &[('c', 'a'), ('d', 'c')],
+                V1,
+                IN_V1,
+                true,
+            ),
+            case(
+                "revert undone, not released",
+                "xabc",
+                &[('b', 'a'), ('c', 'b')],
+                &[("v0", 1, false)],
+                "revert_reverted",
+                false,
+            ),
+            case(
+                "an older revert undone",
+                "xabcd",
+                &[('b', 'a'), ('c', 'b'), ('d', 'a')],
+                &[("v0", 1, false)],
+                "revert_reverted",
+                false,
+            ),
+            // `z` landed and is off the chain: a force push removed it, or
+            // the chain is behind.
+            case(
+                "revert off the chain",
+                "ab",
+                &[('z', 'a')],
+                V1,
+                "revert_undone_not_known",
+                false,
+            ),
+            // Another branch: no event of the default branch, no chain row.
+            case(
+                "revert on another branch",
+                "ab",
+                &[('w', 'a')],
+                V1,
+                IN_V1,
+                true,
+            ),
+            // A backport is cut below the change: it is in v2 only.
+            case(
+                "backport",
+                "xabc",
+                &[('c', 'a')],
+                &[("v1.0.1", 1, false), ("v2", 3, false)],
+                "v2 false, reverted",
+                true,
+            ),
+            case(
+                "moved tag",
+                "xab",
+                &[],
+                &[("v0", 1, false), ("v1", 3, true)],
+                "unreleased",
+                false,
+            ),
+            // Not placed (0): it may have held the change before the revert.
+            case(
+                "a release not placed",
+                "xab",
+                &[],
+                &[("v0", 1, false), ("v1", 0, false)],
+                "not_placed",
+                false,
+            ),
+            case(
+                "a release not placed, reverted",
+                "xabc",
+                &[('c', 'a')],
+                &[("v0", 1, false), ("v1", 0, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            // A nightly from the branch publishes first and holds the change
+            // and its revert; the release cut between them comes later.
+            case(
+                "a release cut before the revert, published after one that holds both",
+                "xyacde",
+                &[('e', 'a')],
+                &[
+                    ("v0", 1, false),
+                    ("v2.0-n1", 6, false),
+                    ("v1.9.0", 4, false),
+                ],
+                "v1.9.0 false, reverted",
+                true,
+            ),
+            case(
+                "the same, its place not known",
+                "xyacde",
+                &[('e', 'a')],
+                &[
+                    ("v0", 1, false),
+                    ("v2.0-n1", 6, false),
+                    ("v1.9.0", 0, false),
+                ],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "the same, moved",
+                "xyacde",
+                &[('e', 'a')],
+                &[("v0", 1, false), ("v2.0-n1", 6, false), ("v1.9.0", 4, true)],
+                "reverted",
+                false,
+            ),
+            case(
+                "moved tag, reverted",
+                "xabc",
+                &[('c', 'a')],
+                &[("v0", 1, false), ("v1", 3, true)],
+                "reverted",
+                false,
+            ),
+            // `-rel`: its commit is on a release branch cut at its place, and
+            // it was published after every landing. `-early`: the same,
+            // published before the next commit landed; `-mid`: right after it.
+            case(
+                "a branch release published after the revert",
+                "xyacde",
+                &[('e', 'a')],
+                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "the same, published before the revert",
+                "xyacde",
+                &[('e', 'a')],
+                &[("v0", 1, false), ("v1.9.0-early", 4, false)],
+                "v1.9.0-early false, reverted",
+                true,
+            ),
+            case(
+                "the same, when the revert landed is not known",
+                "xyac1e",
+                &[('1', 'a')],
+                &[("v0", 1, false), ("v1.9.0-early", 4, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "a branch release published between two reverts",
+                "xyacef",
+                &[('e', 'a'), ('f', 'a')],
+                &[("v0", 1, false), ("v1.9.0-mid", 4, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "a branch release after a revert that was undone",
+                "xyacdef",
+                &[('e', 'a'), ('f', 'e')],
+                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
+                "revert_release_not_known",
+                false,
+            ),
+            case(
+                "a branch release of a change not reverted",
+                "xyacde",
+                &[],
+                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
+                "v1.9.0-rel false",
+                true,
+            ),
+            case(
+                "reverted again after the undo, after the release",
+                "abcde",
+                &[('c', 'a'), ('d', 'c'), ('e', 'a')],
+                V1,
+                IN_V1,
+                true,
+            ),
+            // The unread commit may have undone the first revert, and v1
+            // then holds the change.
+            case(
+                "gap between two reverts, with a release there",
+                "ab0c",
+                &[('b', 'a'), ('c', 'a')],
+                &[("v1", 3, false)],
+                "revert_undone_not_known",
+                false,
+            ),
+            // The nightly is the first release; v1.9.0, published later,
+            // may have the change alone.
+            case(
+                "gap below a nightly, above a later release",
+                "xyac0e",
+                &[],
+                &[
+                    ("v0", 1, false),
+                    ("v2.0-n1", 6, false),
+                    ("v1.9.0", 4, false),
+                ],
+                "revert_not_known",
+                false,
+            ),
+        ];
+        let main = "refs/heads/main";
+        for (n, case) in cases.iter().enumerate() {
+            // Each letter lands, oldest first; `z` off the chain, `w` on
+            // another branch.
+            let letters: Vec<char> = case.chain.chars().filter(|c| !c.is_ascii_digit()).collect();
+            let off = case.reverts.iter().any(|(by, _)| *by == 'z').then_some('z');
+            let landed_by: Vec<(u64, char)> = letters
+                .iter()
+                .copied()
+                .chain(off)
+                .zip((20..60).rev())
+                .map(|(c, id)| (id, c))
+                .collect();
+            // The merge queue landed every second case's commits.
+            let kind = if n % 2 == 0 {
+                "push"
+            } else {
+                "merge_queue_merge"
+            };
+            let mut events: Vec<EventRecord> = landed_by
+                .iter()
+                .map(|(id, c)| ev(*id, kind, main, *c))
+                .collect();
+            events.push(ev(5, "push", "refs/heads/release", 'w'));
+            let (_dir, cache) = setup(&format!("placed-{n}"), events).await;
+            let reverts = |c: char| {
+                let to = case.reverts.iter().find(|(by, _)| *by == c);
+                to.map(|(_, of)| oid(*of))
+            };
+            let commits = landed_by
+                .iter()
+                .map(|(id, c)| {
+                    let link = if *c == 'a' {
+                        PrLink::Pr(101)
+                    } else {
+                        PrLink::None
+                    };
+                    LandedCommit {
+                        reverts: reverts(*c),
+                        ..commit(*id, *c, 0, link, (*c == 'a').then_some("Land"))
+                    }
+                })
+                .collect();
+            let ids: Vec<u64> = landed_by.iter().map(|(id, _)| *id).collect();
+            let mut read = landed(commits, &ids, vec![]);
+            read.chain = Some(ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: case
+                    .chain
+                    .chars()
+                    .zip(1..)
+                    .map(|(c, n)| (oid(c), n))
+                    .collect(),
+            });
+            read.reverts.read = case
+                .chain
+                .chars()
+                .filter(|c| *c != '0')
+                .map(|c| (oid(c), reverts(c)))
+                .collect();
+            read.releases = Some(ReleasesRead::Read {
+                source: TagSource::Releases,
+                tags: case
+                    .tags
+                    .iter()
+                    .zip(1..)
+                    .map(|((name, base, moving), k)| {
+                        let branch = ["-rel", "-early", "-mid"]
+                            .iter()
+                            .any(|end| name.ends_with(end));
+                        let at = usize::try_from(*base - 1).ok();
+                        let own = at.and_then(|at| case.chain.chars().nth(at));
+                        StoredTag {
+                            tag: Tag {
+                                name: (*name).into(),
+                                commit_oid: oid(own.filter(|_| !branch).unwrap_or('9')),
+                                // Every letter lands a minute after the one
+                                // below it, the first 59 before `T`.
+                                at_ms: match name.rsplit_once('-') {
+                                    Some((_, "early")) => T - (60 - base) * 60_000 + 30_000,
+                                    Some((_, "mid")) => T - (59 - base) * 60_000 + 30_000,
+                                    _ => T - 60_000 + k,
+                                },
+                                prerelease: false,
+                            },
+                            moving: *moving,
+                            base_seq: (!moving && *base > 0).then_some(*base),
+                        }
+                    })
+                    .collect(),
+                complete_from_ms: 0,
+            });
+            read.closes = ClosesRead {
+                reads: vec![PrCloses {
+                    number: 101,
+                    updated_ms: 10,
+                    issues: vec![("org/repo1".into(), 900)],
+                    more: false,
+                }],
+                ..Default::default()
+            };
+            merged_prs(&cache, &[(101, 'a')]).await;
+            cache.record_landed(read, T, T).await.unwrap();
+            assert_eq!(
+                said(&cache, 101, 'a').await,
+                Said::all(case.want),
+                "{}",
+                case.name
+            );
+            // The release heads: no release fixed an issue it has no fix of.
+            let filter = crate::landed::Filter {
+                since: crate::events::Since::Ago(crate::landed::REACH),
+                ..Default::default()
+            };
+            let feed = cache
+                .landed_feed(filter, T - 30 * 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let facts = feed.facts.unwrap();
+            let fixed = facts.releases[0].fixed.iter().flatten();
+            let heads = fixed
+                .filter(|f| f.issues.iter().any(|(_, n)| *n == 900))
+                .count();
+            assert_eq!(heads, usize::from(case.fixes), "{}: heads", case.name);
+            // A head that may hold the change alone is not whole.
+            let own = case.chain.chars().position(|c| c == 'a').unwrap() as i64 + 1;
+            if case.want.starts_with("revert_") {
+                let of = &facts.releases[0];
+                for (tag, fixes) in of.placed.iter().zip(&of.fixed) {
+                    let holds = tag.base_seq.is_some_and(|b| b >= own);
+                    let whole = fixes.as_ref().is_some_and(|f| f.whole);
+                    assert!(!(holds && whole), "{}: {}", case.name, tag.tag.name);
+                }
+            }
+            // The window counts each landing a stored commit reverts; the
+            // row tags it, but for one that a release holds and whose
+            // revert was reverted later.
+            let row = feed.rows.iter().find(|r| r.oid == oid('a')).unwrap();
+            let tagged = matches!(row.reverted_by, crate::landed::RevertLink::Commit { .. });
+            let stored = case.reverts.iter().any(|(by, of)| *of == 'a' && *by != 'w');
+            let unread = case.chain.split('a').nth(1).unwrap().contains('0');
+            let undone = case
+                .reverts
+                .iter()
+                .any(|(by, _)| case.reverts.iter().any(|(_, of)| of == by));
+            assert_eq!(
+                row.reverted_by == crate::landed::RevertLink::Unknown,
+                (unread || undone) && !tagged,
+                "{}: never none when a commit above was not read, or a revert was undone",
+                case.name
+            );
+            let not = crate::filter::Query::parse("-is:reverted").unwrap();
+            assert_eq!(
+                not.matches(row, T),
+                !tagged && !unread && !undone,
+                "{}: -is:reverted",
+                case.name
+            );
+            let others = feed
+                .rows
+                .iter()
+                .filter(|r| r.oid != oid('a'))
+                .filter(|r| matches!(r.reverted_by, crate::landed::RevertLink::Commit { .. }))
+                .count();
+            assert_eq!(
+                facts.reverted,
+                u64::from(stored) + others as u64,
+                "{}: the reverted count",
+                case.name
+            );
+        }
+    }
+
+    /// #662, review of #707: a rebase merge lands several commits, and its
+    /// tip's place is the PR's; a revert of any of them shows with the PR.
+    /// A PR whose merge was read as a state alone (#661) is placed as one
+    /// read whole.
+    #[tokio::test]
+    async fn a_rebase_merge_and_a_state_read_are_placed() {
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let events = vec![ev(30, "pr_merge", main, 'b'), ev(29, "push", main, 'c')];
+        let (_dir, cache) = setup("placed-rebase", events).await;
+        let link = PrLink::Pr(101);
+        let mut read = landed(
+            vec![
+                commit(30, 'b', 0, link, Some("Land")),
+                commit(30, 'a', 1, link, Some("Land")),
+                LandedCommit {
+                    reverts: Some(oid('a')),
+                    ..commit(29, 'c', 0, PrLink::None, None)
+                },
+            ],
+            &[30, 29],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1".into(),
+                    commit_oid: oid('b'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(2),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        // Read open, then only its state: merged.
+        let node = pr(1, 101, "Land", 10).node_id;
+        cache
+            .record_section_fetch(fetch("open", 100, true, vec![pr(1, 101, "Land", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_left_states(
+                vec![(node.clone(), T)],
+                vec![(node, ngt_proto::PrState::Merged)],
+                200,
+            )
+            .await
+            .unwrap();
+        let view = cache.get_pr(id(1, 101)).await.unwrap().unwrap();
+        let j = crate::journey::of_view(&view, T);
+        assert_eq!(j.release, Some(("v1".into(), false)), "from a state read");
+        assert_eq!(j.reverted_by, Some((oid('c'), PrLink::None)));
+        merged_prs(&cache, &[(101, 'b')]).await;
+        let tip = "v1 false".to_owned();
+        let pr = "v1 false, reverted".to_owned();
+        let want = Said {
+            issue: tip.clone(),
+            landed: tip.clone(),
+            journey: pr.clone(),
+            status: pr,
+            path: tip,
+        };
+        assert_eq!(said(&cache, 101, 'b').await, want);
+    }
+
+    /// Review of #707: a branch whose newest 20 commits all still run is as
+    /// red or green as its newest commit that settled, in the badge, the
+    /// alert, `:ci` and Landed's summary. With no settled CI in what is
+    /// read it is not known: never green.
+    #[tokio::test]
+    async fn more_than_20_unsettled_landings_never_read_green() {
+        use crate::ci::{BRANCH_ROWS, BRANCH_ROWS_DEEP};
+        let main = "refs/heads/main";
+        for (n, older, red, unknown) in [(0, BRANCH_ROWS, true, 0), (1, BRANCH_ROWS_DEEP, false, 1)]
+        {
+            let name = format!("unsettled-{n}");
+            let (_dir, cache) = setup(&name, vec![ev(1, "push", main, 'a')]).await;
+            let sha = |i: usize| format!("{:040x}", i + 1);
+            let commits = (0..=older)
+                .map(|i| LandedCommit {
+                    oid: sha(i),
+                    ..commit(1, 'a', i as u32, PrLink::None, None)
+                })
+                .collect();
+            let runs = (0..=older)
+                .map(|i| {
+                    let mut r = run(i as u64 + 1, 1, "Tests", 'a', "failure", 1);
+                    r.head_sha = sha(i);
+                    if i < older {
+                        r.status = "in_progress".into();
+                        r.conclusion = None;
+                    }
+                    r
+                })
+                .collect();
+            cache
+                .record_landed(landed(commits, &[1], runs), T, T)
+                .await
+                .unwrap();
+            let mains = cache.mains(vec![1], T).await.unwrap();
+            assert_eq!(mains.red.len(), usize::from(red), "{name}: the badge");
+            let want = red.then(|| ("org/repo1".to_owned(), (sha(older), true)));
+            let want: crate::ci::MainStates = want.into_iter().collect();
+            assert_eq!(mains.states, want, "{name}: the alert");
+            let board = cache.ci_board(vec![1], None, 10, T).await.unwrap();
+            assert_eq!(
+                (board.red.len(), board.branches_unknown),
+                (usize::from(red), unknown),
+                "{name}: the board"
+            );
+            let feed = cache
+                .landed_feed(Default::default(), T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let main = feed.facts.unwrap().main;
+            assert_eq!(
+                (main.red.len(), main.unknown),
+                (usize::from(red), unknown as u64),
+                "{name}: Landed"
+            );
+        }
+    }
+
+    /// Review of #707: a chain commit that the host's repo does not have
+    /// any more stays a gap, is asked once, and does not hold back the
+    /// gaps below it. A later read of it is taken.
+    #[tokio::test]
+    async fn a_gone_chain_commit_is_asked_once() {
+        let events = vec![ev(30, "push", "refs/heads/main", 'a')];
+        let (_dir, cache) = setup("chain-gone", events).await;
+        let mut read = landed(vec![commit(30, 'a', 0, PrLink::None, None)], &[30], vec![]);
+        read.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let store = async |read: &[char], gone: Option<char>| {
+            let mut l = landed(vec![], &[], vec![]);
+            l.reverts.read = read.iter().map(|c| (oid(*c), None)).collect();
+            l.reverts.gone = gone.map(oid);
+            cache.record_landed(l, T, T).await.unwrap();
+            let work = cache.landed_work(1, 0, T).await.unwrap();
+            let all = cache.call(|c| read::all_reverts(c)).await.unwrap();
+            (work.chain_unread, all.of(1).gaps.clone())
+        };
+        assert_eq!(store(&[], None).await, (Some(oid('c')), vec![2, 3]));
+        assert_eq!(store(&[], Some('c')).await, (Some(oid('b')), vec![2, 3]));
+        assert_eq!(store(&['b'], None).await, (None, vec![3]));
+        assert_eq!(store(&['c'], None).await, (None, vec![]));
+    }
+
+    /// Step 90: a chain from before takes its landings' reverts; a commit
+    /// no event landed is not read.
+    #[tokio::test]
+    async fn a_chain_from_before_takes_its_landings_reverts() {
+        let main = "refs/heads/main";
+        let events = vec![ev(30, "push", main, 'a'), ev(29, "push", main, 'c')];
+        let (dir, cache) = setup("chain-reverts-upgrade", events).await;
+        let mut read = landed(
+            vec![
+                commit(30, 'a', 0, PrLink::None, None),
+                LandedCommit {
+                    reverts: Some(oid('a')),
+                    ..commit(29, 'c', 0, PrLink::None, None)
+                },
+            ],
+            &[30, 29],
+            vec![],
+        );
+        read.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_90).unwrap();
+        conn.execute_batch("PRAGMA user_version = 89;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let work = cache.landed_work(1, 0, T).await.unwrap();
+        assert_eq!(work.chain_unread, Some(oid('b')));
+        let all = cache.call(|c| read::all_reverts(c)).await.unwrap();
+        let reverts = all.of(1);
+        assert_eq!(reverts.gaps, [2]);
+        assert_eq!(reverts.of[&oid('a')].by.0, oid('c'));
+        // The schema refuses a revert that was not read.
+        let refused = cache
+            .call(|c| {
+                c.execute("UPDATE main_chain SET reverts_known = 0", [])
+                    .map_err(|e| Error::cache("write", e))
+            })
+            .await;
+        assert!(refused.is_err());
+    }
+
+    /// #662: one fixture, one answer. A release, a pre-release, a revert,
+    /// a revert of a revert, a gap in the stored chain before and after
+    /// the release, an unread revert link, a commit off the chain and a
+    /// repo with no releases: the issue path, Landed, the PR's journey,
+    /// `pr status` and `:xray path` say the same.
+    #[tokio::test]
+    async fn one_placement_answers_every_caller() {
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        // The event of each commit; `0` is on the chain with no landing.
+        let landings: Vec<(u64, char)> = (1..).zip("abcdef123".chars()).collect();
+        let events = landings
+            .iter()
+            .map(|(id, c)| ev(30 - *id, "push", main, *c))
+            .collect();
+        let (_dir, cache) = setup("one-placement", events).await;
+        let merge = |n: usize, number: u64| {
+            commit(
+                30 - landings[n].0,
+                landings[n].1,
+                0,
+                PrLink::Pr(number),
+                Some("Land"),
+            )
+        };
+        let reverts = |n: usize, of: char| LandedCommit {
+            reverts: Some(oid(of)),
+            ..commit(30 - landings[n].0, landings[n].1, 0, PrLink::None, None)
+        };
+        let mut read = landed(
+            vec![
+                // The chain holds `0` after `a`, which no read landed.
+                merge(0, 101),
+                // In v1.0.0-rc, a pre-release.
+                merge(1, 102),
+                merge(2, 103),
+                reverts(3, 'c'),
+                merge(4, 105),
+                reverts(5, 'e'),
+                reverts(6, 'f'),
+                // After the release's base.
+                merge(7, 108),
+                // Off the stored chain.
+                merge(8, 109),
+            ],
+            &landings.iter().map(|(id, _)| 30 - id).collect::<Vec<_>>(),
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: "21fedcb0a"
+                .chars()
+                .zip((1..=9).rev())
+                .map(|(c, n)| (oid(c), n))
+                .collect(),
+        });
+        let tags = |source, base_seq| ReleasesRead::Read {
+            source,
+            tags: match source {
+                TagSource::None => vec![],
+                _ => vec![StoredTag {
+                    tag: Tag {
+                        name: "v1.0.0-rc".into(),
+                        commit_oid: oid('d'),
+                        at_ms: T - 60_000,
+                        prerelease: true,
+                    },
+                    moving: false,
+                    base_seq,
+                }],
+            },
+            complete_from_ms: 0,
+        };
+        read.releases = Some(tags(TagSource::Releases, Some(5)));
+        cache.record_landed(read, T, T).await.unwrap();
+        let numbers = [
+            (101, 'a'),
+            (102, 'b'),
+            (103, 'c'),
+            (105, 'e'),
+            (108, '2'),
+            (109, '3'),
+        ];
+        merged_prs(&cache, &numbers).await;
+        let check = async |want: [&str; 6]| {
+            for ((number, c), want) in numbers.iter().zip(want) {
+                assert_eq!(
+                    said(&cache, *number, *c).await,
+                    Said::all(want),
+                    "#{number}"
+                );
+            }
+        };
+        check([
+            "revert_not_known",
+            "v1.0.0-rc true",
+            "reverted",
+            "revert_reverted",
+            "unreleased",
+            "not_placed",
+        ])
+        .await;
+        // The tip, as a row from before NEX-69: its message was not read. It
+        // can undo a revert, and changes nothing in a release below it.
+        let links_read = |known: i64| {
+            let conn = rusqlite::Connection::open(cache.path()).unwrap();
+            for table in ["landed_commits", "main_chain"] {
+                conn.execute(
+                    &format!("UPDATE {table} SET reverts_known = ?2 WHERE oid = ?1"),
+                    rusqlite::params![oid('2'), known],
+                )
+                .unwrap();
+            }
+        };
+        links_read(0);
+        check([
+            "revert_not_known",
+            "v1.0.0-rc true",
+            "revert_undone_not_known",
+            "revert_reverted",
+            "unreleased",
+            "not_placed",
+        ])
+        .await;
+        links_read(1);
+        // No releases: nothing is claimed but the reverts.
+        let mut none = landed(vec![], &[], vec![]);
+        none.releases = Some(tags(TagSource::None, None));
+        cache.record_landed(none, T + 1, T + 1).await.unwrap();
+        check([
+            "no_releases",
+            "no_releases",
+            "reverted",
+            "revert_reverted",
+            "no_releases",
+            "no_releases",
+        ])
+        .await;
+    }
+
+    /// #662: what a revert says goes before the release; what is not known
+    /// of reverts changes only a claim of one.
+    #[test]
+    fn a_reverted_change_is_not_released() {
+        use crate::landed::{Placement, Release, RevertState};
+        let tag = Release::Tag {
+            name: "v1".into(),
+            prerelease: false,
+        };
+        for (revert, want) in [
+            (RevertState::None, Placement::Release(tag.clone())),
+            (RevertState::Reverted, Placement::Reverted),
+            (RevertState::RevertReverted, Placement::RevertReverted),
+            (RevertState::UndoneNotKnown, Placement::RevertUndoneNotKnown),
+            (RevertState::NotKnown, Placement::RevertNotKnown),
+        ] {
+            assert_eq!(Placement::of(revert, &tag), want);
+        }
+        for claims_nothing in [Release::NoReleases, Release::Unknown] {
+            assert_eq!(
+                Placement::of(RevertState::NotKnown, &claims_nothing),
+                Placement::Release(claims_nothing.clone())
+            );
+        }
+    }
+
+    /// #662: the badge and the alert read one rule and the same rows. A
+    /// quiet repo's red branch counts in both, however much lands
+    /// elsewhere.
+    #[tokio::test]
+    async fn a_quiet_repos_red_branch_is_in_the_badge_and_the_alert() {
+        use crate::landed::{EventState, FEED_LIMIT};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("quiet-red", vec![ev(1, "push", main, 'a')]).await;
+        // Repo 1 landed more, and later, than one feed read holds.
+        let many = (0..=FEED_LIMIT)
+            .map(|i| {
+                let mut c = commit(1, 'a', i as u32, PrLink::None, None);
+                c.oid = format!("{:040x}", i + 1);
+                c
+            })
+            .collect();
+        cache
+            .record_landed(landed(many, &[1], vec![]), T, T)
+            .await
+            .unwrap();
+        let repo2 = RepoRecord {
+            db_id: 2,
+            node_id: "R_2".into(),
+            full_name: "org/repo2".into(),
+            is_private: false,
+        };
+        cache.record_repo(repo2, T).await.unwrap();
+        let mut quiet = ev(99, "push", main, 'b');
+        quiet.repo_db_id = 2;
+        quiet.occurred_at_ms = T - 20 * 86_400_000;
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 2,
+                    events: vec![quiet],
+                    etag: None,
+                    complete_since_ms: Some(0),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let mut failed = run(7, 1, "Tests", 'b', "failure", 1);
+        failed.created_at_ms = T - 20 * 86_400_000;
+        let mut red = landed(
+            vec![commit(99, 'b', 0, PrLink::None, None)],
+            &[99],
+            vec![failed],
+        );
+        red.repo_db_id = 2;
+        red.events = vec![("activity:99".into(), EventState::Done)];
+        cache.record_landed(red, T, T).await.unwrap();
+        let mains = cache.mains(vec![1, 2], T).await.unwrap();
+        let badge: Vec<&str> = mains.red.iter().map(|(_, r)| r.repo.as_str()).collect();
+        assert_eq!(badge, ["org/repo2"]);
+        let alert: Vec<&str> = mains
+            .states
+            .iter()
+            .filter(|(_, (_, red))| *red)
+            .map(|(repo, _)| repo.as_str())
+            .collect();
+        assert_eq!(alert, badge);
     }
 
     /// NEX-262: the window by hour. Commits count in the hour they
@@ -20602,6 +21962,7 @@ mod landed_new {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            reverts: Default::default(),
             sizes: Vec::new(),
             closes: Default::default(),
             run_facts: Default::default(),

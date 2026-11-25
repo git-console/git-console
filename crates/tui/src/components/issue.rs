@@ -744,10 +744,11 @@ impl IssueView {
                 &issue.ship,
                 journey.and_then(|j| j.stage(Kind::Released).at_ms),
             ) {
-                ship.push(Span::styled(
-                    format!(", released {}", ago(now, at)),
-                    t.muted,
-                ));
+                // After the release, before a revert that came later.
+                ship.insert(
+                    2.min(ship.len()),
+                    Span::styled(format!(", released {}", ago(now, at)), t.muted),
+                );
             }
             let mut spans = vec![label("Ship", t)];
             spans.extend(ship);
@@ -2120,7 +2121,16 @@ impl Component for IssueView {
         // The row's ship tag, in its words.
         if i.ship.tagged(i.standing()) {
             match &i.ship {
-                Ship::In { release, .. } => fix.push_str(&format!(", in {}", clean(release))),
+                Ship::In {
+                    release,
+                    reverted_by,
+                    ..
+                } => {
+                    fix.push_str(&format!(", in {}", clean(release)));
+                    if reverted_by.is_some() {
+                        fix.push_str(", reverted");
+                    }
+                }
                 Ship::NotReleased => fix.push_str(", not released"),
                 Ship::Reverted => fix.push_str(", reverted"),
                 _ => {}

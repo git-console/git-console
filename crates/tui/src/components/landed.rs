@@ -13,7 +13,7 @@ use ngt_core::changes::Change;
 use ngt_core::ci::RedSince;
 use ngt_core::events::Since;
 use ngt_core::grammar::PrTarget;
-use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release, RevertLink};
+use ngt_core::landed::{Ci, Feed, Filter, LandedRow, Placement, PrLink, Release, RevertLink};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -37,7 +37,7 @@ use crate::event::AppEvent;
 use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::subject::{PrAt, Subject};
-use crate::theme::Theme;
+use crate::theme::{Icons, Theme};
 
 mod health;
 
@@ -561,55 +561,145 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
 /// 0cf1092`. Nothing when there is no link or it is not known: the view
 /// never claims "not reverted".
 pub(crate) fn revert_words(what: &str, link: &RevertLink) -> Option<String> {
-    let RevertLink::Commit { oid, pr } = link else {
-        return None;
-    };
-    Some(match pr {
+    match link {
+        RevertLink::Commit { oid, pr } => Some(commit_words(what, oid, *pr)),
+        _ => None,
+    }
+}
+
+/// `what #n`, or with the commit when it has no known PR.
+pub(crate) fn commit_words(what: &str, oid: &str, pr: PrLink) -> String {
+    match pr {
         PrLink::Pr(n) => format!("{what} #{n}"),
         PrLink::None | PrLink::Unknown => {
             format!("{what} {}", oid.chars().take(7).collect::<String>())
         }
-    })
+    }
 }
 
 /// A landed commit's first release in at most `max` cells (NEX-65). A
 /// pre-release keeps its mark when its name is cut.
 pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Style) {
+    let style = match r {
+        Release::Tag { .. } => t.good,
+        Release::NotYet | Release::NoReleases | Release::Unknown => t.muted,
+    };
+    (release_text(r, max, &t.icons), style)
+}
+
+fn release_text(r: &Release, max: usize, icons: &Icons) -> String {
     match r {
         Release::Tag { name, prerelease } => {
-            let mark = if *prerelease { t.icons.pre } else { "" };
+            let mark = if *prerelease { icons.pre } else { "" };
             let room = max.saturating_sub(width(mark));
-            let name = fit(name, room, t.icons.ellipsis);
-            (format!("{}{mark}", name.trim_end()), t.good)
+            let name = fit(name, room, icons.ellipsis);
+            format!("{}{mark}", name.trim_end())
         }
-        Release::NotYet => ("unreleased".into(), t.muted),
-        Release::NoReleases => ("no releases".into(), t.muted),
-        Release::Unknown => (format!("{} release", t.icons.unknown), t.muted),
+        Release::NotYet => "unreleased".into(),
+        Release::NoReleases => "no releases".into(),
+        Release::Unknown => format!("{} release", icons.unknown),
+    }
+}
+
+/// Where a landed change stands, in at most `max` cells (#662): its
+/// release, or `reverted`, as the issue view says it. Reverted, and
+/// whether that was undone is not known: `? reverted`. Else not known
+/// reads as a release not known.
+pub(crate) fn placement_label(p: &Placement, max: usize, t: &Theme) -> (String, Style) {
+    let style = match p {
+        Placement::Release(r) => return release_label(r, max, t),
+        Placement::Reverted => t.notable,
+        _ => t.muted,
+    };
+    (placement_text(p, max, &t.icons), style)
+}
+
+/// `placement_label`'s words.
+pub(crate) fn placement_text(p: &Placement, max: usize, icons: &Icons) -> String {
+    match p {
+        Placement::Release(r) => release_text(r, max, icons),
+        Placement::Reverted => "reverted".into(),
+        Placement::RevertReverted
+        | Placement::RevertUndoneNotKnown
+        | Placement::RevertReleaseNotKnown => {
+            format!("{} reverted", icons.unknown)
+        }
+        Placement::RevertNotKnown => release_text(&Release::Unknown, max, icons),
+    }
+}
+
+/// Where a landed change stands and the commit that reverts it, as facts
+/// in one line (#662; the PR view, x-ray): `release v1.0`; `in v1.0` and
+/// `reverted by #12`; `reverted by #12`; `? reverted by #12` when whether
+/// that was undone is not known.
+pub(crate) fn placement_facts(
+    p: &Placement,
+    by: Option<String>,
+    icons: &Icons,
+    plain: impl FnOnce(&Placement) -> String,
+) -> Vec<String> {
+    match (p, by) {
+        (Placement::Reverted, Some(by)) => vec![by],
+        (
+            Placement::RevertReverted
+            | Placement::RevertUndoneNotKnown
+            | Placement::RevertReleaseNotKnown,
+            Some(by),
+        ) => {
+            vec![format!("{} {by}", icons.unknown)]
+        }
+        (Placement::Release(Release::Tag { .. }), Some(by)) => {
+            vec![format!("in {}", placement_text(p, 40, icons)), by]
+        }
+        (_, by) => std::iter::once(plain(p)).chain(by).collect(),
     }
 }
 
 /// The pane's release fact: a word says what it means (founder report
 /// 2026-11-06). "unreleased" and "no releases" read alike in the list.
-fn release_fact(r: &Release, max: usize, t: &Theme) -> (String, Style) {
-    match r {
-        Release::Tag { .. } => release_label(r, max, t),
+fn release_fact(p: &Placement, max: usize, t: &Theme) -> (String, Style) {
+    match p {
+        Placement::Reverted | Placement::Release(Release::Tag { .. }) => placement_label(p, max, t),
         // Under the `Release` label: not "release" twice (NEX-340).
-        Release::NotYet => ("not yet".into(), t.muted),
-        Release::NoReleases => ("none: the repo has no releases or tags".into(), t.muted),
-        Release::Unknown => (format!("{} not known yet", t.icons.unknown), t.muted),
+        Placement::Release(Release::NotYet) => ("not yet".into(), t.muted),
+        Placement::Release(Release::NoReleases) => {
+            ("none: the repo has no releases or tags".into(), t.muted)
+        }
+        Placement::Release(Release::Unknown) => {
+            (format!("{} not known yet", t.icons.unknown), t.muted)
+        }
+        Placement::RevertReverted
+        | Placement::RevertUndoneNotKnown
+        | Placement::RevertReleaseNotKnown
+        | Placement::RevertNotKnown => (
+            format!(
+                "{} not known ({})",
+                t.icons.unknown,
+                p.unknown().map_or("", |w| w.words())
+            ),
+            t.muted,
+        ),
     }
 }
 
-/// A landed commit's release in a sentence: `release v2.1`,
-/// `unreleased`, `no releases`, `release ? not known`.
-pub(crate) fn release_words(r: &Release, t: &Theme) -> (String, Style) {
-    match r {
-        Release::Tag { .. } => {
-            let (name, style) = release_label(r, 40, t);
+/// A landed commit's placement in a sentence: `release v2.1`,
+/// `unreleased`, `no releases`, `reverted`, `release ? not known`.
+pub(crate) fn release_words(p: &Placement, t: &Theme) -> (String, Style) {
+    match p {
+        Placement::Release(Release::Tag { .. }) => {
+            let (name, style) = placement_label(p, 40, t);
             (format!("release {name}"), style)
         }
-        Release::NotYet | Release::NoReleases => release_label(r, 40, t),
-        Release::Unknown => (format!("release {} not known", t.icons.unknown), t.muted),
+        Placement::Reverted | Placement::Release(Release::NotYet | Release::NoReleases) => {
+            placement_label(p, 40, t)
+        }
+        Placement::RevertReverted
+        | Placement::RevertUndoneNotKnown
+        | Placement::RevertReleaseNotKnown
+        | Placement::RevertNotKnown
+        | Placement::Release(Release::Unknown) => {
+            (format!("release {} not known", t.icons.unknown), t.muted)
+        }
     }
 }
 
@@ -1769,7 +1859,7 @@ impl LandedView {
                 t,
             ));
         }
-        let (release, style) = release_fact(&row.release, cols, t);
+        let (release, style) = release_fact(&row.placement(), cols, t);
         let mut release = vec![Span::styled(release, style)];
         // From a GitHub Release's publish time only (NEX-313).
         if let Some(after) = row.released_after_ms {
@@ -1957,7 +2047,7 @@ impl LandedView {
         if let Some(actor) = self.merged_by(row, who) {
             details.push(format!("merged by {}", clean(actor)));
         }
-        let (release, _) = release_label(&row.release, 80, t);
+        let (release, _) = placement_label(&row.placement(), 80, t);
         let mut release = release.trim_end().to_owned();
         // From a GitHub Release's publish time only (NEX-313).
         if let Some(after) = row.released_after_ms {
@@ -2263,8 +2353,15 @@ impl LandedView {
         if revert_words("reverts", &r.reverts).is_some() {
             tags.push(("reverts".to_owned(), t.faint));
         }
+        // As the release column says it (#662).
         if revert_words("reverted by", &r.reverted_by).is_some() {
-            tags.push(("reverted".to_owned(), t.notable));
+            let tag = match r.placement() {
+                p @ (Placement::RevertReverted
+                | Placement::RevertUndoneNotKnown
+                | Placement::RevertReleaseNotKnown) => placement_text(&p, usize::MAX, &t.icons),
+                _ => "reverted".to_owned(),
+            };
+            tags.push((tag, t.notable));
         }
         // NEX-422: the issues its PR closes, as GitHub links them.
         if let Some(tag) = closes_tag(r) {
@@ -2322,7 +2419,7 @@ impl LandedView {
             spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
         if c.release > 0 {
-            let (release, _) = release_label(&r.release, c.release - 1, t);
+            let (release, _) = placement_label(&r.placement(), c.release - 1, t);
             spans.push(Span::styled(cell(&release, c.release, ell), t.muted));
         }
         if c.oid > 0 {

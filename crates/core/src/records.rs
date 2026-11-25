@@ -391,6 +391,15 @@ pub struct Landed {
     /// stored before ngt read commit messages.
     pub reverts: Option<OrUnknown<CommitLink>>,
     pub reverted_by: Option<OrUnknown<CommitLink>>,
+    /// Whether its change is in a release (#662), as an issue's `ship`:
+    /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.
+    /// `release` says which release ships the change; with another `ship`,
+    /// the first that holds the commit.
+    pub ship: &'static str,
+    /// Why `ship` is `unknown`: `not_placed`, `revert_not_known`,
+    /// `revert_reverted`, `revert_undone_not_known` or
+    /// `revert_release_not_known`; else `null`.
+    pub ship_unknown: Option<&'static str>,
     /// Its PR's title and author as the host gave them (NEX-162). `null`:
     /// no PR, or not read (a row stored before ngt read them).
     pub pr_title: Option<String>,
@@ -414,8 +423,9 @@ pub struct Landed {
     pub ci_queued_ms: Option<i64>,
     /// How long after it landed its first release was published
     /// (NEX-313). `null` without a GitHub Release time: a tag of a repo
-    /// without releases, an unreleased or unknown commit, or a release
-    /// published before the commit landed.
+    /// without releases, a `ship` that is not `released` (#662: also a
+    /// change reverted before its release), or a release published before
+    /// the commit landed.
     pub released_after_ms: Option<i64>,
     /// ngt mapped it after the TUI's last look at its repo in Landed
     /// (NEX-380): by when it was mapped, not when it landed. `false` when
@@ -903,7 +913,9 @@ pub struct Stage {
     /// `done`; `none`: it did not happen, or not yet; `unknown`;
     /// `not_on_default_branch`: the PR merged into another branch (CI on
     /// the default branch and release); `no_releases`: the repo has no
-    /// release and no tag (release).
+    /// release and no tag (release); `reverted`: a stored commit reverts
+    /// the change before any release, and nothing undid that (release;
+    /// #662).
     pub state: &'static str,
     /// `null` unless `done`; also `null` when the host gave no time (a
     /// release that is a tag).
@@ -917,7 +929,9 @@ pub struct Stage {
     /// branch is not synced in Landed), `not_landed` (the landed store
     /// does not hold the PR's commit: merged more than 30 days ago, or
     /// not mapped yet), `landed_unknown` (the landed store does not know
-    /// it). `null` otherwise.
+    /// it), and for `release` (#662) `revert_not_known`, `revert_reverted`,
+    /// `revert_undone_not_known` or `revert_release_not_known`, as an
+    /// issue's `ship_unknown`. `null` otherwise.
     pub unknown_reason: Option<&'static str>,
 }
 
@@ -1002,6 +1016,16 @@ pub struct ReleaseStage {
     /// The release or tag; `null` unless `done`.
     pub tag: Option<String>,
     pub prerelease: Option<bool>,
+    /// The commit that reverts the change, or one of a rebase merge's
+    /// commits (#662). With `done`, it landed after the release: that
+    /// release holds the change, a later one may not. `null`: none stored,
+    /// or `reverted_by_unknown`.
+    pub reverted_by: Option<CommitLink>,
+    /// Whether a commit reverts the change is not known: its landing is not
+    /// known, a commit that could do so was not read, or the release holds
+    /// the change and a later revert was itself reverted. `false`: it is
+    /// known, or the PR did not merge.
+    pub reverted_by_unknown: bool,
 }
 
 /// The end of a command that prints one record, or a whole list.
@@ -3380,6 +3404,15 @@ pub struct XrayPathMergedPr {
     pub release: OrUnknown<Release>,
     pub reverts: Option<OrUnknown<CommitLink>>,
     pub reverted_by: Option<OrUnknown<CommitLink>>,
+    /// Whether its change is in a release (#662), as an issue's `ship`:
+    /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.
+    /// `release` says which release ships the change; with another `ship`,
+    /// the first that holds the commit.
+    pub ship: &'static str,
+    /// Why `ship` is `unknown`: `not_placed`, `revert_not_known`,
+    /// `revert_reverted`, `revert_undone_not_known` or
+    /// `revert_release_not_known`; else `null`.
+    pub ship_unknown: Option<&'static str>,
     pub trust: Trust,
 }
 
@@ -3866,14 +3899,15 @@ pub struct IssueFix {
 }
 
 /// Whether an issue's fix shipped, as the issues view's ship tag and
-/// preview say it (`issues::ship_of`, NEX-422): the same stored data
+/// preview say it (`issues::ship_placed`, NEX-422): the same stored data
 /// and the same rules.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct IssueShip {
     /// `released` (a stored release holds the fix's merge commit:
     /// `release`), `unreleased` (the repo has stored releases, and none
     /// holds it yet), `no_releases` (the repo makes none), `reverted` (a
-    /// stored landed commit reverts the merge of every merged PR read),
+    /// stored commit reverts the merge of every merged PR read, before any
+    /// release),
     /// `merged_open` (the fix merged, and the issue is open),
     /// `not_claimed` (closed as not planned or as a duplicate: the PR
     /// that links it did not fix it; `release` says where that PR is),
@@ -3887,8 +3921,10 @@ pub struct IssueShip {
     /// or not read so far back), `revert_not_known` (whether a later
     /// commit reverts the merge is not known), `revert_reverted` (a
     /// later commit reverts the merge, and another reverts that revert)
-    /// or `revert_undone_not_known` (a later commit reverts the merge;
-    /// whether a commit after it undid that revert is not known).
+    /// `revert_undone_not_known` (a later commit reverts the merge;
+    /// whether a commit after it undid that revert is not known) or
+    /// `revert_release_not_known` (a later commit reverts the merge;
+    /// whether a release held it before is not known).
     pub ship_unknown: Option<&'static str>,
     /// The merged PR whose merge decides `ship` (`owner/repo#n`). Its
     /// repo can be another than the issue's: `release` is that repo's.
@@ -3898,6 +3934,15 @@ pub struct IssueShip {
     pub release: Option<String>,
     /// The release is a prerelease; `null` without a release.
     pub prerelease: Option<bool>,
+    /// With `release`: the commit that reverts the fix, landed after that
+    /// release (#662): the release holds the fix, a later one may not.
+    /// `null`: no stored commit does, `reverted_by_unknown`, or `ship`
+    /// already says `reverted`.
+    pub reverted_by: Option<CommitLink>,
+    /// Whether a commit reverts the fix is not known: `ship` is `unknown`,
+    /// or the release holds the fix and a commit that could revert it was
+    /// not read, or a later revert was itself reverted.
+    pub reverted_by_unknown: bool,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

@@ -548,18 +548,26 @@ fn fix_with_pr(record: &IssueRecord) -> (&'static str, Option<&'static str>, Opt
 pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
     let pr = ship_pr(stored);
     let claimed = stored.ship.tagged(stored.standing());
+    let mut reverted = None;
+    let mut reverted_by_unknown = matches!(stored.ship, Ship::Unknown(_));
     let (ship, unknown, release, prerelease) = match &stored.ship {
         Ship::NoFix => ("no_fix", None, None, None),
         Ship::NotMerged => ("not_merged", None, None, None),
         Ship::In {
             release,
             prerelease,
-        } => (
-            if claimed { "released" } else { "not_claimed" },
-            None,
-            Some(clean(release)),
-            Some(*prerelease),
-        ),
+            reverted_by,
+            reverted_unknown,
+        } => {
+            reverted_by_unknown = *reverted_unknown;
+            reverted = reverted_by.clone().map(crate::agent::commit_link);
+            (
+                if claimed { "released" } else { "not_claimed" },
+                None,
+                Some(clean(release)),
+                Some(*prerelease),
+            )
+        }
         Ship::NotReleased if claimed => ("unreleased", None, None, None),
         Ship::NotReleased => ("not_claimed", None, None, None),
         Ship::NoReleases => ("no_releases", None, None, None),
@@ -573,6 +581,8 @@ pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
         ship_pr: pr.map(pr_ref),
         release,
         prerelease,
+        reverted_by: reverted,
+        reverted_by_unknown,
     }
 }
 

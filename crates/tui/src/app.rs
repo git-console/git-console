@@ -6456,6 +6456,7 @@ mod tests {
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,

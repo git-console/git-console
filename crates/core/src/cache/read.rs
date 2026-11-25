@@ -750,14 +750,21 @@ fn branch_rows(
     let from = now_ms - crate::landed::REACH.as_millis() as i64;
     let (mut out, in_sync) = branch_state(tx, world)?;
     for repo in &in_sync {
-        out.repos.push(landed_rows(
-            tx,
-            "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
-            "LIMIT ?3",
-            params![repo, from, crate::ci::BRANCH_ROWS as i64],
-            facts,
-            Streaks::Branch { now_ms },
-        )?);
+        let mut read = |limit: usize| {
+            landed_rows(
+                tx,
+                "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
+                "LIMIT ?3",
+                params![repo, from, limit as i64],
+                facts,
+                Streaks::Branch { now_ms },
+            )
+        };
+        let mut rows = read(crate::ci::BRANCH_ROWS)?;
+        if crate::ci::read_deeper(&rows, now_ms) {
+            rows = read(crate::ci::BRANCH_ROWS_DEEP)?;
+        }
+        out.repos.push(rows);
     }
     Ok(out)
 }
@@ -881,10 +888,12 @@ pub(super) fn ci_board(
     })
 }
 
-/// The default branches of `world` red now (NEX-292), red the longest
-/// first: `ci_board`'s `red`, from the same rows by the same rule, without
-/// the board's other parts, each with its own repo's last sync.
-pub(super) fn red_mains(conn: &Connection, world: &[u64], now_ms: i64) -> Result<crate::ci::Mains> {
+/// The default branches of `world` now: those red (NEX-292), red the
+/// longest first, as `ci_board`'s `red`, from the same rows by the same
+/// rule, without the board's other parts, each with its own repo's last
+/// sync; and what each says (#662). A branch with no settled CI is left
+/// out.
+pub(super) fn mains(conn: &Connection, world: &[u64], now_ms: i64) -> Result<crate::ci::AllMains> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
@@ -896,29 +905,21 @@ pub(super) fn red_mains(conn: &Connection, world: &[u64], now_ms: i64) -> Result
         .zip(synced)
         .filter_map(|(rows, at)| Some((rows.first()?.repo.clone(), at)))
         .collect();
-    let passing = repos
+    let states = crate::ci::main_states(&repos, now_ms);
+    let ids = repos
         .iter()
-        .filter_map(|rows| crate::ci::branch(rows, now_ms))
-        .filter(|b| b.tip.ci_at(now_ms) == crate::landed::Ci::Pass)
-        .map(|b| b.tip.repo)
+        .filter_map(|rows| rows.first())
+        .map(|r| (r.repo.clone(), r.repo_db_id))
         .collect();
     let (red, _, _) = crate::ci::branches(repos, now_ms);
-    let red_tips = red
-        .iter()
-        .map(|b| (b.tip.repo.clone(), b.tip.oid.clone()))
-        .collect();
     let red = red
         .iter()
         .map(|b| {
             let at = synced_at.get(&b.tip.repo).copied().flatten();
-            crate::ci::RedMain::of(b, at)
+            (b.tip.repo_db_id, crate::ci::RedMain::of(b, at))
         })
         .collect();
-    Ok(crate::ci::Mains {
-        red,
-        passing,
-        red_tips,
-    })
+    Ok(crate::ci::AllMains { red, states, ids })
 }
 
 /// What the sync schedule needs from `sync_state`, shared by processes.
@@ -5319,6 +5320,13 @@ pub(super) fn landed_work(
         })
         .map_err(|e| Error::cache("read the branch chain", e))?;
     let chain_top = chain.values().copied().max();
+    let chain_unread = tx
+        .prepare_cached(
+            "SELECT oid FROM main_chain
+             WHERE repo_db_id = ?1 AND reverts_known = 0 ORDER BY seq DESC LIMIT 1",
+        )
+        .and_then(|mut s| s.query_row([repo], |r| r.get(0)).optional())
+        .map_err(|e| Error::cache("read the chain's unread commits", e))?;
     let tags = release_tags(&tx, repo)?;
     // A stored run in reach that failed or has not finished (NEX-91).
     let runs_unsettled: bool = tx
@@ -5563,6 +5571,7 @@ pub(super) fn landed_work(
         landed_oids,
         chain,
         chain_top,
+        chain_unread,
         tags,
         tags_attempt_ms,
         runs_unsettled,
@@ -5674,6 +5683,12 @@ pub(super) fn pushes_to_read(
     Ok((node_id, pushes))
 }
 
+/// The repos that hold a landing whose revert link was not read (rule 23),
+/// from its own index (rule 90): the rows that say so, never every landing.
+pub(super) const REVERTS_UNREAD_SQL: &str = "
+SELECT DISTINCT repo_db_id FROM landed_commits INDEXED BY landed_reverts_unread
+WHERE reverts_known = 0";
+
 /// The order of landed rows: newest landing first. The row ID last:
 /// `Reach::branch_rows` picks by the same order (NEX-378).
 const LANDED_ORDER: &str = "e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
@@ -5755,12 +5770,6 @@ fn landed_rows<P: rusqlite::Params>(
              ORDER BY {LANDED_ORDER}"
         ))
         .map_err(|e| Error::cache("prepare landed feed", e))?;
-    let mut unread_of = conn
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM landed_commits
-                            WHERE repo_db_id = ?1 AND reverts_known = 0)",
-        )
-        .map_err(|e| Error::cache("prepare landed unread", e))?;
     let pr_link = |state: Option<String>, number: Option<i64>| -> Result<PrLink> {
         Ok(match (state.as_deref(), number) {
             (Some("pr"), Some(n)) => PrLink::Pr(positive(n, "PR number")?),
@@ -5903,33 +5912,7 @@ fn landed_rows<P: rusqlite::Params>(
                 .push((run, failed));
         }
     }
-    // The newest landed commit that reverts each row.
-    let mut reverted_by_of: std::collections::HashMap<
-        (i64, String),
-        (String, String, Option<i64>),
-    > = Default::default();
-    {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT r.repo_db_id, r.reverts_oid, r.oid, r.pr_state, r.pr_number
-                 FROM json_each(?1) j
-                 CROSS JOIN landed_commits r
-                   ON r.repo_db_id = j.value ->> 0 AND r.reverts_oid = j.value ->> 1
-                 JOIN events e ON e.event_key = r.event_key
-                 WHERE r.reverts_oid IS NOT NULL
-                 ORDER BY e.occurred_at_ms DESC, r.oid",
-            )
-            .map_err(|e| Error::cache("prepare landed reverted by", e))?;
-        let found = stmt
-            .query_map([&commits], |r| {
-                Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?, r.get(4)?)))
-            })
-            .map_err(|e| Error::cache("read landed reverted by", e))?;
-        for row in found {
-            let (target, by) = row.map_err(|e| Error::cache("read landed reverted by", e))?;
-            reverted_by_of.entry(target).or_insert(by);
-        }
-    }
+    let reverts_now = facts.reverts(conn)?;
     let mut rows = Vec::with_capacity(raw.len());
     let mut red_asked: Vec<RedAsk> = Vec::new();
     for (
@@ -6071,37 +6054,24 @@ fn landed_rows<P: rusqlite::Params>(
             },
             (true, _) => RevertLink::None,
         };
-        let reverted_by = match reverted_by_of.remove(&key) {
-            Some((o, state, number)) => RevertLink::Commit {
-                oid: o,
-                pr: pr_link(Some(state), number)?,
-            },
-            // A row not read yet could name it: unknown, not "none".
-            None => {
-                let unread = match facts.unread.entry(repo_id) {
-                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                    std::collections::hash_map::Entry::Vacant(e) => *e.insert(
-                        unread_of
-                            .query_row([repo_id], |r| r.get::<_, bool>(0))
-                            .map_err(|e| Error::cache("read landed unread", e))?,
-                    ),
-                };
-                if unread {
-                    RevertLink::Unknown
-                } else {
-                    RevertLink::None
-                }
-            }
-        };
+        let of_repo = reverts_now.of(repo_id);
         let (tags, held) = match facts.releases.entry(repo_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
             }
         };
-        let release = crate::landed::first_release(seq, at, fetched, tags, held);
-        let released_after_ms = crate::landed::released_after(&release, at, tags, held);
+        let placed = of_repo.place(&oid, seq, at, fetched, tags, held);
+        // Only a change that is in a release has a time to it (#662).
+        let released_after_ms = match placed.placement() {
+            crate::landed::Placement::Release(_) => {
+                crate::landed::released_after(&placed.release, at, tags, held)
+            }
+            _ => None,
+        };
+        let (release, revert, reverted_by) = (placed.release, placed.revert, placed.by);
         rows.push(LandedRow {
+            revert,
             retention: crate::ci::Retention {
                 days: retention_days
                     .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
@@ -6415,8 +6385,38 @@ impl Reach {
         now_ms: i64,
         facts: &mut RowFacts,
     ) -> Result<Vec<Vec<crate::landed::LandedRow>>> {
+        let mut by_repo = self.newest_rows(tx, in_sync, crate::ci::BRANCH_ROWS, facts, now_ms)?;
+        // As `branch_rows`: none of the newest settles the branch.
+        let deep: Vec<i64> = by_repo
+            .iter()
+            .filter(|(_, rows)| crate::ci::read_deeper(rows, now_ms))
+            .map(|(id, _)| to_i64(*id, "repo ID"))
+            .collect::<Result<_>>()?;
+        if !deep.is_empty() {
+            let rows = self.newest_rows(tx, &deep, crate::ci::BRANCH_ROWS_DEEP, facts, now_ms)?;
+            by_repo.extend(rows);
+        }
+        in_sync
+            .iter()
+            .map(|repo| {
+                Ok(by_repo
+                    .remove(&positive(*repo, "repo ID")?)
+                    .unwrap_or_default())
+            })
+            .collect()
+    }
+
+    /// The newest `n` landings of each of `repos`, by repo.
+    fn newest_rows(
+        &self,
+        tx: &Connection,
+        repos: &[i64],
+        n: usize,
+        facts: &mut RowFacts,
+        now_ms: i64,
+    ) -> Result<std::collections::HashMap<u64, Vec<crate::landed::LandedRow>>> {
         let mut picked: Vec<i64> = Vec::new();
-        for repo in in_sync {
+        for repo in repos {
             let Some(r) = self.repos.get(repo) else {
                 continue;
             };
@@ -6428,7 +6428,7 @@ impl Reach {
                     .then(a.position.cmp(&b.position))
                     .then(a.rowid.cmp(&b.rowid))
             });
-            picked.extend(newest.iter().take(crate::ci::BRANCH_ROWS).map(|l| l.rowid));
+            picked.extend(newest.iter().take(n).map(|l| l.rowid));
         }
         let picked = serde_json::to_string(&picked).map_err(|e| Error::Internal(e.to_string()))?;
         let rows = landed_rows(
@@ -6444,15 +6444,123 @@ impl Reach {
         for row in rows {
             by_repo.entry(row.repo_db_id).or_default().push(row);
         }
-        in_sync
-            .iter()
-            .map(|repo| {
-                Ok(by_repo
-                    .remove(&positive(*repo, "repo ID")?)
-                    .unwrap_or_default())
-            })
-            .collect()
+        Ok(by_repo)
     }
+}
+
+/// Each repo's reverts (#662): every stored landing and chain commit that
+/// reverts a commit, and the chain commits whose message was not read. The
+/// one read of both for `RepoReverts::state`. Each part comes from a
+/// partial index that holds only those rows (rule 90): a few for each
+/// repo, so one read takes them all.
+pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts> {
+    use crate::landed::{PrLink, Reverts};
+    let mut out = crate::landed::AllReverts::default();
+    type Row = (
+        i64,
+        String,
+        String,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+    );
+    // Newest landing first; then the chain commits no event landed. A
+    // landing on the chain has its chain row's number.
+    let rows: Vec<Row> = conn
+        .prepare_cached(
+            "SELECT r.repo_db_id, r.reverts_oid, r.oid, m.seq, r.pr_state, r.pr_number,
+                    e.occurred_at_ms AS at
+             FROM landed_commits r INDEXED BY landed_reverts
+             JOIN events e ON e.event_key = r.event_key
+             LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
+             WHERE r.reverts_oid IS NOT NULL
+             UNION ALL
+             SELECT m.repo_db_id, m.reverts_oid, m.oid, m.seq, NULL, NULL, NULL
+             FROM main_chain m INDEXED BY main_chain_reverts
+             WHERE m.reverts_oid IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM landed_commits c
+                               WHERE c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                                 AND c.reverts_oid IS NOT NULL)
+             ORDER BY at DESC NULLS LAST, 4 DESC, 3",
+        )
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read the reverts", e))?;
+    let mut by: Vec<(i64, String, String)> = Vec::with_capacity(rows.len());
+    for (repo, target, oid, seq, state, number, at) in rows {
+        let pr = match (state.as_deref(), number) {
+            (Some("pr"), Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+            (Some("none"), _) => PrLink::None,
+            _ => PrLink::Unknown,
+        };
+        let of = &mut out.repos.entry(repo).or_default().of;
+        let r = of.entry(target.clone()).or_insert_with(|| Reverts {
+            undone: false,
+            first: None,
+            landed_ms: at,
+            off: false,
+            by: (oid.clone(), pr),
+        });
+        r.landed_ms = r.landed_ms.zip(at).map(|(a, b)| a.min(b));
+        match seq {
+            Some(s) => r.first = Some(r.first.map_or(s, |f| f.min(s))),
+            None => r.off = true,
+        }
+        by.push((repo, target, oid));
+    }
+    for (repo, target, oid) in by {
+        if let Some(of) = out.repos.get_mut(&repo).map(|r| &mut r.of)
+            && of.contains_key(&oid)
+            && let Some(r) = of.get_mut(&target)
+        {
+            r.undone = true;
+        }
+    }
+    let gaps: Vec<(i64, i64)> = conn
+        .prepare_cached(
+            "SELECT repo_db_id, seq FROM main_chain INDEXED BY main_chain_unread
+             WHERE reverts_known <> 1 ORDER BY repo_db_id, seq",
+        )
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(|e| Error::cache("read the chain's unread commits", e))?;
+    for (repo, seq) in gaps {
+        out.repos.entry(repo).or_default().gaps.push(seq);
+    }
+    let unread: Vec<i64> = conn
+        .prepare_cached(REVERTS_UNREAD_SQL)
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(|e| Error::cache("read the unread revert links", e))?;
+    for repo in unread {
+        out.repos.entry(repo).or_default().landing_unread = true;
+    }
+    let on_chain: Vec<(i64, String)> = conn
+        .prepare_cached(
+            "SELECT t.repo_db_id, t.commit_oid FROM release_tags t
+             WHERE EXISTS (SELECT 1 FROM main_chain m
+                           WHERE m.repo_db_id = t.repo_db_id AND m.oid = t.commit_oid)",
+        )
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(|e| Error::cache("read the releases on the chain", e))?;
+    for (repo, oid) in on_chain {
+        // Only a repo with a revert asks.
+        if let Some(r) = out.repos.get_mut(&repo) {
+            r.chain_tags.insert(oid);
+        }
+    }
+    Ok(out)
 }
 
 /// What `landed_rows` reads beyond its rows, per repo or per commit,
@@ -6468,10 +6576,10 @@ struct RowFacts<'a> {
     chain: Option<&'a ChainRuns>,
     results: std::collections::HashMap<i64, Results>,
     rollups: std::collections::HashMap<i64, RollupResults>,
-    /// Per repo: a row stored before revert links exists (NEX-69).
-    unread: std::collections::HashMap<i64, bool>,
     releases:
         std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
+    /// What reverts each repo's commits (#662).
+    reverts: Option<std::rc::Rc<crate::landed::AllReverts>>,
     /// Each commit's red streaks, by repo and commit.
     red: std::collections::HashMap<(i64, String), Vec<crate::landed::RedWorkflow>>,
 }
@@ -6496,6 +6604,17 @@ impl<'a> RowFacts<'a> {
                 };
                 e.insert(results)
             }
+        })
+    }
+
+    /// What reverts each repo's commits (#662).
+    fn reverts(&mut self, conn: &Connection) -> Result<std::rc::Rc<crate::landed::AllReverts>> {
+        Ok(match &self.reverts {
+            Some(r) => r.clone(),
+            None => self
+                .reverts
+                .insert(std::rc::Rc::new(all_reverts(conn)?))
+                .clone(),
         })
     }
 
@@ -7568,16 +7687,23 @@ fn window_facts(
     chain: &ChainRuns,
     row_facts: &mut RowFacts,
 ) -> Result<crate::landed::WindowFacts> {
-    // Reverted by a stored landed commit, as a row's tag says (NEX-262).
+    // Reverted by a stored commit, as a row's tag says (NEX-262). From the
+    // few reverts stored, not from each landing of the window.
     let reverted: i64 = tx
         .query_row(
             &format!(
-                "SELECT count(*) FROM landed_commits c
+                "WITH v AS MATERIALIZED (
+                   SELECT repo_db_id, reverts_oid FROM landed_commits
+                   WHERE reverts_oid IS NOT NULL
+                   UNION
+                   SELECT repo_db_id, reverts_oid FROM main_chain
+                   WHERE reverts_oid IS NOT NULL)
+                 SELECT count(*) FROM v
+                 CROSS JOIN landed_commits c
+                   ON c.repo_db_id = v.repo_db_id AND c.oid = v.reverts_oid
                  JOIN events e ON e.event_key = c.event_key
                  JOIN repos r ON r.repo_db_id = c.repo_db_id
-                 WHERE {scope}
-                   AND EXISTS (SELECT 1 FROM landed_commits v
-                               WHERE v.repo_db_id = c.repo_db_id AND v.reverts_oid = c.oid)"
+                 WHERE {scope}"
             ),
             params![world_json, f.repo, since_ms],
             |r| r.get(0),
@@ -7603,9 +7729,13 @@ fn window_facts(
         repos: branches,
         unknown: unknown as u64,
     };
+    let reverts = row_facts.reverts(tx)?;
     let releases = in_scope
         .iter()
-        .map(|id| repo_releases(tx, to_i64(*id, "repo ID")?, &mut tips, since_ms))
+        .map(|id| {
+            let repo = to_i64(*id, "repo ID")?;
+            repo_releases(tx, repo, &mut tips, since_ms, reverts.of(repo))
+        })
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .flatten()
@@ -7852,6 +7982,7 @@ fn repo_releases(
     repo: i64,
     tips: &mut std::collections::HashMap<String, crate::landed::LandedRow>,
     since_ms: i64,
+    reverts: &crate::landed::RepoReverts,
 ) -> Result<Option<crate::landed::RepoReleases>> {
     use crate::landed::{RepoReleases, newest_holding, unreleased};
     let Some((name, read_failed, top)): Option<(String, bool, Option<i64>)> = tx
@@ -7902,7 +8033,7 @@ fn repo_releases(
         .filter(|t| !t.moving && t.base_seq.is_some_and(|b| b > 0))
         .cloned()
         .collect();
-    let fixed = release_fixes(tx, repo, &placed, &tags, &state, since_ms)?;
+    let fixed = release_fixes(tx, repo, &placed, &tags, &state, since_ms, reverts)?;
     Ok(Some(RepoReleases {
         repo: name,
         source: state.source,
@@ -7927,15 +8058,23 @@ fn release_fixes(
     tags: &[crate::landed::StoredTag],
     state: &crate::landed::TagState,
     since_ms: i64,
+    reverts: &crate::landed::RepoReverts,
 ) -> Result<Vec<Option<crate::landed::ReleaseFixes>>> {
     use crate::landed::PrLink;
     if placed.is_empty() {
         return Ok(Vec::new());
     }
-    type Row = (i64, Option<String>, Option<i64>, Option<i64>, Option<i64>);
+    type Row = (
+        i64,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        String,
+    );
     let rows: Vec<Row> = tx
         .prepare_cached(
-            "SELECT mc.seq, c.pr_state, c.pr_number, e.occurred_at_ms, e.fetched_at_ms
+            "SELECT mc.seq, c.pr_state, c.pr_number, e.occurred_at_ms, e.fetched_at_ms, mc.oid
              FROM main_chain mc
              LEFT JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
              LEFT JOIN events e ON e.event_key = c.event_key
@@ -7944,7 +8083,14 @@ fn release_fixes(
         )
         .and_then(|mut s| {
             s.query_map([repo], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .collect()
         })
@@ -7952,7 +8098,7 @@ fn release_fixes(
     // The oldest chain commit that landed in the window.
     let window_from = rows
         .iter()
-        .filter(|(_, _, _, at, _)| at.is_some_and(|at| at >= since_ms))
+        .filter(|(_, _, _, at, ..)| at.is_some_and(|at| at >= since_ms))
         .map(|(seq, ..)| *seq)
         .min();
     let shows = |t: &crate::landed::StoredTag| matches!((t.base_seq, window_from), (Some(b), Some(from)) if b >= from);
@@ -7962,7 +8108,7 @@ fn release_fixes(
         return Ok(vec![None; placed.len()]);
     }
     let mut chain = Vec::with_capacity(rows.len());
-    for (seq, pr_state, pr_number, at, fetched) in rows {
+    for (seq, pr_state, pr_number, at, fetched, oid) in rows {
         let landing = match (pr_state.as_deref(), pr_number, at, fetched) {
             (Some("pr"), Some(n), Some(at), Some(fetched)) => {
                 let n = u64::try_from(n).map_err(|_| corrupt("PR number", &n.to_string()))?;
@@ -7972,10 +8118,12 @@ fn release_fixes(
             (Some(_), _, Some(at), Some(fetched)) => Some((PrLink::Unknown, at, fetched)),
             _ => None,
         };
-        chain.push((seq, landing));
+        chain.push(crate::landed::ChainCommit::new(
+            &oid, seq, landing, tags, state, reverts,
+        ));
     }
     let repo_id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
-    let prs: Vec<(u64, u64)> = crate::landed::release_prs(&wanted, tags, state, &chain)
+    let prs: Vec<(u64, u64)> = crate::landed::release_prs(&wanted, &chain)
         .into_iter()
         .map(|n| (repo_id, n))
         .collect();
@@ -7988,8 +8136,7 @@ fn release_fixes(
         .into_iter()
         .map(|(_, n)| n)
         .collect();
-    let mut fixed =
-        crate::landed::release_fixes(&wanted, tags, state, &chain, &closes, &read).into_iter();
+    let mut fixed = crate::landed::release_fixes(&wanted, tags, &chain, &closes, &read).into_iter();
     Ok(placed
         .iter()
         .map(|t| if shows(t) { fixed.next() } else { None })

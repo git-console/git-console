@@ -7424,6 +7424,8 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         let tag = |release: &str| Ship::In {
             release: release.into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         assert_eq!(
             tui,

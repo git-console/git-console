@@ -4801,6 +4801,7 @@ mod landed {
                 releases: None,
                 frontier: ngt_core::landed::Frontier::Keep,
                 chain_below: None,
+                reverts: Default::default(),
                 sizes: Vec::new(),
                 closes: Default::default(),
                 run_facts: Default::default(),

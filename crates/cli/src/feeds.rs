@@ -882,6 +882,40 @@ pub async fn xray_path(
     Ok(xray_path_human(meta, &rows, src.now_ms))
 }
 
+/// Where a landed change stands, in `:xray path`'s words (#662).
+fn placement_words(r: &Value) -> Vec<String> {
+    let by = reverted_by(r);
+    let tag = || {
+        let o = &r["release"];
+        let pre = if o["prerelease"] == true {
+            " (pre-release)"
+        } else {
+            ""
+        };
+        format!("{}{pre}", o["tag"].as_str().unwrap_or_default())
+    };
+    match (r["ship"].as_str(), by) {
+        (Some("released"), None) => vec![tag()],
+        (Some("released"), Some(by)) => vec![format!("in {}", tag()), by],
+        (Some("reverted"), by) => vec![by.unwrap_or_else(|| "reverted".into())],
+        (Some("unreleased"), _) => vec!["not released".into()],
+        (Some("no_releases"), _) => vec!["no releases".into()],
+        // The reasons that know of a revert.
+        (_, Some(by)) => vec![format!("? {by}")],
+        (_, None) => vec!["? release".into()],
+    }
+}
+
+/// `reverted by #12`, or with the commit when it has no known PR.
+pub(crate) fn reverted_by(r: &Value) -> Option<String> {
+    let by = &r["reverted_by"];
+    let oid = by["oid"].as_str()?;
+    Some(match by["pr"].as_u64() {
+        Some(n) => format!("reverted by #{n}"),
+        None => format!("reverted by {}", &oid[..oid.len().min(7)]),
+    })
+}
+
 /// `xray path` for people: each section's heading with its state and
 /// age, then its rows. Values are cleaned already.
 fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
@@ -996,17 +1030,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                         "CI on {branch} {}",
                         s(&r["ci_on_branch"]).replace('_', " ")
                     ));
-                    match &r["release"] {
-                        Value::String(w) => parts.push(w.replace('_', " ")),
-                        Value::Object(o) => parts.push(format!(
-                            "in {}",
-                            o.get("tag").and_then(Value::as_str).unwrap_or_default()
-                        )),
-                        _ => {}
-                    }
-                    if let Some(oid) = r["reverted_by"]["oid"].as_str() {
-                        parts.push(format!("reverted by {}", &oid[..oid.len().min(7)]));
-                    }
+                    parts.extend(placement_words(r));
                 } else {
                     parts.push("CI, reverts and release not known (not in `ngt landed`)".into());
                 }
@@ -2531,9 +2555,12 @@ fn human(r: &Value, now_ms: i64) -> String {
             line
         }
         Some("landed") => {
-            let release = match &r["release"] {
-                Value::Object(t) => t["tag"].as_str().unwrap_or_default().to_owned(),
-                other => other.as_str().unwrap_or_default().to_owned(),
+            // Its placement (#662), as Landed's RELEASE column says it.
+            let release = match (r["ship"].as_str(), &r["release"]) {
+                (Some("unknown"), _) if r["reverted_by"]["oid"].is_string() => "? reverted".into(),
+                (Some(w @ ("reverted" | "unknown")), _) => w.to_owned(),
+                (_, Value::Object(t)) => t["tag"].as_str().unwrap_or_default().to_owned(),
+                (_, other) => other.as_str().unwrap_or_default().to_owned(),
             };
             // The PR's title when known, not the merge commit's
             // headline; "no PR" for a change that skipped review (NEX-162).
@@ -2555,6 +2582,10 @@ fn human(r: &Value, now_ms: i64) -> String {
                 release,
                 text
             );
+            // Reverted after that release, as its tag (#662).
+            if r["ship"] == "released" && r["reverted_by"]["oid"].is_string() {
+                line.push_str("  reverted");
+            }
             // Mapped since the TUI's last look (NEX-380), as its tag.
             if r["new"] == true {
                 line.push_str("  new");
@@ -2815,6 +2846,49 @@ mod tests {
             serde_json::json!({ "type": "merged_pr", "number": 6, "title": "Old",
                 "author": null, "author_kind": "unknown", "merged_at_ms": NOW, "landed": false }),
         ];
+        // #662: where a merged PR stands, in `:xray path`'s words.
+        let by = serde_json::json!({ "oid": "f".repeat(40), "pr": 12 });
+        let v1 = serde_json::json!({ "tag": "v1.0", "prerelease": false });
+        for (ship, release, by, want) in [
+            ("released", v1.clone(), Value::Null, "pass · v1.0\n"),
+            (
+                "released",
+                v1.clone(),
+                by.clone(),
+                "· in v1.0 · reverted by #12\n",
+            ),
+            (
+                "reverted",
+                v1.clone(),
+                by.clone(),
+                "pass · reverted by #12\n",
+            ),
+            ("unknown", v1, by, "pass · ? reverted by #12\n"),
+            (
+                "unknown",
+                "unknown".into(),
+                Value::Null,
+                "pass · ? release\n",
+            ),
+            (
+                "unreleased",
+                "unreleased".into(),
+                Value::Null,
+                "pass · not released\n",
+            ),
+            (
+                "no_releases",
+                "no_releases".into(),
+                Value::Null,
+                "pass · no releases\n",
+            ),
+        ] {
+            let row = serde_json::json!({ "type": "merged_pr", "number": 6, "title": "Old",
+                "author": "ana", "author_kind": "user", "merged_at_ms": NOW, "landed": true,
+                "ci_on_branch": "pass", "ship": ship, "release": release, "reverted_by": by });
+            let text = xray_path_human(&meta, &[row], NOW) + "\n";
+            assert!(text.contains(want), "{want:?}: {text}");
+        }
         let text = xray_path_human(&meta, &rows, NOW);
         assert!(text.contains("#7 Fix · (unknown) · CI success"), "{text}");
         assert!(text.contains("#6 Old · (unknown) · merged"), "{text}");

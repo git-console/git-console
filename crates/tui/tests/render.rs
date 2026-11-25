@@ -1392,6 +1392,7 @@ mod merged_pr {
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -1483,6 +1484,40 @@ mod merged_pr {
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(merged(vec![row], None))));
         assert_eq!(colour_of(&h, "reverted by #4815"), 'm');
+    }
+
+    /// #662: the Landed line and the Journey give one answer: a reverted
+    /// change is in no release, and one whose revert was reverted is not
+    /// known. One reverted after its release is in that release.
+    #[test]
+    fn a_reverted_pr_is_in_no_release() {
+        use ngt_core::landed::RevertState;
+        let shown = |revert| {
+            let mut row = landed('a', Ci::Pass, tagged());
+            row.reverted_by = ngt_core::landed::RevertLink::Commit {
+                oid: "f".repeat(40),
+                pr: PrLink::Pr(4815),
+            };
+            row.revert = revert;
+            line(&opened_with(merged(vec![row], None)).screen(159, 50))
+        };
+        let words = shown(RevertState::Reverted);
+        assert!(
+            words.ends_with("CI ✓ passing · reverted by #4815"),
+            "{words}"
+        );
+        for not_known in [RevertState::RevertReverted, RevertState::UndoneNotKnown] {
+            let words = shown(not_known);
+            assert!(
+                words.ends_with("CI ✓ passing · ? reverted by #4815"),
+                "{words}"
+            );
+        }
+        let words = shown(RevertState::AfterRelease);
+        assert!(
+            words.ends_with("CI ✓ passing · in v2.101.0 · reverted by #4815"),
+            "{words}"
+        );
     }
 
     /// NEX-51: where a merged PR went, in GitHub's words; the CI and the
@@ -2184,6 +2219,35 @@ mod journey_line {
         facts.approvals.clear();
         facts.approvals_total = 0;
         assert_eq!(colour(merged), 'y', "merged without approval: warn");
+    }
+
+    /// #662: the Journey of a reverted change says so in place of its
+    /// release, in the issue view's words.
+    #[test]
+    fn a_reverted_change_has_no_release_in_the_journey() {
+        use ngt_core::landed::{Release, RevertState};
+        for (revert, want) in [
+            (RevertState::Reverted, "· reverted"),
+            (
+                RevertState::RevertReverted,
+                "· ? release not known (its merge was reverted, and the revert was reverted)",
+            ),
+            (
+                RevertState::NotKnown,
+                "· ? release not known (whether a later commit reverts its merge is not known)",
+            ),
+        ] {
+            let mut v = merged_red();
+            let l = v.landing.as_mut().unwrap();
+            l.commits[0].release = Release::Tag {
+                name: "v9.9.9".into(),
+                prerelease: false,
+            };
+            l.commits[0].revert = revert;
+            let words = words(&v, 120);
+            assert!(words.ends_with(want), "{words}");
+            assert!(!words.contains("v9.9.9"), "{words}");
+        }
     }
 
     /// A merged PR's CI on the default branch with no run, and a landing
@@ -16635,6 +16699,7 @@ mod landed_view {
             release,
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -17781,6 +17846,52 @@ mod landed_view {
             "{screen}"
         );
         assert!(!screen.contains("history not complete yet"), "{screen}");
+    }
+
+    /// #662: a reverted change is in no release: the RELEASE column, the
+    /// pane and the detail say `reverted`; one whose revert was reverted
+    /// is not known. `is:unreleased` and `is:released` leave it out.
+    #[test]
+    fn a_reverted_change_is_in_no_release() {
+        use ngt_core::landed::RevertState;
+        let shown = |revert, preview: bool, icons, cols| {
+            let mut h = opened(icons);
+            if !preview {
+                h = h.no_preview();
+            }
+            let mut f = feed();
+            f.rows[0].release = tag("v2.0.0", false);
+            f.rows[0].revert = revert;
+            h.app.update(&Update::Landed(Box::new(f)));
+            h.screen(cols, 50)
+        };
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let list = shown(RevertState::Reverted, false, icons, 200);
+            let row = list.lines().find(|l| l.contains("Fix the lock")).unwrap();
+            assert!(row.contains(" reverted   "), "{row}");
+            assert!(!list.contains("v2.0.0"), "{list}");
+            let pane = shown(RevertState::Reverted, true, icons, 200);
+            assert!(pane.contains(" Release reverted "), "{pane}");
+            let narrow = shown(RevertState::Reverted, false, icons, 80);
+            assert!(narrow.contains("lena-s · reverted"), "{narrow}");
+            let unknown = shown(RevertState::RevertReverted, false, icons, 200);
+            let row = unknown
+                .lines()
+                .find(|l| l.contains("Fix the lock"))
+                .unwrap();
+            assert!(row.contains("[retry; ? reverted]"), "{row}");
+            assert_eq!(row.matches("? reverted").count(), 2, "{row}");
+            // One reverted after its release: the column says the release.
+            let after = shown(RevertState::AfterRelease, false, icons, 200);
+            let row = after.lines().find(|l| l.contains("Fix the lock")).unwrap();
+            assert!(row.contains("[retry; reverted]"), "{row}");
+            assert!(row.contains("v2.0.0"), "{row}");
+            let pane = shown(RevertState::RevertReverted, true, icons, 200);
+            assert!(
+                pane.contains(" Release ? not known (its merge was reverted"),
+                "{pane}"
+            );
+        }
     }
 
     /// #664: the preview and the detail say that a bot wrote a landing, as
@@ -21807,6 +21918,7 @@ mod ci_board {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: Some(ngt_core::landed::PrFacts {
                 title: title.into(),
@@ -23363,6 +23475,7 @@ mod search_view {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -34407,6 +34520,11 @@ mod xray_path_view {
             } else {
                 RevertLink::None
             },
+            revert: if reverted {
+                ngt_core::landed::RevertState::Reverted
+            } else {
+                ngt_core::landed::RevertState::None
+            },
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
@@ -34736,13 +34854,73 @@ mod xray_path_view {
 
     /// NEX-285: a merged PR's landed CI in ngt's words, as the open PRs'
     /// and landed's: never core's short words (`fail`, `pass`).
+    /// #662: a release not known, a repo with none and a pre-release are
+    /// said; before, they read as nothing to say.
+    #[test]
+    fn every_placement_of_a_merged_pr_is_said() {
+        use ngt_core::landed::RevertState;
+        let pre = Release::Tag {
+            name: "v9.0.0-rc".into(),
+            prerelease: true,
+        };
+        for (release, revert, want) in [
+            (
+                Release::Unknown,
+                RevertState::None,
+                "CI passing · ? release",
+            ),
+            (
+                Release::NoReleases,
+                RevertState::None,
+                "CI passing · no releases",
+            ),
+            (pre.clone(), RevertState::None, "CI passing · v9.0.0-rcᵖ"),
+            (
+                pre.clone(),
+                RevertState::Reverted,
+                "CI passing · reverted by #7",
+            ),
+            (
+                pre.clone(),
+                RevertState::AfterRelease,
+                "CI passing · in v9.0.0-rcᵖ · reverted by #7",
+            ),
+            (
+                pre.clone(),
+                RevertState::RevertReverted,
+                "CI passing · ? reverted by #7",
+            ),
+            (
+                pre.clone(),
+                RevertState::UndoneNotKnown,
+                "CI passing · ? reverted by #7",
+            ),
+            (
+                Release::Unknown,
+                RevertState::ReleaseNotKnown,
+                "CI passing · ? reverted by #7",
+            ),
+            (pre, RevertState::NotKnown, "CI passing · ? release"),
+        ] {
+            let mut v = view();
+            let row = v.merged.rows[0].landed.as_mut().unwrap();
+            (row.ci, row.release, row.revert) = (Ci::Pass, release, revert);
+            row.reverted_by = match revert {
+                RevertState::None | RevertState::NotKnown => ngt_core::landed::RevertLink::None,
+                _ => ngt_core::landed::RevertLink::Commit {
+                    oid: "f".repeat(40),
+                    pr: PrLink::Pr(7),
+                },
+            };
+            let screen = shown_with(IconSet::Unicode, v).screen(200, 50);
+            assert!(screen.contains(want), "{want}\n{screen}");
+        }
+    }
+
     #[test]
     fn merged_prs_say_ci_in_ngts_words() {
         let screen = shown(IconSet::Unicode).screen(200, 50);
-        assert!(
-            screen.contains("CI failing · v2.4.0 · reverted"),
-            "{screen}"
-        );
+        assert!(screen.contains("CI failing · reverted"), "{screen}");
         assert!(screen.contains("CI running · not released"), "{screen}");
         assert!(!screen.contains("CI fail "), "{screen}");
     }
@@ -44873,6 +45051,8 @@ mod issues_view {
         invoice.ship = Ship::In {
             release: "v3.8.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         let mut spot = closed(
             issue("infra", 305, "Use spot instances for CI runners", 7 * DAY),
@@ -45169,6 +45349,8 @@ mod issues_view {
         other.ship = Ship::In {
             release: "v2.11.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         other.ship_at = Some(0);
         let mut reverted = closed(
@@ -45190,8 +45372,31 @@ mod issues_view {
         dropped.ship = Ship::In {
             release: "v3.8.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         vec![other, reverted, open_merged, dropped]
+    }
+
+    /// #662: a fix reverted after its release has both tags, also when the
+    /// issue was opened again.
+    #[test]
+    fn a_fix_reverted_after_its_release_has_both_tags() {
+        for state in [IssueState::Closed, IssueState::Open] {
+            let mut i = ship_rows().remove(1);
+            i.record.state = state;
+            i.record.state_reason = (state == IssueState::Closed).then_some(StateReason::Completed);
+            i.ship = Ship::In {
+                release: "v2.0".into(),
+                prerelease: false,
+                reverted_by: Some(("f".repeat(40), ngt_core::landed::PrLink::None)),
+                reverted_unknown: false,
+            };
+            let theme = Theme::new(IconSet::Unicode, false);
+            let screen = open_with(theme, vec![i], sync(MIN, None)).screen(200, 50);
+            assert!(screen.contains("[in v2.0] [reverted]"), "{screen}");
+            assert!(screen.contains("in v2.0 · reverted by fffffff"), "{screen}");
+        }
     }
 
     /// Review of NEX-422: the ship tag says only what shipped the issue.
@@ -47332,6 +47537,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention { days: Some(90) },
             pr_facts: None,
             size: None,
@@ -47386,6 +47592,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         i.ship = Ship::In {
             release: "v3.8.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         i.ship_at = Some(0);
         i.record.comments_total = Some(2);
@@ -47599,6 +47807,23 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         insta::assert_snapshot!(screen);
     }
 
+    /// #662: a fix reverted after its release is in that release, and the
+    /// Ship line says the revert beside it.
+    #[test]
+    fn a_fix_reverted_after_its_release_says_both() {
+        let mut p = released();
+        let Ship::In { reverted_by, .. } = &mut p.issue.ship else {
+            unreachable!()
+        };
+        *reverted_by = Some(("f".repeat(40), PrLink::Pr(1299)));
+        let screen = opened(IconSet::Unicode, p).screen(120, 34);
+        let ship = line_of(&screen, "Ship");
+        assert!(
+            ship.contains("in v3.8.0, released") && ship.contains("· reverted by #1299"),
+            "{screen}"
+        );
+    }
+
     /// A fix in another repo names that repo: in the Fix line and in the
     /// release it ships in.
     #[test]
@@ -47615,6 +47840,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         p.issue.ship = Ship::In {
             release: "v2.11.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         p.landing = None;
         let screen = opened(IconSet::Unicode, p).screen(120, 34);

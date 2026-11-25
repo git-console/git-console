@@ -590,11 +590,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -622,6 +622,22 @@
             "wait_from",
             "unknown_reason",
             "ci"
+          ],
+          "type": "object"
+        },
+        "CommitLink": {
+          "description": "A commit and its PR.",
+          "properties": {
+            "oid": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PrLink"
+            }
+          },
+          "required": [
+            "oid",
+            "pr"
           ],
           "type": "object"
         },
@@ -1663,11 +1679,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -1736,11 +1752,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -1952,6 +1968,19 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "PrLink": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/PrWord"
+            }
+          ],
+          "description": "A PR number, `\"direct\"` (no PR) or `\"unknown\"`."
+        },
         "PrStatus": {
           "properties": {
             "approvals": {
@@ -2154,6 +2183,13 @@
           ],
           "type": "object"
         },
+        "PrWord": {
+          "enum": [
+            "direct",
+            "unknown"
+          ],
+          "type": "string"
+        },
         "PushRange": {
           "description": "The PR's pushes from its last green run of a job to its first red one\n(NEX-386), from its versions (`xray pr`) and each head's runs.",
           "properties": {
@@ -2285,11 +2321,11 @@
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -2373,11 +2409,11 @@
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -2425,8 +2461,23 @@
                 "null"
               ]
             },
+            "reverted_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitLink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The commit that reverts the change, or one of a rebase merge's\ncommits (#662). With `done`, it landed after the release: that\nrelease holds the change, a later one may not. `null`: none stored,\nor `reverted_by_unknown`."
+            },
+            "reverted_by_unknown": {
+              "description": "Whether a commit reverts the change is not known: its landing is not\nknown, a commit that could do so was not read, or the release holds\nthe change and a later revert was itself reverted. `false`: it is\nknown, or the PR did not merge.",
+              "type": "boolean"
+            },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "tag": {
@@ -2437,7 +2488,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -2465,7 +2516,9 @@
             "wait_from",
             "unknown_reason",
             "tag",
-            "prerelease"
+            "prerelease",
+            "reverted_by",
+            "reverted_by_unknown"
           ],
           "type": "object"
         },
@@ -2625,11 +2678,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -5018,6 +5071,22 @@
     },
     "issue list": {
       "$defs": {
+        "CommitLink": {
+          "description": "A commit and its PR.",
+          "properties": {
+            "oid": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PrLink"
+            }
+          },
+          "required": [
+            "oid",
+            "pr"
+          ],
+          "type": "object"
+        },
         "Confidentiality": {
           "description": "In order of strictness.",
           "enum": [
@@ -5257,8 +5326,23 @@
             "repo": {
               "type": "string"
             },
+            "reverted_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitLink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `release`: the commit that reverts the fix, landed after that\nrelease (#662): the release holds the fix, a later one may not.\n`null`: no stored commit does, `reverted_by_unknown`, or `ship`\nalready says `reverted`."
+            },
+            "reverted_by_unknown": {
+              "description": "Whether a commit reverts the fix is not known: `ship` is `unknown`,\nor the release holds the fix and a commit that could revert it was\nnot read, or a later revert was itself reverted.",
+              "type": "boolean"
+            },
             "ship": {
-              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored landed commit reverts the merge of every merged PR read),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
+              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
               "type": "string"
             },
             "ship_pr": {
@@ -5269,7 +5353,7 @@
               ]
             },
             "ship_unknown": {
-              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\nor `revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known).",
+              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\n`revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known) or\n`revert_release_not_known` (a later commit reverts the merge;\nwhether a release held it before is not known).",
               "type": [
                 "string",
                 "null"
@@ -5351,6 +5435,8 @@
             "ship_pr",
             "release",
             "prerelease",
+            "reverted_by",
+            "reverted_by_unknown",
             "moved_to",
             "created_at_ms",
             "updated_at_ms",
@@ -5397,6 +5483,26 @@
             }
           ],
           "description": "A value, or `\"unknown\"`."
+        },
+        "PrLink": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/PrWord"
+            }
+          ],
+          "description": "A PR number, `\"direct\"` (no PR) or `\"unknown\"`."
+        },
+        "PrWord": {
+          "enum": [
+            "direct",
+            "unknown"
+          ],
+          "type": "string"
         },
         "Trust": {
           "description": "A trust label (NEX-82), in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",
@@ -6083,6 +6189,22 @@
     },
     "issue status": {
       "$defs": {
+        "CommitLink": {
+          "description": "A commit and its PR.",
+          "properties": {
+            "oid": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PrLink"
+            }
+          },
+          "required": [
+            "oid",
+            "pr"
+          ],
+          "type": "object"
+        },
         "Confidentiality": {
           "description": "In order of strictness.",
           "enum": [
@@ -6298,8 +6420,23 @@
             "repo": {
               "type": "string"
             },
+            "reverted_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitLink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `release`: the commit that reverts the fix, landed after that\nrelease (#662): the release holds the fix, a later one may not.\n`null`: no stored commit does, `reverted_by_unknown`, or `ship`\nalready says `reverted`."
+            },
+            "reverted_by_unknown": {
+              "description": "Whether a commit reverts the fix is not known: `ship` is `unknown`,\nor the release holds the fix and a commit that could revert it was\nnot read, or a later revert was itself reverted.",
+              "type": "boolean"
+            },
             "ship": {
-              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored landed commit reverts the merge of every merged PR read),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
+              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
               "type": "string"
             },
             "ship_pr": {
@@ -6310,7 +6447,7 @@
               ]
             },
             "ship_unknown": {
-              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\nor `revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known).",
+              "description": "Why `ship` is `unknown`: `not_read` (the closing PRs were not\nread), `more_than_read` (GitHub links more PRs than ngt read),\n`no_merge_commit` (GitHub gave none), `not_placed` (Landed's\nstore cannot place the merge commit: the repo is not in my world,\nor not read so far back), `revert_not_known` (whether a later\ncommit reverts the merge is not known), `revert_reverted` (a\nlater commit reverts the merge, and another reverts that revert)\n`revert_undone_not_known` (a later commit reverts the merge;\nwhether a commit after it undid that revert is not known) or\n`revert_release_not_known` (a later commit reverts the merge;\nwhether a release held it before is not known).",
               "type": [
                 "string",
                 "null"
@@ -6389,6 +6526,8 @@
             "ship_pr",
             "release",
             "prerelease",
+            "reverted_by",
+            "reverted_by_unknown",
             "fixes",
             "duplicate_of",
             "duplicate_of_unknown",
@@ -6526,6 +6665,26 @@
             }
           ],
           "description": "A value, or `\"unknown\"`."
+        },
+        "PrLink": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/PrWord"
+            }
+          ],
+          "description": "A PR number, `\"direct\"` (no PR) or `\"unknown\"`."
+        },
+        "PrWord": {
+          "enum": [
+            "direct",
+            "unknown"
+          ],
+          "type": "string"
         },
         "Trust": {
           "description": "A trust label (NEX-82), in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",
@@ -7742,7 +7901,7 @@
               "$ref": "#/$defs/Release"
             },
             "released_after_ms": {
-              "description": "How long after it landed its first release was published\n(NEX-313). `null` without a GitHub Release time: a tag of a repo\nwithout releases, an unreleased or unknown commit, or a release\npublished before the commit landed.",
+              "description": "How long after it landed its first release was published\n(NEX-313). `null` without a GitHub Release time: a tag of a repo\nwithout releases, a `ship` that is not `released` (#662: also a\nchange reverted before its release), or a release published before\nthe commit landed.",
               "format": "int64",
               "type": [
                 "integer",
@@ -7772,6 +7931,17 @@
                 }
               ],
               "description": "The commit this one reverts: `null` for none, `\"unknown\"` for a row\nstored before ngt read commit messages."
+            },
+            "ship": {
+              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
+              "type": "string"
+            },
+            "ship_unknown": {
+              "description": "Why `ship` is `unknown`: `not_placed`, `revert_not_known`,\n`revert_reverted`, `revert_undone_not_known` or\n`revert_release_not_known`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "size": {
               "anyOf": [
@@ -7807,6 +7977,8 @@
             "red",
             "reverts",
             "reverted_by",
+            "ship",
+            "ship_unknown",
             "pr_title",
             "pr_author",
             "pr_author_kind",
@@ -11489,11 +11661,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -11521,6 +11693,22 @@
             "wait_from",
             "unknown_reason",
             "ci"
+          ],
+          "type": "object"
+        },
+        "CommitLink": {
+          "description": "A commit and its PR.",
+          "properties": {
+            "oid": {
+              "type": "string"
+            },
+            "pr": {
+              "$ref": "#/$defs/PrLink"
+            }
+          },
+          "required": [
+            "oid",
+            "pr"
           ],
           "type": "object"
         },
@@ -11792,11 +11980,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -11848,11 +12036,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -12064,6 +12252,19 @@
             }
           ],
           "description": "A value, or `\"unknown\"`."
+        },
+        "PrLink": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/PrWord"
+            }
+          ],
+          "description": "A PR number, `\"direct\"` (no PR) or `\"unknown\"`."
         },
         "PrStatus": {
           "properties": {
@@ -12317,6 +12518,13 @@
           ],
           "type": "object"
         },
+        "PrWord": {
+          "enum": [
+            "direct",
+            "unknown"
+          ],
+          "type": "string"
+        },
         "Queue": {
           "description": "A PR's place in the merge queue.",
           "properties": {
@@ -12392,11 +12600,11 @@
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -12446,11 +12654,11 @@
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -12498,8 +12706,23 @@
                 "null"
               ]
             },
+            "reverted_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitLink"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The commit that reverts the change, or one of a rebase merge's\ncommits (#662). With `done`, it landed after the release: that\nrelease holds the change, a later one may not. `null`: none stored,\nor `reverted_by_unknown`."
+            },
+            "reverted_by_unknown": {
+              "description": "Whether a commit reverts the change is not known: its landing is not\nknown, a commit that could do so was not read, or the release holds\nthe change and a later revert was itself reverted. `false`: it is\nknown, or the PR did not merge.",
+              "type": "boolean"
+            },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "tag": {
@@ -12510,7 +12733,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -12538,7 +12761,9 @@
             "wait_from",
             "unknown_reason",
             "tag",
-            "prerelease"
+            "prerelease",
+            "reverted_by",
+            "reverted_by_unknown"
           ],
           "type": "object"
         },
@@ -12580,11 +12805,11 @@
               ]
             },
             "state": {
-              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release); `reverted`: a stored commit reverts\nthe change before any release, and nothing undid that (release;\n#662).",
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -15122,6 +15347,17 @@
                 }
               ]
             },
+            "ship": {
+              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
+              "type": "string"
+            },
+            "ship_unknown": {
+              "description": "Why `ship` is `unknown`: `not_placed`, `revert_not_known`,\n`revert_reverted`, `revert_undone_not_known` or\n`revert_release_not_known`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "title": {
               "type": "string"
             },
@@ -15145,6 +15381,8 @@
             "release",
             "reverts",
             "reverted_by",
+            "ship",
+            "ship_unknown",
             "trust"
           ],
           "type": "object"

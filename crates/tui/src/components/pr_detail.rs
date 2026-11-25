@@ -21,7 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
-use super::landed::{ci_label, release_words};
+use super::landed::{ci_label, placement_facts, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
 use super::text::{clean, fit, fit_middle, line_width, span_width, width, wrap_line};
@@ -1386,17 +1386,23 @@ impl PrDetailView {
             let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
             spans.push(Span::styled(format!(" ({})", names.join(", ")), t.alert));
         }
-        spans.push(Span::raw(" · "));
-        let (release, release_style) = release_words(&tip.release, t);
-        spans.push(Span::styled(release, release_style));
         // A rebase merge lands several commits; a revert can undo any.
-        if let Some(words) = l
+        let reverted = l
             .commits
             .iter()
-            .find_map(|c| super::landed::revert_words("reverted by", &c.reverted_by))
-        {
-            // A fact worth a look, not a doubt (NEX-231).
-            spans.push(Span::styled(format!(" · {words}"), t.notable));
+            .find_map(|c| super::landed::revert_words("reverted by", &c.reverted_by));
+        // Its place, and the revert: a fact worth a look, not a doubt
+        // (NEX-231), in its own tone (#662).
+        let placement = tip.placement();
+        let (_, style) = release_words(&placement, t);
+        let by = reverted.clone();
+        for fact in placement_facts(&placement, reverted, &t.icons, |p| release_words(p, t).0) {
+            let style = match &by {
+                Some(by) if fact.ends_with(by.as_str()) => t.notable,
+                _ => style,
+            };
+            spans.push(Span::raw(" · "));
+            spans.push(Span::styled(fact, style));
         }
         Line::from(spans)
     }
@@ -2219,6 +2225,7 @@ impl PrDetailView {
                 t.pending,
             )])),
             State::NoReleases => parts.push(Part::Said(vec![Span::styled("no releases", t.muted)])),
+            State::Reverted => parts.push(Part::Said(vec![Span::styled("reverted", t.notable)])),
             State::Unknown(why) => not_known(&mut parts, "release", why, String::new()),
             State::NotOnDefaultBranch => {}
         }

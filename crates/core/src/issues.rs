@@ -10,6 +10,7 @@ use ngt_proto::{AuthorKind, IssueId, IssueState, PrState, ReviewDecision};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{Cache, FetchResult, Label, RepoRecord};
+use crate::landed::{Placement, RevertLink};
 use crate::provider::{Hidden, Provider};
 use crate::session::{Clock, Failure, schedule};
 use crate::{Error, Result};
@@ -942,14 +943,23 @@ pub enum Ship {
     NoFix,
     /// The PRs that close it were all read, and none merged.
     NotMerged,
-    /// A stored release holds the fix's merge commit.
-    In { release: String, prerelease: bool },
+    /// A stored release holds the fix's merge commit. `reverted_by`: the
+    /// commit that reverts it and its PR; the revert came after the release
+    /// (#662).
+    In {
+        release: String,
+        prerelease: bool,
+        reverted_by: Option<(String, crate::landed::PrLink)>,
+        /// Whether a commit reverts it is not known: `reverted_by` is then
+        /// `None`.
+        reverted_unknown: bool,
+    },
     /// The repo has stored releases, and none holds the merge commit yet.
     NotReleased,
     /// The fix's repo makes no releases.
     NoReleases,
-    /// A stored landed commit of the fix's repo reverts the merge commit
-    /// (NEX-69's revert link): no release is placed for it.
+    /// A stored commit of the fix's repo reverts the merge commit (NEX-69's
+    /// revert link) before any release: no release holds it.
     Reverted,
     /// The fix merged, and the issue is open: GitHub closes an issue
     /// only on a merge into the default branch, or someone opened it
@@ -969,32 +979,15 @@ impl Ship {
     pub fn tagged(&self, standing: Standing) -> bool {
         let fixed = matches!(standing, Standing::Done | Standing::Closed);
         match self {
+            Self::Reverted
+            | Self::In {
+                reverted_by: Some(_),
+                ..
+            } => fixed || standing == Standing::Open,
             Self::In { .. } | Self::NotReleased => fixed,
-            Self::Reverted => fixed || standing == Standing::Open,
             _ => false,
         }
     }
-}
-
-/// Where Landed's store puts a fix's merge commit (NEX-422).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Landing {
-    /// A stored landed commit of the repo reverts it.
-    Reverted,
-    /// A stored landed commit reverts it, and another reverts that revert:
-    /// whether the change is in now is not known (second review of
-    /// NEX-422).
-    RevertReverted,
-    /// A stored landed commit reverts it, and a commit after that revert
-    /// on the stored chain has no landing whose revert link was read (or
-    /// the repo holds such landings): a revert of the revert may be
-    /// there, unseen (NEX-422 follow-up).
-    RevertUndoneNotKnown,
-    /// The store holds landed commits whose revert link was not read
-    /// (rows from before NEX-69): whether one reverts it is not known.
-    RevertNotKnown,
-    /// No stored landing reverts it: its first release.
-    Release(crate::landed::Release),
 }
 
 /// Why ngt does not know whether a fix shipped.
@@ -1015,13 +1008,16 @@ pub enum ShipUnknown {
     /// A later commit reverts the merge, and another reverts that revert.
     RevertReverted,
     /// A later commit reverts the merge; whether a commit after it undid
-    /// that revert is not known (a commit after the revert has no read
-    /// revert link).
+    /// that revert is not known (the message of a commit after the revert
+    /// was not read).
     RevertUndoneNotKnown,
+    /// A later commit reverts the merge; whether a release held it before
+    /// that is not known (its releases are not placed).
+    RevertReleaseNotKnown,
 }
 
 impl ShipUnknown {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::NotRead,
         Self::MoreThanRead,
         Self::NoMergeCommit,
@@ -1029,6 +1025,7 @@ impl ShipUnknown {
         Self::RevertNotKnown,
         Self::RevertReverted,
         Self::RevertUndoneNotKnown,
+        Self::RevertReleaseNotKnown,
     ];
 
     /// Its key in the JSON's `ship_unknown` (NEX-425).
@@ -1041,6 +1038,7 @@ impl ShipUnknown {
             Self::RevertNotKnown => "revert_not_known",
             Self::RevertReverted => "revert_reverted",
             Self::RevertUndoneNotKnown => "revert_undone_not_known",
+            Self::RevertReleaseNotKnown => "revert_release_not_known",
         }
     }
 
@@ -1054,6 +1052,9 @@ impl ShipUnknown {
             Self::RevertReverted => "its merge was reverted, and the revert was reverted",
             Self::RevertUndoneNotKnown => {
                 "its merge was reverted; whether a later commit undid the revert is not known"
+            }
+            Self::RevertReleaseNotKnown => {
+                "its merge was reverted; whether a release held it before is not known"
             }
         }
     }
@@ -1075,27 +1076,21 @@ fn merged_in_order(f: &Fixes) -> Vec<usize> {
 
 /// Whether the fix of an issue with closing PRs `fixes` shipped. `state`:
 /// the issue's own. `landing`: where Landed's store puts a merged PR's
-/// merge commit (a revert, or `landed::first_release`), asked only when
-/// there is one.
-pub fn ship_of(
-    fixes: Option<&Fixes>,
-    state: IssueState,
-    landing: impl FnMut(&FixPr, &str) -> Landing,
-) -> Ship {
-    ship_placed(fixes, state, landing).0
-}
-
-/// `ship_of`, and the place in `fixes.prs` of the PR whose merge decides
-/// it (`None`: no PR does). The first merged PR decides, unless a stored
-/// landing reverts its merge and another merged PR was read: a fix
-/// reverted and then landed again (second review of NEX-422). Then the
-/// next merged PR decides; a revert that was reverted itself, or one a
+/// merge commit, with the commit that reverts it, asked only when there is
+/// one.
+///
+/// With the place in `fixes.prs` of the PR whose merge decides it (`None`:
+/// no PR does). The first merged PR decides, unless a stored commit
+/// reverts its merge and another merged PR was read: a fix reverted and
+/// then landed again (second review of NEX-422). Then the next merged PR
+/// decides; with no other, a release that came before the revert has the
+/// fix (#662). A revert that was reverted itself, or one a
 /// later commit may have undone unseen, is not known: the next merged PR
 /// never decides as if the first were cleanly reverted.
 pub fn ship_placed(
     fixes: Option<&Fixes>,
     state: IssueState,
-    mut landing: impl FnMut(&FixPr, &str) -> Landing,
+    mut landing: impl FnMut(&FixPr, &str) -> (Placement, Option<RevertLink>),
 ) -> (Ship, Option<usize>) {
     use crate::landed::Release;
     let unknown = |why| (Ship::Unknown(why), None);
@@ -1116,8 +1111,10 @@ pub fn ship_placed(
     let Some(&first) = merged.first() else {
         return unknown(ShipUnknown::MoreThanRead);
     };
-    // The first merged PR whose merge no stored landing reverts.
+    // The first merged PR whose merge no stored commit reverts. Else the
+    // first one a release holds all the same: reverted after it (#662).
     let mut placed = None;
+    let mut shipped = None;
     for &at in &merged {
         let pr = &f.prs[at];
         let Some(oid) = pr.merge_oid.as_deref() else {
@@ -1125,40 +1122,50 @@ pub fn ship_placed(
             break;
         };
         match landing(pr, oid) {
-            Landing::Reverted => continue,
-            Landing::RevertReverted => {
+            (Placement::Reverted, _) => continue,
+            (Placement::RevertReverted, _) => {
                 return (Ship::Unknown(ShipUnknown::RevertReverted), Some(at));
             }
-            Landing::RevertUndoneNotKnown => {
+            (Placement::RevertUndoneNotKnown, _) => {
                 return (Ship::Unknown(ShipUnknown::RevertUndoneNotKnown), Some(at));
             }
-            other => {
-                placed = Some((at, Some(other)));
+            (other, Some(RevertLink::Commit { oid, pr })) => {
+                shipped.get_or_insert((at, Some((other, Some((oid, pr)), false))));
+            }
+            (other, link) => {
+                let unknown = link == Some(RevertLink::Unknown);
+                placed = Some((at, Some((other, None, unknown))));
                 break;
             }
         }
     }
     // Every merged PR's merge was reverted. A revert is news even for an
-    // issue opened again (often why).
-    let Some((at, landing)) = placed else {
+    // issue opened again (often why), also one after a release.
+    let reverted = placed.is_none();
+    let Some((at, landing)) = placed.or(shipped) else {
         return (Ship::Reverted, Some(first));
     };
-    if state == IssueState::Open {
+    if state == IssueState::Open && !reverted {
         return (Ship::MergedOpen, Some(at));
     }
     let ship = match landing {
         None => Ship::Unknown(ShipUnknown::NoMergeCommit),
-        Some(Landing::Reverted) => Ship::Reverted,
-        Some(Landing::RevertReverted) => Ship::Unknown(ShipUnknown::RevertReverted),
-        Some(Landing::RevertUndoneNotKnown) => Ship::Unknown(ShipUnknown::RevertUndoneNotKnown),
-        Some(Landing::RevertNotKnown) => Ship::Unknown(ShipUnknown::RevertNotKnown),
-        Some(Landing::Release(Release::Tag { name, prerelease })) => Ship::In {
-            release: name,
-            prerelease,
+        Some((placement, reverted_by, reverted_unknown)) => match placement {
+            Placement::Reverted => Ship::Reverted,
+            Placement::RevertReverted => Ship::Unknown(ShipUnknown::RevertReverted),
+            Placement::RevertUndoneNotKnown => Ship::Unknown(ShipUnknown::RevertUndoneNotKnown),
+            Placement::RevertReleaseNotKnown => Ship::Unknown(ShipUnknown::RevertReleaseNotKnown),
+            Placement::RevertNotKnown => Ship::Unknown(ShipUnknown::RevertNotKnown),
+            Placement::Release(Release::Tag { name, prerelease }) => Ship::In {
+                release: name,
+                prerelease,
+                reverted_by,
+                reverted_unknown,
+            },
+            Placement::Release(Release::NotYet) => Ship::NotReleased,
+            Placement::Release(Release::NoReleases) => Ship::NoReleases,
+            Placement::Release(Release::Unknown) => Ship::Unknown(ShipUnknown::NotPlaced),
         },
-        Some(Landing::Release(Release::NotYet)) => Ship::NotReleased,
-        Some(Landing::Release(Release::NoReleases)) => Ship::NoReleases,
-        Some(Landing::Release(Release::Unknown)) => Ship::Unknown(ShipUnknown::NotPlaced),
     };
     (ship, Some(at))
 }
@@ -1304,6 +1311,23 @@ impl Standing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ship_placed` with no revert after a release.
+    fn ship_placed(
+        fixes: Option<&Fixes>,
+        state: IssueState,
+        mut landing: impl FnMut(&FixPr, &str) -> Placement,
+    ) -> (Ship, Option<usize>) {
+        super::ship_placed(fixes, state, |pr, oid| (landing(pr, oid), None))
+    }
+
+    fn ship_of(
+        fixes: Option<&Fixes>,
+        state: IssueState,
+        landing: impl FnMut(&FixPr, &str) -> Placement,
+    ) -> Ship {
+        ship_placed(fixes, state, landing).0
+    }
 
     /// NEX-421: a tab lists issues: a PR query is refused, `is:issue` is
     /// added when missing, and the key is the normalized query.
@@ -1696,7 +1720,7 @@ mod tests {
         use crate::landed::Release;
         let closed = IssueState::Closed;
         let tag = || {
-            Landing::Release(Release::Tag {
+            Placement::Release(Release::Tag {
                 name: "v3.8.0".into(),
                 prerelease: false,
             })
@@ -1711,31 +1735,33 @@ mod tests {
             ship,
             Ship::In {
                 release: "v3.8.0".into(),
-                prerelease: false
+                prerelease: false,
+                reverted_by: None,
+                reverted_unknown: false,
             }
         );
         // The first merged PR's merge commit.
         assert_eq!(asked.take(), Some((3, format!("{:040x}", 3))));
         let only = fixes(vec![merged(2, 50)]);
         assert_eq!(
-            ship_of(Some(&only), closed, |_, _| Landing::Release(
+            ship_of(Some(&only), closed, |_, _| Placement::Release(
                 Release::NotYet
             )),
             Ship::NotReleased
         );
         assert_eq!(
-            ship_of(Some(&only), closed, |_, _| Landing::Release(
+            ship_of(Some(&only), closed, |_, _| Placement::Release(
                 Release::NoReleases
             )),
             Ship::NoReleases
         );
         assert_eq!(
-            ship_of(Some(&only), closed, |_, _| Landing::Release(
+            ship_of(Some(&only), closed, |_, _| Placement::Release(
                 Release::Unknown
             )),
             Ship::Unknown(ShipUnknown::NotPlaced)
         );
-        let never = |_: &FixPr, _: &str| -> Landing { panic!("no release is asked") };
+        let never = |_: &FixPr, _: &str| -> Placement { panic!("no release is asked") };
         assert_eq!(
             ship_of(None, closed, never),
             Ship::Unknown(ShipUnknown::NotRead)
@@ -1784,6 +1810,53 @@ mod tests {
         );
     }
 
+    /// #662: a fix reverted after its release ships in that release, also
+    /// for an issue opened again; a merged PR that no commit reverts goes
+    /// first, whichever merged first.
+    #[test]
+    fn a_release_before_the_revert_has_the_fix() {
+        use crate::landed::{PrLink, Release};
+        let by = ("f".repeat(40), PrLink::Pr(9));
+        let in_v1 = || {
+            Placement::Release(Release::Tag {
+                name: "v1".into(),
+                prerelease: false,
+            })
+        };
+        let link = || {
+            Some(RevertLink::Commit {
+                oid: by.0.clone(),
+                pr: by.1,
+            })
+        };
+        let shipped = Ship::In {
+            release: "v1".into(),
+            prerelease: false,
+            reverted_by: Some(by.clone()),
+            reverted_unknown: false,
+        };
+        let one = fixes(vec![merged(5, 10)]);
+        for state in [IssueState::Closed, IssueState::Open] {
+            assert_eq!(
+                super::ship_placed(Some(&one), state, |_, _| (in_v1(), link())),
+                (shipped.clone(), Some(0))
+            );
+            assert!(shipped.tagged(match state {
+                IssueState::Closed => Standing::Done,
+                IssueState::Open => Standing::Open,
+            }));
+        }
+        let two = fixes(vec![merged(6, 50), merged(5, 10)]);
+        let landing = |p: &FixPr, _: &str| match p.number {
+            5 => (in_v1(), link()),
+            _ => (Placement::Release(Release::NotYet), None),
+        };
+        assert_eq!(
+            super::ship_placed(Some(&two), IssueState::Closed, landing),
+            (Ship::NotReleased, Some(0))
+        );
+    }
+
     /// Second review of NEX-422: the first merged PR decides the ship
     /// unless its merge was reverted and another merged PR was read; then
     /// the next merged one, by merge time, decides. Every merge reverted
@@ -1795,8 +1868,8 @@ mod tests {
         let two = fixes(vec![merged(6, 50), merged(5, 10)]);
         // #5 merged first and was reverted; #6 landed the fix again.
         let landing = |p: &FixPr, _: &str| match p.number {
-            5 => Landing::Reverted,
-            _ => Landing::Release(Release::NotYet),
+            5 => Placement::Reverted,
+            _ => Placement::Release(Release::NotYet),
         };
         assert_eq!(
             ship_placed(Some(&two), closed, landing),
@@ -1806,7 +1879,7 @@ mod tests {
             ship_placed(Some(&two), IssueState::Open, landing),
             (Ship::MergedOpen, Some(0))
         );
-        let all = |_: &FixPr, _: &str| Landing::Reverted;
+        let all = |_: &FixPr, _: &str| Placement::Reverted;
         assert_eq!(
             ship_placed(Some(&two), closed, all),
             (Ship::Reverted, Some(1))
@@ -1815,7 +1888,7 @@ mod tests {
             ship_placed(Some(&two), IssueState::Open, all),
             (Ship::Reverted, Some(1))
         );
-        let undone = |_: &FixPr, _: &str| Landing::RevertReverted;
+        let undone = |_: &FixPr, _: &str| Placement::RevertReverted;
         assert_eq!(
             ship_placed(Some(&two), closed, undone),
             (Ship::Unknown(ShipUnknown::RevertReverted), Some(1))
@@ -1824,8 +1897,8 @@ mod tests {
         // does not decide as if #5 were cleanly reverted: not known, with
         // the words that say so.
         let maybe_undone = |p: &FixPr, _: &str| match p.number {
-            5 => Landing::RevertUndoneNotKnown,
-            _ => Landing::Release(Release::NotYet),
+            5 => Placement::RevertUndoneNotKnown,
+            _ => Placement::Release(Release::NotYet),
         };
         for state in [closed, IssueState::Open] {
             assert_eq!(
@@ -1870,7 +1943,7 @@ mod tests {
         use crate::landed::Release;
         let only = fixes(vec![merged(2, 50)]);
         let tag = || {
-            Landing::Release(Release::Tag {
+            Placement::Release(Release::Tag {
                 name: "v3.8.0".into(),
                 prerelease: false,
             })
@@ -1878,20 +1951,22 @@ mod tests {
         let closed = IssueState::Closed;
         let open = IssueState::Open;
         assert_eq!(
-            ship_of(Some(&only), closed, |_, _| Landing::Reverted),
+            ship_of(Some(&only), closed, |_, _| Placement::Reverted),
             Ship::Reverted
         );
         assert_eq!(
-            ship_of(Some(&only), open, |_, _| Landing::Reverted),
+            ship_of(Some(&only), open, |_, _| Placement::Reverted),
             Ship::Reverted
         );
         assert_eq!(ship_of(Some(&only), open, |_, _| tag()), Ship::MergedOpen);
         assert_eq!(
-            ship_of(Some(&only), open, |_, _| Landing::Release(Release::NotYet)),
+            ship_of(Some(&only), open, |_, _| Placement::Release(
+                Release::NotYet
+            )),
             Ship::MergedOpen
         );
         assert_eq!(
-            ship_of(Some(&only), closed, |_, _| Landing::RevertNotKnown),
+            ship_of(Some(&only), closed, |_, _| Placement::RevertNotKnown),
             Ship::Unknown(ShipUnknown::RevertNotKnown)
         );
         // An open issue whose fix did not merge is still "not merged".
@@ -1902,6 +1977,8 @@ mod tests {
         let shipped = Ship::In {
             release: "v3.8.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         for (standing, want) in [
             (Standing::Done, true),

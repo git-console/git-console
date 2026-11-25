@@ -2293,6 +2293,24 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A change reverted before its release no longer reads as released
+  (#662). The PR's journey, its Landed line, `pr status`, Landed, its
+  release heads and `:xray path` give the answer the issue view gives: its
+  release, `reverted`, or not known when a commit that could revert it was
+  not read. A change reverted after its release stays in that release,
+  with the revert beside it (`in v1.0 · reverted by #12`), also in the
+  issue view, which said only `reverted`, and also when a nightly with
+  both published first. A release cut from a branch after the revert, which
+  may hold a backport of it, reads not known. `xray path` prints the TUI's words. The message of every commit on
+  the default branch is read, so one that GitHub sent no event for leaves
+  no release unknown. `landed` and `merged_pr`
+  records have `ship` and `ship_unknown`; `release` stays. `:xray path`
+  now says a release it does not know, "no releases" and the pre-release
+  mark. `is:released` and `is:unreleased` leave out reverted changes.
+- The "main is red" alert reads what the badge reads (#662): a quiet
+  repo's red branch alerts however much lands elsewhere. A commit that is
+  red, runs again and is red again alerts once. A branch whose newest 20
+  commits all still run reads its state from an older commit.
 - The check before Viewed marks go out reads an expired token again, as
   the other writes do (NEX-441). It said only that the token was refused.
 - `ngt issue triage --repo R` says `not_found` when the last sync found no

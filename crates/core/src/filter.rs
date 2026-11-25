@@ -935,10 +935,11 @@ impl Fields for crate::cache::StoredIssue {
                 }
                 Ship::In { .. } => Some(value == "released"),
                 Ship::NotReleased => Some(value == "unreleased"),
-                Ship::NoFix | Ship::NotMerged | Ship::NoReleases => Some(false),
-                // A release may have shipped it before the revert, or
-                // before the issue opened again: not known.
-                Ship::Reverted | Ship::MergedOpen | Ship::Unknown(_) => None,
+                // Reverted: before any release, so none shipped it (#662).
+                Ship::NoFix | Ship::NotMerged | Ship::NoReleases | Ship::Reverted => Some(false),
+                // A release may have shipped it before the issue opened
+                // again: not known.
+                Ship::MergedOpen | Ship::Unknown(_) => None,
             },
             _ => None,
         }
@@ -1108,7 +1109,7 @@ impl Fields for crate::landed::LandedRow {
     }
 
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
-        use crate::landed::{Ci, PrLink, Release, RevertLink};
+        use crate::landed::{Ci, Placement, PrLink, Release, RevertLink};
         match (field, value) {
             ("kind", v) => Some(event_kind(&self.kind) == Some(v)),
             // NEX-262: as GitHub types the PR's author; unknown is neither.
@@ -1129,17 +1130,23 @@ impl Fields for crate::landed::LandedRow {
                     _ => false,
                 })
             }
-            ("is", "released") => match self.release {
-                Release::Tag { .. } => Some(true),
-                Release::NotYet | Release::NoReleases => Some(false),
-                Release::Unknown => None,
+            // By its placement (#662): a change reverted before any release
+            // is in none, and waits for none; one reverted after its release
+            // is in that release.
+            ("is", "released") => match self.placement() {
+                Placement::Release(Release::Tag { .. }) => Some(true),
+                Placement::Release(Release::NotYet | Release::NoReleases) | Placement::Reverted => {
+                    Some(false)
+                }
+                _ => None,
             },
             // Waits for a release (NEX-313): in none yet, in a repo that
             // makes them. A repo with no releases waits for none.
-            ("is", "unreleased") => match self.release {
-                Release::NotYet => Some(true),
-                Release::Tag { .. } | Release::NoReleases => Some(false),
-                Release::Unknown => None,
+            ("is", "unreleased") => match self.placement() {
+                Placement::Release(Release::NotYet) => Some(true),
+                Placement::Release(Release::Tag { .. } | Release::NoReleases)
+                | Placement::Reverted => Some(false),
+                _ => None,
             },
             ("is", "reverted" | "revert") => {
                 let link = if value == "reverted" {
@@ -2948,6 +2955,7 @@ mod tests {
             red: vec![],
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
+            revert: crate::landed::RevertState::None,
             retention: Retention { days: Some(90) },
             pr_facts: None,
             size: None,
@@ -3022,6 +3030,24 @@ mod tests {
         };
         assert_eq!(ids("is:reverted"), [1]);
         assert_eq!(ids("-is:reverted"), [2, 4]);
+        // #662: a reverted change is in no release and waits for none; one
+        // that may be reverted is on no side.
+        use crate::landed::RevertState;
+        for (revert, not_released) in [
+            (RevertState::Reverted, vec![1, 2]),
+            (RevertState::NotKnown, vec![2]),
+        ] {
+            let mut rows = rows.clone();
+            rows[0].revert = revert;
+            let ids = |line: &str| -> Vec<u64> {
+                query(&rows, line, |r: &LandedRow| {
+                    r.oid.trim_start_matches('0').parse().unwrap()
+                })
+            };
+            assert!(ids("is:released").is_empty());
+            assert_eq!(ids("-is:released"), not_released);
+            assert_eq!(ids("is:unreleased"), [2]);
+        }
         assert_eq!(ids("is:direct"), [2]);
         assert_eq!(ids("-is:direct"), [1, 4], "an unknown PR on no side");
         assert_eq!(ids("race"), [1], "the PR title");

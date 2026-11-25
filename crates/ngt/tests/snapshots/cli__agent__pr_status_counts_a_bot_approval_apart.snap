@@ -106,6 +106,8 @@ expression: v
         "release": {
           "at_ms": null,
           "prerelease": null,
+          "reverted_by": null,
+          "reverted_by_unknown": false,
           "state": "none",
           "tag": null,
           "unknown_reason": null,

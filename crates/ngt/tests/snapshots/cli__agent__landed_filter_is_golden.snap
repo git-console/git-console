@@ -42,6 +42,8 @@ expression: filtered
       "repo": "org/app",
       "reverted_by": null,
       "reverts": null,
+      "ship": "released",
+      "ship_unknown": null,
       "size": null,
       "trust": {
         "confidentiality": "public",
@@ -80,6 +82,8 @@ expression: filtered
       "repo": "org/app",
       "reverted_by": null,
       "reverts": null,
+      "ship": "released",
+      "ship_unknown": null,
       "size": null,
       "trust": {
         "confidentiality": "public",

@@ -59,7 +59,10 @@ fn release_words(r: &Value) -> String {
 /// released` and `reverted` (the row's tags); else nothing.
 fn ship_tag(r: &Value) -> Option<String> {
     match r["ship"].as_str()? {
-        "released" => Some(format!("in {}", release_words(r))),
+        "released" => Some(match crate::feeds::reverted_by(r) {
+            Some(_) => format!("in {}, reverted", release_words(r)),
+            None => format!("in {}", release_words(r)),
+        }),
         "unreleased" => Some("not released".into()),
         "reverted" if r["state_reason"] != "not_planned" && r["state_reason"] != "duplicate" => {
             Some("reverted".into())
@@ -75,7 +78,10 @@ fn ship_words(r: &Value) -> Option<String> {
     Some(match r["ship"].as_str()? {
         "no_fix" => return None,
         "not_merged" => "not merged".into(),
-        "released" => format!("in {}", release_words(r)),
+        "released" => match crate::feeds::reverted_by(r) {
+            Some(by) => format!("in {} · {by}", release_words(r)),
+            None => format!("in {}", release_words(r)),
+        },
         "unreleased" => format!("merged{in_repo}, not released"),
         "no_releases" => match ship_repo(r) {
             Some(p) => format!("merged; {p} makes no releases"),
@@ -531,7 +537,14 @@ mod tests {
                 "release": release, "prerelease": release.map(|_| false), "ship_pr": pr,
                 "ship_unknown": null })
         };
+        let mut after = row("released", "completed", Some("v1.0.0"), "org/app#10");
+        after["reverted_by"] = serde_json::json!({ "oid": "f".repeat(40), "pr": 12 });
         let cases = [
+            (
+                after,
+                Some("in v1.0.0 · reverted by #12"),
+                Some("in v1.0.0, reverted"),
+            ),
             (
                 row("reverted", "completed", None, "org/app#11"),
                 Some("merged, but its merge was reverted"),

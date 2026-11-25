@@ -600,8 +600,11 @@ back. A search that read every page and missed only the PRs that an
 organization hides (SAML SSO, OAuth-app rules) counts as complete here:
 a PR asked again after it left alerts (NEX-140). `r` in `:next` while such a round runs syncs with details right
 after it, and an open `:next` refreshes its searches and details at the focused
-30-second target. Each round keeps the existing cap of 30 PR details. `main_red` compares the newest landed commit of each
-repo over the last 30 days, so a quiet repo's first red alerts too. With `main_red` on, my world keeps syncing at the away pace
+30-second target. Each round keeps the existing cap of 30 PR details. `main_red` reads what the red-main badge and
+`:ci` read, by their rule (#662): the newest landed commit with settled CI
+among each repo's newest 20 of the last 30 days (200 when all 20 still
+run), so a quiet repo's first red alerts too. A commit that is red again
+after its CI ran again does not alert again. With `main_red` on, my world keeps syncing at the away pace
 (every 15 minutes). Both go on until no key came for 8 hours; then ngt
 waits for you, as it does without alerts after 30 minutes.
 

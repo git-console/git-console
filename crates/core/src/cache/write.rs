@@ -4691,6 +4691,7 @@ pub(super) fn record_landed(
     if let Some(b) = &l.chain_below {
         record_chain_below(&tx, repo, b)?;
     }
+    record_chain_reverts(&tx, repo, &l.reverts)?;
     match &l.frontier {
         crate::landed::Frontier::Keep => {}
         crate::landed::Frontier::Clear => {
@@ -4874,6 +4875,44 @@ fn record_chain_below(
         [repo],
     )
     .map_err(|e| Error::cache("reset release places below the chain", e))?;
+    Ok(())
+}
+
+/// Store the commit each chain commit reverts (#662, rule 90): from the
+/// messages the sync read, then from stored landings (a chain row can come
+/// after its landing, and a landing after its row).
+fn record_chain_reverts(
+    tx: &rusqlite::Transaction<'_>,
+    repo: i64,
+    reverts: &crate::landed::ChainReverts,
+) -> Result<()> {
+    let mut set = tx
+        .prepare_cached(
+            "UPDATE main_chain SET reverts_known = 1, reverts_oid = ?3
+             WHERE repo_db_id = ?1 AND oid = ?2 AND reverts_known <> 1",
+        )
+        .map_err(|e| Error::cache("prepare the chain's reverts", e))?;
+    if let Some(gone) = &reverts.gone {
+        tx.execute(
+            "UPDATE main_chain SET reverts_known = 2
+             WHERE repo_db_id = ?1 AND oid = ?2 AND reverts_known = 0",
+            params![repo, gone],
+        )
+        .map_err(|e| Error::cache("store a chain commit that is gone", e))?;
+    }
+    for (oid, reverts) in &reverts.read {
+        set.execute(params![repo, oid, reverts])
+            .map_err(|e| Error::cache(format!("store what chain commit {oid} reverts"), e))?;
+    }
+    tx.execute(
+        "UPDATE main_chain SET reverts_known = 1, reverts_oid = c.reverts_oid
+         FROM landed_commits c
+         WHERE main_chain.repo_db_id = ?1 AND main_chain.reverts_known <> 1
+           AND c.repo_db_id = main_chain.repo_db_id AND c.oid = main_chain.oid
+           AND c.reverts_known = 1",
+        [repo],
+    )
+    .map_err(|e| Error::cache("store the reverts of landed chain commits", e))?;
     Ok(())
 }
 

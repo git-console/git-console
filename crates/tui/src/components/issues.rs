@@ -1300,12 +1300,17 @@ fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
             Ship::In {
                 release,
                 prerelease,
+                reverted_by,
+                ..
             } => {
                 let pre = if *prerelease { t.icons.pre } else { "" };
                 // A fix in another repo ships in that repo's release.
                 let repo =
                     ship_repo(i).map_or(String::new(), |r| format!("{} ", clean(repos.shown(r))));
                 out.push((format!("in {repo}{}{pre}", clean(release)), t.good));
+                if reverted_by.is_some() {
+                    out.push(("reverted".into(), t.notable));
+                }
             }
             Ship::NotReleased => out.push(("not released".into(), t.notable)),
             Ship::Reverted => out.push(("reverted".into(), t.notable)),
@@ -1752,6 +1757,7 @@ pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'sta
             Ship::In {
                 release,
                 prerelease,
+                ..
             } => {
                 let pre = if *prerelease { " (pre-release)" } else { "" };
                 let repo = repo.as_ref().map_or(String::new(), |r| format!("{r} "));
@@ -1773,13 +1779,20 @@ pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'sta
         Ship::In {
             release,
             prerelease,
+            reverted_by,
+            ..
         } => {
             let pre = if *prerelease { " (pre-release)" } else { "" };
             let repo = repo.map_or(String::new(), |r| format!("{r} "));
-            vec![
+            let mut out = vec![
                 Span::styled(t.icons.ok, t.good),
                 Span::styled(format!(" in {repo}{}{pre}", clean(release)), t.good),
-            ]
+            ];
+            if let Some((oid, pr)) = reverted_by {
+                let by = super::landed::commit_words("reverted by", oid, *pr);
+                out.push(Span::styled(format!(" · {by}"), t.notable));
+            }
+            out
         }
         Ship::NotReleased => vec![Span::styled(
             format!("merged{in_repo}, not released"),

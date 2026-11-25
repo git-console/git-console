@@ -323,6 +323,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         Ship::In {
             release: name,
             prerelease,
+            ..
         } => {
             release = Some((name.clone(), *prerelease));
             // The publish time only from a landing placed in the same
@@ -546,6 +547,7 @@ mod tests {
                 red: vec![],
                 reverts: crate::landed::RevertLink::None,
                 reverted_by: crate::landed::RevertLink::None,
+                revert: crate::landed::RevertState::None,
                 retention: crate::ci::Retention { days: Some(90) },
                 pr_facts: None,
                 size: None,
@@ -765,6 +767,8 @@ mod tests {
         i.ship = Ship::In {
             release: "v1.2.0".into(),
             prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
         };
         i.ship_at = Some(0);
         let l = landing(

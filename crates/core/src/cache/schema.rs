@@ -2553,6 +2553,32 @@ ALTER TABLE workflow_runs ADD COLUMN failed_jobs TEXT
          OR (status = 'completed' AND jobs IS NOT NULL AND json_valid(failed_jobs)
              AND json_type(failed_jobs) = 'array'));
 "#,
+    // Step 90 (#662): the commit each commit of the stored chain reverts,
+    // from its message, as step 14 for landings. `reverts_known` 0: not
+    // read; 2: not read, and the host's repo has no such commit. The walk
+    // reads the message of every first parent, also of one no event landed (an event GitHub never sent, the commits below a
+    // force push's tip): without these columns each was a gap. Rows from
+    // before take their landing's. `main_chain_unread`: the gaps of a
+    // repo. `landed_reverts_unread`: the repos with a landing whose revert
+    // link was not read, asked by every landed read.
+    r#"
+ALTER TABLE main_chain ADD COLUMN reverts_known INTEGER NOT NULL DEFAULT 0
+  CHECK (reverts_known IN (0, 1, 2));
+ALTER TABLE main_chain ADD COLUMN reverts_oid TEXT
+  CHECK (reverts_oid IS NULL
+         OR (reverts_known = 1 AND length(reverts_oid) IN (40, 64)
+             AND reverts_oid NOT GLOB '*[^0-9a-f]*'));
+UPDATE main_chain SET reverts_known = 1, reverts_oid = c.reverts_oid
+  FROM landed_commits c
+  WHERE c.repo_db_id = main_chain.repo_db_id AND c.oid = main_chain.oid
+    AND c.reverts_known = 1;
+CREATE INDEX main_chain_unread ON main_chain (repo_db_id, seq)
+  WHERE reverts_known <> 1;
+CREATE INDEX main_chain_reverts ON main_chain (repo_db_id, reverts_oid)
+  WHERE reverts_oid IS NOT NULL;
+CREATE INDEX landed_reverts_unread ON landed_commits (repo_db_id)
+  WHERE reverts_known = 0;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

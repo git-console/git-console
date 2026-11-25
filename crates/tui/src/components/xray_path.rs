@@ -11,6 +11,7 @@ use crossterm::event::KeyCode;
 use ngt_core::cache::PrSummary;
 use ngt_core::complete::Values;
 use ngt_core::grammar::PrTarget;
+use ngt_core::landed::{Placement, Release, RevertLink};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::path::{Ask, PathKind, State, Verdict, View};
@@ -31,6 +32,7 @@ use crate::event::AppEvent;
 use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::subject::{PrAt, Subject};
+use crate::theme::Icons;
 
 pub const NAME: &str = "path";
 
@@ -722,26 +724,33 @@ impl PathView {
 
     /// A merged PR's facts from landed (landed's words, never core's,
     /// NEX-285), and whether it was reverted.
-    fn merged_facts(r: &ngt_core::xray::path::MergedRow, now_ms: i64) -> (String, bool) {
+    fn merged_facts(
+        r: &ngt_core::xray::path::MergedRow,
+        now_ms: i64,
+        icons: &Icons,
+    ) -> (String, bool) {
         let mut facts = Vec::new();
         match &r.landed {
             Some(l) => {
                 facts.push(format!("CI {}", super::landed::ci_word(l.ci_at(now_ms))));
-                match &l.release {
-                    ngt_core::landed::Release::Tag { name, .. } => facts.push(clean(name)),
-                    ngt_core::landed::Release::NotYet => facts.push("not released".into()),
-                    _ => {}
-                }
-                if matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }) {
-                    facts.push("reverted".into());
-                }
+                let by = super::landed::revert_words("reverted by", &l.reverted_by);
+                facts.extend(super::landed::placement_facts(
+                    &l.placement(),
+                    by,
+                    icons,
+                    |p| match p {
+                        Placement::Release(Release::NotYet) => "not released".into(),
+                        p => super::landed::placement_text(p, 40, icons),
+                    },
+                ));
             }
             None => facts.push("CI not known".into()),
         }
+        // A known revert, also one that may be undone.
         let reverted = r
             .landed
             .as_ref()
-            .is_some_and(|l| matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }));
+            .is_some_and(|l| matches!(l.reverted_by, RevertLink::Commit { .. }));
         (facts.join(" · "), reverted)
     }
 
@@ -751,6 +760,7 @@ impl PathView {
     fn widest(v: &View) -> Widest {
         let now = v.read_at_ms;
         let author = |login: Option<&str>, kind| width(&super::text::author_label(login, kind).0);
+        let icons = Icons::for_set(ngt_core::config::IconSet::Unicode);
         let mut w = Widest::default();
         let mut take = |number: u64, facts: String, author: usize| {
             w.number = w.number.max(format!("#{number}").len());
@@ -774,7 +784,8 @@ impl PathView {
         for r in &v.merged.rows {
             take(
                 r.pr.number,
-                Self::merged_facts(r, now).0,
+                // A pre-release's longer ascii mark gives way in the title.
+                Self::merged_facts(r, now, &icons).0,
                 author(r.pr.author.as_deref(), r.pr.author_kind),
             );
         }
@@ -945,7 +956,7 @@ impl PathView {
             }
             Row::Merged(i) => {
                 let r = &v.merged.rows[i];
-                let (facts, reverted) = Self::merged_facts(r, ctx.now_ms);
+                let (facts, reverted) = Self::merged_facts(r, ctx.now_ms, &t.icons);
                 self.pr_row(
                     Span::raw(" "),
                     r.pr.number,

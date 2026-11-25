@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use crate::events::{EventPage, FeedRow};
-use crate::landed::{Ci, Feed, LandedRow, PrLink, RedWorkflow, Release};
+use crate::landed::{Ci, Feed, LandedRow, Placement, PrLink, RedWorkflow, Release};
 use crate::records::{
     self as r, ActivityRecord, Confidentiality, Integrity, LandedRecord, NextRecord, OrUnknown,
     PrStatusRecord, RerunRecord, SearchRecord, SyncRecord, Trust, Visibility, WriteRecord, value,
@@ -218,6 +218,8 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "red",
             "reverts",
             "reverted_by",
+            "ship",
+            "ship_unknown",
             "pr_title",
             "pr_author",
             "pr_author_kind",
@@ -499,6 +501,8 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         red: row.red.iter().map(red).collect(),
         reverts: revert(&row.reverts),
         reverted_by: revert(&row.reverted_by),
+        ship: row.placement().key(),
+        ship_unknown: row.placement().unknown().map(|w| w.key()),
         pr_title: row.pr_facts.as_ref().map(|f| clean(&f.title)),
         pr_author: row
             .pr_facts
@@ -542,11 +546,15 @@ fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> 
     match link {
         crate::landed::RevertLink::Unknown => Some(OrUnknown::UNKNOWN),
         crate::landed::RevertLink::None => None,
-        crate::landed::RevertLink::Commit { oid, pr: p } => Some(OrUnknown::Known(r::CommitLink {
-            oid: oid.clone(),
-            pr: pr(*p),
-        })),
+        crate::landed::RevertLink::Commit { oid, pr: p } => {
+            Some(OrUnknown::Known(commit_link((oid.clone(), *p))))
+        }
     }
+}
+
+/// A commit and its PR.
+pub(crate) fn commit_link((oid, p): (String, PrLink)) -> r::CommitLink {
+    r::CommitLink { oid, pr: pr(p) }
 }
 
 /// "Is main green?": per repo, its newest landed commit and the CI on it,
@@ -1861,6 +1869,8 @@ fn journey_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Journey {
             stage: stage(Kind::Release),
             tag: release.map(|(tag, _)| clean(tag)),
             prerelease: release.map(|(_, pre)| *pre),
+            reverted_by: j.reverted_by.clone().map(commit_link),
+            reverted_by_unknown: j.reverted_by_unknown,
         },
     }
 }
@@ -1982,6 +1992,7 @@ mod tests {
                 pr: PrLink::Pr(41),
             },
             reverted_by: crate::landed::RevertLink::Unknown,
+            revert: crate::landed::RevertState::NotKnown,
             retention: crate::ci::Retention::default(),
             pr_facts: Some(crate::landed::PrFacts {
                 title: "Fix\u{202e} the race".into(),
@@ -2030,6 +2041,7 @@ mod tests {
                     "red_since_ms": null,
                 }],
                 "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
+                "ship": "unknown", "ship_unknown": "revert_not_known",
                 "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
@@ -3174,6 +3186,7 @@ pub fn xray_path_records(
     for row in &m.rows {
         let pr = &row.pr;
         let l = row.landed.as_ref();
+        let placement = l.map(|l| l.placement());
         out.push(value(R::MergedPr(Box::new(XrayPathMergedPr {
             pr: format!("{}#{}", clean(&view.ask.repo), pr.number),
             number: pr.number,
@@ -3192,6 +3205,12 @@ pub fn xray_path_records(
             }),
             reverts: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverts)),
             reverted_by: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverted_by)),
+            ship: placement.as_ref().map_or("unknown", Placement::key),
+            ship_unknown: match &placement {
+                Some(p) => p.unknown(),
+                None => Some(crate::issues::ShipUnknown::NotPlaced),
+            }
+            .map(|w| w.key()),
             trust,
         }))));
     }
@@ -5523,6 +5542,7 @@ mod golden {
             red: vec![],
             reverts,
             reverted_by: crate::landed::RevertLink::None,
+            revert: crate::landed::RevertState::None,
             retention: crate::ci::Retention::default(),
             pr_facts: None,
             size: None,

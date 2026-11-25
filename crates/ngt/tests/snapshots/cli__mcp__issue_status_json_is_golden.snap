@@ -49,6 +49,8 @@ expression: status
       "prerelease": null,
       "release": null,
       "repo": "astral-sh/uv",
+      "reverted_by": null,
+      "reverted_by_unknown": true,
       "ship": "unknown",
       "ship_pr": "astral-sh/uv#22581",
       "ship_unknown": "not_placed",

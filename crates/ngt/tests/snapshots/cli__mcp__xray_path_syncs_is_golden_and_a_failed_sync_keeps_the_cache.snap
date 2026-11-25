@@ -69,6 +69,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens: review fixes (round 2)",
       "trust": {
         "confidentiality": "public",
@@ -93,6 +95,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens: capture `auth_invocation` telemetry on `login` and `refresh`",
       "trust": {
         "confidentiality": "public",
@@ -117,6 +121,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens: add `prefer_expiring_credentials` config option",
       "trust": {
         "confidentiality": "public",
@@ -141,6 +147,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens: rename `--short-lived` flag to `--expiring`",
       "trust": {
         "confidentiality": "public",
@@ -165,6 +173,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens: review fixes across the stack",
       "trust": {
         "confidentiality": "public",
@@ -189,6 +199,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens (3/7): short-lived login, refresh, and git credential path",
       "trust": {
         "confidentiality": "public",
@@ -213,6 +225,8 @@ expression: synced
       "release": "unknown",
       "reverted_by": "unknown",
       "reverts": "unknown",
+      "ship": "unknown",
+      "ship_unknown": "not_placed",
       "title": "Refreshable tokens (1/7): foundation credential model, storage migration, and file lock",
       "trust": {
         "confidentiality": "public",
