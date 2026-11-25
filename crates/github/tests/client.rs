@@ -12618,6 +12618,10 @@ mod triage_send {
             sent.issues[0].refresh_failed.is_some(),
             "the read after the send failed"
         );
+        assert_eq!(
+            sent.issues[0].updated, "2026-11-17T11:44:37Z",
+            "as the prepare step saw it, so the next one says it changed"
+        );
         assert!(
             sent.issues[0].inverse.is_empty(),
             "no inverse after a lost answer"

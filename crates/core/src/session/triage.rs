@@ -91,10 +91,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         for item in items {
             let writes = crate::triage::ordered(item.writes);
             match cache
-                .stage_triage(item.id.clone(), item.seen_updated, writes, now)
+                .stage_triage(
+                    item.id.clone(),
+                    item.seen_updated.clone(),
+                    writes.clone(),
+                    now,
+                )
                 .await
             {
-                Ok(before) => done.push((item.id, before)),
+                Ok(before) => done.push(crate::triage::StagedNow {
+                    id: item.id,
+                    before,
+                    seen_updated: item.seen_updated,
+                    writes,
+                }),
                 Err(e) => {
                     let message = super::logged("cannot stage the decision", &e);
                     let told = self.send(Update::TriageStaged(done)).await;

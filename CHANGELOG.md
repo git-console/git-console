@@ -2276,6 +2276,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `u` after a send in the Triage tab stages the inverse of a close and a
+  lock (#684): the closed issue is not in the queue any more, and the
+  inverse was lost without a word. The dialog after a send takes `u`
+  too. The inverse takes back only what was sent, so a label another
+  person added stays; what it cannot take back is said. A second `u`, or
+  a failure to stage it, keeps it. The empty queue names the first tab of
+  the config, not "Assigned".
 - Long text wraps faster in every view (#744). ngt measured the row it
   built again for each word; it now adds each word's cells. A paragraph
   of 70 KB with non-ASCII text wrapped in 15 ms at 80 columns and in

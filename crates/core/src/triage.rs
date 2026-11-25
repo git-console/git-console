@@ -1197,33 +1197,6 @@ impl Write {
             Self::Unlock => "unlock".into(),
         }
     }
-
-    /// The decision that takes this write back, once sent: a comment and
-    /// a transfer have none.
-    pub fn inverse(&self) -> Option<Self> {
-        Some(match self {
-            Self::AddLabels { names } => Self::RemoveLabels {
-                names: names.clone(),
-            },
-            Self::RemoveLabels { names } => Self::AddLabels {
-                names: names.clone(),
-            },
-            Self::Assign { logins } => Self::Unassign {
-                logins: logins.clone(),
-            },
-            Self::Unassign { logins } => Self::Assign {
-                logins: logins.clone(),
-            },
-            Self::Close { .. } => Self::Reopen,
-            Self::Lock => Self::Unlock,
-            Self::Unlock => Self::Lock,
-            Self::Comment { .. }
-            | Self::SetType { .. }
-            | Self::Reopen
-            | Self::Transfer { .. }
-            | Self::Minimize { .. } => return None,
-        })
-    }
 }
 
 /// The writes of one staged decision, in the order they are sent: a
@@ -1267,6 +1240,17 @@ pub fn fill(template: &str, reporter: Option<&str>, repo: &str, duplicate: Optio
 pub struct Stage {
     pub id: IssueId,
     pub seen_updated: String,
+    pub writes: Vec<Write>,
+}
+
+/// A decision the session staged: the one it replaced, and what it staged,
+/// so each view knows an inverse it holds too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedNow {
+    pub id: IssueId,
+    pub before: Option<Staged>,
+    pub seen_updated: String,
+    /// As `ordered`.
     pub writes: Vec<Write>,
 }
 
@@ -2003,8 +1987,16 @@ pub struct SentIssue {
     pub reference: String,
     /// Each step in words, with its outcome.
     pub steps: Vec<(String, Outcome)>,
-    /// The decision that takes back what was sent (`u` stages it).
+    /// The decision that takes back the steps sent (`u` stages it).
     pub inverse: Vec<Write>,
+    /// What of them it does not take back, in words; empty without an
+    /// inverse.
+    pub stays: Vec<&'static str>,
+    /// The issue's `updatedAt` (verbatim) after the send, as the read
+    /// after it gave it; when that read failed, as the prepare step saw
+    /// it, so the next one says that the issue changed. Never empty: the
+    /// issue's row can be gone from the queue by then (#684).
+    pub updated: String,
     /// The read after the send failed: the row is from before it.
     pub refresh_failed: Option<String>,
 }

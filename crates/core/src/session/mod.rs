@@ -293,7 +293,7 @@ pub enum Update {
     TriageFailed(String),
     /// A decision was staged on these issues: each with the decision it
     /// replaced, for undo.
-    TriageStaged(Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>),
+    TriageStaged(Vec<crate::triage::StagedNow>),
     /// The saved replies for a decision's comment: the config's, then
     /// the viewer's on GitHub; `error`: why GitHub's were not read.
     TriageReplies {

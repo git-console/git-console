@@ -24,7 +24,7 @@ const SEP: &str = " · ";
 pub const SCOPE: Hint = ("S", "changes the scope");
 
 /// A line in place of rows: what is so, then the keys that help.
-pub fn says(text: &str, hints: &[Hint], t: &Theme) -> Line<'static> {
+pub fn says(text: &str, hints: &[(&'static str, &str)], t: &Theme) -> Line<'static> {
     let mut spans = vec![Span::styled(format!("   {}", clean(text)), t.muted)];
     for (key, does) in hints {
         spans.push(Span::styled(SEP, t.muted));

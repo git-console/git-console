@@ -17,7 +17,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::session::{Command, Update};
 use ngt_core::triage::{
     Batch, CloseWhy, Known, Lane, Minimize, Outcome, Queue, Reply, RepoState, Row, Sent, Staged,
-    Who, Write,
+    StagedNow, Who, Write,
 };
 use ngt_proto::IssueId;
 use ratatui::Frame;
@@ -541,7 +541,7 @@ pub struct TriageTab {
     marks: HashSet<IssueId>,
     /// Decisions staged here, last on top: each issue and the decision
     /// it replaced. A decision on marked rows is one step.
-    undo: Vec<Vec<(IssueId, Option<Staged>)>>,
+    undo: Vec<Step>,
     /// The row to select when the next queue comes (after a decision:
     /// the next row, never the top).
     follow: Option<IssueId>,
@@ -553,7 +553,19 @@ pub struct TriageTab {
     memory: HashMap<&'static str, String>,
     /// Inverses of the last sent decisions: `u` stages one when nothing
     /// staged here is left to take back.
-    inverse: Vec<(IssueId, String, Vec<Write>)>,
+    inverse: Vec<Inverse>,
+    /// The inverse on its way to the stage: back in `inverse` when the
+    /// session could not stage it (#684).
+    staging: Option<Inverse>,
+    /// Why the last inverse was not staged: the banner says it until `u`
+    /// is tried again.
+    not_staged: Option<(IssueId, String)>,
+    /// The inverses staged, for what they leave: the confirm says it while
+    /// the decision still holds one of their writes.
+    stays: HashMap<IssueId, Inverse>,
+    /// The first tab's title, when it is another tab: where the empty
+    /// queue points.
+    first_tab: Option<String>,
     note: Option<Message>,
     edit: Option<EditFor>,
     pane: super::preview::Preview,
@@ -566,6 +578,43 @@ pub struct TriageTab {
     only: Option<IssueId>,
     /// A decision on `only` was staged: its confirm opens next.
     confirm: bool,
+}
+
+/// A decision that takes back a sent one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Inverse {
+    id: IssueId,
+    /// The issue's `updatedAt` after the send.
+    updated: String,
+    writes: Vec<Write>,
+    /// What of the sent decision it does not take back.
+    stays: Vec<&'static str>,
+}
+
+impl Inverse {
+    /// The session staged this one, for this view or another on the stack.
+    fn is(&self, d: &StagedNow) -> bool {
+        self.id == d.id
+            && self.updated == d.seen_updated
+            && ngt_core::triage::ordered(self.writes.clone()) == d.writes
+    }
+}
+
+/// One step `u` takes back: the decisions before it, and the inverse it
+/// staged, which `u` offers again then (review of #734).
+#[derive(Debug, Clone)]
+struct Step {
+    items: Vec<(IssueId, Option<Staged>)>,
+    inverse: Option<Inverse>,
+}
+
+impl Step {
+    fn of(items: Vec<(IssueId, Option<Staged>)>) -> Self {
+        Self {
+            items,
+            inverse: None,
+        }
+    }
 }
 
 impl Default for TriageTab {
@@ -594,6 +643,10 @@ impl TriageTab {
             replies_for: None,
             memory: HashMap::new(),
             inverse: Vec::new(),
+            staging: None,
+            not_staged: None,
+            stays: HashMap::new(),
+            first_tab: None,
             note: None,
             edit: None,
             pane: super::preview::Preview::default(),
@@ -651,8 +704,15 @@ impl TriageTab {
     /// Another account: nothing of the old one stays.
     pub fn reset(&mut self) {
         let read_only = self.read_only;
+        let first_tab = self.first_tab.take();
         *self = Self::new();
         self.read_only = read_only;
+        self.first_tab = first_tab;
+    }
+
+    /// The first tab's title, for the empty queue's next step.
+    pub fn set_first_tab(&mut self, title: &str) {
+        self.first_tab = Some(title.to_owned());
     }
 
     pub fn set_viewer(&mut self, viewer: Option<&str>) {
@@ -961,26 +1021,29 @@ impl TriageTab {
     /// of the last sent one.
     fn undo(&mut self) -> Action {
         if let Some(step) = self.undo.pop() {
-            let again = step.iter().any(|(_, b)| b.is_some());
+            let again = step.items.iter().any(|(_, b)| b.is_some());
             self.note = Some(Message::info(if again {
                 "took back the decision; the one before is staged again".to_owned()
             } else {
                 "took back the decision".to_owned()
             }));
-            self.follow = step.first().map(|(id, _)| id.clone());
-            return Action::Send(Command::TriageUnstage { items: step });
+            self.follow = step.items.first().map(|(id, _)| id.clone());
+            self.inverse.extend(step.inverse);
+            return Action::Send(Command::TriageUnstage { items: step.items });
         }
-        if let Some((id, updated, writes)) = self.inverse.pop() {
-            let words: Vec<String> = writes.iter().map(Write::words).collect();
-            self.note = Some(Message::info(format!(
-                "staged the inverse: {}; w sends it",
-                words.join(" \u{b7} ")
-            )));
+        // One at a time: the session answers the one on its way first.
+        if self.staging.is_some() {
+            return Action::Consumed;
+        }
+        if let Some(inverse) = self.inverse.pop() {
+            // Said once the session staged it.
+            self.staging = Some(inverse.clone());
+            self.not_staged = None;
             return Action::Send(Command::TriageStage {
                 items: vec![ngt_core::triage::Stage {
-                    id,
-                    seen_updated: updated,
-                    writes,
+                    id: inverse.id,
+                    seen_updated: inverse.updated,
+                    writes: inverse.writes,
                 }],
             });
         }
@@ -1639,7 +1702,7 @@ impl TriageTab {
             writes.clear();
         }
         if writes.is_empty() {
-            self.undo.push(vec![(id.clone(), Some(staged))]);
+            self.undo.push(Step::of(vec![(id.clone(), Some(staged))]));
             self.note = Some(Message::info(
                 "dropped the decision; u stages it again".to_owned(),
             ));
@@ -1967,7 +2030,7 @@ impl TriageTab {
                     KeyCode::Char('d') if !changed.is_empty() => {
                         let id = changed[choice.min(changed.len() - 1)].clone();
                         let staged = self.row_of(&id).and_then(|r| r.staged.clone());
-                        self.undo.push(vec![(id.clone(), staged)]);
+                        self.undo.push(Step::of(vec![(id.clone(), staged)]));
                         self.note = Some(Message::info(
                             "dropped the decision; u stages it again".to_owned(),
                         ));
@@ -1995,6 +2058,10 @@ impl TriageTab {
             }
             Send::Done(_) | Send::Refused(_) => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'n') => Action::Consumed,
+                // The dialog closes: the staged inverse shows in STAGED.
+                KeyCode::Char('u') if matches!(&s, Send::Done(sent) if self.offers(sent)) => {
+                    self.undo()
+                }
                 _ => {
                     self.dialog = Some(Dialog::Send(s));
                     Action::Consumed
@@ -2029,20 +2096,101 @@ impl TriageTab {
         }
     }
 
+    /// The session staged nothing: the inverse on its way is kept, and
+    /// the tab says so (#684).
+    fn unstaged_inverse(&mut self, done: &[StagedNow]) -> bool {
+        let Some(item) = self.staging.take_if(|_| done.is_empty()) else {
+            return false;
+        };
+        let why = self.not_staged_words(None);
+        self.note = Some(Message::failure(why.clone()));
+        // In the issue view no banner, and no `u` for it.
+        if self.only.is_none() {
+            self.not_staged = Some((item.id.clone(), why));
+        }
+        self.inverse.push(item);
+        true
+    }
+
+    /// The session said just now that it staged no inverse, not yet why.
+    fn unstaged_now(&self) -> bool {
+        (self.not_staged.as_ref()).is_some_and(|(_, w)| *w == self.not_staged_words(None))
+    }
+
+    /// In the issue view `u` is no key: it says what is so.
+    fn not_staged_words(&self, why: Option<&str>) -> String {
+        let why = why.map(|w| format!(": {}", clean(w))).unwrap_or_default();
+        let next = match self.only {
+            Some(_) => "nothing went to GitHub",
+            None => "u tries again",
+        };
+        format!("the inverse was not staged{why}; {next}")
+    }
+
+    /// An inverse of this send is still here: `u` in its dialog stages it.
+    fn offers(&self, sent: &Sent) -> bool {
+        self.undo.is_empty()
+            && self.inverse.last().is_some_and(|x| {
+                (sent.issues.iter())
+                    .any(|i| i.id == x.id && i.updated == x.updated && i.inverse == x.writes)
+            })
+    }
+
     pub fn update(&mut self, event: &Update) {
         match event {
             Update::TriageQueue(q) => self.set_queue(q.clone()),
+            // Why, right after it: a later failure is another one.
+            Update::TriageFailed(why) if self.unstaged_now() => {
+                let why = self.not_staged_words(Some(why));
+                self.note = Some(Message::failure(why.clone()));
+                if let Some((_, words)) = &mut self.not_staged {
+                    *words = why;
+                }
+            }
             Update::TriageFailed(why) => {
                 self.failed = Some(why.clone());
                 self.note = Some(Message::failure(format!("{}: {}", "triage", clean(why))));
             }
+            Update::TriageStaged(done) if self.unstaged_inverse(done) => {}
             Update::TriageStaged(done) if !done.is_empty() => {
-                self.undo.push(done.clone());
-                self.inverse.clear();
+                let ours = (self.staging).take_if(|x| done.iter().any(|d| x.is(d)));
+                // Staged from another view on the stack: this one holds the
+                // same inverse (review of #734).
+                let inverse = ours.clone().or_else(|| {
+                    let at = (self.inverse.iter()).position(|x| done.iter().any(|d| x.is(d)))?;
+                    Some(self.inverse.remove(at))
+                });
+                self.undo.push(Step {
+                    items: (done.iter())
+                        .map(|d| (d.id.clone(), d.before.clone()))
+                        .collect(),
+                    inverse: inverse.clone(),
+                });
+                self.not_staged = None;
+                if let Some(x) = ours {
+                    let words: Vec<String> = x.writes.iter().map(Write::words).collect();
+                    // In the issue view its confirm is on screen next.
+                    let next = match self.only {
+                        Some(_) => "",
+                        None => "; w sends it",
+                    };
+                    self.note = Some(Message::info(format!(
+                        "staged the inverse: {}{next}",
+                        words.join(" \u{b7} ")
+                    )));
+                    self.follow = Some(x.id);
+                }
+                match inverse {
+                    // The other sent decisions keep their inverses.
+                    Some(x) => {
+                        self.stays.insert(x.id.clone(), x);
+                    }
+                    None => self.inverse.clear(),
+                }
                 if self
                     .only
                     .as_ref()
-                    .is_some_and(|id| done.iter().any(|(d, _)| d == id))
+                    .is_some_and(|id| done.iter().any(|d| d.id == *id))
                 {
                     self.confirm = true;
                 }
@@ -2074,13 +2222,20 @@ impl TriageTab {
             Update::TriageSent(sent) => {
                 if sent.done {
                     for i in &sent.issues {
+                        if i.steps
+                            .iter()
+                            .any(|(_, o)| !matches!(o, Outcome::NotSent(_)))
+                        {
+                            self.stays.remove(&i.id);
+                        }
                         if !i.inverse.is_empty() {
-                            let updated = self
-                                .row_of(&i.id)
-                                .map(|r| r.issue.record.host_updated_at.clone())
-                                .unwrap_or_default();
-                            self.inverse
-                                .push((i.id.clone(), updated, i.inverse.clone()));
+                            self.not_staged = None;
+                            self.inverse.push(Inverse {
+                                id: i.id.clone(),
+                                updated: i.updated.clone(),
+                                writes: i.inverse.clone(),
+                                stays: i.stays.clone(),
+                            });
                         }
                     }
                     self.undo.clear();
@@ -2258,7 +2413,12 @@ impl TriageTab {
         let on = |style: Style| t.surface.patch(style);
         let failed = self.failed_repos();
         if failed.is_empty() {
-            return None;
+            // Only while it is the next thing `u` does.
+            return (self.not_staged.as_ref())
+                .filter(|(id, _)| {
+                    self.undo.is_empty() && self.inverse.last().is_some_and(|x| x.id == *id)
+                })
+                .map(|(_, why)| super::form::banner(why, t));
         }
         Some(
             Line::from(Span::styled(
@@ -2424,7 +2584,7 @@ impl TriageTab {
         let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
         let mut out = Vec::new();
         let line = |s: String, style: Style| Line::styled(format!("   {s}"), style);
-        let says = |s: &str, hints: &[super::form::Hint]| super::form::says(s, hints, t);
+        let says = |s: &str, hints: &[(&'static str, &str)]| super::form::says(s, hints, t);
         if q.triaged() == 0 {
             match synced {
                 None if q.unknown_repos > 0 || q.repos.is_empty() => {
@@ -2514,10 +2674,15 @@ impl TriageTab {
             ));
         }
         out.push(Line::raw(""));
-        out.push(says(
-            "Next",
-            &[("1", "shows Assigned"), (":next", "shows your reviews")],
-        ));
+        // The first tab as the config names it (#684); with the Triage tab
+        // alone there is none.
+        let first = (self.first_tab.as_ref()).map(|t| format!("shows {}", clean(t)));
+        let mut next = Vec::new();
+        if let Some(first) = &first {
+            next.push(("1", first.as_str()));
+        }
+        next.push((":next", "shows your reviews"));
+        out.push(says("Next", &next));
         out
     }
 
@@ -2551,7 +2716,7 @@ impl TriageTab {
                     "Not read again: last read open {}. Open it with o to see.",
                     ago(now, row.open_at_ms)
                 ),
-                Known::Left => "It closed, moved or was deleted since you decided.".into(),
+                Known::Left => "Not open now: it closed, moved or was deleted.".into(),
                 _ => "GitHub updated it since ngt read it: who spoke last is not known.".into(),
             };
             lines.extend(padded(&Line::styled(words, t.warn), cols));
@@ -3067,6 +3232,16 @@ impl TriageTab {
                     for note in &i.notes {
                         wrap_into(&format!("       {note}"), t.notable, &mut lines);
                     }
+                    let held = |x: &&Inverse| x.writes.iter().any(|w| i.writes.contains(w));
+                    if let Some(x) = (self.stays.get(&i.id)).filter(held)
+                        && !x.stays.is_empty()
+                    {
+                        wrap_into(
+                            &format!("       not taken back: {}", x.stays.join(", ")),
+                            t.notable,
+                            &mut lines,
+                        );
+                    }
                     if let Some(what) = &i.changed {
                         let pos = changed.iter().position(|c| **c == i.id).unwrap_or(0);
                         let state = if kept.contains(&i.id) {
@@ -3186,14 +3361,24 @@ impl TriageTab {
                     lines.push(Line::raw(""));
                     wrap_into(&format!("Stopped: {why}"), t.warn, &mut lines);
                 }
-                if sent.issues.iter().any(|i| !i.inverse.is_empty()) {
+                let mut keys = vec![("esc", "close")];
+                if self.offers(sent) {
                     lines.push(Line::raw(""));
                     lines.push(Line::styled(
                         " u stages the inverse of a sent decision",
                         t.muted,
                     ));
+                    // `u` stages the last one: what stays, for each of them.
+                    for i in sent.issues.iter().rev().filter(|i| !i.stays.is_empty()) {
+                        wrap_into(
+                            &format!(" not taken back on {}: {}", i.reference, i.stays.join(", ")),
+                            t.notable,
+                            &mut lines,
+                        );
+                    }
+                    keys.insert(0, ("u", "undo"));
                 }
-                ("Sent".into(), vec![("esc", "close")], lines, None)
+                ("Sent".into(), keys, lines, None)
             }
         }
     }

@@ -422,6 +422,10 @@ impl IssuesView {
         } else {
             tabs
         };
+        let mut triage = super::triage::TriageTab::new();
+        if let Some(first) = tabs.first() {
+            triage.set_first_tab(&first.title);
+        }
         tabs.push(ngt_core::triage::tab());
         Self {
             tabs,
@@ -463,7 +467,7 @@ impl IssuesView {
             body: RefCell::new(None),
             wait: super::status::Wait::default(),
             size: Cell::new((0, 0)),
-            triage: super::triage::TriageTab::new(),
+            triage,
         }
     }
 

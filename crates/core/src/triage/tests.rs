@@ -419,8 +419,92 @@ fn a_comment_goes_before_the_close() {
             "lock as spam"
         ]
     );
-    assert_eq!(writes[2].inverse(), Some(Write::Reopen));
-    assert_eq!(writes[0].inverse(), None, "a comment cannot be taken back");
+}
+
+/// What takes the steps back, and what stays (review of #734).
+#[test]
+fn the_steps_sent_are_taken_back() {
+    use crate::issue_writes::{CloseReason, DuplicateFacts, Named, RepoFacts, Step};
+    let back = super::send::taken_back;
+    let named = |n: &str| {
+        vec![Named {
+            id: format!("ID_{n}"),
+            name: n.into(),
+        }]
+    };
+    let names = |n: &str| vec![n.to_owned()];
+    let close = |duplicate| Step::Close {
+        reason: CloseReason::NotPlanned,
+        duplicate,
+    };
+    let comment = Step::Comment {
+        body: "Thanks".into(),
+    };
+    let hide = |c: &str| Step::Minimize {
+        comment: c.into(),
+        classifier: Minimize::Spam,
+    };
+    let all = [
+        comment.clone(),
+        Step::SetType(named("Bug").remove(0)),
+        Step::AddLabels(named("bug")),
+        Step::RemoveLabels(named("triage")),
+        Step::AddAssignees(named("ann")),
+        Step::RemoveAssignees(named("bo")),
+        close(None),
+        Step::Lock,
+        hide("a"),
+        hide("b"),
+    ];
+    assert_eq!(
+        back(&all),
+        (
+            vec![
+                Write::RemoveLabels {
+                    names: names("bug")
+                },
+                Write::AddLabels {
+                    names: names("triage")
+                },
+                Write::Unassign {
+                    logins: names("ann")
+                },
+                Write::Assign {
+                    logins: names("bo")
+                },
+                Write::Reopen,
+                Write::Unlock,
+            ],
+            vec!["the comment", "the type", "the hidden comments"]
+        )
+    );
+    let (inverse, stays) = back(&[close(Some(DuplicateFacts {
+        node_id: "I_1".into(),
+        full_name: "o/r".into(),
+        number: 1,
+    }))]);
+    assert_eq!(inverse, [Write::Reopen]);
+    assert!(stays[0].starts_with("the duplicate mark"), "{stays:?}");
+    assert_eq!(back(&[Step::Unlock]).0, [Write::Lock]);
+    // Nothing to take back: nothing is offered, and nothing is said.
+    assert_eq!(back(&[comment]), (vec![], vec![]));
+    assert_eq!(back(&[Step::Reopen, Step::Unlock]), (vec![], vec![]));
+    let moved = Step::Transfer {
+        to: RepoFacts {
+            db_id: 2,
+            node_id: "R_2".into(),
+            full_name: "o/other".into(),
+            owner: "o".into(),
+            is_private: false,
+            viewer_permission: None,
+            has_issues: true,
+            archived: false,
+        },
+    };
+    assert_eq!(
+        back(&[moved, Step::AddLabels(named("x"))]),
+        (vec![], vec![])
+    );
 }
 
 /// Labels are found by name without case and a leading `~`; a template

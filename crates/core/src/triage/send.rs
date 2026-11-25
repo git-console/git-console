@@ -181,7 +181,52 @@ fn plan_of(writes: &[Write], ctx: &Context) -> Result<(Vec<Step>, Vec<String>, V
     Ok((steps, lines, notes))
 }
 
-/// The newest comment after `since_ms`, in words: who, as what, when.
+/// The decision that takes back the steps sent, and what of them it does
+/// not take back, in words. From the steps, not the decision: a label or
+/// an assignee that was there before the send is in no step, and stays
+/// (review of #734). None for a reopen (a second close would be a new
+/// decision) and a transfer (the issue is another one then).
+pub(super) fn taken_back(steps: &[Step]) -> (Vec<Write>, Vec<&'static str>) {
+    if (steps.iter()).any(|s| matches!(s, Step::Reopen | Step::Transfer { .. })) {
+        return Default::default();
+    }
+    let names = |l: &[issue_writes::Named]| l.iter().map(|n| n.name.clone()).collect();
+    let mut inverse = Vec::new();
+    let mut stays = Vec::new();
+    for s in steps {
+        let mut stay = |words| {
+            if !stays.contains(&words) {
+                stays.push(words);
+            }
+        };
+        match s {
+            Step::AddLabels(l) => inverse.push(Write::RemoveLabels { names: names(l) }),
+            Step::RemoveLabels(l) => inverse.push(Write::AddLabels { names: names(l) }),
+            Step::AddAssignees(l) => inverse.push(Write::Unassign { logins: names(l) }),
+            Step::RemoveAssignees(l) => inverse.push(Write::Assign { logins: names(l) }),
+            Step::Close { duplicate, .. } => {
+                inverse.push(Write::Reopen);
+                if duplicate.is_some() {
+                    stay("the duplicate mark (whether GitHub drops it is not known)");
+                }
+            }
+            Step::Lock => inverse.push(Write::Unlock),
+            Step::Unlock => inverse.push(Write::Lock),
+            Step::Comment { .. } => stay("the comment"),
+            Step::SetType(_) => stay("the type"),
+            Step::Minimize { .. } => stay("the hidden comments"),
+            Step::Reopen | Step::Transfer { .. } => {}
+        }
+    }
+    if inverse.is_empty() {
+        stays.clear();
+    }
+    (inverse, stays)
+}
+
+/// What changed after `since_ms`, in words: who closed it, else the
+/// newest comment, who, as what, when. A close before `since_ms` is what
+/// the decision saw.
 fn what_changed(
     detail: &crate::issues::IssueDetailRecord,
     since_ms: i64,
@@ -189,7 +234,7 @@ fn what_changed(
 ) -> Option<String> {
     use crate::text::clean;
     let i = &detail.issue;
-    if i.state == ngt_proto::IssueState::Closed {
+    if i.state == ngt_proto::IssueState::Closed && i.closed_at_ms > Some(since_ms) {
         let by = i
             .closer
             .as_ref()
@@ -300,10 +345,12 @@ pub async fn prepare<P: Provider>(
             let started = clock();
             item.changed = Some(match provider.issue_detail(&ctx.issue.node_id).await {
                 Ok(detail) => {
-                    let words =
-                        what_changed(&detail, s.decided_at_ms, clock()).unwrap_or_else(|| {
-                            format!("updated on GitHub at {}", ctx.issue.updated_at)
-                        });
+                    // From what the decision saw: an inverse is staged
+                    // any time after the send it takes back.
+                    let since = crate::time::parse_ms(&s.seen_updated).unwrap_or(s.decided_at_ms);
+                    let words = what_changed(&detail, since, clock()).unwrap_or_else(|| {
+                        format!("updated on GitHub at {}", ctx.issue.updated_at)
+                    });
                     if let Err(e) = cache
                         .record_issue_detail(started, detail, Some(s.issue.clone()))
                         .await
@@ -427,7 +474,9 @@ pub async fn send<P: Provider>(
                         )
                     })
                     .collect(),
+                updated: plan.updated.clone(),
                 inverse: Vec::new(),
+                stays: Vec::new(),
                 refresh_failed: None,
             });
             progress(&sent);
@@ -528,20 +577,22 @@ pub async fn send<P: Provider>(
             tracing::warn!("cannot store the ask: {}", e.log_text());
         }
         // What was sent, taken back as a new decision (`u`).
-        let inverse: Vec<Write> = plan
-            .writes
-            .iter()
-            .filter(|_| all_sent)
-            .filter_map(Write::inverse)
-            .collect();
+        let (inverse, stays) = match all_sent {
+            true => taken_back(&plan.steps),
+            false => Default::default(),
+        };
+        let mut updated = plan.updated.clone();
         let refresh_failed = if tried {
             let started = clock();
             match provider.issue_detail(&plan.node_id).await {
-                Ok(d) => cache
-                    .record_issue_detail(started, d, Some(plan.id.clone()))
-                    .await
-                    .err()
-                    .map(|e| e.to_string()),
+                Ok(d) => {
+                    updated.clone_from(&d.issue.host_updated_at);
+                    cache
+                        .record_issue_detail(started, d, Some(plan.id.clone()))
+                        .await
+                        .err()
+                        .map(|e| e.to_string())
+                }
                 Err(e) => Some(e.to_string()),
             }
         } else {
@@ -552,6 +603,8 @@ pub async fn send<P: Provider>(
             reference,
             steps: plan.lines.iter().cloned().zip(outcomes).collect(),
             inverse,
+            stays,
+            updated,
             refresh_failed,
         });
         progress(&sent);

@@ -605,8 +605,8 @@ A key decides at once; nothing goes to GitHub until the user sends.
    back with the error. A rate-limit error stops the rest, a permission
    error the rest of its repo, and the dialog says which writes were not
    sent.
-5. **After.** Each sent decision offers its inverse (reopen, remove the
-   label, unmark the duplicate) as a new staged decision.
+5. **After.** Each sent decision offers its inverse (reopen, unlock,
+   the labels and assignees it changed) as a new staged decision.
 
 In the issue view the same keys stage one decision, and its confirm
 shows at once.
@@ -800,8 +800,27 @@ the evidence:
   the claim: the row shows in MAY HAVE GONE OUT · CHECK GITHUB, never as
   staged; no batch takes it, and `k` cannot keep it. Enter lists its
   writes, `D` drops it, and a new decision replaces it. After a send,
-  `u` stages the inverse of the last sent decision (a comment and a
-  transfer have none).
+  `u` stages the inverse of the last sent decision, also from the dialog,
+  which offers it only when its own send left one (#684).
+- **The inverse** takes back the steps sent, not the decision: a label or
+  an assignee that was there before the send is in no step, and stays. A
+  comment, a type (`SetType`) and hidden comments (`Minimize`) are not
+  taken back, and whether a reopen drops the duplicate mark is not known:
+  the dialog and the undo's confirm name them. A decision that reopens
+  (`Reopen`) or transfers has no inverse, and neither has one that only
+  comments, sets the type or hides. The issue need not be in the queue
+  any more (a close takes it out): the inverse carries the `updatedAt`
+  the read after the send gave, so `w` holds it after a change made
+  since, and names who closed it or the newest comment after that time,
+  never the close it takes back. When that read failed, it carries the one before the
+  send, and `w` holds it. `u` again takes the staged inverse back and
+  keeps it. One that could not be staged is kept, and the tab says so and
+  why while `u` would try it again. The inverses live in memory only: a
+  new decision drops those that are not staged, and so does a quit. The
+  confirm names what a staged inverse leaves while the decision still
+  holds one of its writes, also in the Triage tab when the issue view
+  staged it; after a quit it does not.
+- **The empty queue** points to the first tab by its name in the config.
 - **Local state.** "Needs info" sent from `i` is stored
   (`issue_triage_asked`), so rule 2 holds without the repo's label.
 
