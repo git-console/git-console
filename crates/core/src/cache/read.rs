@@ -27,9 +27,9 @@ pub struct PrDetailsView {
     /// Workflows that wait for a maintainer's approval on this head
     /// (NEX-89). `None`: not read for this head, or not countable.
     pub waiting: Option<u64>,
-    /// A section sync reads `waiting` for this head now (NEX-154): rows
-    /// show before that read ends. Never stored; only the session sets it.
-    pub checking_waiting: bool,
+    /// Why `waiting` does not say whether workflows wait on this head
+    /// (#658): `NotChecked` or `NotCounted`. `None`: it does.
+    pub waiting_not_known: Option<crate::ci::Why>,
     /// The head commit's date; `None` when not known.
     pub head_at_ms: Option<i64>,
     /// How long the repo keeps CI history.
@@ -111,14 +111,15 @@ impl PrDetailsView {
     /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
     /// than the repo keeps CI history is unknown, not "none".
     /// Workflows that wait for approval make "passing" or "no checks"
-    /// "expected": their checks never ran (NEX-89).
+    /// "expected": their checks never ran (NEX-89). With no answer about
+    /// them for this head, passing and "no checks" are unknown (#658).
     pub fn ci(&self, now_ms: i64) -> crate::ci::CiNow {
         use crate::ci::{CiNow, Why};
         match self.ci_state {
             _ if !self.ci_known => CiNow::Unknown(Why::NotRead),
             Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
-            Some(CiState::Success) | None if self.checking_waiting && self.waiting.is_none() => {
-                CiNow::Unknown(Why::Checking)
+            Some(CiState::Success) | None if self.waiting_not_known.is_some() => {
+                CiNow::Unknown(self.waiting_not_known.unwrap_or(Why::NotChecked))
             }
             Some(s) => CiNow::Known(Some(s)),
             None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
@@ -209,8 +210,8 @@ pub struct SyncStatus {
     pub next_allowed_at_ms: Option<i64>,
     /// PRs the last good fetch could not see (NEX-63).
     pub hidden: Option<crate::provider::Hidden>,
-    /// Why the last read of waiting workflows failed (NEX-104). A PR's
-    /// "passing" may then hide a workflow that waits for approval.
+    /// Why the last read of waiting workflows failed (NEX-104). Rows not
+    /// read then stay "not checked" (#658).
     pub waiting_error: Option<String>,
     /// Why the last read of when my reviews were asked failed (NEX-261).
     /// Rows not read since their update then show no wait.
@@ -582,6 +583,26 @@ impl PrDetailView {
     }
 }
 
+/// Whether the approval check (NEX-89) answered for the head of the row
+/// `p` and for the CI the row shows (#658): the check found the same
+/// rollup. A read right after a push can come before GitHub made the
+/// suites, and one that found another rollup says nothing of this one: a
+/// workflow just approved has none waiting and did not run yet. Only a
+/// row that keeps a rollup GitHub no longer gives (NEX-75) takes a check
+/// that found none: the list read none after it saw the state, and the
+/// check came after that state too. One rule for what shows and what is
+/// due.
+macro_rules! approval_answered {
+    () => {
+        "(p.waiting_head = p.head_sha
+          AND (p.waiting_rollup = CASE WHEN p.ci_known = 0 THEN 'unknown'
+                                       ELSE coalesce(p.ci_state, 'none') END
+               OR (p.waiting_rollup = 'none' AND p.ci_state IS NOT NULL
+                   AND p.ci_at_ms < p.detail_fetched_at_ms
+                   AND p.waiting_at_ms >= p.ci_at_ms)))"
+    };
+}
+
 /// A PR row as the reads take it. `$body` is the PR's body from
 /// `pr_bodies` (no row: empty), or `NULL` for a read that drops the
 /// body: a list of agent PRs holds megabytes of it.
@@ -613,7 +634,10 @@ macro_rules! pr_columns {
       WHERE s.pr_pk = p.pk AND s.head_oid = p.head_sha AND s.review_oid = p.my_review_oid
         AND s.updated_ms = p.updated_at_ms),
     (SELECT json_array(l.read_ms, json(l.links_json)) FROM issue_links l
-      WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms)"
+      WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms),
+    CASE WHEN ",
+            approval_answered!(),
+            " THEN 1 ELSE 0 END"
         )
     };
 }
@@ -623,7 +647,7 @@ const COLUMNS: &str =
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
 /// column comes next.
-const COLUMN_COUNT: usize = 48;
+const COLUMN_COUNT: usize = 49;
 
 pub(super) fn section(
     conn: &Connection,
@@ -1064,11 +1088,7 @@ pub(super) fn sync_status_of(conn: &Connection, scope: &str) -> Result<Option<Sy
     }))
 }
 
-/// A section's sync status and rows. A row seen after the section's last
-/// stored sync (or with no sync yet) comes from a walk that did not end
-/// (its pages, NEX-169, NEX-220): its waiting workflows may not be read,
-/// so a passing rollup not read for its head says "checking", never
-/// passing (NEX-89).
+/// A section's sync status and rows.
 fn section_rows(
     conn: &Connection,
     host: &Host,
@@ -1076,14 +1096,7 @@ fn section_rows(
     limit: usize,
 ) -> Result<(Option<SyncStatus>, Vec<PrSummary>)> {
     let sync = sync_status(conn, section_key)?;
-    let mut prs = list_section(conn, host, section_key, limit)?;
-    let synced = sync.as_ref().and_then(|s| s.last_synced_at_ms);
-    for p in &mut prs {
-        let walked = synced.is_none_or(|at| p.seen_ms.is_some_and(|seen| seen > at));
-        if let Some(d) = p.details.as_mut().filter(|_| walked) {
-            d.checking_waiting = true;
-        }
-    }
+    let prs = list_section(conn, host, section_key, limit)?;
     Ok((sync, prs))
 }
 
@@ -4066,40 +4079,52 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
     .map_err(|e| Error::cache("read event state", e))
 }
 
-/// Node IDs of a section's open PRs whose waiting workflows are due
-/// (NEX-89): never read for this head, still waiting, or read before
-/// GitHub's rollup changed (a read right after a push can come before
-/// GitHub made the suites). Most recently updated first.
+/// A section's PRs whose waiting workflows are due (NEX-89), at most
+/// `limit`. First the heads whose shown CI is not known without the read
+/// (#658), most recently updated first. Then the open heads that still
+/// wait, and those whose rollup shows as it is, the one not read for the
+/// longest first, so a section of many waiting heads reads all in turn.
 pub(super) fn waiting_due(
     conn: &Connection,
     host: &Host,
     section_key: &str,
     limit: usize,
-) -> Result<Vec<(String, PrId)>> {
-    conn.prepare(
-        "SELECT p.node_id, p.repo_db_id, p.number FROM section_members m
-         JOIN pull_requests p ON p.pk = m.pr_pk
-         WHERE m.section_key = ?1 AND p.state = 'open' AND p.head_sha IS NOT NULL
-           AND (p.waiting_head IS NOT p.head_sha OR p.waiting_count > 0
-                OR p.waiting_rollup IS NOT CASE WHEN p.ci_known = 0 THEN 'unknown'
-                                                ELSE coalesce(p.ci_state, 'none') END)
-         ORDER BY p.ci_known = 1 AND coalesce(p.ci_state, 'success') = 'success' DESC,
-                  p.updated_at_ms DESC, p.pk
-         LIMIT ?2",
-    )
+) -> Result<Vec<super::WaitingDue>> {
+    conn.prepare_cached(concat!(
+        "SELECT node_id, repo_db_id, number, hides, head_sha FROM (
+           SELECT p.pk, p.node_id, p.repo_db_id, p.number, p.updated_at_ms, p.head_sha,
+                  p.waiting_at_ms, p.state = 'open' AS open, p.waiting_count > 0 AS waits,
+                  coalesce(",
+        approval_answered!(),
+        ", 0) AS answered,
+                  p.ci_known = 1 AND coalesce(p.ci_state, 'success') = 'success'
+                  AND NOT coalesce(",
+        approval_answered!(),
+        ", 0) AS hides
+           FROM section_members m JOIN pull_requests p ON p.pk = m.pr_pk
+           WHERE m.section_key = ?1 AND p.head_sha IS NOT NULL)
+         WHERE hides OR (open AND (NOT answered OR waits))
+         ORDER BY hides DESC, CASE WHEN hides THEN 0 ELSE coalesce(waiting_at_ms, 0) END,
+                  updated_at_ms DESC, pk
+         LIMIT ?2"
+    ))
     .and_then(|mut s| {
         s.query_map(
             params![section_key, i64::try_from(limit).unwrap_or(i64::MAX)],
             |r| {
-                let id = PrId {
-                    host: host.clone(),
-                    repo_db_id: r.get::<_, i64>(1)? as u64,
-                    number: r.get::<_, i64>(2)? as u64,
-                };
-                Ok((r.get(0)?, id))
+                Ok(super::WaitingDue {
+                    node_id: r.get(0)?,
+                    id: PrId {
+                        host: host.clone(),
+                        repo_db_id: r.get::<_, i64>(1)? as u64,
+                        number: r.get::<_, i64>(2)? as u64,
+                    },
+                    hides: r.get(3)?,
+                    head_sha: r.get(4)?,
+                })
             },
         )?
-        .collect::<rusqlite::Result<Vec<(String, PrId)>>>()
+        .collect::<rusqlite::Result<Vec<_>>>()
     })
     .map_err(|e| Error::cache("read PRs with waiting workflows due", e))
 }
@@ -4771,6 +4796,8 @@ struct Raw {
     /// NEX-261: `[read_ms, links]` of the read for the row's update;
     /// NULL otherwise.
     links: Option<String>,
+    /// The approval check answered for the row's head (#658).
+    approval_answered: bool,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -4824,6 +4851,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         asked_at_ms: row.get(45).map_err(e)?,
         since: row.get(46).map_err(e)?,
         links: row.get(47).map_err(e)?,
+        approval_answered: row.get(48).map_err(e)?,
     })
 }
 
@@ -5047,7 +5075,11 @@ impl Raw {
                     .waiting
                     .map(|n| u64::try_from(n).map_err(|_| corrupt("waiting count", &n.to_string())))
                     .transpose()?,
-                checking_waiting: false,
+                waiting_not_known: match (self.approval_answered, self.waiting) {
+                    (false, _) => Some(crate::ci::Why::NotChecked),
+                    (true, None) => Some(crate::ci::Why::NotCounted),
+                    (true, Some(_)) => None,
+                },
                 head_at_ms: self.head_at_ms,
                 retention: crate::ci::Retention {
                     days: self

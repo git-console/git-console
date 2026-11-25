@@ -79,7 +79,7 @@ fn pr(
             ci_known: true,
             ci_at_ms: NOW - 2 * MIN,
             waiting: None,
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: None,
             since: None,
             links: None,
@@ -1583,7 +1583,7 @@ fn checking_ends_when_the_read_fails() {
     let mut view = with_detail(MIN);
     let d = view.summary.details.as_mut().unwrap();
     d.ci_state = Some(CiState::Success);
-    d.checking_waiting = true;
+    d.waiting_not_known = Some(ngt_core::ci::Why::NotChecked);
     let mut h = opened_with(view);
     h.app.update(&Update::Reading(ngt_core::session::Reading {
         pr: Some(queue()[0].id.clone()),
@@ -4698,8 +4698,8 @@ fn hidden_prs_are_said_with_what_to_do() {
     assert!(!empty.contains("No PR in"), "{empty}");
 }
 
-/// NEX-104: a failed waiting-workflow read is said on the status line: a
-/// "passing" row may hide a workflow that waits for approval.
+/// NEX-104: a failed waiting-workflow read is said on the status line: the
+/// rows it did not read stay "not checked".
 #[test]
 fn a_failed_waiting_read_is_said() {
     let mut sync = synced(MIN, None);
@@ -6919,7 +6919,7 @@ mod since_review {
                 ci_known: true,
                 ci_at_ms: NOW,
                 waiting: None,
-                checking_waiting: false,
+                waiting_not_known: None,
                 asked_at_ms: None,
                 since: None,
                 links: None,

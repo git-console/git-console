@@ -331,7 +331,7 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `is:open`, `is:draft`, `is:merged`, `is:closed`, `is:bot` | the state; `is:bot` as `author-kind:bot` |
 | `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
-| `ci:fail`, `ci:pending`, `ci:pass`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks |
+| `ci:fail`, `ci:pending`, `ci:pass`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks, `unknown` also holds a head not checked for those workflows yet (#658) |
 | `review:changes`, `review:required`, `review:approved`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
 
 A value ngt does not know matches neither a term nor its negation:
@@ -609,7 +609,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `ci` has its own age, `ci_at_ms`, in `next`, `pr list`, `pr status`,
   `ci`, `ci <PR>` and `xray path`: when GitHub no longer gives a head's
   CI, a read keeps the state that ngt saw, and only this field says how
-  old it is. `--sync`
+  old it is. It has a time also while `ci` is `"unknown"` with
+  `ci_unknown: not_checked`: that of GitHub's rollup. `--sync`
   reads the host first; a sync that stops
   (rate limit, refused token) is the command's error. Without a cache for
   the account yet: `not_found` (exit 4). A cache this ngt cannot read as it
@@ -825,7 +826,12 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **`pr status`** (NEX-101) prints one `pr_status` record for one PR: the
   verdict (`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,
   `merged`, `closed`), the blockers as fixed codes, and the facts they
-  come from, each verbatim or `"unknown"`. `review` is GitHub's
+  come from, each verbatim or `"unknown"`. `ci_unknown` says why `ci` is
+  `"unknown"` (#658; also in `pr list`, `next`, `ci <PR>`'s `meta` and
+  `xray path`): `not_checked` (GitHub's rollup says passing or no checks,
+  and ngt did not check the head for workflows that wait for approval
+  yet: `pr status --sync` or a section sync does), `not_counted` (it
+  could not count them), `may_have_expired` or `not_read`. `review` is GitHub's
   decision; with none, it is `none` only when the base's rules, read
   whole, ask for no approval, else `"unknown"`, and `approvals` and
   `changes_requested` count what reviewers said (`null`: not known;

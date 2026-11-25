@@ -129,9 +129,10 @@ async fn searches_and_details<P: crate::provider::Provider>(
             Err(f) => return Err(f.error),
         }
     }
-    // Alerts read only the searches (NEX-132): 3 points a round, and a
-    // point for each 25 review requests, changes since my review or
-    // issue links due (NEX-261), at most 3 each.
+    // Alerts read only the searches (NEX-132): 3 points a round, a point
+    // for each 25 review requests, changes since my review or issue links
+    // due (NEX-261), at most 3 each, and one for each 10 heads due for the
+    // approval check (#658), at most 30 a search.
     if !details {
         return Ok(());
     }
@@ -1174,9 +1175,14 @@ pub fn fingerprint(pr: &PrSummary) -> String {
         "{}|{}|{}",
         d.and_then(|d| d.head_sha.as_deref()).unwrap_or("-"),
         // Compare CI at its stored read time: waiting workflows affect
-        // its state, but time passing alone must not wake a snooze.
+        // its state, but time passing alone must not wake a snooze. A
+        // head not checked for them counts as GitHub's rollup (#658), so
+        // a check that finds none wakes nothing.
         d.and_then(|d| match d.ci(d.ci_at_ms) {
             crate::ci::CiNow::Known(ci) => ci,
+            crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked | crate::ci::Why::NotCounted) => {
+                d.ci_state
+            }
             crate::ci::CiNow::Unknown(_) => None,
         })
         .map_or("-", |c| c.as_str()),
@@ -1293,9 +1299,9 @@ pub mod snooze {
     /// Whether a snooze still holds a PR: it was snoozed at its present
     /// head, CI and review. A PR that changed since is awake (NEX-120:
     /// the CLI marks it; the TUI also drops the snooze).
-    /// While ngt reads the waiting workflows of a row a sync page just
-    /// stored, its CI is "checking": that says nothing new, so it holds
-    /// the snooze when head and review are the same (NEX-220 review).
+    /// A row whose waiting workflows ngt did not read yet is "not checked":
+    /// that says nothing new, so it holds the snooze when head and review
+    /// are the same (NEX-220 review, #658).
     /// Waking would drop the snooze for good.
     /// A snooze taken without people's counts after GitHub's decision
     /// (before NEX-248, or while the kinds were not known) is compared
@@ -1373,14 +1379,14 @@ pub mod snooze {
         if at == now {
             return true;
         }
-        let checking = pr.details.as_ref().is_some_and(|d| {
-            d.ci(d.ci_at_ms) == crate::ci::CiNow::Unknown(crate::ci::Why::Checking)
+        let unchecked = pr.details.as_ref().is_some_and(|d| {
+            d.ci(d.ci_at_ms) == crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked)
         });
         let parts = |f: &str| {
             let mut p = f.splitn(3, '|');
             (p.next().map(str::to_owned), p.nth(1).map(str::to_owned))
         };
-        checking && parts(at) == parts(&now)
+        unchecked && parts(at) == parts(&now)
     }
 
     /// The review part of a fingerprint, when it is GitHub's decision
@@ -1602,7 +1608,7 @@ mod tests {
                 ci_known: true,
                 ci_at_ms: 1,
                 waiting: None,
-                checking_waiting: false,
+                waiting_not_known: None,
                 asked_at_ms: None,
                 since: None,
                 links: None,
@@ -2018,26 +2024,39 @@ mod tests {
         );
     }
 
-    /// NEX-220 review: a row a sync page stored shows CI "checking" until
-    /// its waiting workflows are read. That holds a snooze; a new head or
-    /// a real CI change still wakes it.
+    /// NEX-220 review, #658: a row's CI is "not checked" until its waiting
+    /// workflows are read. That holds a snooze, also one taken then; a new
+    /// head or a real CI change still wakes it.
     #[test]
-    fn checking_ci_holds_a_snooze() {
+    fn a_head_not_checked_holds_a_snooze() {
+        use crate::ci::Why;
         let green = pr(1, "aaa", Some(CiState::Success));
-        let mut snoozes = snooze::Snoozes::new();
-        snoozes.insert(green.id.to_string(), fingerprint(&green));
-        let mut checking = green.clone();
-        checking.details.as_mut().unwrap().checking_waiting = true;
-        assert_ne!(fingerprint(&checking), fingerprint(&green));
-        assert!(snooze::holds(&snoozes, &checking), "checking holds");
-        let (shown, woken) = split(queue(vec![checking.clone()], true), &snoozes);
-        assert!(woken.is_empty(), "{woken:?}");
-        assert_eq!(shown.snoozed.len(), 1);
-        let mut moved = checking.clone();
-        moved.details.as_mut().unwrap().head_sha = Some("bbb".into());
-        assert!(!snooze::holds(&snoozes, &moved), "a new head wakes");
+        let mut unchecked = green.clone();
+        unchecked.details.as_mut().unwrap().waiting_not_known = Some(Why::NotChecked);
+        let mut waits = green.clone();
+        waits.details.as_mut().unwrap().waiting = Some(1);
+        let snoozed =
+            |p: &PrSummary| -> snooze::Snoozes { [(p.id.to_string(), fingerprint(p))].into() };
+        for at in [&green, &waits] {
+            let snoozes = snoozed(at);
+            assert!(snooze::holds(&snoozes, &unchecked));
+            let (shown, woken) = split(queue(vec![unchecked.clone()], true), &snoozes);
+            assert!(woken.is_empty(), "{woken:?}");
+            assert_eq!(shown.snoozed.len(), 1);
+            let mut moved = unchecked.clone();
+            moved.details.as_mut().unwrap().head_sha = Some("bbb".into());
+            assert!(!snooze::holds(&snoozes, &moved), "a new head wakes");
+        }
         let red = pr(1, "aaa", Some(CiState::Failure));
-        assert!(!snooze::holds(&snoozes, &red), "red wakes");
+        assert!(!snooze::holds(&snoozed(&unchecked), &red), "red wakes");
+        assert!(
+            snooze::holds(&snoozed(&unchecked), &green),
+            "the check found no workflow that waits"
+        );
+        assert!(
+            !snooze::holds(&snoozed(&unchecked), &waits),
+            "the check found one"
+        );
     }
 
     /// NEX-248: GitHub says approved after a Copilot approval alone

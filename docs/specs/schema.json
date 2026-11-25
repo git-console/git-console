@@ -2032,10 +2032,17 @@
               "$ref": "#/$defs/OrUnknown"
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -2137,6 +2144,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "checked_at_ms",
             "journey",
@@ -3325,7 +3333,7 @@
               "type": "string"
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
@@ -3939,10 +3947,17 @@
               "description": "The PR's CI, as `pr status` gives it."
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -4030,6 +4045,7 @@
             "pr_id",
             "head",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "checks_head",
             "checks_stale",
@@ -9183,13 +9199,20 @@
             },
             "ci": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "The head's CI as the TUI row shows it, as in `pr list` (NEX-345):\n`success`, `failure`, `pending`, `error`, `expected`, `none` (no\nchecks). `unknown`: not read, or no checks on a head older than\nthe repo keeps CI history."
+              "description": "The head's CI as the TUI row shows it, as in `pr list` (NEX-345):\n`success`, `failure`, `pending`, `error`, `expected`, `none` (no\nchecks). `unknown`: `ci_unknown` says why."
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -9327,6 +9350,7 @@
             "gates",
             "url",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "review",
             "approvals",
@@ -9398,7 +9422,7 @@
               ]
             },
             "waiting_error": {
-              "description": "Why the last read of waiting workflows failed: CI shown as passing\nmay hide a workflow that waits for approval (NEX-126).",
+              "description": "Why the last read of waiting workflows failed (NEX-126): rows it\ndid not read have `ci_unknown: not_checked`.",
               "type": [
                 "string",
                 "null"
@@ -10106,10 +10130,17 @@
               "description": "The head's CI as the list shows it: `success`, `failure`,\n`pending`, `error`, `expected`, `none` (no checks)."
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "Why `ci` is `unknown` (#658): `not_checked` (GitHub's rollup says\npassing or no checks, and ngt did not check the head for workflows\nthat wait for approval yet), `not_counted` (it could not count\nthem), `may_have_expired` (no checks on a head older than the repo\nkeeps CI history) or `not_read`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -10216,6 +10247,7 @@
             "head",
             "head_at_ms",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "review",
             "approvals",
@@ -12113,10 +12145,17 @@
               "$ref": "#/$defs/OrUnknown"
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -12218,6 +12257,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "checked_at_ms",
             "journey",
@@ -15258,10 +15298,17 @@
               "description": "As in `pr list`."
             },
             "ci_at_ms": {
-              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). `null`: no CI state was read.",
+              "description": "When ngt last saw this `ci` state from GitHub. It can be much older\nthan the row's other times: GitHub deletes old CI history, and for\na head with a stored state ngt then keeps that state, with the time\nit was seen (NEX-75). It has a time also while `ci` is `unknown`:\nthe time of GitHub's rollup, which the approval check waits for\n(#658). `null`: no CI state was read.",
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -15312,6 +15359,7 @@
             "author_kind",
             "draft",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "review",
             "mergeable",

@@ -35,7 +35,7 @@ pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
     FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
-    ReviewRecord, ReviewWord, ReviewWords, SectionFetch, Size, ThreadRecord,
+    ReviewRecord, ReviewWord, ReviewWords, SectionFetch, Size, ThreadRecord, WaitingDue,
 };
 
 use std::path::{Path, PathBuf};
@@ -91,6 +91,9 @@ pub struct Cache {
     replaced: Arc<AtomicBool>,
     /// This handle's open emptied the file and built it again (NEX-431).
     rebuilt: Option<Rebuilt>,
+    /// Heads that the last approval check of this process left without an
+    /// answer, by PR node ID: the head, and when (#658).
+    unanswered: Arc<std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>>,
     /// `keep_issue_tabs`.
     kept_tabs: Arc<std::sync::OnceLock<Vec<String>>>,
 }
@@ -211,6 +214,7 @@ impl Cache {
             built_for: built.into(),
             replaced,
             rebuilt,
+            unanswered: Arc::default(),
             kept_tabs: Arc::default(),
         })
     }
@@ -733,6 +737,45 @@ impl Cache {
             .await
     }
 
+    fn unanswered(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, (String, i64)>> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The host did not answer for these heads at `now_ms`, or did.
+    pub fn note_answers(&self, asked: &[WaitingDue], answered: &[String], now_ms: i64) {
+        let mut left = self.unanswered();
+        for d in asked {
+            if answered.contains(&d.node_id) {
+                left.remove(&d.node_id);
+            } else {
+                left.insert(d.node_id.clone(), (d.head_sha.clone(), now_ms));
+            }
+        }
+    }
+
+    /// When this process last asked for the head and got no answer.
+    pub fn unanswered_at(&self, d: &WaitingDue) -> Option<i64> {
+        self.unanswered()
+            .get(&d.node_id)
+            .filter(|(head, _)| *head == d.head_sha)
+            .map(|(_, at)| *at)
+    }
+
+    /// See [`write::record_waiting_uncounted`]: node IDs, each with the
+    /// head it was asked for.
+    pub async fn record_waiting_uncounted(
+        &self,
+        started_ms: i64,
+        heads: Vec<(String, String)>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_waiting_uncounted(conn, started_ms, &heads))
+            .await
+    }
+
     /// Open members of a section whose review requests are due
     /// (NEX-261), with the `updated_at_ms` each read is for. See
     /// [`read::asks_due`].
@@ -893,13 +936,9 @@ impl Cache {
             .await
     }
 
-    /// Node IDs and IDs of a section's open PRs whose waiting workflows
-    /// are due (NEX-89), most recently updated first, at most `limit`.
-    pub async fn waiting_due(
-        &self,
-        section_key: String,
-        limit: usize,
-    ) -> Result<Vec<(String, PrId)>> {
+    /// A section's PRs whose waiting workflows are due (NEX-89), those
+    /// whose shown CI needs the read first, at most `limit`.
+    pub async fn waiting_due(&self, section_key: String, limit: usize) -> Result<Vec<WaitingDue>> {
         let host = self.account().host.clone();
         self.read(move |conn| read::waiting_due(conn, &host, &section_key, limit))
             .await

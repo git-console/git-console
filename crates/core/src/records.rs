@@ -790,10 +790,14 @@ pub struct PrStatus {
     pub changes_requested_by_people: Option<u64>,
     pub changes_requested_by_bots: Option<u64>,
     pub ci: OrUnknown<&'static str>,
+    /// As in `pr list`.
+    pub ci_unknown: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     pub checked_at_ms: Option<i64>,
     /// Each stage of the PR from opened to its first release, with its
@@ -1122,8 +1126,8 @@ pub struct NextSource {
     /// PRs the last good sync could not see (SAML SSO, OAuth app
     /// restrictions).
     pub hidden: Option<u64>,
-    /// Why the last read of waiting workflows failed: CI shown as passing
-    /// may hide a workflow that waits for approval (NEX-126).
+    /// Why the last read of waiting workflows failed (NEX-126): rows it
+    /// did not read have `ci_unknown: not_checked`.
     pub waiting_error: Option<String>,
 }
 
@@ -1248,13 +1252,16 @@ pub struct NextPr {
     pub url: Option<String>,
     /// The head's CI as the TUI row shows it, as in `pr list` (NEX-345):
     /// `success`, `failure`, `pending`, `error`, `expected`, `none` (no
-    /// checks). `unknown`: not read, or no checks on a head older than
-    /// the repo keeps CI history.
+    /// checks). `unknown`: `ci_unknown` says why.
     pub ci: OrUnknown<&'static str>,
+    /// As in `pr list`.
+    pub ci_unknown: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     /// GitHub's review decision, as in `pr list` (NEX-345): `approved`,
     /// `changes_requested` or `review_required`; `unknown` also when
@@ -1985,7 +1992,9 @@ pub struct CiPr {
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     /// Workflows on the head that wait for a maintainer's approval;
     /// `null`: not read.
@@ -2094,10 +2103,14 @@ pub struct CiChecksMeta {
     pub head: Option<String>,
     /// The PR's CI, as `pr status` gives it.
     pub ci: OrUnknown<&'static str>,
+    /// As in `pr list`.
+    pub ci_unknown: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     /// The head the checks are for; `null`: not known.
     pub checks_head: Option<String>,
@@ -2967,10 +2980,18 @@ pub struct PrListPr {
     /// The head's CI as the list shows it: `success`, `failure`,
     /// `pending`, `error`, `expected`, `none` (no checks).
     pub ci: OrUnknown<&'static str>,
+    /// Why `ci` is `unknown` (#658): `not_checked` (GitHub's rollup says
+    /// passing or no checks, and ngt did not check the head for workflows
+    /// that wait for approval yet), `not_counted` (it could not count
+    /// them), `may_have_expired` (no checks on a head older than the repo
+    /// keeps CI history) or `not_read`.
+    pub ci_unknown: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     /// GitHub's review decision: `approved`, `changes_requested` or
     /// `review_required`. GitHub gives none also where a rule asks for an
@@ -3304,10 +3325,14 @@ pub struct XrayPathOpenPr {
     pub draft: bool,
     /// As in `pr list`.
     pub ci: OrUnknown<&'static str>,
+    /// As in `pr list`.
+    pub ci_unknown: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
-    /// it was seen (NEX-75). `null`: no CI state was read.
+    /// it was seen (NEX-75). It has a time also while `ci` is `unknown`:
+    /// the time of GitHub's rollup, which the approval check waits for
+    /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     pub review: OrUnknown<&'static str>,
     pub mergeable: OrUnknown<String>,

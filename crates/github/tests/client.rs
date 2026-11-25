@@ -5724,16 +5724,76 @@ mod waiting_limits {
             );
         }
         let ids: Vec<String> = ["A", "B", "C", "D"].map(String::from).to_vec();
-        let mut got: Vec<(String, Option<u64>)> = gh
-            .waiting_workflows(&ids)
-            .await
-            .unwrap()
+        let answer = gh.waiting_workflows(&ids).await.unwrap();
+        assert_eq!(answer.uncounted, ["C"], "not asked again");
+        let mut got: Vec<(String, Option<u64>)> = answer
+            .reads
             .into_iter()
             .map(|w| (w.node_id, w.waiting))
             .collect();
         got.sort();
         let one = |id: &str| (id.to_owned(), Some(1));
-        assert_eq!(got, [one("A"), one("B"), one("D")], "C stays unread");
+        assert_eq!(got, [one("A"), one("B"), one("D")], "C is not counted");
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
+    }
+
+    /// #658 review: a PR that GitHub stops as too slow, also asked alone,
+    /// is left out and stays due: the host may be slow now. The second one
+    /// ends the read, with what came before: each takes 10 s.
+    #[tokio::test]
+    async fn a_pr_that_times_out_alone_stays_due() {
+        let server = MockServer::start_async().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.base_url()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                query_limit: Duration::ZERO,
+                ..fast()
+            },
+        )
+        .unwrap();
+        let gh = GitHub::new(client);
+        let slow = || answer(|then| then.status(504));
+        let of = |ids: &[&str]| {
+            let nodes: Vec<Value> = ids.iter().map(|id| pr(id)).collect();
+            answer(move |then| {
+                then.status(200)
+                    .json_body(json!({ "data": { "nodes": nodes } }))
+            })
+        };
+        let mut mocks = Vec::new();
+        for (ids, send) in [
+            (vec!["A", "B"], slow()),
+            (vec!["A"], slow()),
+            (vec!["B"], of(&["B"])),
+            (vec!["C", "D", "E", "F"], slow()),
+            (vec!["C", "D"], of(&["C", "D"])),
+            (vec!["E", "F"], slow()),
+            (vec!["E"], slow()),
+            (vec!["F"], slow()),
+        ] {
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(asked(&ids));
+                        then.and(send);
+                    })
+                    .await,
+            );
+        }
+        let read = async |ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
+            let got = gh.waiting_workflows(&ids).await.unwrap();
+            let reads: Vec<String> = got.reads.into_iter().map(|w| w.node_id).collect();
+            (reads, got.uncounted, got.timeouts.len())
+        };
+        assert_eq!(read(&["A", "B"]).await, (vec!["B".into()], vec![], 1));
+        let (reads, uncounted, timeouts) = read(&["C", "D", "E", "F"]).await;
+        assert_eq!(reads, ["C", "D"]);
+        assert!(uncounted.is_empty());
+        assert_eq!(timeouts, 2);
         for mock in &mocks {
             mock.assert_async().await;
         }
@@ -5787,10 +5847,10 @@ mod waiting_limits {
                 .await;
         }
         let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
-        let got: Vec<(String, Option<u64>)> = gh
-            .waiting_workflows(&ids)
-            .await
-            .unwrap()
+        let answer = gh.waiting_workflows(&ids).await.unwrap();
+        assert_eq!(answer.uncounted, ["C"], "gone, not hidden");
+        let got: Vec<(String, Option<u64>)> = answer
+            .reads
             .into_iter()
             .map(|w| (w.node_id, w.waiting))
             .collect();
@@ -5836,6 +5896,7 @@ mod waiting_limits {
             .waiting_workflows(&ids)
             .await
             .unwrap()
+            .reads
             .into_iter()
             .map(|w| w.node_id)
             .collect();

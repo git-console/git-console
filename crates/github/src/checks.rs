@@ -5,7 +5,7 @@
 //! mean (`ngt_core::checks`).
 
 use ngt_core::cache::{CheckKind, CheckRecord};
-use ngt_core::provider::Waiting;
+use ngt_core::provider::{WAITING_TIMEOUTS, Waiting, WaitingReads};
 use ngt_core::{Error, Result};
 use serde::Deserialize;
 
@@ -175,11 +175,11 @@ struct Workflow {
 }
 
 /// Workflows that wait for a maintainer's approval: check suites that are
-/// `ACTION_REQUIRED` and have no runs. `None`: not read, or more than the
-/// 100 suites listed.
-pub fn waiting(suites: Option<&Suites>) -> Option<u64> {
+/// `ACTION_REQUIRED` and have no runs. Outer `None`: the answer has no
+/// suites; inner `None`: more than the 100 suites listed.
+pub fn waiting(suites: Option<&Suites>) -> Option<Option<u64>> {
     let s = suites?;
-    (s.total_count <= s.nodes.len() as u64).then(|| {
+    let counted = (s.total_count <= s.nodes.len() as u64).then(|| {
         s.nodes
             .iter()
             .flatten()
@@ -188,7 +188,8 @@ pub fn waiting(suites: Option<&Suites>) -> Option<u64> {
                     && s.check_runs.as_ref().is_some_and(|r| r.total_count == 0)
             })
             .count() as u64
-    })
+    });
+    Some(counted)
 }
 
 /// A head's checks as read so far.
@@ -198,8 +199,8 @@ pub struct Read {
     /// Contexts the host reported; more than `checks.len()` while pages
     /// are left, or for a kind of check ngt does not know.
     pub total: u64,
-    /// Workflows that wait for approval; `None`: not read.
-    pub waiting: Option<u64>,
+    /// Workflows that wait for approval, as `waiting` says it.
+    pub waiting: Option<Option<u64>>,
     /// The commit's node ID and the cursor of the next page.
     next: Option<(String, String)>,
 }
@@ -327,10 +328,11 @@ struct StateOnly {
 /// The waiting workflows of some PRs' heads (NEX-89). Each suite's run
 /// count is a lookup of its own: 20 zephyr PRs with 17 suites each hit
 /// GitHub's resource limits (NEX-99). A batch GitHub stops for asking too
-/// much is read again in halves; a single PR that still asks too much is
-/// left out, so it stays due.
-pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Waiting>> {
-    let mut out = Vec::new();
+/// much is read again in halves; a single PR that still reaches the
+/// limits, or is gone, is `uncounted`: a read costs up to 5 queries to
+/// learn that. One that only takes too long is left out.
+pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<WaitingReads> {
+    let mut out = WaitingReads::default();
     let mut todo = vec![node_ids];
     while let Some(ids) = todo.pop() {
         if ids.is_empty() {
@@ -344,20 +346,30 @@ pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Wait
             .graphql_partial::<WaitingData>(WAITING, serde_json::json!({ "ids": ids }))
             .await
         {
-            Ok(answer) => out.extend(waiting_from(client.host(), answer.data)?),
+            Ok(answer) => out.reads.extend(waiting_from(client.host(), answer.data)?),
             Err(Error::NotFound { .. }) if ids.len() > 1 => {
                 let (a, b) = ids.split_at(ids.len() / 2);
                 todo.extend([b, a]);
             }
-            Err(Error::NotFound { .. }) => {}
+            Err(Error::NotFound { .. }) => out.uncounted.extend_from_slice(ids),
             Err(e) if crate::client::asked_too_much(&e) && ids.len() > 1 => {
                 let (a, b) = ids.split_at(ids.len() / 2);
                 todo.extend([b, a]);
             }
+            // Too slow alone: the host is slow now, or this PR is. It stays
+            // due. Each such query takes 10 s and costs points: the second
+            // one ends the read.
+            Err(e) if crate::client::timed_out(&e) => {
+                out.timeouts.push(e);
+                if out.timeouts.len() == WAITING_TIMEOUTS {
+                    return Ok(out);
+                }
+            }
             Err(e) if crate::client::asked_too_much(&e) => {
                 tracing::warn!(
-                    "one PR's check suites ask too much; its waiting workflows stay unread"
+                    "one PR's check suites ask too much; its waiting workflows are not counted"
                 );
+                out.uncounted.extend_from_slice(ids);
             }
             Err(e) => return Err(e),
         }
@@ -366,7 +378,7 @@ pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Wait
 }
 
 /// Map the `WAITING` answer. A PR whose last commit is not its head (mid
-/// push) is left out.
+/// push), or that came without its suites, is left out: it stays due.
 pub fn waiting_from(host: &ngt_proto::Host, data: WaitingData) -> Result<Vec<Waiting>> {
     let bad = || Error::Host {
         host: host.to_string(),
@@ -389,6 +401,10 @@ pub fn waiting_from(host: &ngt_proto::Host, data: WaitingData) -> Result<Vec<Wai
             tracing::warn!("last listed commit is not the head commit; its suites are not read");
             continue;
         }
+        let Some(waiting) = waiting(last.commit.check_suites.as_ref()) else {
+            tracing::warn!("a head came without its check suites");
+            continue;
+        };
         let (ci_state, ci_known) = crate::search::rollup_state(
             last.commit
                 .status_check_rollup
@@ -400,7 +416,7 @@ pub fn waiting_from(host: &ngt_proto::Host, data: WaitingData) -> Result<Vec<Wai
             head_sha: pr.head_ref_oid,
             ci_state,
             ci_known,
-            waiting: waiting(last.commit.check_suites.as_ref()),
+            waiting,
         });
     }
     Ok(out)
@@ -545,7 +561,7 @@ pub(crate) mod tests {
             kept.iter()
                 .all(|c| c.conclusion.as_deref() != Some("CANCELLED"))
         );
-        assert_eq!(d.waiting, Some(0));
+        assert_eq!(d.waiting, Some(Some(0)));
     }
 
     /// cli/cli#14474: "Unit and Integration Tests" waits for a
@@ -554,7 +570,7 @@ pub(crate) mod tests {
     fn a_workflow_that_waits_for_approval_is_counted() {
         let (d, _) = detail("cli_14474");
         assert_eq!(rollup(&d), Some(CiState::Success));
-        assert_eq!(d.waiting, Some(1));
+        assert_eq!(d.waiting, Some(Some(1)));
     }
 
     /// A check's description is host text any app can set: it is kept up
@@ -733,6 +749,19 @@ pub(crate) mod tests {
         );
     }
 
+    /// #658 review: an answer without suites says nothing. The PR is left
+    /// out, so it stays due; before, it read as "too many to count".
+    #[test]
+    fn a_head_without_its_suites_is_left_out() {
+        let mut answer = fixture("waiting");
+        answer["nodes"][1]["commits"]["nodes"][0]["commit"]["checkSuites"] =
+            serde_json::Value::Null;
+        let data: WaitingData = serde_json::from_value(answer).unwrap();
+        let got = waiting_from(&Host::github_com(), data).unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|w| w.waiting.is_some()));
+    }
+
     /// Suites past the first 100 are not read: the count is not known.
     #[test]
     fn a_cut_suite_list_is_not_counted() {
@@ -745,8 +774,8 @@ pub(crate) mod tests {
             }))
             .unwrap()
         };
-        assert_eq!(waiting(Some(&suites(3))), Some(1));
-        assert_eq!(waiting(Some(&suites(101))), None);
+        assert_eq!(waiting(Some(&suites(3))), Some(Some(1)));
+        assert_eq!(waiting(Some(&suites(101))), Some(None));
         assert_eq!(waiting(None), None);
     }
 

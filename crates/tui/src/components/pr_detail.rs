@@ -1609,15 +1609,15 @@ impl PrDetailView {
                     ),
                     // NEX-231: "checking" only while a read runs. A walk
                     // or a read that failed left them unread.
-                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking)
+                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked)
                         if self.detail_error.is_some() =>
                     {
                         let words = " not known (workflows that wait for approval not read: \
                                      the last sync failed)";
                         (t.ci(None), words.to_owned())
                     }
-                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking) if !self.reading => {
-                        let words = " not known (workflows that wait for approval not read yet)";
+                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked) if self.reading => {
+                        let words = " not known (checking for workflows that wait for approval)";
                         (t.ci(None), words.to_owned())
                     }
                     ngt_core::ci::CiNow::Unknown(why) => {

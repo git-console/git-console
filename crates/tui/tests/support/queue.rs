@@ -67,7 +67,7 @@ pub fn pr(i: u64) -> PrSummary {
             ci_known: true,
             ci_at_ms: NOW,
             waiting: None,
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: None,
             since: None,
             links: None,

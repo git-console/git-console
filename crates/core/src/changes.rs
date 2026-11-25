@@ -6,7 +6,7 @@
 
 use crate::cache::{CheckKind, CheckRecord, PrDetailView, PrDetailsView, PrSummary, ReviewRecord};
 use crate::checks::Outcome;
-use crate::ci::CiNow;
+use crate::ci::{CiNow, Why};
 use crate::review::ReviewNow;
 use ngt_proto::{CiState, Mergeable, PrId, PrState, ReviewDecision};
 
@@ -117,11 +117,16 @@ fn head(p: &PrSummary) -> Option<&String> {
     p.details.as_ref()?.head_sha.as_ref()
 }
 
-/// CI known and not red before, red now.
+/// CI known and not red before, red now. A head not checked for
+/// workflows that wait has a rollup that is not red (#658).
 fn turned_red(a: &PrDetailsView, b: &PrDetailsView, now_ms: i64) -> bool {
     let red = |ci: CiNow| matches!(ci, CiNow::Known(Some(CiState::Failure | CiState::Error)));
     let (ci_a, ci_b) = (a.ci(now_ms), b.ci(now_ms));
-    matches!(ci_a, CiNow::Known(_)) && !red(ci_a) && red(ci_b)
+    let known = matches!(
+        ci_a,
+        CiNow::Known(_) | CiNow::Unknown(Why::NotChecked | Why::NotCounted)
+    );
+    known && !red(ci_a) && red(ci_b)
 }
 
 /// No change requested before, by a known review state; one now.
@@ -449,7 +454,7 @@ mod tests {
             ci_known: true,
             ci_at_ms: NOW,
             waiting: None,
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: None,
             since: None,
             links: None,
@@ -1100,5 +1105,17 @@ mod tests {
         let old = vec![pr(1, Some(was))];
         let new = vec![pr(1, Some(details(Some(CiState::Failure), None, "a")))];
         assert!(of(&old, &new, NOW, &mut Merges::default()).is_empty());
+    }
+
+    /// #658: a head not checked for workflows that wait has a rollup that
+    /// is not red, so red after it is an escalation, as after passing.
+    #[test]
+    fn a_head_not_checked_turning_red_is_an_escalation() {
+        let mut was = details(Some(CiState::Success), None, "a");
+        was.waiting_not_known = Some(Why::NotChecked);
+        let old = vec![pr(1, Some(was))];
+        let new = vec![pr(1, Some(bad_ci()))];
+        let got = of(&old, &new, NOW, &mut Merges::default());
+        assert_eq!(got, [(pr(1, None).id, Change::Escalation)]);
     }
 }

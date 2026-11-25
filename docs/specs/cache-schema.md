@@ -777,19 +777,14 @@ only when the stored field of its own direction is 0.
    stored row stays (rules 2 and 3). A page of a walk that started before the
    section's last stored sync changes nothing: that sync pruned what left.
    Before the first good sync the list shows the rows with no count. A
-   member seen after the section's last stored sync (or with none) comes
-   from a walk that did not end: every reader of the section's rows (the
-   list, `:next`, the CI board) shows its passing rollup whose waiting
-   workflows were not read for its head as "checking", never passing. The
-   walk may stop (a failure, a quit) before they are read. A walk that
+   walk that
    fails keeps the pages it stored, prunes nothing and leaves the sync
    facts as they were (time, completeness, total); only the error is
    stored, as for any failure. While the walk runs, the due heads of its
    pages are read, 10 per query and only whole queries, so a sync sends
    no query more (NEX-310). The rest are read after the sync is stored.
-   Up to 60 due heads per sync are read (NEX-89), no head twice. Each
-   answer shows at once. Until its answer, a head of the running sync
-   says "checking" in every update of its section and in `:next`. The first page holds 10 PRs,
+   No head is read twice in a sync. Each answer shows at once; until
+   then the head's CI is "not checked" (rule 26, #658). The first page holds 10 PRs,
    so the first rows come after about 2 s, not after the whole walk (58
    PRs on cli/cli, after `r`: median 2.2 s against 9.0 s, 5 runs each),
    and a sync can take one page (1 point) more.
@@ -1177,17 +1172,59 @@ only when the stored field of its own direction is 0.
       apply only while the row's head is `waiting_head`. With some
       waiting, "passing" and "no checks" read "expected"
       (`PrDetailsView::ci`); failing and pending stay.
-    - With each section sync (rule 6), the open rows that are due are
-      read: first those that show "passing" or "no checks", which the
-      read can change, then most recently updated first (NEX-310); 10 per
-      query, at most 60: a new head, a
-      rollup that changed since the read (a read right after a push can
-      come before GitHub made the suites), or workflows still waiting.
+    - "Passing" and "no checks" show only with an answer (#658): the
+      stored read is for the row's head, and it found the rollup the row
+      shows (`waiting_rollup`). A read that found another rollup answers
+      nothing, also a newer one: a workflow that was just approved no
+      longer waits and did not run yet. Until then the row's CI is
+      unknown, "not checked", in every reader of the row and in every
+      process: the list, `:next`, the CI board, filters, the CLI and MCP.
+      One exception settles a row that keeps a state whose CI history
+      GitHub deleted (NEX-75): the check found no rollup, the list also
+      read none after it saw the state (`ci_at_ms` is older than
+      `detail_fetched_at_ms`), and the check is not older than that
+      sighting. The rule is one SQL expression (`approval_answered!`), for
+      what shows and for what is due. No schema step: an answer an older
+      ngt stored still counts.
+    - An answer with `waiting_count` NULL leaves the row unknown, "not
+      counted", for that head and rollup: more than 100 check suites (1 of
+      about 1,600 open heads of 12 public repos, 2026-11-24), or a PR the
+      host does not answer for, also asked alone (its suites reach GitHub's
+      resource limits, or it is gone). It is not due again: to ask costs up
+      to 5 queries. It replaces no answer for that head that tells
+      something. A timeout, an answer without suites or a hidden PR stores
+      nothing: the head stays due, after the others, one query of such
+      heads in a sync.
+    - With each section sync (rule 6), the rows that are due are read,
+      10 per query and 1 point each. First every row that is "not
+      checked", also a closed or merged one, most recently updated first
+      (NEX-310). Then open rows whose shown CI does not need the read:
+      heads that still wait, and failing or pending heads with a new head
+      or a rollup that changed since the read (a read right after a push
+      can come before GitHub made the suites); of these the one not read
+      for the longest goes first, so none waits for ever. 60 heads are
+      read before the section's other reads (file lists, request times,
+      links), the other "not checked" ones after them, at most 300 heads
+      in one sync; the next sync goes on (#658). Once the user shows
+      another section or presses `r`, the reads end after the query that
+      runs, and the next sync goes on too. Before each query ngt asks the
+      cache again what is due (another process may have checked it) and
+      whether a rate limit holds. A query that fails for its own heads
+      leaves them, and the next ones are read; a rate limit, a refused
+      token, a network or a server failure ends the reads, and so do two
+      PRs of one sync that time out alone (each takes 10 s). While a round
+      of `R` is left, a section checks its first 60 heads only.
+      On 287 ruff PRs the first sync took a median of 70 s and 40 points
+      (44 s and 23 with the old cap of 60 heads, which needed 5 syncs to
+      check all; 3 interleaved runs each, 2026-11-25). In the TUI, the
+      first fresh rows after a section switch or `r` in the checks came
+      after a median of 15 s and 16 s; with the checks before the other
+      reads and not ended, after 59 s and 61 s (3 runs each).
       The PR detail reads them too. A read never replaces a newer one. A
       failed read keeps what is stored and does not fail the sync, but
       `sync_state.waiting_error` (schema step 23, NEX-104) keeps why,
-      and the section's status line says it until a read works: a
-      "passing" row may then hide a workflow that waits. A rate limit
+      and the section's status line says it until a read works; the rows
+      it did not read stay "not checked". A rate limit
       holds every section's next sync, as after a failed search. Each
       suite's run count is a lookup of its own: a batch GitHub stops at
       its resource limits is read again in halves (NEX-99).

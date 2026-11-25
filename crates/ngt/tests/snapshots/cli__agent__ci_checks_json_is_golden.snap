@@ -251,6 +251,7 @@ expression: v
     "checks_total": 11,
     "ci": "failure",
     "ci_at_ms": "[time]",
+    "ci_unknown": null,
     "command": "ci checks",
     "counts": {
       "cancelled": 0,

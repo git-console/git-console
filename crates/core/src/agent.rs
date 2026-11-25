@@ -157,6 +157,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "head",
             "head_at_ms",
             "ci",
+            "ci_unknown",
             "ci_at_ms",
             "review",
             "approvals",
@@ -1301,6 +1302,7 @@ pub fn next_row(
             &pr.pr_ref.host,
         ),
         ci: ci_code(details, now_ms),
+        ci_unknown: ci_unknown(details, now_ms),
         ci_at_ms: ci_at(details),
         review: review_code(details),
         approvals: details.and_then(|d| d.opinions).map(|o| o.approved),
@@ -1724,11 +1726,8 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         changes_requested_by_bots: row
             .and_then(|r| r.opinions?.bots)
             .map(|b| b.changes_requested),
-        ci: row.map_or(OrUnknown::UNKNOWN, |r| match r.ci(now_ms) {
-            crate::ci::CiNow::Known(None) => OrUnknown::Known("none"),
-            crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),
-            crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
-        }),
+        ci: ci_code(row, now_ms),
+        ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         journey: journey_record(pr, now_ms),
@@ -3124,6 +3123,7 @@ pub fn xray_path_records(
             author_kind: p.pr.author_kind.as_str(),
             draft: p.pr.is_draft,
             ci: ci_code(row, now),
+            ci_unknown: ci_unknown(row, now),
             ci_at_ms: ci_at(row),
             review: review_code(row),
             mergeable: mergeable_record(crate::merge::mergeable(&p.pr, None)),
@@ -4352,6 +4352,15 @@ fn ci_code(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> OrUnknown<
     })
 }
 
+/// Why `ci_code` is `unknown`.
+fn ci_unknown(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> Option<&'static str> {
+    match row.map(|r| r.ci(now_ms)) {
+        None => Some(crate::ci::Why::NotRead.code()),
+        Some(crate::ci::CiNow::Unknown(why)) => Some(why.code()),
+        Some(crate::ci::CiNow::Known(_)) => None,
+    }
+}
+
 /// When the row's CI state was last seen, for each record that gives
 /// `ci` from a PR row. Each list sync moves the row's other times; an
 /// answer with no rollup for the head of a stored state keeps that state
@@ -4501,6 +4510,7 @@ pub fn pr_list_row(
         head: row.and_then(|d| d.head_sha.clone()),
         head_at_ms: row.and_then(|d| d.head_at_ms),
         ci: ci_code(row, now_ms),
+        ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
         review: review_code(row),
         approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
@@ -4973,6 +4983,7 @@ pub fn ci_checks_records(
         checks_stale: checks_stale(head.as_deref(), detail.head_sha.as_deref()),
         head,
         ci: ci_code(row, now_ms),
+        ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
         checks_head: detail.head_sha.clone(),
         checks_at_ms: detail.checks_at_ms,
@@ -5447,7 +5458,7 @@ mod golden {
                 ci_known: false,
                 ci_at_ms: 3,
                 waiting: None,
-                checking_waiting: false,
+                waiting_not_known: None,
                 asked_at_ms: None,
                 since: None,
                 links: None,

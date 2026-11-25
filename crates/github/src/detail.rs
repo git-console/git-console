@@ -1512,7 +1512,10 @@ mod tests {
         let d = to_record(&Host::github_com(), data.into()).unwrap().0;
         let x = d.pr.details.as_ref().unwrap();
         assert_eq!((x.ci_known, x.ci_state), (true, None));
-        assert_eq!((d.checks.len(), d.checks_total, d.waiting), (0, 0, Some(0)));
+        assert_eq!(
+            (d.checks.len(), d.checks_total, d.waiting),
+            (0, 0, Some(Some(0)))
+        );
         let head_at = parse_ms("2025-06-19T04:36:52Z").unwrap();
         assert_eq!(x.head_at_ms, Some(head_at));
         let read_at = parse_ms("2026-10-01T11:00:00Z").unwrap();
@@ -1750,7 +1753,7 @@ mod merge_tests {
         let cx = Context {
             is_draft: d.pr.is_draft,
             checks: (d.checks.len() as u64 == d.checks_total).then_some((&d.checks[..], true)),
-            waiting: d.waiting,
+            waiting: d.waiting.flatten(),
             review: details.review_known.then_some(details.review_decision),
             unresolved: Some((
                 d.threads.iter().filter(|t| !t.is_resolved).count() as u64,

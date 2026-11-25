@@ -396,7 +396,7 @@ mod tests {
             ci_known: false,
             ci_at_ms: 0,
             waiting: None,
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: None,
             since: None,
             links: None,

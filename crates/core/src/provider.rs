@@ -165,9 +165,26 @@ pub struct Waiting {
     /// GitHub's rollup for this head, as the list reads it.
     pub ci_state: Option<ngt_proto::CiState>,
     pub ci_known: bool,
-    /// `None`: not read (more suites than one page).
+    /// `None`: more check suites than one page, so not counted.
     pub waiting: Option<u64>,
 }
+
+/// What a read of waiting workflows gave (#658). A PR in neither list has
+/// no answer now: hidden from the token, or its head moves.
+#[derive(Debug, Default)]
+pub struct WaitingReads {
+    pub reads: Vec<Waiting>,
+    /// PRs the host does not answer for, also asked alone: their suites
+    /// reach its limits, or the PR is gone. Asking again would not help.
+    pub uncounted: Vec<String>,
+    /// PRs the host stopped as too slow, also asked alone: they stay due.
+    /// At `WAITING_TIMEOUTS` the rest was not read.
+    pub timeouts: Vec<crate::Error>,
+}
+
+/// PRs asked alone that the host stopped as too slow (10 s each), of
+/// which the last ends a read of waiting workflows, and those of a sync.
+pub const WAITING_TIMEOUTS: usize = 2;
 
 /// Who a review request names (NEX-261).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,7 +500,7 @@ pub trait Provider {
     fn waiting_workflows(
         &self,
         node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
+    ) -> impl Future<Output = Result<WaitingReads>> + Send;
 
     /// The review requests of these PRs (node IDs), at most 25 (NEX-261):
     /// when my review was asked, for `:next`. A PR the host does not
@@ -1078,7 +1095,7 @@ impl<P: Provider> Provider for Guarded<P> {
     fn waiting_workflows(
         &self,
         node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<Waiting>>> + Send {
+    ) -> impl Future<Output = Result<WaitingReads>> + Send {
         self.inner.waiting_workflows(node_ids)
     }
 

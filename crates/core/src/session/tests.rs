@@ -235,6 +235,13 @@ struct State {
     /// With none queued and this set: each head asked is answered, with
     /// this many workflows that wait, or none (NEX-310).
     waiting_of: Mutex<Option<std::collections::HashMap<String, u64>>>,
+    /// The PRs `waiting_workflows` never answers for (#658).
+    waiting_uncounted: Mutex<Vec<String>>,
+    /// The PRs left out of each answer, and each answer's timeouts (#658).
+    waiting_left_out: Mutex<Vec<String>>,
+    waiting_timeouts: Mutex<VecDeque<Vec<Error>>>,
+    /// How long each `waiting_workflows` call takes.
+    waiting_delay: Mutex<Duration>,
     /// Whether each `waiting_workflows` call went before other requests.
     waiting_walks: Mutex<Vec<bool>>,
     /// Answers for `review_asks` (NEX-261), and the PRs each asked for;
@@ -1022,7 +1029,7 @@ impl Provider for Fake {
     async fn waiting_workflows(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<crate::provider::Waiting>> {
+    ) -> Result<crate::provider::WaitingReads> {
         self.0.request("waiting_workflows").await;
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
         self.0
@@ -1037,9 +1044,15 @@ impl Provider for Fake {
         if let Some(gate) = gate {
             let _ = gate.await;
         }
+        let delay = *self.0.waiting_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let next = self.0.waiting.lock().unwrap().pop_front();
+        let uncounted = self.0.waiting_uncounted.lock().unwrap().clone();
+        let left_out = self.0.waiting_left_out.lock().unwrap().clone();
         let answers = self.0.waiting_of.lock().unwrap();
-        next.unwrap_or_else(|| {
+        let reads = next.unwrap_or_else(|| {
             Ok(answers.as_ref().map_or_else(Vec::new, |of| {
                 let answer = |n: &String| crate::provider::Waiting {
                     node_id: n.clone(),
@@ -1048,8 +1061,26 @@ impl Provider for Fake {
                     ci_known: true,
                     waiting: Some(of.get(n).copied().unwrap_or(0)),
                 };
-                node_ids.iter().map(answer).collect()
+                node_ids
+                    .iter()
+                    .filter(|n| !uncounted.contains(n) && !left_out.contains(n))
+                    .map(answer)
+                    .collect()
             }))
+        });
+        reads.map(|reads| crate::provider::WaitingReads {
+            reads,
+            uncounted: uncounted
+                .into_iter()
+                .filter(|n| node_ids.contains(n))
+                .collect(),
+            timeouts: self
+                .0
+                .waiting_timeouts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default(),
         })
     }
 
@@ -4108,7 +4139,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
             description: None,
         }],
         checks_total: 1,
-        waiting: None,
+        waiting: Some(Some(0)),
         reviews: vec![],
         requested_reviewers: vec![],
         requested_total: 0,
@@ -4254,7 +4285,7 @@ async fn a_pr_visit_is_kept_and_follows_the_pr() {
 }
 
 /// NEX-169: a section's first sync shows each search page as it comes,
-/// the first one small, with CI "checking" until the waiting workflows are
+/// the first one small, with CI "not checked" until the waiting workflows are
 /// read. The section counts as synced only once the walk is stored. A
 /// later sync reads a small first page too (NEX-220).
 #[tokio::test(start_paused = true)]
@@ -4280,8 +4311,9 @@ async fn a_first_sync_shows_each_page_as_it_comes() {
         first
             .prs
             .iter()
-            .all(|p| p.details.as_ref().is_some_and(|d| d.checking_waiting)),
-        "CI of a page is checking, never passing"
+            .all(|p| p.details.as_ref().unwrap().waiting_not_known
+                == Some(crate::ci::Why::NotChecked)),
+        "CI of a page is not checked, never passing"
     );
     run.until(page(35)).await;
     assert!(clock() - at_first >= 2_000, "the next page came later");
@@ -4360,14 +4392,14 @@ async fn a_walk_reads_the_approval_checks_of_its_pages_as_they_come() {
 }
 
 /// NEX-310: while an approval check is not answered, its head says
-/// "checking" whatever sends the section, also after the search is
+/// "not checked" whatever sends the section, also after the search is
 /// stored: here the open PR's detail read ends. Before, such an update
 /// showed every head as passing until the check ended. `:next` says the
 /// same.
 #[tokio::test(start_paused = true)]
 async fn an_unanswered_approval_check_says_checking_in_every_update() {
     fresh_clock();
-    let dir = Dir::new("checking-everywhere");
+    let dir = Dir::new("unchecked-everywhere");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     let state = Arc::new(State::default());
     *state.fallback.lock().unwrap() = Some((1..=3).map(waiting_pr).collect());
@@ -4395,19 +4427,23 @@ async fn an_unanswered_approval_check_says_checking_in_every_update() {
     assert!(run.seen.len() > from);
     let synced = v.sync.as_ref().and_then(|s| s.last_synced_at_ms);
     assert!(synced.is_some(), "the search is stored");
-    assert_eq!(unknown_and_passing(&v), (3, 0));
+    // The detail read answered for its own head.
+    assert_eq!(unknown_and_passing(&v), (2, 1));
     run.send(Command::Next { sync: false }).await;
     let Update::Next { shown, .. } = run.until(|u| matches!(u, Update::Next { .. })).await else {
         unreachable!()
     };
     let rows = &shown.queue.rows;
-    assert!(
-        rows.len() == 3
-            && rows
-                .iter()
-                .all(|r| r.pr.details.as_ref().unwrap().checking_waiting),
-        "{rows:#?}"
-    );
+    let unchecked = |r: &&crate::next::NextRow| {
+        r.pr.details.as_ref().unwrap().ci(clock())
+            == crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked)
+    };
+    let numbers: Vec<u64> = rows
+        .iter()
+        .filter(unchecked)
+        .map(|r| r.pr.id.number)
+        .collect();
+    assert_eq!((rows.len(), numbers.len()), (3, 2), "{numbers:?}");
     release.send(()).unwrap();
     run.sync_done().await;
     assert_eq!(unknown_and_passing(last_section(&run.seen)), (0, 3));
@@ -4424,11 +4460,10 @@ async fn a_failed_approval_check_of_a_walk_stops_the_rest_and_says_why() {
     let state = Arc::new(State::default());
     *state.fallback.lock().unwrap() = Some((1..=40).map(waiting_pr).collect());
     *state.page_gap.lock().unwrap() = Duration::from_secs(10);
-    state
-        .waiting
-        .lock()
-        .unwrap()
-        .push_back(Err(Error::Internal("the read failed".into())));
+    state.waiting.lock().unwrap().push_back(Err(Error::Network {
+        host: "github.com".into(),
+        message: "the read failed".into(),
+    }));
     let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
     run.sync_done().await;
@@ -15611,7 +15646,8 @@ async fn a_sync_reads_what_changed_since_my_reviews() {
     assert_eq!(shown(&cache, 59).await.map(|s| s.commits), Some(Some(3)));
 
     // A new head: what was read is for another one, so it shows nothing
-    // until it is read again.
+    // until it is read again. The limit is over.
+    tokio::time::advance(301 * SEC).await;
     let mut moved = prs;
     for p in &mut moved {
         p.updated_at_ms += 1;
@@ -15797,10 +15833,11 @@ async fn a_sync_reads_the_issues_its_rows_close() {
     assert_eq!(shown(&cache, 30).await, None, "another update");
 }
 
-/// NEX-89: after each sync, the heads whose waiting workflows are due
-/// are read, newest first, 10 PRs per query, at most 60; the list says
-/// "expected" while workflows wait. A failed read keeps the rows and the
-/// sync.
+/// NEX-89, #658: a sync reads the waiting workflows of every head whose
+/// CI needs it, newest first, 10 PRs per query, also past 60: no row ends
+/// as passing with no answer. The list says "expected" while workflows
+/// wait. Then at most 60 heads that
+/// still wait are read again. A failed read keeps the rows and the sync.
 #[tokio::test(start_paused = true)]
 async fn a_sync_reads_the_workflows_that_wait_for_approval() {
     local(async {
@@ -15841,12 +15878,11 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
             .answers
             .lock()
             .unwrap()
-            .extend([found(prs.clone()), found(prs.clone()), found(prs)]);
-        let first: Vec<_> = (53..=62).map(|n| read(n, u64::from(n == 62))).collect();
-        let mut answers = vec![Ok(first)];
-        answers.extend((0..5).map(|_| Ok(vec![])));
-        answers.push(Err(Error::Internal("the read failed".into())));
-        state.waiting.lock().unwrap().extend(answers);
+            .extend((0..4).map(|_| found(prs.clone())));
+        let first: Vec<_> = (53..=62).map(|n| read(n, u64::from(n != 61))).collect();
+        state.waiting.lock().unwrap().push_back(Ok(first));
+        *state.waiting_of.lock().unwrap() =
+            Some((1..=62).map(|n| (format!("PR_{n}"), 1)).collect());
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(None, connect);
         run.sync_done().await;
@@ -15854,11 +15890,9 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         let calls = state.waiting_calls.lock().unwrap().clone();
         assert_eq!(
             calls.iter().map(Vec::len).collect::<Vec<_>>(),
-            [10, 10, 10, 10, 10, 10]
+            [10, 10, 10, 10, 10, 10, 2]
         );
         assert_eq!(calls[0][0], "PR_62", "most recently updated first");
-        let asked: Vec<&String> = calls.iter().flatten().collect();
-        assert!(!asked.iter().any(|a| *a == "PR_1" || *a == "PR_2"));
         let ci = |v: &SectionView, n: u64| {
             let p = v.prs.iter().find(|p| p.id.number == n).unwrap();
             p.details.as_ref().unwrap().ci(clock())
@@ -15866,31 +15900,438 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         let known = |s| crate::ci::CiNow::Known(Some(s));
         assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
         assert_eq!(ci(last_section(&run.seen), 61), known(CiState::Success));
+        for n in 1..=52 {
+            assert_eq!(ci(last_section(&run.seen), n), known(CiState::Expected));
+        }
 
-        // Next sync: the waiting head first, then the ones not read yet.
+        // Next sync: the heads that still wait.
+        state.waiting.lock().unwrap().push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "the read failed".into(),
+        }));
         run.sync_done().await;
         let calls = state.waiting_calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 7, "the failed read ends this round");
-        assert_eq!(calls[6][0], "PR_62");
-        assert!(!calls[6].iter().any(|a| a == "PR_61"), "61 was read");
+        assert_eq!(calls.len(), 8, "the failed read ends this round");
+        assert_eq!(calls[7][0], "PR_62");
+        assert!(!calls[7].iter().any(|a| a == "PR_61"), "61 was read");
         assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
         assert!(!kinds(&run.seen).iter().any(|k| k.starts_with("Blocked")));
-        // NEX-104: the section says why; "passing" may hide a waiting run.
+        // NEX-104: the section says why.
         let why = |seen: &[Update]| last_section(seen).sync.clone().unwrap().waiting_error;
         assert!(
             why(&run.seen).is_some_and(|w| w.contains("the read failed")),
             "{:?}",
             why(&run.seen)
         );
-        // A good read clears it.
+        // A good read clears it. All but one still wait: at most 60 are
+        // read again.
+        let before = state.waiting_calls.lock().unwrap().len();
         run.sync_done().await;
         assert_eq!(why(&run.seen), None);
+        let calls = state.waiting_calls.lock().unwrap().clone();
+        let again: Vec<usize> = calls[before..].iter().map(Vec::len).collect();
+        assert_eq!(again, [10, 10, 10, 10, 10, 10]);
     })
     .await;
 }
 
+/// A connected session whose section lists `n` passing PRs, with no check
+/// stored; each check takes `delay`.
+fn unchecked_session(name: &str, n: u64, delay: Duration) -> (Run, Arc<State>, Cache, Dir) {
+    fresh_clock();
+    unchecked_session_of(name, n, delay)
+}
+
+/// The same, with the sections the test set.
+fn unchecked_session_of(name: &str, n: u64, delay: Duration) -> (Run, Arc<State>, Cache, Dir) {
+    let dir = Dir::new(name);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let listed = |n| {
+        let mut p = waiting_pr(n);
+        // A known head and base: its file list is due.
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        p
+    };
+    *state.fallback.lock().unwrap() = Some((1..=n).map(listed).collect());
+    *state.waiting_of.lock().unwrap() = Some(std::collections::HashMap::new());
+    *state.waiting_delay.lock().unwrap() = delay;
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    (run, state, cache, dir)
+}
+
+/// Wait until `state` was asked for `n` approval checks.
+async fn checks_reach(state: &State, n: usize) {
+    for _ in 0..10_000 {
+        if state.waiting_calls.lock().unwrap().len() >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no check {n}");
+}
+
+/// #658 review: a query that fails for its own heads leaves them, and the
+/// next ones are read: before, the order is fixed, so one bad query kept
+/// every later row "not checked" for ever. The section says why.
+#[tokio::test(start_paused = true)]
+async fn one_bad_check_does_not_keep_the_later_rows() {
+    let (mut run, state, _cache, _dir) = unchecked_session("bad-check", 35, Duration::ZERO);
+    state.waiting.lock().unwrap().push_back(Err(Error::Host {
+        host: "github.com".into(),
+        message: "a bad shape".into(),
+    }));
+    run.sync_done().await;
+    let calls = state.waiting_calls.lock().unwrap().clone();
+    assert_eq!(
+        calls.iter().map(Vec::len).collect::<Vec<_>>(),
+        [10, 10, 10, 5]
+    );
+    let last = last_section(&run.seen);
+    assert_eq!(unknown_and_passing(last), (10, 25));
+    let why = last.sync.as_ref().unwrap().waiting_error.clone();
+    assert!(why.is_some_and(|w| w.contains("a bad shape")));
+}
+
+/// #658 review: a PR whose suites ask too much, or that is gone, is
+/// "not counted" for its head: the next sync does not ask again.
+#[tokio::test(start_paused = true)]
+async fn a_pr_the_host_never_answers_for_is_asked_once() {
+    let (mut run, state, _cache, _dir) = unchecked_session("uncounted", 3, Duration::ZERO);
+    *state.waiting_uncounted.lock().unwrap() = vec!["PR_2".into()];
+    run.sync_done().await;
+    let ci = |v: &SectionView, n: u64| {
+        let p = v.prs.iter().find(|p| p.id.number == n).unwrap();
+        p.details.as_ref().unwrap().ci(clock())
+    };
+    use crate::ci::{CiNow, Why};
+    assert_eq!(
+        ci(last_section(&run.seen), 2),
+        CiNow::Unknown(Why::NotCounted)
+    );
+    assert_eq!(
+        ci(last_section(&run.seen), 1),
+        CiNow::Known(Some(CiState::Success))
+    );
+    run.sync_done().await;
+    assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
+}
+
+/// #658 review: heads the host leaves out of its answers (hidden, mid
+/// push, too slow) go last and one query of them a sync: they keep no
+/// other head back.
+#[tokio::test(start_paused = true)]
+async fn heads_with_no_answer_go_last() {
+    let (mut run, state, _cache, _dir) = unchecked_session("left-out", 40, Duration::ZERO);
+    // The newest 15: first in the order.
+    let left: Vec<String> = (26..=40).map(|n| format!("PR_{n}")).collect();
+    *state.waiting_left_out.lock().unwrap() = left.clone();
+    run.sync_done().await;
+    assert_eq!(unknown_and_passing(last_section(&run.seen)), (15, 25));
+    let from = state.waiting_calls.lock().unwrap().len();
+    // Six heads are new, one of them of a PR left out before: a new head
+    // is asked with the others.
+    let moved = |n: u64| {
+        let mut p = waiting_pr(n);
+        if n <= 5 || n == 40 {
+            p.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+        }
+        p
+    };
+    *state.fallback.lock().unwrap() = Some((1..=40).map(moved).collect());
+    *state.waiting_left_out.lock().unwrap() = left[1..].to_vec();
+    run.sync_done().await;
+    let calls = state.waiting_calls.lock().unwrap()[from..].to_vec();
+    assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [6, 10]);
+    let old = |n: &&String| left.contains(n);
+    assert_eq!(calls[0].iter().filter(old).collect::<Vec<_>>(), ["PR_40"]);
+}
+
+/// #658 review: a host that keeps timing out ends the checks of a sync:
+/// what it answered is stored, and the section says why.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_times_out_ends_the_checks() {
+    let (mut run, state, _cache, _dir) = unchecked_session("check-slow", 40, Duration::ZERO);
+    *state.waiting_left_out.lock().unwrap() = vec!["PR_40".into()];
+    // One of a first query ends nothing; the next one of the sync does.
+    let slow = || Error::Host {
+        host: "github.com".into(),
+        message: "the query took too long".into(),
+    };
+    state
+        .waiting_timeouts
+        .lock()
+        .unwrap()
+        .extend([vec![slow()], vec![slow()]]);
+    run.sync_done().await;
+    assert_eq!(state.waiting_calls.lock().unwrap().len(), 2);
+    let last = last_section(&run.seen);
+    assert_eq!(unknown_and_passing(last), (21, 19));
+    let why = last.sync.as_ref().unwrap().waiting_error.clone();
+    assert!(why.is_some_and(|w| w.contains("took too long")));
+    // The next sync goes on with the others, then asks again.
+    run.sync_done().await;
+    let calls = state.waiting_calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[2..].iter().map(Vec::len).collect::<Vec<_>>(),
+        [10, 10, 1]
+    );
+}
+
+/// #658 review: the section's other reads come after the first 60 heads,
+/// not after hundreds; a sync asks for at most 300, and the next one goes
+/// on.
+#[tokio::test(start_paused = true)]
+async fn a_long_check_comes_last_and_ends_at_its_cap() {
+    let (mut run, state, _cache, _dir) = unchecked_session("check-cap", 320, Duration::ZERO);
+    run.sync_done().await;
+    let names: Vec<&str> = state
+        .lanes
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(m, _)| *m)
+        .collect();
+    let files = names
+        .iter()
+        .position(|m| *m == "pr_files")
+        .expect("file lists");
+    let before = names[..files]
+        .iter()
+        .filter(|m| **m == "waiting_workflows")
+        .count();
+    assert_eq!(before, 6, "60 heads first");
+    let asked = |state: &State| {
+        state
+            .waiting_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+    };
+    assert_eq!(asked(&state), 300);
+    assert_eq!(unknown_and_passing(last_section(&run.seen)), (20, 300));
+    run.sync_done().await;
+    assert_eq!(asked(&state), 320);
+    assert_eq!(unknown_and_passing(last_section(&run.seen)), (0, 320));
+}
+
+/// #658 review: the checks hold the only sync slot. A section the user
+/// shows, and `r`, wait for the check that runs, not for the rest.
+#[tokio::test(start_paused = true)]
+async fn the_users_next_sync_does_not_wait_for_the_checks() {
+    for show in [true, false] {
+        let name = format!("check-slot-{show}");
+        fresh_clock();
+        two_sections();
+        let dir = Dir::new(&name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some((1..=250).map(waiting_pr).collect());
+        *state.waiting_of.lock().unwrap() = Some(std::collections::HashMap::new());
+        *state.waiting_delay.lock().unwrap() = Duration::from_millis(1_200);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        // In the rest of the checks, past the first 60 heads.
+        checks_reach(&state, 8).await;
+        let searches =
+            || state.lanes_of("search_prs").len() + state.lanes_of("search_prs_paged").len();
+        let before = searches();
+        run.send(if show {
+            Command::Show(1)
+        } else {
+            Command::Refresh
+        })
+        .await;
+        let asked = clock();
+        while searches() == before {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(clock() - asked < 30_000, "the slot stays held");
+        }
+        assert!(
+            clock() - asked <= 1_500,
+            "{name}: waited {} ms",
+            clock() - asked
+        );
+        // The sync that `r` started checks the rest.
+        if !show {
+            run.sync_done().await;
+            run.sync_done().await;
+            assert_eq!(unknown_and_passing(last_section(&run.seen)), (0, 250));
+        }
+    }
+}
+
+/// #658 review: while a round of `R` is left, its sections check their
+/// first 60 heads, and do not hold the slot with the rest; the last one
+/// checks the rest. An `r` pressed meanwhile waits for no check of it.
+#[tokio::test(start_paused = true)]
+async fn a_round_of_syncs_checks_the_rest_in_its_last_section() {
+    fresh_clock();
+    two_sections();
+    let (mut run, state, _cache, _dir) =
+        unchecked_session_of("check-round", 250, Duration::from_millis(1_200));
+    checks_reach(&state, 8).await;
+    let from = state.lanes.lock().unwrap().len();
+    run.send(Command::SyncSections).await;
+    for _ in 0..3 {
+        run.sync_done().await;
+    }
+    // Both sections hold the same PRs. The checks after each search.
+    let checks = |from: usize| -> Vec<usize> {
+        let lanes = state.lanes.lock().unwrap()[from..].to_vec();
+        lanes
+            .split(|(m, _)| m.starts_with("search_prs"))
+            .skip(1)
+            .map(|l| l.iter().filter(|(m, _)| *m == "waiting_workflows").count())
+            .collect()
+    };
+    let all = checks(from);
+    assert_eq!(all[0], 6, "{all:?}");
+    assert!(all[1] >= 10, "{all:?}");
+}
+
+/// #658 review: `r` pressed while a round's section runs waits for no
+/// check of the round's last section.
+#[tokio::test(start_paused = true)]
+async fn r_in_a_round_waits_for_no_check_of_its_last_section() {
+    fresh_clock();
+    two_sections();
+    let (mut run, state, _cache, _dir) =
+        unchecked_session_of("check-round-r", 250, Duration::from_millis(1_200));
+    checks_reach(&state, 8).await;
+    let searches = || state.lanes_of("search_prs").len();
+    let before = searches();
+    run.send(Command::SyncSections).await;
+    while searches() == before {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The first section of the round runs its checks.
+    tokio::time::sleep(SEC).await;
+    run.send(Command::Refresh).await;
+    for _ in 0..3 {
+        run.sync_done().await;
+    }
+    let lanes = state.lanes.lock().unwrap().clone();
+    let checks: Vec<usize> = lanes
+        .split(|(m, _)| m.starts_with("search_prs"))
+        .skip(before + 1)
+        .map(|l| l.iter().filter(|(m, _)| *m == "waiting_workflows").count())
+        .collect();
+    assert!(checks[0] <= 2, "{checks:?}");
+    assert_eq!(checks[1], 0, "{checks:?}");
+}
+
+/// #658 review: a head with no answer is asked for again also when it is
+/// alone on a page of the walk, and when more heads still wait than one
+/// sync reads.
+#[tokio::test(start_paused = true)]
+async fn a_head_with_no_answer_is_asked_for_in_every_sync() {
+    for (n, waits) in [(41, 0), (81, 1)] {
+        let name = format!("again-{n}");
+        let (mut run, state, _cache, _dir) = unchecked_session(&name, n, Duration::ZERO);
+        *state.page_gap.lock().unwrap() = Duration::from_secs(2);
+        let newest = format!("PR_{n}");
+        *state.waiting_left_out.lock().unwrap() = vec![newest.clone()];
+        *state.waiting_of.lock().unwrap() =
+            Some((1..n).map(|n| (format!("PR_{n}"), waits)).collect());
+        let asked = || {
+            let calls = state.waiting_calls.lock().unwrap().concat();
+            calls.iter().filter(|c| **c == newest).count()
+        };
+        run.sync_done().await;
+        assert_eq!(asked(), 1, "{n}");
+        run.sync_done().await;
+        assert_eq!(asked(), 2, "{n}");
+    }
+}
+
+/// #658 review: the stored failure of the checks goes only after a read
+/// that worked, or when none is due: a sync that reads nothing (the user
+/// wants the slot) says nothing new.
+#[tokio::test(start_paused = true)]
+async fn a_failed_check_is_said_until_one_works() {
+    fresh_clock();
+    let dir = Dir::new("check-said");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let key = Section::review_queue().key;
+    seed(&cache, vec![waiting_pr(1)], SEC).await;
+    cache
+        .record_waiting_error(key.clone(), Some("it failed".into()))
+        .await
+        .unwrap();
+    let said = async || {
+        let view = cache.section(key.clone(), 1).await.unwrap();
+        view.sync.unwrap().waiting_error
+    };
+    Approvals::new().record(&cache, &key, clock).await.unwrap();
+    assert_eq!(said().await.as_deref(), Some("it failed"), "no read");
+    let mut read = Approvals::new();
+    assert!(read.next(&cache, &key, clock, 60).await.is_some(), "due");
+    read.record(&cache, &key, clock).await.unwrap();
+    assert!(said().await.is_some(), "due, not read");
+    let answered = crate::provider::Waiting {
+        node_id: "PR_1".into(),
+        head_sha: "a".repeat(40),
+        ci_state: Some(CiState::Success),
+        ci_known: true,
+        waiting: Some(0),
+    };
+    cache.record_waiting(clock(), vec![answered]).await.unwrap();
+    let mut read = Approvals::new();
+    assert!(read.next(&cache, &key, clock, 60).await.is_none());
+    read.record(&cache, &key, clock).await.unwrap();
+    assert_eq!(said().await, None, "none is due");
+}
+
+/// #658 review: a rate limit another process stores ends the checks, and
+/// is not stored again (its end would move).
+#[tokio::test(start_paused = true)]
+async fn the_checks_end_at_a_rate_limit_another_process_stored() {
+    let (mut run, state, cache, dir) =
+        unchecked_session("check-held", 100, Duration::from_millis(1_200));
+    checks_reach(&state, 3).await;
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let until = clock() + 600_500;
+    other.hold_events(until).await.unwrap();
+    run.sync_done().await;
+    assert_eq!(state.waiting_calls.lock().unwrap().len(), 3);
+    assert_eq!(cache.world_hold().await.unwrap(), Some(until));
+    let why = last_section(&run.seen).sync.clone().unwrap().waiting_error;
+    assert!(why.is_some_and(|w| w.contains("rate limited")));
+    assert!(
+        state.lanes_of("pr_files").is_empty(),
+        "nothing more is sent"
+    );
+}
+
+/// #658 review: each query asks what the cache says is due then: heads
+/// another process checked meanwhile are not asked again.
+#[tokio::test(start_paused = true)]
+async fn the_checks_skip_what_another_process_checked() {
+    let (mut run, state, _cache, dir) =
+        unchecked_session("check-shared", 40, Duration::from_millis(1_200));
+    checks_reach(&state, 2).await;
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let read = |n: u64| crate::provider::Waiting {
+        node_id: format!("PR_{n}"),
+        head_sha: "a".repeat(40),
+        ci_state: Some(CiState::Success),
+        ci_known: true,
+        waiting: Some(0),
+    };
+    let reads = (1..=20).map(read).collect();
+    other.record_waiting(clock(), reads).await.unwrap();
+    run.sync_done().await;
+    let asked: Vec<String> = state.waiting_calls.lock().unwrap().concat();
+    assert_eq!(asked.len(), 20, "{asked:?}");
+    assert_eq!(unknown_and_passing(last_section(&run.seen)), (0, 40));
+}
+
 /// NEX-154: the rows show as soon as the search is stored, while the
-/// waiting workflows are still read. A head being read says "checking",
+/// waiting workflows are still read. A head with no answer says "not checked",
 /// never "passing". A failed read changes no stored row.
 #[tokio::test(start_paused = true)]
 async fn rows_show_before_the_waiting_workflows_are_read() {
@@ -15946,7 +16387,7 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
         };
         assert_eq!(
             ci(&early, 1),
-            crate::ci::CiNow::Unknown(crate::ci::Why::Checking)
+            crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked)
         );
         let key = Section::review_queue().key;
         // The session stored the list and now reads waiting workflows.
@@ -15958,7 +16399,11 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
         assert_eq!(cache.section(key, 10).await.unwrap().prs, stored);
         // The last update is the stored one, and says why it may be wrong.
         let last = last_section(&run.seen);
-        assert!(!last.prs[1].details.as_ref().unwrap().checking_waiting);
+        assert_eq!(
+            ci(last, 1),
+            crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked),
+            "#658: the read failed, so it is still not known"
+        );
         assert!(last.sync.as_ref().unwrap().waiting_error.is_some());
     })
     .await;
@@ -18387,8 +18832,8 @@ async fn a_stored_rate_limit_holds_the_next_sync_until_it_ends() {
 }
 
 /// NEX-126: a failed read of waiting workflows is in the cache, also
-/// when another ngt synced. `:next` says so: its "passing" may hide a
-/// workflow that waits for approval.
+/// when another ngt synced. `:next` says so: rows it did not read stay
+/// "not checked".
 #[tokio::test(start_paused = true)]
 async fn next_shows_a_stored_waiting_read_failure() {
     fresh_clock();
@@ -19139,7 +19584,7 @@ mod origin {
 /// merge state says that no rule holds the PR.
 fn watched(mut d: PrDetailRecord) -> PrDetailRecord {
     d.pr = waiting_pr(d.pr.number);
-    d.waiting = Some(0);
+    d.waiting = Some(Some(0));
     d.merge = Some(crate::merge::MergeFacts {
         state: Some("CLEAN".into()),
         ..crate::merge::MergeFacts::default()
@@ -19172,7 +19617,7 @@ async fn watch_checks_go_on_until_nothing_is_left_to_run() {
         ..MergeFacts::default()
     };
     let waits = PrDetailRecord {
-        waiting: Some(4),
+        waiting: Some(Some(4)),
         ..done.clone()
     };
     let missing = PrDetailRecord {
@@ -19215,7 +19660,7 @@ async fn watch_checks_go_on_until_nothing_is_left_to_run() {
     required_runs.checks[0].status = Some("IN_PROGRESS".into());
     required_runs.checks[0].conclusion = None;
     let not_counted = PrDetailRecord {
-        waiting: None,
+        waiting: Some(None),
         ..done.clone()
     };
     state.by_number.lock().unwrap().extend([

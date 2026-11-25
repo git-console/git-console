@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 19427,
+    "bytes": 19445,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -30,7 +30,7 @@ expression: v
       "reviewed_by_me": false,
       "sections": [
         {
-          "bytes": 2004,
+          "bytes": 2022,
           "listed": null,
           "name": "status",
           "read_at_ms": "[time]",
@@ -107,7 +107,7 @@ expression: v
       "why": "body"
     },
     {
-      "bytes": 2004,
+      "bytes": 2022,
       "listed": null,
       "name": "status",
       "read_at_ms": "[time]",
@@ -143,6 +143,7 @@ expression: v
       "checked_at_ms": "[time]",
       "ci": "success",
       "ci_at_ms": "[time]",
+      "ci_unknown": null,
       "draft": false,
       "drift": "unknown",
       "drift_error": null,

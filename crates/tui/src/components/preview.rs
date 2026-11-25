@@ -2232,7 +2232,7 @@ mod tests {
             ci_known: true,
             ci_at_ms: NOW - 30 * MIN - 10_000,
             waiting: None,
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: None,
             since: None,
             links: None,

@@ -28,6 +28,7 @@ expression: v
       "checked_at_ms": "[time]",
       "ci": "pending",
       "ci_at_ms": "[time]",
+      "ci_unknown": null,
       "draft": false,
       "drift": "unknown",
       "drift_error": null,

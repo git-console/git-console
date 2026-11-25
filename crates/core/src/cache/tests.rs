@@ -664,8 +664,8 @@ async fn a_page_shows_rows_unless_a_newer_sync_is_stored() {
 
 /// NEX-169 review: a first walk that stopped after a page (a failure, or
 /// a quit) leaves rows whose waiting workflows were never read. Their
-/// green rollup reads "checking", never passing, in the list and `:next`
-/// (the CI board reads rows the same way), until a sync of the section ends.
+/// green rollup reads "not checked", never passing, in the list and `:next`
+/// (the CI board reads rows the same way), until a check answers (#658).
 #[tokio::test]
 async fn rows_of_a_walk_that_never_ended_are_not_passing() {
     use crate::ci::{CiNow, Why};
@@ -684,21 +684,25 @@ async fn rows_of_a_walk_that_never_ended_are_not_passing() {
         .await
         .unwrap();
     let ci = |p: &PrSummary| p.details.as_ref().unwrap().ci(2_000);
-    let checking = CiNow::Unknown(Why::Checking);
+    let unchecked = CiNow::Unknown(Why::NotChecked);
     let view = cache.section(key.clone(), 100).await.unwrap();
-    assert_eq!(ci(&view.prs[0]), checking, "the list");
+    assert_eq!(ci(&view.prs[0]), unchecked, "the list");
     let next = cache.next_inputs(100).await.unwrap();
-    assert_eq!(ci(&next.mine[0]), checking, ":next");
+    assert_eq!(ci(&next.mine[0]), unchecked, ":next");
 
     cache
         .record_section_fetch(fetch(&key, 3_000, true, vec![green.clone()]))
         .await
         .unwrap();
     let view = cache.section(key.clone(), 100).await.unwrap();
-    assert_eq!(ci(&view.prs[0]), CiNow::Known(Some(CiState::Success)));
+    assert_eq!(
+        ci(&view.prs[0]),
+        unchecked,
+        "#658: the sync alone is no check"
+    );
 
     // NEX-220: a later walk's page with a new head whose waiting
-    // workflows are not read reads "checking" too, until a sync ends.
+    // workflows are not read reads "not checked" too, until its check.
     let read = crate::provider::Waiting {
         node_id: green.node_id.clone(),
         head_sha: green.details.as_ref().unwrap().head_sha.clone().unwrap(),
@@ -706,7 +710,12 @@ async fn rows_of_a_walk_that_never_ended_are_not_passing() {
         ci_known: true,
         waiting: Some(0),
     };
-    cache.record_waiting(3_000, vec![read]).await.unwrap();
+    cache
+        .record_waiting(3_000, vec![read.clone()])
+        .await
+        .unwrap();
+    let view = cache.section(key.clone(), 100).await.unwrap();
+    assert_eq!(ci(&view.prs[0]), CiNow::Known(Some(CiState::Success)));
     let mut pushed = green.clone();
     pushed.updated_at_ms = 4_000;
     pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
@@ -715,11 +724,19 @@ async fn rows_of_a_walk_that_never_ended_are_not_passing() {
         .await
         .unwrap();
     let view = cache.section(key.clone(), 100).await.unwrap();
-    assert_eq!(ci(&view.prs[0]), checking, "the list, a later walk");
+    assert_eq!(ci(&view.prs[0]), unchecked, "the list, a later walk");
     let next = cache.next_inputs(100).await.unwrap();
-    assert_eq!(ci(&next.mine[0]), checking, ":next, a later walk");
+    assert_eq!(ci(&next.mine[0]), unchecked, ":next, a later walk");
     cache
         .record_section_fetch(fetch(&key, 4_000, true, vec![pushed]))
+        .await
+        .unwrap();
+    let pushed_read = crate::provider::Waiting {
+        head_sha: "b".repeat(40),
+        ..read
+    };
+    cache
+        .record_waiting(4_100, vec![pushed_read])
         .await
         .unwrap();
     let view = cache.section(key, 100).await.unwrap();
@@ -924,6 +941,16 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
         (d.ci_state, d.ci_at_ms, d.review_decision, d.fetched_at_ms),
         (Some(CiState::Success), 200, None, 400)
     );
+    // The approval check answered for the kept state (#658).
+    let gone = crate::provider::Waiting {
+        node_id: "PR_1_1".into(),
+        head_sha: "a".repeat(40),
+        ci_state: None,
+        ci_known: true,
+        waiting: Some(0),
+    };
+    cache.record_waiting(450, vec![gone]).await.unwrap();
+    let kept = summary(&cache, 1, 1).await;
     // An agent record gives the state with its own age: the read's time
     // is newer than the state it kept.
     let vis = crate::records::Visibility::default();
@@ -955,10 +982,25 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
     let moved = summary(&cache, 1, 1).await;
     let d = moved.details.clone().unwrap();
     assert_eq!((d.ci_state, d.ci_known, d.ci_at_ms), (None, true, 500));
+    // Not checked yet: unknown, with the time of the rollup (#658).
     let row = crate::agent::pr_list_row(&moved, Some(500), 1_000, &vis);
     assert_eq!(
-        (&row["ci"], &row["ci_at_ms"]),
-        (&"none".into(), &500.into())
+        (&row["ci"], &row["ci_unknown"], &row["ci_at_ms"]),
+        (&"unknown".into(), &"not_checked".into(), &500.into())
+    );
+    let checked = crate::provider::Waiting {
+        node_id: "PR_1_1".into(),
+        head_sha: "b".repeat(40),
+        ci_state: None,
+        ci_known: true,
+        waiting: Some(0),
+    };
+    cache.record_waiting(550, vec![checked]).await.unwrap();
+    let moved = summary(&cache, 1, 1).await;
+    let row = crate::agent::pr_list_row(&moved, Some(500), 1_000, &vis);
+    assert_eq!(
+        (&row["ci"], &row["ci_unknown"], &row["ci_at_ms"]),
+        (&"none".into(), &serde_json::Value::Null, &500.into())
     );
     assert_eq!(
         d.head_at_ms,
@@ -2823,7 +2865,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         pr: pr(1, 1, "a", 10),
         merge_oid: None,
         checks_total: checks.len() as u64,
-        waiting: None,
+        waiting: Some(Some(0)),
         merge: None,
         checks,
         reviews: vec![ReviewRecord {
@@ -4241,7 +4283,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         ci_known: true,
         ci_at_ms: NOW,
         waiting: None,
-        checking_waiting: false,
+        waiting_not_known: None,
         asked_at_ms: None,
         since: None,
         links: None,
@@ -8354,7 +8396,7 @@ mod waiting {
 
     async fn due(cache: &Cache) -> Vec<String> {
         let due = cache.waiting_due("s".into(), 10).await.unwrap();
-        due.into_iter().map(|(node, _)| node).collect()
+        due.into_iter().map(|d| d.node_id).collect()
     }
 
     /// NEX-310: the heads whose shown CI the read can change come first:
@@ -8459,7 +8501,8 @@ mod waiting {
     }
 
     /// Only "passing" and "no checks" become "expected"; a failure or a
-    /// run stays what it is. A count ngt could not make changes nothing.
+    /// run stays what it is. With no count, passing is not known (#658),
+    /// and the head is not due again: the next read counts no more.
     #[tokio::test]
     async fn waiting_changes_only_passing_and_no_checks() {
         let dir = Dir::new("waiting-states");
@@ -8468,7 +8511,7 @@ mod waiting {
             (None, Some(1), Some(CiState::Expected)),
             (Some(CiState::Failure), Some(1), Some(CiState::Failure)),
             (Some(CiState::Pending), Some(1), Some(CiState::Pending)),
-            (Some(CiState::Success), None, Some(CiState::Success)),
+            (Some(CiState::Failure), None, Some(CiState::Failure)),
         ]
         .into_iter()
         .enumerate()
@@ -8484,6 +8527,20 @@ mod waiting {
                 .unwrap();
             assert_eq!(details(&cache).await.ci(NOW), CiNow::Known(want), "{ci:?}");
         }
+        let success = Some(CiState::Success);
+        cache
+            .record_section_fetch(fetch("s", 900, true, vec![row(success)]))
+            .await
+            .unwrap();
+        cache
+            .record_waiting(901, vec![read(A, success, None)])
+            .await
+            .unwrap();
+        assert_eq!(
+            details(&cache).await.ci(NOW),
+            CiNow::Unknown(crate::ci::Why::NotCounted)
+        );
+        assert!(due(&cache).await.is_empty());
     }
 
     /// The PR detail reads the waiting workflows too, for its head, with
@@ -8494,7 +8551,7 @@ mod waiting {
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         let mut d = detail(vec![], vec![]);
         d.pr = row(Some(CiState::Success));
-        d.waiting = Some(1);
+        d.waiting = Some(Some(1));
         cache.record_pr_detail(100, d).await.unwrap();
         assert_eq!(
             details(&cache).await.ci(NOW),
@@ -8502,9 +8559,190 @@ mod waiting {
         );
     }
 
-    /// Closed PRs and PRs outside the section are never due.
+    /// #658: a row says "not checked" until a read answered for its head
+    /// and the rollup it shows, also for another process that reads the
+    /// cache between the list and its checks.
     #[tokio::test]
-    async fn only_open_section_rows_are_due() {
+    async fn a_passing_row_is_not_checked_until_a_read_answers() {
+        use crate::ci::Why;
+        let dir = Dir::new("waiting-unchecked");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let other = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let unchecked = CiNow::Unknown(Why::NotChecked);
+        let success = Some(CiState::Success);
+        let pending = Some(CiState::Pending);
+        let list = async |at, ci| {
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![row(ci)]))
+                .await
+                .unwrap();
+        };
+        let check = async |at, ci| {
+            cache
+                .record_waiting(at, vec![read(A, ci, Some(0))])
+                .await
+                .unwrap();
+        };
+        for (at, ci) in [(50, None), (100, success)] {
+            list(at, ci).await;
+            assert_eq!(details(&other).await.ci(NOW), unchecked, "{ci:?}");
+        }
+        check(200, success).await;
+        assert_eq!(details(&other).await.ci(NOW), CiNow::Known(success));
+        // The same rollup again keeps the answer.
+        list(300, success).await;
+        assert_eq!(details(&other).await.ci(NOW), CiNow::Known(success));
+        // A check that found the CI running is older than "passing": a
+        // read right after a push can come before GitHub made the suites.
+        check(350, pending).await;
+        list(400, pending).await;
+        assert_eq!(details(&other).await.ci(NOW), CiNow::Known(pending));
+        list(500, success).await;
+        assert_eq!(details(&other).await.ci(NOW), unchecked);
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        // A newer check that found the CI running answers nothing: the
+        // workflow that waited was just approved, and did not run yet.
+        check(600, pending).await;
+        assert_eq!(details(&other).await.ci(NOW), unchecked);
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        // So does one that found no rollup: the list saw one.
+        check(700, None).await;
+        assert_eq!(details(&other).await.ci(NOW), unchecked);
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        check(800, success).await;
+        assert_eq!(details(&other).await.ci(NOW), CiNow::Known(success));
+        assert!(due(&cache).await.is_empty());
+    }
+
+    /// #658 review: a head the host does not answer for is not counted, for
+    /// that head and rollup; a row whose head moved keeps what it has. An
+    /// answer with no suites (`waiting` not read) stores nothing.
+    #[tokio::test]
+    async fn a_head_the_host_never_answers_for_is_not_counted() {
+        let dir = Dir::new("waiting-uncounted");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(success)]))
+            .await
+            .unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = row(success);
+        d.waiting = None;
+        cache.record_pr_detail(150, d).await.unwrap();
+        let unchecked = CiNow::Unknown(crate::ci::Why::NotChecked);
+        assert_eq!(details(&cache).await.ci(NOW), unchecked, "not read");
+        let uncounted = async |at: i64, head: &str| {
+            let heads = vec![("PR_1_1".to_owned(), head.to_owned())];
+            cache.record_waiting_uncounted(at, heads).await.unwrap();
+            details(&cache).await.ci(NOW)
+        };
+        assert_eq!(
+            uncounted(200, &"b".repeat(40)).await,
+            unchecked,
+            "another head"
+        );
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        assert_eq!(
+            uncounted(200, A).await,
+            CiNow::Unknown(crate::ci::Why::NotCounted)
+        );
+        assert!(due(&cache).await.is_empty());
+        let answered = read(A, success, Some(0));
+        cache.record_waiting(210, vec![answered]).await.unwrap();
+        // Nor one that tells something of this head and rollup: here none
+        // wait, then two do. A row that waits stays so, and its gate.
+        assert_eq!(uncounted(230, A).await, CiNow::Known(success));
+        let two = read(A, success, Some(2));
+        cache.record_waiting(215, vec![two]).await.unwrap();
+        assert_eq!(
+            uncounted(230, A).await,
+            CiNow::Known(Some(CiState::Expected)),
+            "same head"
+        );
+        assert_eq!(details(&cache).await.waiting, Some(2));
+        assert_eq!(due(&cache).await, ["PR_1_1"], "asked again");
+        let none = read(A, success, Some(0));
+        cache.record_waiting(218, vec![none]).await.unwrap();
+        let moved = vec![("PR_1_1".to_owned(), "b".repeat(40))];
+        cache.record_waiting_uncounted(220, moved).await.unwrap();
+        assert_eq!(
+            details(&cache).await.ci(NOW),
+            CiNow::Known(success),
+            "an answer for another head replaces nothing"
+        );
+        let running = Some(CiState::Pending);
+        cache
+            .record_section_fetch(fetch("s", 400, true, vec![row(running)]))
+            .await
+            .unwrap();
+        assert_eq!(due(&cache).await, ["PR_1_1"], "another rollup");
+    }
+
+    /// #658: GitHub deletes old CI (NEX-75). The row keeps the state it
+    /// saw, the check finds no rollup: the check answers, so the row is
+    /// not "not checked" for ever, and no sync asks again.
+    #[tokio::test]
+    async fn a_head_whose_ci_history_is_gone_settles() {
+        let dir = Dir::new("waiting-expired");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        for (at, ci) in [(100, success), (200, None)] {
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![row(ci)]))
+                .await
+                .unwrap();
+        }
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        // One from before the state was seen: right after the push.
+        cache
+            .record_waiting(50, vec![read(A, None, Some(0))])
+            .await
+            .unwrap();
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        // One that found the CI running: GitHub gives a rollup again.
+        let running = read(A, Some(CiState::Pending), Some(0));
+        cache.record_waiting(250, vec![running]).await.unwrap();
+        assert_eq!(
+            details(&cache).await.ci(NOW),
+            CiNow::Unknown(crate::ci::Why::NotChecked)
+        );
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        cache
+            .record_waiting(300, vec![read(A, None, Some(0))])
+            .await
+            .unwrap();
+        assert_eq!(details(&cache).await.ci(NOW), CiNow::Known(success));
+        assert!(due(&cache).await.is_empty());
+    }
+
+    /// The heads that still wait are read in turn, the one not read for
+    /// the longest first: more of them than one sync reads starve none
+    /// (#658).
+    #[tokio::test]
+    async fn heads_that_wait_are_due_in_turn() {
+        let dir = Dir::new("waiting-turn");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        let prs = (1..=3)
+            .map(|n| with_ci(pr(1, n, "a", 10 * n as i64), success, None))
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+        for (at, n) in [(300, 3), (200, 2), (400, 1)] {
+            let mut r = read(A, success, Some(1));
+            r.node_id = format!("PR_1_{n}");
+            cache.record_waiting(at, vec![r]).await.unwrap();
+        }
+        assert_eq!(due(&cache).await, ["PR_1_2", "PR_1_3", "PR_1_1"]);
+    }
+
+    /// PRs outside the section are never due. A closed PR is, only while
+    /// its passing or missing CI shows as "not checked" (#658).
+    #[tokio::test]
+    async fn only_section_rows_are_due() {
         let dir = Dir::new("waiting-due");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         let mut closed = row(None);
@@ -8517,7 +8755,12 @@ mod waiting {
             .record_section_fetch(fetch("other", 100, true, vec![pr(1, 2, "b", 10)]))
             .await
             .unwrap();
-        assert!(due(&cache).await.is_empty());
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+        cache
+            .record_waiting(200, vec![read(A, None, Some(1))])
+            .await
+            .unwrap();
+        assert!(due(&cache).await.is_empty(), "closed: read once");
     }
 
     #[tokio::test]
@@ -9300,11 +9543,21 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         with_ci(pr(1, 3, "c", 400), Some(CiState::Success), None),
         pr(1, 4, "d", 600),
         with_ci(pr(1, 5, "e", 300), Some(CiState::Error), None),
+        // #658: passing, and not checked for workflows that wait.
+        with_ci(pr(1, 6, "f", 200), Some(CiState::Success), None),
     ];
+    let checked = crate::provider::Waiting {
+        node_id: "PR_1_3".into(),
+        head_sha: "a".repeat(40),
+        ci_state: Some(CiState::Success),
+        ci_known: true,
+        waiting: Some(0),
+    };
     cache
         .record_section_fetch(fetch(&mine, 100, true, prs))
         .await
         .unwrap();
+    cache.record_waiting(100, vec![checked]).await.unwrap();
     // Another section's failing PR is not mine.
     cache
         .record_section_fetch(fetch(
@@ -9407,7 +9660,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
             (2, CiState::Pending, false),
         ]
     );
-    assert_eq!((board.mine_total, board.mine_unknown), (5, 1));
+    assert_eq!((board.mine_total, board.mine_unknown), (6, 2));
     assert_eq!(board.mine_sync.unwrap().last_synced_at_ms, Some(100));
     let checks = &board.mine[1].detail.as_ref().unwrap().checks;
     assert_eq!(checks[0].conclusion.as_deref(), Some("FAILURE"));
@@ -9460,7 +9713,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         .await
         .unwrap();
     assert!(scoped.mine.is_empty(), "{:?}", scoped.mine);
-    assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 5));
+    assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 6));
 }
 
 /// NEX-32: local search over titles and bodies.
@@ -11918,9 +12171,6 @@ async fn assert_same_as_view(cache: &Cache, listed: &PrSummary) {
         .expect("a stored PR")
         .summary;
     full.seen_ms = listed.seen_ms;
-    if let (Some(f), Some(l)) = (full.details.as_mut(), listed.details.as_ref()) {
-        f.checking_waiting = l.checking_waiting;
-    }
     assert_eq!(&full, listed, "{:?}", listed.id);
 }
 

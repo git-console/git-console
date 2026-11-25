@@ -1133,8 +1133,8 @@ impl PrListView {
         } else if let Some(total) = s.total.filter(|t| cut_at_limit(n, *t)) {
             spans.push(warn(format!(" · first {n} of {total} shown")));
         }
-        // The waiting-workflow read failed (NEX-104): a "passing" row may
-        // hide a workflow that waits for approval.
+        // The waiting-workflow read failed (NEX-104): the rows it did not
+        // read stay "not checked".
         if let Some(why) = &s.waiting_error {
             spans.push(warn(format!(
                 " · {} waiting workflows not read: {}",

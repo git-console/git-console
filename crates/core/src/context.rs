@@ -270,8 +270,11 @@ fn status(i: &Inputs<'_>, nonce: &str) -> Part {
         md.push_str(&format!("- Blockers: {}\n", blockers.join(", ")));
     }
     md.push_str(&format!(
-        "- CI: {} · Review: {} · Approvals: {} · Change requests: {}\n",
+        "- CI: {}{} · Review: {} · Approvals: {} · Change requests: {}\n",
         known(&row.ci),
+        row.ci_unknown
+            .map(|why| format!(" ({why})"))
+            .unwrap_or_default(),
         known(&row.review),
         row.approvals.map_or("unknown".into(), |n| n.to_string()),
         row.changes_requested

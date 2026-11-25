@@ -507,7 +507,7 @@ impl Provider for GitHub {
     async fn waiting_workflows(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<ngt_core::provider::Waiting>> {
+    ) -> Result<ngt_core::provider::WaitingReads> {
         checks::waiting_of(&self.client, node_ids).await
     }
 

@@ -351,8 +351,9 @@ pub struct PrDetailRecord {
     /// Checks the host reported; can exceed `checks.len()`.
     pub checks_total: u64,
     /// Workflows that wait for a maintainer's approval before they run
-    /// (NEX-89). `None`: not read.
-    pub waiting: Option<u64>,
+    /// (NEX-89). Outer `None`: not read; inner `None`: too many check
+    /// suites to count them.
+    pub waiting: Option<Option<u64>>,
     /// What GitHub said about merging (NEX-79); `None`: not asked.
     pub merge: Option<crate::merge::MergeFacts>,
     /// Each reviewer's latest review, comments too (`latestReviews`).
@@ -394,6 +395,17 @@ pub struct PrCommits {
 pub struct CommitMessage {
     pub oid: String,
     pub message: String,
+}
+
+/// A PR whose workflows that wait for approval are to be read (NEX-89).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingDue {
+    pub node_id: String,
+    pub id: PrId,
+    /// The row's CI is "not checked" until the read (#658).
+    pub hides: bool,
+    /// The head the read is for.
+    pub head_sha: String,
 }
 
 /// One successful fetch of a saved section.
@@ -1364,13 +1376,14 @@ pub(super) fn record_pr_detail(
     }
     if let Some(x) = &d.pr.details
         && let Some(head) = &x.head_sha
+        && let Some(waiting) = d.waiting
     {
         let read = crate::provider::Waiting {
             node_id: d.pr.node_id.clone(),
             head_sha: head.clone(),
             ci_state: x.ci_state,
             ci_known: x.ci_known,
-            waiting: d.waiting,
+            waiting,
         };
         record_waiting(&tx, pk, started, &read)?;
     }
@@ -2160,6 +2173,41 @@ pub(super) fn record_waiting_reads(
         if let Some(pk) = pk {
             record_waiting(&tx, pk, started, w)?;
         }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(())
+}
+
+/// Store that the workflows that wait on these heads cannot be counted
+/// (#658), as of `started`: the host refused to answer for the PR, also
+/// alone. The row says "not counted", and is due again with a new head or
+/// rollup. A row whose head moved keeps what it has, and so does one with
+/// an answer that still tells something: workflows that wait, or none for
+/// the rollup the row shows.
+pub(super) fn record_waiting_uncounted(
+    conn: &mut Connection,
+    started: i64,
+    heads: &[(String, String)],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for (node_id, head) in heads {
+        execute_cached(
+            &tx,
+            "UPDATE pull_requests SET waiting_head = ?2, waiting_count = NULL,
+                    waiting_rollup = CASE WHEN ci_known = 0 THEN 'unknown'
+                                          ELSE coalesce(ci_state, 'none') END,
+                    waiting_at_ms = ?3
+             WHERE node_id = ?1 AND head_sha = ?2
+               AND (waiting_head IS NOT ?2 OR waiting_count IS NULL
+                    OR (waiting_count = 0
+                        AND waiting_rollup IS NOT CASE WHEN ci_known = 0 THEN 'unknown'
+                                                       ELSE coalesce(ci_state, 'none') END))
+               AND (coalesce(waiting_at_ms, ?3) <= ?3 OR waiting_at_ms > ?3 + ?4)",
+            params![node_id, head, started, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store waiting workflows", e))?;
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(())

@@ -972,7 +972,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     r["number"],
                     s(&r["title"]),
                     r["author"].as_str().unwrap_or(UNKNOWN_AUTHOR),
-                    s(&r["ci"]),
+                    ci_words(r),
                 ));
             }
             "open_not_known" => lines.push(format!(
@@ -1484,6 +1484,15 @@ fn pr_show_human(records: &[Value], now_ms: i64, account: &str) -> String {
     lines.join("\n")
 }
 
+/// A record's `ci`, with why when it is `unknown` (#658).
+fn ci_words(r: &Value) -> String {
+    let ci = r["ci"].as_str().unwrap_or("unknown");
+    match r["ci_unknown"].as_str() {
+        Some(why) => format!("{ci} ({})", why.replace('_', " ")),
+        None => ci.to_owned(),
+    }
+}
+
 /// `ngt pr list` (NEX-236): the rows of one section from the cache,
 /// newest update first, with `--head-prefix` and `--limit`.
 pub async fn pr_list(
@@ -1533,7 +1542,7 @@ pub async fn pr_list(
                     _ => "unknown".into(),
                 };
                 let mut facts = vec![
-                    format!("ci {}", word("ci")),
+                    format!("ci {}", ci_words(&r)),
                     format!("review {}", word("review")),
                 ];
                 if let Some(at) = r["head_at_ms"].as_i64() {
@@ -1941,7 +1950,7 @@ pub async fn ci_checks(
     let mut lines = vec![format!(
         "{}  ci {}",
         meta["pr"].as_str().unwrap_or_default(),
-        meta["ci"].as_str().unwrap_or("unknown")
+        ci_words(meta)
     )];
     lines.extend(
         records

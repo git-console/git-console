@@ -45,9 +45,12 @@ pub enum Why {
     NotRead,
     /// No checks, but the head is older than the repo keeps CI history.
     MayHaveExpired,
-    /// The rollup says passing or no checks, and ngt is reading the
-    /// workflows that wait for approval on this head now (NEX-154).
-    Checking,
+    /// The rollup says passing or no checks, and ngt did not read the
+    /// workflows that wait for approval on this head yet (#658).
+    NotChecked,
+    /// As `NotChecked`, but the read could not count them (more check
+    /// suites than one page).
+    NotCounted,
 }
 
 impl Why {
@@ -56,7 +59,18 @@ impl Why {
         match self {
             Self::NotRead => "the host's answer did not say",
             Self::MayHaveExpired => "CI history may have expired",
-            Self::Checking => "checking for workflows that wait for approval",
+            Self::NotChecked => "workflows that wait for approval not checked yet",
+            Self::NotCounted => "workflows that wait for approval could not be counted",
+        }
+    }
+
+    /// The code in the JSON records.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotRead => "not_read",
+            Self::MayHaveExpired => "may_have_expired",
+            Self::NotChecked => "not_checked",
+            Self::NotCounted => "not_counted",
         }
     }
 }
@@ -481,7 +495,7 @@ mod board_tests {
                 ci_known: known,
                 ci_at_ms: NOW,
                 waiting: None,
-                checking_waiting: false,
+                waiting_not_known: None,
                 asked_at_ms: None,
                 since: None,
                 links: None,

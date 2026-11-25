@@ -311,10 +311,10 @@ actionable.
   section is on screen (`Early`, NEX-27). The walk runs in
   `provider::as_walk`: its next page goes before waiting background
   requests for its first 3 pages, while on screen (`Walk::end`). A
-  member seen after the last stored sync reads "checking"
-  (`section_rows`); that temporary unknown holds a `:next` snooze
-  (`snooze::holds`), or a walk would drop snoozes for good. A sequence test sees a page's `Section` before the
-  synced one. A new provider implements `search_prs_paged`;
+  head with no approval check reads "not checked" (#658); that
+  temporary unknown holds a `:next` snooze (`snooze::holds`), or a walk
+  would drop snoozes for good. A sequence test sees a page's `Section`
+  before the synced one. A new provider implements `search_prs_paged`;
   `search_prs` calls it.
 - `Syncing(true)` comes before the sync's first provider call: the loop
   polls the sync only in its next round. A test that quits at
@@ -348,11 +348,24 @@ actionable.
   never by its place: a resolve moves it down the order. Only a choice
   the user made follows its thread (and scrolls); the default choice
   keeps its place, or each 60 s refresh could scroll the view.
+- A PR row's CI is passing or "no checks" only with a stored approval
+  check for its head (#658, `approval_answered!` in `cache/read.rs`):
+  `PrDetailsView::waiting_not_known` says why not, and `ci()` answers
+  unknown. It is one fact in the cache, never a mark in one process
+  (NEX-310's `Checking` did that, and another process saw "passing").
+  A test that stores a passing row and wants it passing also stores
+  `record_waiting`, or reads a detail with `waiting: Some(0)`. Compare
+  CI for "what changed" (snooze, escalation) with a head not checked as
+  GitHub's rollup, or each new check wakes a snooze.
+- Only a check that found the rollup the row shows answers it (#658
+  review). A newer check that found another one does not: list SUCCESS
+  from one fast status, a maintainer approves, the check finds 0 waiting
+  and PENDING. `ci_at_ms` is a walk's start for every page, so it dates
+  no page's own read.
+- A read that can take minutes must not hold the section's sync slot
+  (`pending`): `Early::wanted` ends the checks when the user wants it.
 - The approval check of a sync (NEX-310) is `Approvals` (what it asked,
-  no head twice) and `Checking` (the heads with no answer yet). Every
-  send of a section marks its rows through `Checking::mark`: a step that
-  sends `Update::Section` without it shows heads as passing before their
-  check. `Walk::default()` does not go first; use `Walk::new()`.
+  no head twice). `Walk::default()` does not go first; use `Walk::new()`.
   Measured on cli/cli, 59 PRs: the six queries cost 1 point and 1 to 2 s
   each; other background requests between them took the rest of the
   30 s. Priority for all six queries was no faster than for three.

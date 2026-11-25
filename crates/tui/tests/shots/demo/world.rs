@@ -533,7 +533,7 @@ fn summary(p: &Pr) -> PrSummary {
             ci_known: true,
             ci_at_ms: NOW - MIN,
             waiting: Some(0),
-            checking_waiting: false,
+            waiting_not_known: None,
             asked_at_ms: asked(p.number),
             // #1204: three plain pushes since my review. #4812's is
             // not read: its gates stay what the queue knows.

@@ -1494,6 +1494,21 @@ tool copies the matching section into the GitHub release notes.
   (NEX-441). It opened the browser; `o` still does.
 - `_` hides or shows whitespace-only changes in the diff (NEX-441). `W`
   is ready or draft in the PR view.
+- A PR's CI shows as passing, or as no checks, only after ngt checked
+  its head for workflows that wait for approval (#658). Until then it is
+  `?` in the list and in `:next`, `not known (workflows that wait for
+  approval not checked yet)` in the preview and the PR view, and
+  `ci: "unknown"` with the new `ci_unknown: "not_checked"` in `pr list`,
+  `pr status`, `next`, `ci <PR>`, `xray path` and MCP. Before, the rows
+  past 60 in a section showed "passing" with no check when its sync
+  ended, and so did every row another process read before the checks. A
+  sync now checks up to 300 heads (1 point per 10), the rest in the next
+  syncs. On 287 PRs the first sync takes a median of 70 s and 40 points
+  (before: 44 s and 23); the first syncs of a list of 1,000 PRs take
+  minutes longer. A row that a push or its CI changed is `unknown` until
+  its check, also in the list for a few seconds. **A script that tests
+  `ci == "success"` now sees `unknown` until then**: run `pr status
+  --sync`, or a sync, and read `ci_unknown`.
 - The diff's chosen thread row has the `›` cursor in the first column, in
   the hunk rail's cell, as every list has (NEX-302).
 - `/` is in the bottom row of the PR list and the issues view too, as in

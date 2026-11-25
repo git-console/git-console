@@ -1418,10 +1418,8 @@ pub async fn sync_section<P: Provider>(
 
 /// `sync_section` that stores and sends each search page as it comes
 /// (NEX-169, NEX-220), and the stored rows as soon as the search is
-/// stored, before the waiting-workflow reads (NEX-154). Rows whose
-/// waiting workflows are read then say "checking", never passing. Those
-/// reads start while the search runs, and each shows its rows as it ends
-/// (NEX-310).
+/// stored, before the waiting-workflow reads (NEX-154). Those reads start
+/// while the search runs, and each shows its rows as it ends (NEX-310).
 async fn sync_section_showing<P: Provider>(
     provider: &P,
     cache: &Cache,
@@ -1442,7 +1440,6 @@ async fn sync_section_showing<P: Provider>(
     };
     let query = section.search_query();
     let mut approvals = Approvals::new();
-    let _ends = rows.map(|r| r.checking.until_dropped());
     let found = match rows {
         Some(rows) => {
             search_showing(
@@ -1462,11 +1459,6 @@ async fn sync_section_showing<P: Provider>(
     match found {
         Ok(found) => {
             let (complete, read_all) = (found.complete, found.read_all);
-            // The stored sync ends the walk's "checking" (`section_rows`):
-            // its heads stay so until the due ones are known.
-            if let Some(rows) = rows {
-                rows.checking.set(&section.key, Heads::All);
-            }
             cache
                 .record_section_fetch(SectionFetch {
                     section_key: section.key.clone(),
@@ -1485,38 +1477,22 @@ async fn sync_section_showing<P: Provider>(
                 })?;
             // Workflows that wait for approval (NEX-89). A failure keeps
             // the rows and the sync, but the section says why (NEX-104):
-            // "passing" may then miss a workflow that waits. A rate limit
-            // holds the next sync, as it does after a failed search.
-            let mut stop_followups = None;
-            let waiting =
-                match read_waiting(provider, cache, &section.key, clock, rows, approvals).await {
-                    Ok(()) => None,
-                    Err(e) => {
-                        tracing::warn!(
-                            code = e.code().as_str(),
-                            "cannot read waiting workflows: {}",
-                            e.log_text()
-                        );
-                        hold_on_rate_limit(cache, &section.key, &e, clock).await;
-                        let message = e.to_string();
-                        if e.stops_all() {
-                            stop_followups = Some(e);
-                        }
-                        Some(message)
-                    }
-                };
-            if let Err(e) = cache
-                .record_waiting_error(section.key.clone(), waiting)
-                .await
+            // the rows not read stay "not checked". A rate limit holds the
+            // next sync, as it does after a failed search.
+            // The first heads only; the rest after the section's other
+            // reads, which must not wait for minutes (#658).
+            let due = cache.waiting_due(section.key.clone(), 1).await;
+            if let Some(rows) =
+                rows.filter(|r| r.on_screen() && due.is_ok_and(|due| !due.is_empty()))
             {
-                tracing::warn!(
-                    "cannot store the waiting-workflow outcome: {}",
-                    e.log_text()
-                );
+                show_rows(cache, &section.key, rows).await;
             }
+            approvals
+                .check(provider, cache, &section.key, clock, rows, WAITING_MAX)
+                .await;
             // Keep the successful list and secondary error above, but
             // return the typed refusal so callers stop later sections too.
-            if let Some(error) = stop_followups {
+            if let Err(error) = approvals.record(cache, &section.key, clock).await {
                 return Err(Failure {
                     listed: true,
                     ..fail(error)
@@ -1715,6 +1691,22 @@ async fn sync_section_showing<P: Provider>(
                 Ok(Some(n)) => tracing::info!(deleted = n, "pruned the cache"),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("cannot prune the cache: {}", e.log_text()),
+            }
+            // The other heads whose CI needs the check (#658), last: no
+            // other read of the sync waits for them.
+            // Not while a round of `R` is left: the next section waits.
+            if rows.is_none_or(|r| !r.round) {
+                approvals
+                    .check(provider, cache, &section.key, clock, rows, CHECKS_MAX)
+                    .await;
+            }
+            if approvals.failed.is_some()
+                && let Err(error) = approvals.record(cache, &section.key, clock).await
+            {
+                return Err(Failure {
+                    listed: true,
+                    ..fail(error)
+                });
             }
             Ok(())
         }
@@ -2112,8 +2104,14 @@ async fn read_links<P: Provider>(
     Ok(())
 }
 
-/// Heads whose waiting workflows one sync reads at most (NEX-89).
+/// Heads whose waiting workflows a sync reads (NEX-89) before its other
+/// reads. Heads whose shown CI does not need the read are asked for only
+/// up to this many.
 const WAITING_MAX: usize = 60;
+/// Heads one sync reads at most, all of them "not checked" past
+/// `WAITING_MAX` (#658): 30 queries, 1 point and about 1.2 s each. The
+/// next sync goes on.
+const CHECKS_MAX: usize = 300;
 /// PRs per query. Suites add to the list query what makes it time out
 /// (HTTP 502 on pytorch), so they come in a query of their own. Each
 /// suite's run count is a lookup: 20 zephyr PRs reached GitHub's resource
@@ -2134,9 +2132,9 @@ pub(crate) const WALK_FIRST_PAGES: usize = 3;
 
 /// The search of a section on screen (NEX-169; every sync since NEX-220):
 /// the user waits for its rows. Read a small first page, then store and
-/// show each page as it comes, its heads "checking" until their waiting
-/// workflows are read. The pages go before other background requests
-/// (`provider::as_walk`). The whole result is stored after the walk, as
+/// show each page as it comes, its heads "not checked" until their
+/// waiting workflows are read (#658). The pages go before other background
+/// requests (`provider::as_walk`). The whole result is stored after the walk, as
 /// for any sync; a page never prunes and never marks the section synced,
 /// so a walk that fails keeps the pages it stored and the sync state it
 /// found.
@@ -2189,14 +2187,11 @@ async fn search_showing<P: Provider>(
             {
                 // The user left the section: its rows show when they come back.
                 Ok(true) if !rows.on_screen() => {}
-                Ok(true) => match cache.waiting_due(section_key.to_owned(), WAITING_MAX).await {
-                    Ok(due) => {
-                        show_checking(cache, section_key, &due, rows).await;
-                        // A closed channel: the read of heads stopped.
-                        let _ = stored.send(());
-                    }
-                    Err(e) => tracing::warn!("cannot read the heads due: {}", e.log_text()),
-                },
+                Ok(true) => {
+                    show_rows(cache, section_key, rows).await;
+                    // A closed channel: the read of heads stopped.
+                    let _ = stored.send(());
+                }
                 // A newer sync of the section is stored: its rows show.
                 Ok(false) => {}
                 // The whole result is stored after the walk.
@@ -2207,23 +2202,14 @@ async fn search_showing<P: Provider>(
     let read = async {
         while due_again.recv().await.is_some() {
             while !walked.load(std::sync::atomic::Ordering::Relaxed) && rows.on_screen() {
-                let due = match cache.waiting_due(section_key.to_owned(), WAITING_MAX).await {
-                    Ok(due) => approvals.left(due),
-                    Err(e) => {
-                        tracing::warn!("cannot read the heads due: {}", e.log_text());
-                        return;
-                    }
-                };
-                let Some(chunk) = due.get(..WAITING_CHUNK) else {
+                let chunk = approvals.next(cache, section_key, clock, CHECKS_MAX).await;
+                // Whole queries only: the rest goes after the walk.
+                let Some(chunk) = chunk.filter(|c| c.len() == WAITING_CHUNK) else {
                     break;
                 };
-                if let Err(e) = approvals
-                    .read(provider, cache, section_key, clock, chunk, Some(rows))
-                    .await
-                {
-                    approvals.failed = Some(e);
-                    return;
-                }
+                approvals
+                    .read(provider, cache, section_key, clock, &chunk, Some(rows))
+                    .await;
             }
         }
     };
@@ -2233,12 +2219,24 @@ async fn search_showing<P: Provider>(
 
 /// The approval checks of one sync (NEX-89, NEX-310): the heads asked
 /// for, whatever the host answered, so none is asked for twice, and the
-/// failure that stopped the reads.
+/// first failure.
 struct Approvals {
     asked: std::collections::HashSet<String>,
     walk: crate::provider::Walk,
     reads: usize,
     failed: Option<Error>,
+    /// The heads with no answer before were asked for again.
+    again: bool,
+    /// PRs asked alone that the host stopped as too slow.
+    timeouts: usize,
+    /// A read worked, or none is due: an older failure is over.
+    clears: bool,
+    /// What the section's status says of the failures so far.
+    said: Option<String>,
+    /// A failure that every next read would meet too ends the checks.
+    stopped: bool,
+    /// What stopped them is a rate limit the cache holds already.
+    held: bool,
 }
 
 impl Approvals {
@@ -2249,91 +2247,207 @@ impl Approvals {
             walk: crate::provider::Walk::new(),
             reads: 0,
             failed: None,
+            again: false,
+            timeouts: 0,
+            clears: false,
+            said: None,
+            stopped: false,
+            held: false,
         }
     }
 
-    /// The heads of `due` this sync did not ask for, at most as many as
-    /// it may still read.
-    fn left(&self, due: Vec<(String, PrId)>) -> Vec<(String, PrId)> {
-        let room = WAITING_MAX.saturating_sub(self.asked.len());
-        due.into_iter()
-            .filter(|(node, _)| !self.asked.contains(node))
-            .take(room)
-            .collect()
+    fn fail(&mut self, e: Error, stop: bool) {
+        // What stops them is why, whatever failed before.
+        if stop || self.failed.is_none() {
+            self.failed = Some(e);
+        }
+        self.stopped |= stop;
+    }
+
+    /// The next heads to ask for, at most one query, as the cache says
+    /// now (another process may have checked some): those this sync did
+    /// not ask for, until it asked for `limit`. `None`: none, or a rate
+    /// limit that any process stored holds, or the cache failed.
+    async fn next(
+        &mut self,
+        cache: &Cache,
+        section_key: &str,
+        clock: Clock,
+        limit: usize,
+    ) -> Option<Vec<crate::cache::WaitingDue>> {
+        if self.stopped {
+            return None;
+        }
+        match crate::events::rate_limit_held(cache, clock).await {
+            Ok(None) => {}
+            Ok(Some(e)) => {
+                self.held = true;
+                self.fail(e, true);
+                return None;
+            }
+            Err(e) => {
+                self.fail(e, true);
+                return None;
+            }
+        }
+        match cache.waiting_due(section_key.to_owned(), LIST_LIMIT).await {
+            Ok(due) => {
+                // A head this process got no answer for goes last, one
+                // query of them in a sync: it must not keep the others
+                // back, nor the halves of a slow query (#658 review).
+                self.clears |= due.is_empty();
+                let (mut again, fresh): (Vec<_>, Vec<_>) = due
+                    .into_iter()
+                    .filter(|d| !self.asked.contains(&d.node_id))
+                    .partition(|d| cache.unanswered_at(d).is_some());
+                let take = |due: Vec<crate::cache::WaitingDue>| -> Vec<_> {
+                    let mut asked = self.asked.len();
+                    due.into_iter()
+                        .take_while(|d| {
+                            asked += 1;
+                            asked
+                                <= if d.hides {
+                                    limit
+                                } else {
+                                    limit.min(WAITING_MAX)
+                                }
+                        })
+                        .take(WAITING_CHUNK)
+                        .collect()
+                };
+                let mut chunk = take(fresh);
+                if chunk.is_empty() && !self.again {
+                    again.sort_by_key(|d| cache.unanswered_at(d));
+                    chunk = take(again);
+                }
+                (!chunk.is_empty()).then_some(chunk)
+            }
+            Err(e) => {
+                self.fail(e, true);
+                None
+            }
+        }
     }
 
     /// One query: read and store the heads of `chunk`, then show the
     /// section, when it is on screen. Its first queries go before other
-    /// background requests, as the first pages of its walk do.
+    /// background requests, as the first pages of its walk do. A failure
+    /// of this query alone leaves its heads, and the next ones are read.
     async fn read<P: Provider>(
         &mut self,
         provider: &P,
         cache: &Cache,
         section_key: &str,
         clock: Clock,
-        chunk: &[(String, PrId)],
+        chunk: &[crate::cache::WaitingDue],
         rows: Option<&Early<'_>>,
-    ) -> Result<()> {
+    ) {
         if self.reads >= WAITING_FIRST || rows.is_none_or(|r| !r.on_screen()) {
             self.walk.end();
         }
         self.reads += 1;
-        let nodes: Vec<String> = chunk.iter().map(|(node, _)| node.clone()).collect();
+        self.again |= chunk.iter().any(|d| cache.unanswered_at(d).is_some());
+        let nodes: Vec<String> = chunk.iter().map(|d| d.node_id.clone()).collect();
         self.asked.extend(nodes.iter().cloned());
         let started = clock();
-        let reads =
-            crate::provider::as_walk(&self.walk, provider.waiting_workflows(&nodes)).await?;
-        let answered: std::collections::HashSet<PrId> = chunk
-            .iter()
-            .filter(|(node, _)| reads.iter().any(|r| r.node_id == *node))
-            .map(|(_, id)| id.clone())
-            .collect();
-        cache.record_waiting(started, reads).await?;
-        if let Some(rows) = rows {
-            rows.checking.answered(section_key, &answered);
-            if rows.on_screen() {
-                show_rows(cache, section_key, rows).await;
+        let read = async {
+            let got =
+                crate::provider::as_walk(&self.walk, provider.waiting_workflows(&nodes)).await?;
+            let answered: Vec<String> = got.reads.iter().map(|r| r.node_id.clone()).collect();
+            cache.note_answers(chunk, &answered, started);
+            cache.record_waiting(started, got.reads).await?;
+            let uncounted: Vec<_> = chunk
+                .iter()
+                .filter(|d| got.uncounted.contains(&d.node_id))
+                .map(|d| (d.node_id.clone(), d.head_sha.clone()))
+                .collect();
+            if !uncounted.is_empty() {
+                cache.record_waiting_uncounted(started, uncounted).await?;
+            }
+            Ok::<_, Error>(got.timeouts)
+        };
+        match read.await {
+            Ok(timeouts) => {
+                self.clears = true;
+                for e in timeouts {
+                    self.timeouts += 1;
+                    if self.timeouts == crate::provider::WAITING_TIMEOUTS {
+                        tracing::warn!("the approval checks end: {}", e.log_text());
+                        self.fail(e, true);
+                    }
+                }
+                if let Some(rows) = rows.filter(|r| r.on_screen()) {
+                    show_rows(cache, section_key, rows).await;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read waiting workflows: {}",
+                    e.log_text()
+                );
+                let stop = crate::provider::stops_batch(&e);
+                if !stop {
+                    cache.note_answers(chunk, &[], started);
+                }
+                self.fail(e, stop);
             }
         }
-        Ok(())
     }
-}
 
-/// Read the workflows that wait for approval on the section's heads that
-/// are due (NEX-89): GitHub's rollup says "passing" while their checks
-/// never ran. Due: a new head, a changed rollup, or still waiting. The
-/// rest wait for the next sync. A failed query keeps what is stored.
-/// With `rows`, the section goes there first, the due heads "checking",
-/// and again after each query. `approvals`: what the sync read already,
-/// while its search ran (NEX-310).
-async fn read_waiting<P: Provider>(
-    provider: &P,
-    cache: &Cache,
-    section_key: &str,
-    clock: Clock,
-    rows: Option<&Early<'_>>,
-    mut approvals: Approvals,
-) -> Result<()> {
-    let due = cache
-        .waiting_due(section_key.to_owned(), WAITING_MAX)
-        .await?;
-    if let Some(rows) = rows {
-        if due.is_empty() || !rows.on_screen() {
-            rows.checking.set(section_key, Heads::of(&due));
-        } else {
-            show_checking(cache, section_key, &due, rows).await;
+    /// Read the workflows that wait for approval on the section's heads
+    /// that are due (NEX-89), one query at a time, until the sync asked
+    /// for `limit` heads: GitHub's rollup says "passing" while their
+    /// checks never ran. The rest wait for the next sync. A failed query
+    /// keeps what is stored. Once the user wants the sync slot (a
+    /// section, `r`), it ends after the query that runs (#658).
+    async fn check<P: Provider>(
+        &mut self,
+        provider: &P,
+        cache: &Cache,
+        section_key: &str,
+        clock: Clock,
+        rows: Option<&Early<'_>>,
+        limit: usize,
+    ) {
+        while rows.is_none_or(|r| !r.wanted()) {
+            let Some(chunk) = self.next(cache, section_key, clock, limit).await else {
+                return;
+            };
+            self.read(provider, cache, section_key, clock, &chunk, rows)
+                .await;
         }
     }
-    if let Some(e) = approvals.failed.take() {
-        return Err(e);
+
+    /// Store why the checks failed, for the section's status, and the hold
+    /// of a rate limit they met. `Err`: the sync stops here.
+    async fn record(&mut self, cache: &Cache, section_key: &str, clock: Clock) -> Result<()> {
+        let failed = self.failed.take();
+        if let Some(e) = &failed
+            && (self.stopped || self.said.is_none())
+        {
+            self.said = Some(e.to_string());
+        }
+        if (self.said.is_some() || self.clears)
+            && let Err(e) = cache
+                .record_waiting_error(section_key.to_owned(), self.said.clone())
+                .await
+        {
+            tracing::warn!(
+                "cannot store the waiting-workflow outcome: {}",
+                e.log_text()
+            );
+        }
+        let Some(e) = failed else {
+            return Ok(());
+        };
+        // A limit that the cache gave is not stored again: each store
+        // would move its end.
+        if !self.held {
+            hold_on_rate_limit(cache, section_key, &e, clock).await;
+        }
+        if e.stops_all() { Err(e) } else { Ok(()) }
     }
-    let left = approvals.left(due);
-    for chunk in left.chunks(WAITING_CHUNK) {
-        approvals
-            .read(provider, cache, section_key, clock, chunk, rows)
-            .await?;
-    }
-    Ok(())
 }
 
 /// Where a sync sends its rows before it ends (NEX-154, NEX-169): the
@@ -2345,115 +2459,32 @@ struct Early<'a> {
     screen: &'a std::sync::atomic::AtomicUsize,
     /// The index of the section this sync reads.
     section: usize,
-    /// The heads whose approval check did not answer yet.
-    checking: &'a Checking,
+    /// The user wants the sync slot since the sync started.
+    wanted: &'a std::sync::atomic::AtomicBool,
+    /// Sections of a round of `R` are left after this one.
+    round: bool,
 }
 
 impl Early<'_> {
+    fn wanted(&self) -> bool {
+        self.wanted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn on_screen(&self) -> bool {
         self.screen.load(std::sync::atomic::Ordering::Relaxed) == self.section
     }
 }
 
-/// Send the section as stored, with the heads `due`, whose waiting
-/// workflows are read next, marked "checking" (NEX-154): until that read
-/// ends, a passing rollup on them is not known. The section goes again
-/// after each read. A failed cache read sends nothing; a later update
-/// still comes.
-async fn show_checking(cache: &Cache, section_key: &str, due: &[(String, PrId)], rows: &Early<'_>) {
-    rows.checking.set(section_key, Heads::of(due));
-    show_rows(cache, section_key, rows).await;
-}
-
+/// Send the section as stored (NEX-154): a head with no answer about its
+/// waiting workflows says "not checked" there (#658). A failed cache read
+/// sends nothing; a later update still comes.
 async fn show_rows(cache: &Cache, section_key: &str, rows: &Early<'_>) {
     match cache.section(section_key.to_owned(), LIST_LIMIT).await {
-        Ok(mut view) => {
-            rows.checking.mark(section_key, &mut view.prs);
+        Ok(view) => {
             // A closed channel: the session is gone, and so is its screen.
             let _ = rows.updates.send(Update::Section(view)).await;
         }
         Err(e) => tracing::warn!("cannot read the section to show it early: {}", e.log_text()),
-    }
-}
-
-/// The heads whose approval check the running sync still reads
-/// (NEX-310). Every send of the section marks them "checking", whatever
-/// sends it: a prefetch that ended showed 32 of cli/cli's heads as
-/// passing for about 24 s before their checks answered.
-#[derive(Clone, Default)]
-struct Checking(Arc<std::sync::Mutex<Option<(String, Heads)>>>);
-
-enum Heads {
-    /// Every head with no answer stored.
-    All,
-    Of(std::collections::HashSet<PrId>),
-}
-
-impl Heads {
-    fn of(due: &[(String, PrId)]) -> Self {
-        Self::Of(due.iter().map(|(_, id)| id.clone()).collect())
-    }
-}
-
-impl Checking {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(String, Heads)>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn set(&self, section_key: &str, heads: Heads) {
-        *self.lock() = Some((section_key.to_owned(), heads));
-    }
-
-    /// The host answered for these heads.
-    fn answered(&self, section_key: &str, ids: &std::collections::HashSet<PrId>) {
-        if let Some((key, Heads::Of(heads))) = &mut *self.lock()
-            && key == section_key
-        {
-            heads.retain(|id| !ids.contains(id));
-        }
-    }
-
-    /// Mark the section's rows whose check is not answered.
-    fn mark(&self, section_key: &str, prs: &mut [PrSummary]) {
-        match &*self.lock() {
-            Some((key, Heads::All)) if key == section_key => mark_checking(prs, |_| true),
-            Some((key, Heads::Of(ids))) if key == section_key => {
-                mark_checking(prs, |id| ids.contains(id));
-            }
-            _ => {}
-        }
-    }
-
-    /// Mark the rows of another view that reads again after each section
-    /// update (`:next`).
-    fn mark_any(&self, prs: &mut [PrSummary]) {
-        if let Some((_, Heads::Of(ids))) = &*self.lock() {
-            mark_checking(prs, |id| ids.contains(id));
-        }
-    }
-
-    /// The sync ended, or the session dropped it: nothing is checking.
-    fn until_dropped(&self) -> impl Drop + use<> {
-        struct Ends(Checking);
-        impl Drop for Ends {
-            fn drop(&mut self) {
-                *self.0.lock() = None;
-            }
-        }
-        Ends(self.clone())
-    }
-}
-
-fn mark_checking(prs: &mut [PrSummary], due: impl Fn(&PrId) -> bool) {
-    for pr in prs {
-        if let Some(d) = pr.details.as_mut()
-            && d.waiting.is_none()
-            && due(&pr.id)
-        {
-            d.checking_waiting = true;
-        }
     }
 }
 
@@ -3014,8 +3045,9 @@ struct Session<P> {
     /// `visible` for a sync that runs: it shows rows early only while its
     /// section is on screen (NEX-27).
     screen: Arc<std::sync::atomic::AtomicUsize>,
-    /// The heads the running sync still checks (NEX-310).
-    checking: Checking,
+    /// The user asked for another sync since the running one started: it
+    /// ends its approval checks (#658).
+    slot_wanted: Arc<std::sync::atomic::AtomicBool>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
     provider: Option<Arc<P>>,
@@ -3235,10 +3267,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.visible = index;
         self.screen
             .store(index, std::sync::atomic::Ordering::Relaxed);
+        self.want_slot();
         // A pending `r` was for the section the user left.
         self.refresh_wanted = false;
         self.round.clear();
         self.show_section().await
+    }
+
+    fn want_slot(&self) {
+        self.slot_wanted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     async fn send(&self, u: Update) -> bool {
@@ -3260,10 +3298,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             return true;
         };
         let shown = match cache.section(self.section().key.clone(), LIST_LIMIT).await {
-            Ok(mut view) => {
-                self.checking.mark(&self.section().key, &mut view.prs);
-                self.send(Update::Section(view)).await
-            }
+            Ok(view) => self.send(Update::Section(view)).await,
             // Another ngt rebuilt the cache: the loop connects again and
             // shows the new one (NEX-125).
             Err(Error::CacheReplaced) => return true,
@@ -3456,13 +3491,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         let (clock, failures) = (self.clock, self.failures);
         let (rows, screen) = (self.updates.clone(), self.screen.clone());
-        let checking = self.checking.clone();
+        let wanted = self.slot_wanted.clone();
+        // `r` on the section on screen waits for this one.
+        wanted.store(
+            self.refresh_wanted && index != self.visible,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let round = !self.others_wanted.is_empty();
         Some(Box::pin(async move {
             let early = Early {
                 updates: &rows,
                 screen: &screen,
                 section: index,
-                checking: &checking,
+                wanted: &wanted,
+                round,
             };
             let synced = sync_section_showing(
                 &*provider,
@@ -5415,12 +5457,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         let inputs = match cache.next_inputs(LIST_LIMIT).await {
-            Ok(mut i) => {
-                for rows in [&mut i.review_requested, &mut i.mine, &mut i.reviewed] {
-                    self.checking.mark_any(rows);
-                }
-                i
-            }
+            Ok(i) => i,
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -5439,7 +5476,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         // A search that failed, or a read of waiting workflows that
         // failed, is in the cache, also when another ngt synced: its
-        // rows may be old, or "passing" may hide a waiting workflow.
+        // rows may be old, or "not checked".
         // This session's own rate limit says it once (NEX-350): a stored
         // search's limit names an older wait.
         let mut stored = stored_next_problems(&inputs.syncs, self.next_held_ms.is_some());
@@ -8132,7 +8169,7 @@ pub async fn run<P, C, F>(
         reopen: None,
         visible: 0,
         screen: Arc::default(),
-        checking: Checking::default(),
+        slot_wanted: Arc::default(),
         updates,
         clock,
         provider: None,
@@ -8642,6 +8679,7 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Refresh) => {
                     s.refresh_wanted = true;
+                    s.want_slot();
                     // The list's own `r`: no round.
                     s.round.clear();
                     // With a PR open, `r` also fetches its detail now, in
@@ -8659,6 +8697,7 @@ pub async fn run<P, C, F>(
                 // it, each once, when it is done.
                 Some(Command::SyncSections) => {
                     s.refresh_wanted = true;
+                    s.want_slot();
                     s.round = (0..s.sections.len()).filter(|i| *i != s.visible).collect();
                     s.activity(None).await
                 }
