@@ -1458,6 +1458,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The diff's chosen thread row has the `›` cursor in the first column, in
+  the hunk rail's cell, as every list has (NEX-302).
 - `/` is in the bottom row of the PR list and the issues view too, as in
   every other view, and each `/` says what passes while you type
   (NEX-441).

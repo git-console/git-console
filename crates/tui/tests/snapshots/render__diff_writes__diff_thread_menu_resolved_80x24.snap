@@ -10,7 +10,7 @@ expression: screen
 "▌ 83 83           let token = cache.get();                                     ┃"
 "▌ 84    -         let _guard = lock.lock();                                    ┃"
 "▌◉   84 +         let guard = lock.lock();                                     ┃"
-"▌       ›▸ ✓ lena-s · 1h ago: This lock is held across th⋯ · 1 reply · resolved┃"
+"›        ▸ ✓ lena-s · 1h ago: This lock is held across th⋯ · 1 reply · resolved┃"
 "▌    85 +         drop(guard);                                                 ┃"
 "▌ 85 86   ┌ thread ──────────────────────────────────────────────────┐         ┃"
 "▌         │ thread at src/session.rs:84                              │         ┃"

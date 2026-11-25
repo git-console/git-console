@@ -443,7 +443,7 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
         "diff",
         &["Needs my review › #4812 › diff ", "src/session.rs"],
     );
-    t.key(Char('n'), "thread", &["›▸ ◉ ana-oc"]);
+    t.key(Char('n'), "thread", &["›          ▸ ◉ ana-oc"]);
     t.key(
         Char('v'),
         "approve",

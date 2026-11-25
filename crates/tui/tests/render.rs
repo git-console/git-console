@@ -7055,7 +7055,7 @@ mod diff_view {
 
     /// NEX-205: `n` goes to the open thread and Enter unfolds it under its
     /// line: each comment's author and age, then its text.
-    fn thread_open(icons: IconSet) -> Harness {
+    pub(super) fn thread_open(icons: IconSet) -> Harness {
         let mut h = diff_open(icons);
         h.press(KeyCode::Char('n'));
         h.press(KeyCode::Enter);
@@ -7283,7 +7283,7 @@ mod diff_view {
         let chosen = |h: &Harness| {
             let s = h.screen(100, 24);
             s.lines()
-                .position(|l| l.contains("›▸") || l.contains("›▾"))
+                .position(|l| l.starts_with("\"›"))
                 .unwrap_or_else(|| panic!("no chosen thread on screen:\n{s}"))
         };
         let before = chosen(&h);
@@ -17866,6 +17866,7 @@ fn the_cursor_glyph_is_in_the_first_cell() {
                 .handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
             h
         }),
+        ("diff, thread", diff_view::thread_open(IconSet::Unicode)),
     ];
     for (name, mut h) in views {
         h.app.set_cursor(Cursor::Selection);

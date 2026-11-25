@@ -7,7 +7,7 @@ expression: screen
 "─ M src/session.rs  +2 −1 · 1 thread · not seen · file 1/5 ────────────────────⋅"
 "       lines 82-86 · impl Session { · 3 lines above                            ⋅"
 "▌◉   84 +         let guard = lock.lock();                                     ┃"
-"▌       ›▾ ◉ lena-s · 1h ago · 1 reply                                         ┃"
+"›        ▾ ◉ lena-s · 1h ago · 1 reply                                         ┃"
 "▌           lena-s · 1h ago                                                    ┃"
 "▌             Hold it here:                                                    ┃"
 "▌                                                                              ┃"

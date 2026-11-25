@@ -5172,6 +5172,7 @@ impl DiffView {
     /// A thread's row (NEX-205): its fold mark, open or resolved, who
     /// started it and when, its first words, its replies and whether it is
     /// outdated. Resolved threads are dim; the chosen one is selected.
+    /// The caller draws its first cell (the cursor, or the hunk rail).
     fn thread_row(
         &self,
         k: usize,
@@ -5183,8 +5184,7 @@ impl DiffView {
     ) -> Line<'static> {
         let t = ctx.theme;
         let th = &self.list[k];
-        let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
-        let cursor = if chosen { t.icons.cursor } else { " " };
+        let indent = " ".repeat(text_indent(num_w).saturating_sub(1));
         let fold = if open {
             t.icons.unfolded
         } else {
@@ -5232,7 +5232,7 @@ impl DiffView {
         if !placed && let Some(l) = th.original_line {
             tail.push_str(&format!(", was line {l}"));
         }
-        let lead = format!("{indent}{cursor}{fold} ");
+        let lead = format!("{indent}{fold} ");
         let head = if open {
             format!("{who}{age}")
         } else {
@@ -5547,11 +5547,18 @@ impl DiffView {
                         ctx.select_row(area, n);
                     }
                     let open = shown.texts.contains_key(&k);
-                    railed(
-                        q,
-                        t.muted,
-                        self.thread_row(k, open, chosen, ctx, num_w, cols),
-                    )
+                    let mut line = self.thread_row(k, open, chosen, ctx, num_w, cols);
+                    // The cursor takes the rail's cell: it is in column 0
+                    // in every view (NEX-302).
+                    line.spans.insert(
+                        0,
+                        if chosen {
+                            Span::styled(t.icons.cursor, t.key)
+                        } else {
+                            rail_cell(q, t.muted)
+                        },
+                    );
+                    line
                 }
                 Item::Moved(r) => railed(q, t.new, self.moved_line(r, ctx, num_w, cols)),
                 Item::Text(k, j) => railed(
