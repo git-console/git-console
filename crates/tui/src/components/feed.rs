@@ -1,14 +1,12 @@
 //! Shared layout and line-count columns for the change feeds.
 
-use super::text::right;
-use crate::format::compact;
 use crate::theme::Theme;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ngt_core::cache::Size;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 /// A local day as the feeds' day heads name it: `Today`, `Yesterday`,
@@ -61,8 +59,6 @@ pub fn header_lines(frame: &mut Frame, area: Rect, head: Vec<Line<'static>>, t: 
     body
 }
 
-pub const SIZE_W: usize = 12;
-
 /// The detail's PR size: `PR +8 −5 · 2 files`. `later`: the PR's size
 /// at a later head than the event's, `PR later +8 −5 · 2 files`
 /// (founder report 2026-11-06): the newest size read, not a live one.
@@ -77,34 +73,6 @@ pub fn size_detail(size: Size, later: bool, t: &Theme) -> String {
         "PR {later}+{} {}{} · {} {files}",
         size.additions, t.icons.minus, size.deletions, size.changed_files
     )
-}
-
-/// The SIZE cell. `later`: the PR's size at a later head than the row's,
-/// muted, as it is not the size at this row (founder report 2026-11-06).
-pub fn size(size: Option<Size>, later: bool, t: &Theme) -> Vec<Span<'static>> {
-    let (added, removed) = if later {
-        (t.muted, t.muted)
-    } else {
-        (t.added, t.removed)
-    };
-    match size {
-        Some(s) => vec![
-            Span::styled(
-                right(&format!("+{}", compact(s.additions)), 6, t.icons.ellipsis),
-                added,
-            ),
-            Span::raw(" "),
-            Span::styled(
-                right(
-                    &format!("{}{}", t.icons.minus, compact(s.deletions)),
-                    5,
-                    t.icons.ellipsis,
-                ),
-                removed,
-            ),
-        ],
-        None => vec![Span::styled(right("?", SIZE_W, t.icons.ellipsis), t.muted)],
-    }
 }
 
 /// What an empty feed knows of its repos (NEX-337).

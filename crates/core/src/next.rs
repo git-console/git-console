@@ -712,6 +712,11 @@ impl NextRow {
         self.facts_at_ms.filter(|at| now_ms - at > STALE_MS)
     }
 
+    /// The time after which `old_facts` is set, with no new read (#643).
+    pub fn facts_old_at_ms(&self) -> Option<i64> {
+        self.facts_at_ms.map(|at| at + STALE_MS)
+    }
+
     /// GitHub said at the last sync that the viewer has not read the PR's
     /// latest activity (NEX-119): the PR list's rule (`PrSummary::
     /// new_activity`), so both views agree (NEX-315).

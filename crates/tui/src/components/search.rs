@@ -19,8 +19,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::columns::{self, Col, Grid, Repos};
 use super::input::{LineInput, Outcome};
-use super::landed::{TITLE_MIN, share_title};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{NOT_KNOWN, filter_fact};
 use super::text::{cell, clean, prefix, width};
@@ -144,17 +144,29 @@ const LEAD: usize = 2;
 
 /// The widest value of each column, measured from the hits when an
 /// answer arrives (NEX-288): never in `render`. Ages count as `AGO_W`.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Widths {
+    repos: Repos,
     refs: usize,
+    /// The widest ref with its name whole and its org cut.
+    named: usize,
     state: usize,
     when: usize,
 }
 
 impl Widths {
     fn of(f: &Found) -> Self {
-        let refs = f.hits.iter().map(|h| width(&h.pr.pr_ref.to_string()));
-        let refs = refs.chain(f.commits.iter().map(|c| width(&SearchView::commit_ref(c))));
+        let names = f.hits.iter().map(|h| h.pr.pr_ref.full_name.as_str());
+        let repos = Repos::of(names.chain(f.commits.iter().map(|c| c.repo.as_str())));
+        let numbers = f.hits.iter().map(|h| &h.pr.pr_ref);
+        let refs = numbers.map(|p| (p.full_name.as_str(), columns::number(p.number)));
+        let commits = f.commits.iter();
+        let refs = refs.chain(commits.map(|c| (c.repo.as_str(), width(&commit_end(c)))));
+        let (refs, named) = refs.fold((0, 0), |(refs, all), (repo, end)| {
+            let whole = columns::cells(repos.shown(repo));
+            let named = repos.named_of(repo);
+            (refs.max(whole + end), all.max(named + end))
+        });
         let states = f.hits.iter().map(|h| SearchView::pr_state(h).len());
         let states = states.chain(f.commits.iter().map(|c| SearchView::commit_pr(c).len()));
         let when = [
@@ -165,17 +177,33 @@ impl Widths {
         .filter_map(|(any, word)| any.then_some(word.len() + AGO_W))
         .max();
         Self {
-            refs: refs.max().unwrap_or(0),
+            repos,
+            refs,
+            named,
             state: states.max().unwrap_or(0),
             when: when.unwrap_or(0),
         }
     }
 }
 
-/// Cells of each column of a hit's first line, as landed's: the title
-/// takes the rest and keeps `TITLE_MIN`, up to `TITLE_CAP` from `ROOMY`
-/// on; STATE, then WHEN give way to keep it. REF never gives way and is never cut: its terminal link
-/// finds the whole ref in the row (`terminal::link`).
+/// A hit's ref in at most `w` cells, as the answer's rows name their
+/// repos.
+fn pr_text(h: &Hit, repos: &Repos, w: usize, ell: &str) -> String {
+    let pr = &h.pr.pr_ref;
+    repos.numbered(&pr.full_name, pr.number, w, ell)
+}
+
+/// A landed commit's: `api-gateway c0ffeec`.
+fn commit_text(c: &CommitHit, repos: &Repos, w: usize, ell: &str) -> String {
+    repos.with(&c.repo, &commit_end(c), w, ell)
+}
+
+fn commit_end(c: &CommitHit) -> String {
+    format!(" {}", c.oid.chars().take(7).collect::<String>())
+}
+
+/// Cells of each column of a hit's first line (`columns::fit`). REF gives
+/// the cells of its org and no others.
 #[derive(Debug, Clone, Copy)]
 struct Columns {
     refs: usize,
@@ -185,24 +213,32 @@ struct Columns {
 }
 
 impl Columns {
-    fn new(cols: usize, w: Widths) -> Self {
-        let refs = w.refs + 2;
-        let (mut state, mut when) = (w.state + 2, w.when + 1);
-        let rest = |state: usize, when: usize| cols.saturating_sub(LEAD + refs + state + when);
-        if rest(state, when) < TITLE_MIN {
-            state = 0;
-        }
-        if rest(state, when) < TITLE_MIN {
-            when = 0;
-        }
-        let mut title = rest(state, when);
-        share_title(cols, &mut title, &mut []);
+    fn new(cols: usize, w: &Widths) -> Self {
+        let Grid {
+            title,
+            cols: [state, when, refs],
+        } = columns::fit(
+            cols,
+            cols,
+            LEAD,
+            [
+                Col::new(w.state, "STATE".len(), 10).least(),
+                // The last one ends the row.
+                Col::new(w.when, "WHEN".len(), 16).gap(1).least(),
+                Col::new(w.refs, "REF".len(), w.refs).shrinks(w.named),
+            ],
+        );
         Self {
             refs,
             title,
             state,
             when,
         }
+    }
+
+    /// A ref's cells, without the gap after it.
+    fn ref_cells(&self) -> usize {
+        self.refs.saturating_sub(columns::GAP)
     }
 
     /// The column heads, faint, as landed's.
@@ -702,11 +738,11 @@ impl SearchView {
         }
     }
 
-    fn pr_line(hit: &Hit, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+    fn pr_line(hit: &Hit, c: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let pr = &hit.pr;
         // The age of the text that matched (#693), not of the row.
         let age = format!("read {}", ago(ctx.now_ms, hit.read_at_ms));
-        let pr_ref = pr.pr_ref.to_string();
+        let pr_ref = pr_text(hit, repos, c.ref_cells(), ctx.theme.icons.ellipsis);
         c.line([&pr_ref, &pr.title, Self::pr_state(hit), &age], ctx.theme)
     }
 
@@ -728,12 +764,10 @@ impl SearchView {
         }
     }
 
-    fn commit_line(c: &CommitHit, cols: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+    fn commit_line(c: &CommitHit, cols: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
-        cols.line(
-            [&Self::commit_ref(c), &c.headline, &Self::commit_pr(c), &age],
-            ctx.theme,
-        )
+        let text = commit_text(c, repos, cols.ref_cells(), ctx.theme.icons.ellipsis);
+        cols.line([&text, &c.headline, &Self::commit_pr(c), &age], ctx.theme)
     }
 
     /// Where the terms show in a PR, marked; empty when no term shows as
@@ -803,11 +837,20 @@ impl SearchView {
         Line::from(spans)
     }
 
-    fn lines(item: &Item<'_>, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> [Line<'static>; 2] {
+    fn lines(
+        &self,
+        item: &Item<'_>,
+        c: &Columns,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> [Line<'static>; 2] {
         match item {
-            Item::Pr(h) => [Self::pr_line(h, c, ctx), Self::hit_snippet(h, cols, ctx)],
+            Item::Pr(h) => [
+                Self::pr_line(h, c, &self.widths.repos, ctx),
+                Self::hit_snippet(h, cols, ctx),
+            ],
             Item::Commit(commit) => [
-                Self::commit_line(commit, c, ctx),
+                Self::commit_line(commit, c, &self.widths.repos, ctx),
                 Self::snippet_line("commit", None, &commit.snippet, cols, ctx),
             ],
         }
@@ -1146,7 +1189,7 @@ impl Component for SearchView {
         }
         let cols = usize::from(body.width.max(1));
         let len = self.len();
-        let c = Columns::new(cols, self.widths);
+        let c = Columns::new(cols, &self.widths);
         // The column heads over the hits, as landed's (NEX-288).
         let body = if len > 0 {
             let [heads, body] =
@@ -1165,7 +1208,7 @@ impl Component for SearchView {
             .clone()
             .filter_map(|i| self.item(i).map(|item| (i, item)))
             .flat_map(|(i, item)| {
-                let [mut line, snippet] = Self::lines(&item, &c, cols, ctx);
+                let [mut line, snippet] = self.lines(&item, &c, cols, ctx);
                 let line = if i == self.list.at() {
                     ctx.select_row(body, (i - top) * HIT_LINES);
                     // The cursor in the first cell, as in the list (NEX-259).
@@ -1189,7 +1232,7 @@ impl Component for SearchView {
         for (item, y) in rows.zip((body.y..body.bottom()).step_by(HIT_LINES)) {
             let (label, page) = match item {
                 Item::Pr(h) => (
-                    h.pr.pr_ref.to_string(),
+                    pr_text(h, &self.widths.repos, c.ref_cells(), t.icons.ellipsis),
                     Page::Pr {
                         repo: h.pr.pr_ref.full_name.clone(),
                         number: h.pr.pr_ref.number,

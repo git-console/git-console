@@ -7,20 +7,20 @@ ccccc...........................................................................
  CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1 waiting, 2 not known · 1 in a merge queue
 ......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
-   REPO                        REF     TITLE                                                    STATE                                WHEN
+   REPO                         REF      TITLE                                             STATE                                     WHEN
   MY PRS
-›✗ org/api-gateway             #4812   Fix token refresh race in session middleware             failing                              updated 12m ago
-cr..............................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+›✗ org/api-gateway              #4812    Fix token refresh race in session middleware      failing                                   updated 12m ago
+cr.........................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       ✗ test (linux) · CI failing 2m ago
 ......r
       ◉ test (macos) · CI running, started 2m ago
 ......c
       ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago
- ✗ org/billing                 #1204   Handle Stripe webhook retries idempotently               failing                              updated 23h ago
-.r..............................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/billing                  #1204    Handle Stripe webhook retries idempotently        failing                                   updated 23h ago
+.r.........................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       its checks were not read yet; C reads them
- ◉ org/web-app                 #9921   Migrate settings page to the new router                  running                              updated 1h ago
-.c..............................................................................................ccccccccccccccccccccccccccccccccccccc
+ ◉ org/web-app                  #9921    Migrate settings page to the new router           running                                   updated 1h ago
+.c.........................................................................................cccccccccccccccccccccccccccccccccccccccccc
       ✗ test (linux) · CI failing 2m ago
 ......r
       ◉ test (macos) · CI running, started 2m ago
@@ -28,20 +28,20 @@ cr..............................................................................
       ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago
       these checks are for an older commit; C reads them again
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
- ◦ org/infra-terraform-modules #311    Bump aws provider to 6.14                                waiting                              updated 5h ago
-.c..............................................................................................ccccccccccccccccccccccccccccccccccccc
+ ◦ org/infra-terraform-modules  #311     Bump aws provider to 6.14                         waiting                                   updated 5h ago
+.c.........................................................................................cccccccccccccccccccccccccccccccccccccccccc
       ◦ 2 workflows wait for approval by a maintainer
 ......c
   DEFAULT BRANCHES
- ✗ org/infra                   eeeeeee Rewrite the deploy script                                no green run stored since 4w ago     landed 16h ago
-.r..............................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/infra                    eeeeeee  Rewrite the deploy script                         no green run stored since 4w ago          landed 16h ago
+.r.........................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests
 rrrrrrrrrrrrrrrrrrrrrrrrrr
- ✗ org/api-gateway             bbbbbbb Bump the TLS crate                                       red since 3h ago at 7777777          landed 2h ago
-.r..............................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/api-gateway              bbbbbbb  Bump the TLS crate                                red since 3h ago at 7777777               landed 2h ago
+.r.........................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests
 rrrrrrrrrrrrrrrrrrrrrrrrrr
       1 landing after it, CI not settled yet
- ✓ cli/cli                     aaaaaaa Fix the lock in refresh                                  passed on retry                      landed 20m ago
-.g..............................................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+ ✓ cli/cli                      aaaaaaa  Fix the lock in refresh                           passed on retry                           landed 20m ago
+.g.........................................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
  j/k move · enter open · : command · r sync · / filter · A activity · L landed · o browser · f values · C checks · d diff · esc back · ? all keys

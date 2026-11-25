@@ -123,7 +123,7 @@ pub fn prefix(s: &str, room: usize) -> (&str, usize) {
 }
 
 /// As `prefix`, from the end of `s`.
-fn suffix(s: &str, room: usize) -> (&str, usize) {
+pub(super) fn suffix(s: &str, room: usize) -> (&str, usize) {
     let all: Vec<(usize, usize)> = units(&Span::raw(s), room)
         .map(|(at, _, cells)| (at, cells))
         .collect();
@@ -289,9 +289,23 @@ pub fn fit_middle(s: &str, max: usize, ellipsis: &str) -> String {
     if room == 0 {
         return String::new();
     }
-    let (head, _) = prefix(&s, room - room / 2);
-    let (tail, _) = suffix(&s[head.len()..], room / 2);
-    format!("{head}{ellipsis}{tail}")
+    fit_at(&s, room - room / 2, max, ellipsis)
+}
+
+/// `fit_middle` with the cut after `head` cells, for cleaned text.
+pub fn fit_at(s: &str, head: usize, max: usize, ellipsis: &str) -> String {
+    if width(s) <= max {
+        return s.to_owned();
+    }
+    cut_at(s, head, max, ellipsis)
+}
+
+/// `fit_at`, with the mark also in a text that fits its `max` cells.
+pub fn cut_at(s: &str, head: usize, max: usize, ellipsis: &str) -> String {
+    let room = max.saturating_sub(width(ellipsis));
+    let (start, _) = prefix(s, head.min(room));
+    let (tail, _) = suffix(&s[start.len()..], room - head.min(room));
+    format!("{start}{ellipsis}{tail}")
 }
 
 /// A context fact's value in `max` cells (NEX-291): cut only between

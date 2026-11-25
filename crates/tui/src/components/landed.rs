@@ -22,6 +22,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::columns::{self, Col, Grid, Repos, Sizes};
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::form;
@@ -253,7 +254,8 @@ const TABS: [(&str, &str); 7] = [
 const HEALTH: usize = 6;
 
 /// Cells of the release column.
-const RELEASE_W: usize = 12;
+const RELEASE_W: usize = 16;
+const RELEASE_MIN: usize = 11;
 
 /// From this width on, rows show the author, the PR's size and how long
 /// CI took (NEX-162). The other column grids follow it (NEX-288).
@@ -302,12 +304,6 @@ pub(crate) fn share_over(
     }
 }
 
-/// The cells of a row with no column grid: from `ROOMY` on at most
-/// `most`, so the row ends near its title (NEX-283).
-pub(crate) fn row_cells(cols: usize, most: usize) -> usize {
-    if cols >= ROOMY { cols.min(most) } else { cols }
-}
-
 /// A title in `w` cells, cut with the ellipsis at `TITLE_CAP` from
 /// `ROOMY` on, for rows where a note of any width comes after the title:
 /// blanks fill the rest, so the note ends in one place (NEX-283).
@@ -320,24 +316,46 @@ pub(crate) fn title_before_note(title: &str, cols: usize, w: usize, ell: &str) -
 /// spare. The other column grids follow it.
 pub(crate) const REPO_W: usize = 28;
 
-/// The widest value of each column that grows on a wide terminal,
-/// measured when a feed arrives (NEX-283): never in `render`.
-#[derive(Debug, Clone, Copy, Default)]
+/// It gives its cells over this many to a short title.
+pub(crate) const REPO_MIN: usize = 16;
+
+/// The widest value of each column, measured when a feed arrives
+/// (NEX-283, #643): never in `render`. The tabs and `/` show rows of the
+/// same feed, so no column moves between them.
+#[derive(Debug, Clone, Default)]
 struct Widest {
-    repo: usize,
+    repos: Repos,
+    pr: usize,
     author: usize,
     release: usize,
+    sizes: Sizes,
 }
 
 impl Widest {
     fn of(feed: &Feed) -> Self {
-        let mut w = Self::default();
+        let mut w = Self {
+            repos: Repos::of(feed.rows.iter().map(|r| r.repo.as_str())),
+            ..Self::default()
+        };
         for r in &feed.rows {
-            w.repo = w.repo.max(r.repo.chars().count());
             let (who, kind) = author_of(r);
-            w.author = w.author.max(width(&super::text::author_label(who, kind).0));
-            if let Release::Tag { name, .. } = &r.release {
-                w.release = w.release.max(width(&clean(name)));
+            w.author = w.author.max(columns::author_width(who, kind));
+            w.pr = w.pr.max(match r.pr {
+                PrLink::Pr(n) => columns::number(n),
+                PrLink::None => "no PR".len(),
+                PrLink::Unknown => "? PR".len(),
+            });
+            w.release = w.release.max(match &r.release {
+                // A prerelease's mark comes after its name.
+                Release::Tag { name, prerelease } => {
+                    columns::cells(name) + if *prerelease { "+pre".len() } else { 0 }
+                }
+                Release::NotYet => "unreleased".len(),
+                Release::NoReleases => "no releases".len(),
+                Release::Unknown => "? release".len(),
+            });
+            if let Some(s) = r.size {
+                w.sizes.add(s);
             }
         }
         w
@@ -2086,61 +2104,54 @@ impl LandedView {
         super::tabs::line(t, &tabs, self.tab, Vec::new(), cols)
     }
 
-    /// The cells of each column at `cols` (NEX-262): one layout for the
-    /// column heads and every row. Extra columns go together when they
-    /// would leave the title too little room.
+    /// The cells of each column at `cols` (NEX-262, `columns::fit`): one
+    /// layout for the column heads and every row. From `ROOMY` the CI
+    /// column says its word; under it the glyph stands alone (#643), and
+    /// `cancelled`, whose glyph "no runs" has too, is a tag.
     /// `one_repo`: the feed reads one repo by name, which the summary
-    /// names: no REPO column, and AUTHOR takes its place (NEX-340).
-    fn columns(cols: usize, w: Widest, pre: usize, one_repo: bool) -> Columns {
-        let ci = if cols >= 80 {
-            12
-        } else if cols >= 30 {
-            2
-        } else {
-            0
+    /// names: no REPO column (NEX-340).
+    fn columns(cols: usize, w: &Widest, one_repo: bool) -> Columns {
+        let ci = match cols {
+            ROOMY.. => 12,
+            30.. => 2,
+            _ => 0,
         };
-        let time = if cols >= 35 { 7 } else { 0 };
-        let mut repo = if cols >= 60 && !one_repo {
-            w.repo.min(REPO_W).min(cols / 5) + 2
+        let author = Col::new(w.author, "AUTHOR".len(), AUTHOR_W).good();
+        let release = Col::new(w.release, "RELEASE".len(), RELEASE_W)
+            .shrinks(RELEASE_MIN)
+            .good();
+        // Without REPO the author has its place: the release drops first.
+        let (first, second) = if one_repo {
+            (release, author)
         } else {
-            0
+            (author, release)
         };
-        let pr = if cols >= 45 { 9 } else { 0 };
-        let size = if cols >= 60 {
-            super::feed::SIZE_W + 1
-        } else {
-            0
-        };
-        let mut release = if cols >= WIDE { RELEASE_W + 1 } else { 0 };
-        let mut author = if cols >= WIDE {
-            AUTHOR_W + 1
-        } else if one_repo && cols >= 60 {
-            w.author.max("AUTHOR".len()).min(AUTHOR_W) + 1
-        } else {
-            0
-        };
-        let mut oid = if cols >= OID_FROM { 8 } else { 0 };
-        let fixed = LEAD + ci + time + repo + pr + size;
-        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
-            author = 0;
-        }
-        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
-            release = 0;
-        }
-        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
-            oid = 0;
-        }
-        let mut title = cols.saturating_sub(fixed + release + oid + author);
-        // A prerelease's mark comes after its name.
-        share_title(
+        let Grid {
+            title,
+            cols: [oid, first, second, size, repo, time, pr],
+        } = columns::fit(
             cols,
-            &mut title,
-            &mut [
-                (&mut author, w.author + 1),
-                (&mut release, w.release + pre + 1),
-                (&mut repo, w.repo + 2),
+            cols,
+            LEAD + ci,
+            [
+                Col::fixed(7).good().when(cols >= OID_FROM),
+                first,
+                second,
+                // The last one: no gap after it.
+                w.sizes.col().gap(0).least(),
+                w.repos
+                    .col("REPO", REPO_W, REPO_MIN)
+                    .least()
+                    .when(!one_repo),
+                Col::fixed(5).least(),
+                Col::new(w.pr, "PR".len(), 8).least(),
             ],
         );
+        let (author, release) = if one_repo {
+            (second, first)
+        } else {
+            (first, second)
+        };
         Columns {
             ci,
             time,
@@ -2158,15 +2169,14 @@ impl LandedView {
     fn heads(c: &Columns, t: &Theme) -> Line<'static> {
         let ell = t.icons.ellipsis;
         let mut text = " ".repeat(LEAD);
-        // A glyph-only CI column has no room for its name.
-        let ci = if c.ci > 2 { "CI" } else { "" };
+        let ci = if c.ci > 2 { "CI" } else { "C" };
         for (w, name) in [
             (c.ci, ci),
             (c.time, "TIME"),
             (c.repo, "REPO"),
             (c.pr, "PR"),
-            (c.author, "AUTHOR"),
             (c.title, "TITLE"),
+            (c.author, "AUTHOR"),
             (c.release, "RELEASE"),
             (c.oid, "OID"),
         ] {
@@ -2180,7 +2190,13 @@ impl LandedView {
         Line::styled(text, t.faint)
     }
 
-    fn commit_line(r: &LandedRow, ctx: &Ctx<'_>, tz: &TimeZone, c: &Columns) -> Line<'static> {
+    fn commit_line(
+        r: &LandedRow,
+        ctx: &Ctx<'_>,
+        tz: &TimeZone,
+        c: &Columns,
+        widest: &Widest,
+    ) -> Line<'static> {
         let t = ctx.theme;
         let ell = t.icons.ellipsis;
         // Later commits of one landing share its time.
@@ -2201,7 +2217,7 @@ impl LandedView {
         let (ci, ci_style) = ci_label(ci_now, t);
         let mut spans = vec![Span::raw(" ".repeat(LEAD))];
         if c.ci > 0 {
-            // Narrow: the glyph alone; the word says it from 80 columns.
+            // Narrow: the glyph alone.
             let text = if c.ci > 2 {
                 fit(&ci, c.ci - 1, ell)
             } else {
@@ -2214,15 +2230,11 @@ impl LandedView {
             spans.push(Span::styled(cell(&time, c.time, ell), t.muted));
         }
         if c.repo > 0 {
-            spans.push(Span::styled(cell(&clean(&r.repo), c.repo, ell), t.muted));
+            let repo = widest.repos.cell(&r.repo, c.repo - 1, ell);
+            spans.push(Span::styled(format!("{repo} "), t.muted));
         }
         if c.pr > 0 {
             spans.push(Span::styled(cell(&pr, c.pr, ell), pr_style));
-        }
-        if c.author > 0 {
-            let (who, kind) = author_of(r);
-            let (who, style) = super::text::author_cell(who, kind, t);
-            spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
         let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,
@@ -2231,6 +2243,11 @@ impl LandedView {
         // Tags in their own tone after the title (NEX-254's rule): in
         // brackets where the tones cannot show them.
         let mut tags: Vec<(String, Style)> = Vec::new();
+        // No word in the CI column, and a glyph that two states share.
+        let said = c.ci <= 2 && ci_now == Ci::Cancelled;
+        if said {
+            tags.push((ci_word(ci_now).to_owned(), ci_style));
+        }
         // Mapped since you last looked (NEX-380, founder 2026-11-13): a
         // word, as `◉` already means running CI in the CI column.
         if r.new {
@@ -2254,22 +2271,28 @@ impl LandedView {
             tags.push((tag, t.muted));
         }
         let bare = t.toned();
-        let tag_text = if tags.is_empty() {
-            String::new()
-        } else if bare {
-            tags.iter().map(|(w, _)| format!("  {w}")).collect()
-        } else {
-            format!(
-                " [{}]",
-                tags.iter()
-                    .map(|(w, _)| w.as_str())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )
+        let text_of = |tags: &[(String, Style)]| -> String {
+            if tags.is_empty() {
+                String::new()
+            } else if bare {
+                tags.iter().map(|(w, _)| format!("  {w}")).collect()
+            } else {
+                let words: Vec<&str> = tags.iter().map(|(w, _)| w.as_str()).collect();
+                format!(" [{}]", words.join("; "))
+            }
         };
-        let room = c.title.saturating_sub(1);
-        // The tags stay; the title gives way, down to 12 cells.
-        let fits = room.saturating_sub(width(&tag_text)) >= 12;
+        let room = c.title.saturating_sub(columns::GAP);
+        // The tags stay; the title gives way, down to 12 cells. Beside the
+        // CI's word the last tags go first; alone it takes more of the
+        // title.
+        let mut tag_text = text_of(&tags);
+        let mut fits = room.saturating_sub(width(&tag_text)) >= 12;
+        while said && !fits && tags.len() > 1 {
+            tags.pop();
+            tag_text = text_of(&tags);
+            fits = room.saturating_sub(width(&tag_text)) >= 12;
+        }
+        fits |= said && width(&tag_text) < room;
         if !tags.is_empty() && fits {
             let text = if width(&text) + width(&tag_text) <= room {
                 text.clone()
@@ -2290,7 +2313,13 @@ impl LandedView {
             let used = width(&text) + width(&tag_text);
             spans.push(Span::raw(" ".repeat(c.title.saturating_sub(used))));
         } else {
-            spans.push(Span::raw(cell(&text, c.title, ell)));
+            spans.push(Span::raw(fit(&text, room, ell)));
+            spans.push(Span::raw(" ".repeat(c.title - room)));
+        }
+        if c.author > 0 {
+            let (who, kind) = author_of(r);
+            let (who, style) = super::text::author_cell(who, kind, t);
+            spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
         if c.release > 0 {
             let (release, _) = release_label(&r.release, c.release - 1, t);
@@ -2301,16 +2330,15 @@ impl LandedView {
             spans.push(Span::styled(cell(&oid, c.oid, ell), t.muted));
         }
         if c.size > 0 {
-            spans.push(Span::raw(" "));
             if r.pr == PrLink::None {
                 // No PR, so no PR size: none, not unknown (NEX-262). A
                 // force push can have a PR: its size, or `?`.
                 spans.push(Span::styled(
-                    super::text::right(t.icons.none, super::feed::SIZE_W, ell),
+                    super::text::right(t.icons.none, c.size, ell),
                     t.faint,
                 ));
             } else {
-                spans.extend(super::feed::size(r.size, false, t));
+                spans.extend(widest.sizes.spans(r.size, false, t));
             }
         }
         Line::from(spans)
@@ -2523,7 +2551,7 @@ impl LandedView {
             return;
         }
         let cols = usize::from(area.width);
-        let c = health::columns(cols, self.health_widest, self.one_repo());
+        let c = health::columns(cols, &self.health_widest, self.one_repo());
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
         frame.render_widget(health::heads(&c, t), head);
@@ -2538,7 +2566,8 @@ impl LandedView {
         let mut lines: Vec<Line<'static>> = window
             .map(|at| (at, &checks[at]))
             .map(|(at, check)| {
-                let mut line = health::row(check, &c, feed.since_ms, ctx);
+                let repos = &self.health_widest.repos;
+                let mut line = health::row(check, &c, repos, feed.since_ms, ctx);
                 if at != self.health.at() {
                     return line;
                 }
@@ -3327,7 +3356,7 @@ impl Component for LandedView {
             return;
         }
         let t = ctx.theme;
-        let c = Self::columns(cols, self.widest, width(t.icons.pre), self.one_repo());
+        let c = Self::columns(cols, &self.widest, self.one_repo());
         // The column heads above the rows (NEX-262).
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
@@ -3355,7 +3384,7 @@ impl Component for LandedView {
                 Row::Commit(i) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
                     let r = &feed.rows[*i];
-                    let mut line = Self::commit_line(r, ctx, &self.tz, &c);
+                    let mut line = Self::commit_line(r, ctx, &self.tz, &c, &self.widest);
                     // The cursor in the first cell (NEX-254).
                     line.spans.insert(0, Span::styled(t.icons.cursor, t.accent));
                     if let Some(lead) = line.spans.get_mut(1) {
@@ -3365,7 +3394,7 @@ impl Component for LandedView {
                 }
                 Row::Commit(i) => {
                     let r = &feed.rows[*i];
-                    let mut line = Self::commit_line(r, ctx, &self.tz, &c);
+                    let mut line = Self::commit_line(r, ctx, &self.tz, &c, &self.widest);
                     // Changed by a read, not seen yet (NEX-255).
                     if self.marks.contains(&(r.repo.clone(), r.oid.clone())) {
                         line.spans.insert(0, Span::styled(t.icons.mark, t.new));

@@ -8,6 +8,7 @@ pub mod activity;
 mod checks;
 pub mod ci;
 pub mod ci_board;
+mod columns;
 pub mod command_bar;
 pub mod compare;
 pub mod completion;

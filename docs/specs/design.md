@@ -41,6 +41,7 @@ contract where the two differ; the table says where.
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 | `landed-health.html` | Landed: main health over the window (options A, B, C) | NEX-316 | built: option B, the Health tab (founder 2026-11-12). A pass on retry ends a streak, not the frames' NEX-335 rule. `→` and `×` are East Asian Ambiguous: the rows count streaks with a number (`2`, not `2×`), the preview says `red 2 times`, and a streak reads `#16722 · fixed by #16729`. Enter lists the check's landings through a new `/` term, `check:` |
 | `launch-ux.html` | 1 The preview at 120 to 149 columns (real frames at 120x35) | #642 | built: option B, the pane below the rows, also in the issues view. The pane keeps two facts the frames leave out: the failing checks by name, and how old the data is, in its last row. The Merge words are the PR view's, at the whole width when long. From 120 columns, not 100 |
+| `launch-ux.html` | 2 Column widths in lists (Landed at 120x35) | #643 | built: option B for every list. As in the frame, Landed's CI is the glyph alone and the author follows the title. A title has 40 cells before a column that only adds to the row shows |
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -906,9 +907,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   history reaches back to it and none of its landings waits to be
   mapped or lies too deep. The large
   header's context says showing, main (`1 red, 2 green, 1 ?`) and
-  filter. Rows: the cursor, CI glyph and word, time, repo, PR, author,
-  title, release, short ID (from 160 columns) and size under faint
-  column heads; a bot that wrote the PR `(name)`, faint and italic, as
+  filter. Rows: the cursor, CI glyph (and its word from 160 cells of
+  list, #643; under it `cancelled` is a tag, as its glyph is also "no
+  runs"), time, repo, PR, title, author, release, short ID (from
+  160) and size under faint column heads; a bot that wrote the PR `(name)`, faint and italic, as
   in the PR list; day heads faint; tags (`new`, `retry`, `force push`,
   `reverts`, `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
@@ -1130,10 +1132,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   mark comes after it); activity's faint column heads (TIME, REPO,
   KIND, REF, WHO, COMMITS, PR, TITLE, SIZE) and faint day heads, as landed;
   TITLE (NEX-339, founder 2026-11-10) is the PR's stored title, from
-  100 columns when some row has one, and when the ref keeps 8 cells and
-  the title 16: the PR column's commit count, WHO's blank cells (WHO is
-  as wide as its widest login) and the repo's end (down to 12 cells)
-  give way first. A PR whose title ngt did not store says `title not
+  100 columns when some row has one, and when it has `TITLE_MIN` cells
+  (#643). A PR whose title ngt did not store says `title not
   known`, muted; a row with no PR known has none. Without the column, a
   merge row says its PR's title in REF's cell (its ref is the default
   branch); the detail still names the ref, as the row says it (`trunk`,
@@ -1249,28 +1249,62 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   every list (`:next`, the checks view and overlap too), and of the PR
   view's thread rows (NEX-302; with two columns, the first column of
   theirs), and of the diff's chosen thread row, in the hunk rail's
-  cell; a group head starts in column 2. A column is as wide as its widest value, measured
-  when the rows change, never at each frame; an age column is as wide
-  as the widest age (`just now`, `11mo ago`). The title takes the rest
-  and keeps 16 cells; other columns give way first.
+  cell; a group head starts in column 2.
+- The columns of the lists (founder 2026-11-24, #643): one rule for the
+  PR list, `:next`, Landed, Activity, the issues view, search, overlap
+  and the CI board (`components/columns.rs`). A column takes the width
+  of its longest value, at least its head and at most its cap; the title
+  takes the rest. The values are those of the rows the view holds under
+  the scope, also the rows `/` or a tab hides. They are measured when
+  the rows or the scope change, never at a frame: scrolling and typing a
+  filter move no column. An age column is as wide as the widest age
+  (`just now`, `11mo ago`), so a minute moves nothing; `:next` sizes its
+  AGE by its rows, with a fourth cell for an age only while one of them
+  is 10 or 11 months old.
+  - When space is short, in this order: the columns that only add to a
+    row drop until the title has 40 cells (`TITLE_GOOD`; in `:next` 35 %
+    of a narrower row, as its reasons count as much); then the others
+    give their cells over their minimum, a repo of two orgs only those
+    of its org; then, until the title has 20 (`TITLE_MIN`), its name is
+    cut, and the others drop. A number and a ref never drop, and
+    `:next`'s AGE, which can warn of old facts, only when the row cannot
+    hold it whole.
+
+    | List | Add to a row, in the order they drop | Give cells first | Drop for `TITLE_MIN` |
+    | --- | --- | --- | --- |
+    | PR list | AREA, FILES, CMT, AGE, LABELS, SIZE (from 140 columns; FILES 200, AREA 220) | AUTHOR, REPO | AUTHOR, REPO |
+    | `:next` | WHO | PR (its org), WHY IT IS HERE; with one org WHY IT IS HERE, PR | the PR's name is cut, WHY IT IS HERE is cut to its head, then drops |
+    | Landed | OID (from 160), AUTHOR, RELEASE (with one repo read by name: RELEASE, AUTHOR) | RELEASE, REPO | SIZE, REPO, TIME, PR |
+    | Activity, Events | COMMITS (from 160); the PR column's commit count | REF, REPO | REPO, WHO, SIZE, PR |
+    | Activity, By PR | | WHAT HAPPENED, REPO | WHAT HAPPENED, SIZE, REPO |
+    | Issues | | REPO | REPO |
+    | Search | | REF (its org) | STATE, WHEN |
+    | Overlap | | author | author, age |
+    | CI board | | REPO (its name too, founder 2026-11-04), STATE | REPO, WHEN, then STATE |
+
+  - The org drops from a repo's name only when every row of the view has
+    the same one. When two orgs show, every row shows `org/repo`. The
+    org is cut first (`o⋯/web-app`, then `⋯web-app`); a name that does
+    not fit keeps both ends (`infra-te⋯modules`). A text without its org
+    always has the mark. A repo is cut where no other repo of the rows
+    has the same two ends; where no place does that, where the most of
+    them read apart. A cut ref keeps
+    its terminal link. This holds for a
+    ref (`api-gateway#4812`), a group head of overlap and an issue's ship
+    tag too. The preview, the copies, the filters and their values keep
+    the full name.
+  - A narrow list of one repo leaves REPO out (NEX-160): when every row
+    held under the scope has the same repo, so neither scrolling nor `/`
+    moves it.
 - Wide terminals (NEX-283, founder 2026-11-03): from 160 columns a
   title stops at 72 cells and is cut with `⋯`. Its other cells go to
   the columns beside it, each up to its widest value. What no column
   needs is a right margin, so the values stay near the title. Below
-  160 columns nothing changes. The widest value is measured when the
-  rows change, over all rows, also the rows a filter hides. Per view:
-  - PR list: the author, up to 24 cells, then the repo, up to 28, then
-    the labels, which take the rest (so this list has no margin). The
-    list measures no rows. The preview narrows the list, but the
-    threshold follows the terminal: beside the preview the author has
-    16 cells from 160 columns, and the title gives way.
-  - Landed: the author, the release, then the repo.
-  - Activity: REF is as wide as its widest ref, at most 72 cells. WHO,
-    then the repo take the cells it leaves. With a TITLE column
-    (NEX-339) the title takes the cells, up to 72; REF, WHO, then the
-    repo take what it leaves.
-  - `:next`: the PR, then WHO. WHY IT IS HERE keeps its rule.
-  - CI board: the repo, past a fifth of the width. Search: only the cap.
+  160 columns no column passes its cap. In the lists (#643) the columns
+  that a cap cut take them in the order they drop. Without a TITLE
+  column, Activity's REF is as wide as its widest ref, at most 72 cells.
+  The PR list's threshold follows the terminal, also beside the preview.
+  The other views:
   - X-ray: the author. The thread counts stay at the right end, as they
     line up with the rows of files and threads.
   - The path view (NEX-349): its open and merged PRs share one grid:
@@ -1279,24 +1313,25 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     column. The author gives way to keep the title; the facts never do.
     Facts that grew since the rows came (CI that waits too long) take
     cells from their row's title.
-  - Overlap has no column grid: a PR's row ends at 138 cells. The title
-    stops at 72 cells, and the note ends in one place, so the author
-    starts in one place. A longer note takes cells from the title.
+  - Overlap: the title stops at 72 cells, and the note ends in one
+    place, so the author starts in one place. A longer note takes cells
+    from the title.
   - The CI view, the runs view and the PR view's check rows have no
     title that takes the rest, so they do not change.
   The board has one grid for its three parts, under faint heads: REPO,
-  REF (the PR's number or the commit), TITLE, STATE (at most a quarter
-  of the width; a long value is cut) and WHEN. WHEN names what its time
+  REF (the PR's number or the commit), TITLE, STATE (at most 40
+  cells; a long value is cut) and WHEN. WHEN names what its time
   is: `updated 12m ago` for a PR, `landed 2h ago` for a branch's
   commit, `read 3m ago` for a PR in a merge queue (its place is as old
   as that read). WHEN shows at every width from 80 columns. Below 120
   columns (founder 2026-11-04) it holds the bare age and each part's
   head says what the time is, muted (`MY PRS · updated`, `DEFAULT
-  BRANCHES · landed`, `MERGE QUEUE · read`); REPO takes 12 cells, so
-  the title has about 28 at 80 columns. To keep the title, STATE gives
-  way first (down to 8 cells), then the repo, then WHEN; REF never does. The names of the checks that passed on a retry
+  BRANCHES · landed`, `MERGE QUEUE · read`); the repo gives its cells
+  down to 10, so the title has about 28 at 80 columns. STATE gives its
+  cells first, down to 16; REF never does. The names of the checks that passed on a retry
   are on a note line, as the failing names are.
-  Search has REF (`org/repo#12` or `org/repo c0ffeec`), TITLE, STATE (a
+  Search has REF (`org/repo#12` or `org/repo c0ffeec`, without an org
+  that every hit has), TITLE, STATE (a
   commit's PR there) and WHEN. REF is never cut, so its terminal link
   stays; STATE, then WHEN give way to keep the title. The x-ray's commit
   rows have no heads (the tree mixes kinds of rows): title, author,
@@ -1512,11 +1547,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   your review` (founder 2026-11-02; GitHub has no event for a plain
   push, so commits are counted, and `times` stands for the mockup's
   `2×`, whose width terminals do not agree on). A gate that says what
-  changed stands for the head's `re-review`. From 120 columns WHY IT IS
-  HERE grows to its widest reason, at most 80 cells, while the title
-  keeps 40. Under 120 columns (the preview beside the rows takes its
-  share first: 119 of 200) it grows the same way into the title's
-  cells over 40 (NEX-342). The tabs line counts the PRs ngt could not
+  changed stands for the head's `re-review`. WHY IT IS HERE is as wide as
+  its widest reason, at most 80 cells, while the title keeps 40 (#643);
+  the org of a long PR ref gives its cells first, then the reasons, then
+  the repo's name, and WHO shows only with room for
+  both. The tabs line counts the PRs ngt could not
   tell, each once, in warn, with what it could not tell in brackets
   (`1 not known (merge, CI or review)`, also `your review`, and
   `threads` when a PR's threads were not read since its last update,
@@ -2164,8 +2199,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `+`, `-`, `=`, `?`). FIX: merged `✓` and approved `☑` good, CI failing
   `✗` alert, open `◉` pending, draft `◦` and closed `-` muted, not known
   `?` muted; the PR's number muted, `+N` faint, blank when no PR links
-  the issue. The REPO column takes the widest name of the rows (at most
-  14 cells below 140 columns; the owner too from 140, as the list).
+  the issue. The REPO column takes the widest name of the rows (#643).
   Tags end the title cell: `in v3.8.0` good, `not released`, `moved`
   and `blocked` notable, `not planned` and `duplicate` faint, `agent`
   muted; they give way, the last first, to a title under 12 cells. The

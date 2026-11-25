@@ -4,11 +4,11 @@ expression: "emoji_list().screen(80, 24)"
 ---
 " ngt                                                              synced 1m ago "
 " [1 Needs my review 4]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
-" C R       # TITLE in org/web                                   AUTHOR      UPD "
-"›? ?     #10 👋 Add a greeting for new users of the web app an⋯ lena         1h " Hidden by multi-width symbols: [(14, " ")]
-" ? ?     #11 ❤ Thank-you page                                   lena         1h "
-" ? ?     #12 Fix the 👩 💻 icon in the header                   lena         1h " Hidden by multi-width symbols: [(22, " "), (25, " ")]
-" ? ?     #13 Plain title for comparison                         lena         1h "
+" C R    # TITLE in org/web                                          AUTHOR  UPD "
+"›? ?  #10 👋 Add a greeting for new users of the web app and the d⋯ lena     1h " Hidden by multi-width symbols: [(11, " ")]
+" ? ?  #11 ❤ Thank-you page                                          lena     1h "
+" ? ?  #12 Fix the 👩 💻 icon in the header                          lena     1h " Hidden by multi-width symbols: [(19, " "), (22, " ")]
+" ? ?  #13 Plain title for comparison                                lena     1h "
 "                                                                                "
 "                                                                                "
 "                                                                                "

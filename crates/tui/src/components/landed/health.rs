@@ -10,6 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::super::Ctx;
+use super::super::columns::Repos;
 use super::super::preview::{Cols, Top, fact, padded};
 use super::super::text::{cell, clean, right, width};
 use super::{LEAD, REPO_W};
@@ -38,17 +39,19 @@ pub(super) struct Columns {
 }
 
 /// The widest repo and check names, measured when the feed arrives.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Widest {
-    pub repo: usize,
+    pub repos: Repos,
     pub check: usize,
 }
 
 impl Widest {
     pub fn of(checks: &[Check]) -> Self {
-        let mut w = Self::default();
+        let mut w = Self {
+            repos: Repos::of(checks.iter().map(|c| c.repo.as_str())),
+            ..Self::default()
+        };
         for c in checks {
-            w.repo = w.repo.max(width(&clean(&c.repo)));
             w.check = w.check.max(width(&clean(&c.name)));
         }
         w
@@ -57,12 +60,12 @@ impl Widest {
 
 /// The columns at `cols` cells. The last fix, then the retries, then
 /// the repo give way before the check's name gets too short.
-pub(super) fn columns(cols: usize, w: Widest, one_repo: bool) -> Columns {
+pub(super) fn columns(cols: usize, w: &Widest, one_repo: bool) -> Columns {
     let now = if cols >= 60 { 12 } else { 2 };
     let mut repo = if one_repo || cols < 50 {
         0
     } else {
-        w.repo.min(REPO_W).min(cols / 5) + 2
+        w.repos.widest().min(REPO_W).min(cols / 5) + 2
     };
     let red = 5;
     let red_for = 10;
@@ -147,7 +150,13 @@ fn red_for(c: &Check, since_ms: i64, now_ms: i64) -> String {
 }
 
 /// One check's row.
-pub(super) fn row(c: &Check, cols: &Columns, since_ms: i64, ctx: &Ctx<'_>) -> Line<'static> {
+pub(super) fn row(
+    c: &Check,
+    cols: &Columns,
+    repos: &Repos,
+    since_ms: i64,
+    ctx: &Ctx<'_>,
+) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
     let (now, tone) = now_label(c.now, t);
@@ -161,7 +170,8 @@ pub(super) fn row(c: &Check, cols: &Columns, since_ms: i64, ctx: &Ctx<'_>) -> Li
         Span::styled(cell(&now, cols.now, ell), tone),
     ];
     if cols.repo > 0 {
-        spans.push(Span::styled(cell(&clean(&c.repo), cols.repo, ell), t.muted));
+        let repo = repos.cell(&c.repo, cols.repo - 1, ell);
+        spans.push(Span::styled(format!("{repo} "), t.muted));
     }
     spans.push(Span::raw(cell(&clean(&c.name), cols.check, ell)));
     let n = c.streaks.len();

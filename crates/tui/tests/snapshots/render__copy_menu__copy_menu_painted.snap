@@ -6,16 +6,16 @@ expression: "super::diff_view::painted(&h, 90, 24)"
 ccccc
  1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 ?   ── sort updated ▾ ─────────
 ..................cc
- C R  REPO                # TITLE                                         AUTHOR      UPD
-›✗ ◦  api-gateway     #4812 Fix token refresh race in session middleware  mkoenig     12m
+ C R  REPO                     # TITLE                                    AUTHOR      UPD
+›✗ ◦  api-gateway          #4812 Fix token refresh race in session middl⋯ mkoenig     12m
 cr
- ◉ ◦  web-app         #9921 [draft] Migrate settings page to the new rou⋯ lena-s       1h
+ ◉ ◦  web-app              #9921 [draft] Migrate settings page to the ne⋯ lena-s       1h
 .c
- ✓ ✓  api-gateway     #4807 Add rate-limit headers to public endpoints    jdoe         3h
+ ✓ ✓  api-gateway          #4807 Add rate-limit headers to public endpoi⋯ jdoe         3h
 .g.g
- ✓ ◦  infra-terrafo⋯   #311 Bump aws provider to 6.14                     (renovate)   5h
+ ✓ ◦  infra-terraform-mod⋯  #311 Bump aws provider to 6.14                (renovate)   5h
 .g
- ! ◦  billing         #1204 Handle Stripe webhook retries idempotently    akira       23h
+ ! ◦  billing              #1204 Handle Stripe webhook retries idempoten⋯ akira       23h
 .r
  - -  dot┌ copy ────────────────────────────────────────────────────────────────┐n)    4d
  ? ?  mob│›URL           https://github.com/org/api-gateway/pull/4812           │      2w

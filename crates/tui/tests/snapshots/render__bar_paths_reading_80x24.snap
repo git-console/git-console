@@ -11,7 +11,7 @@ expression: screen
 " ✓│   --since        How far back merged PRs reach, by merge time: 12h, 30d o│h "
 " !│   --help         Print help (see more with '--help')                     │h "
 " -└ up/down choose · tab accept · enter run · esc close ─────────────────────┘d "
-" ? ?  mobile-ios      #2210 Cache avatar images on disk         nina         2w "
+" ? ?  mobile-ios     #2210 Cache avatar images on disk          nina         2w "
 "                                                                                "
 "                                                                                "
 "                                                                                "

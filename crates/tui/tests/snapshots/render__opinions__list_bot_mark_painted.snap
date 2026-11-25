@@ -6,22 +6,22 @@ expression: painted
 ccccc
  1 Needs my review 9   2 My PRs ?   3 ?   4 ?   ── sort updated ▾ ──────────────
 ..................cc
- C R       # TITLE in org/api-gateway                           AUTHOR      UPD
-›✓ ✓      #1 GitHub says approved                               mkoenig      1h
+ C R   # TITLE in org/api-gateway                                  AUTHOR   UPD
+›✓ ✓  #1 GitHub says approved                                      mkoenig   1h
 cg.g
- ✓ ☑      #2 Approved, no decision                              mkoenig      1h
+ ✓ ☑  #2 Approved, no decision                                     mkoenig   1h
 .g.g
- ✓ ✗      #3 Changes requested, no decision                     mkoenig      1h
+ ✓ ✗  #3 Changes requested, no decision                            mkoenig   1h
 .g.r
- ✓ -      #4 Nobody said anything                               mkoenig      1h
+ ✓ -  #4 Nobody said anything                                      mkoenig   1h
 .g
- ✓ ?      #5 Not read yet                                       mkoenig      1h
+ ✓ ?  #5 Not read yet                                              mkoenig   1h
 .g
- ✓ -      #6 Approved by a bot only, no decision                mkoenig      1h
+ ✓ -  #6 Approved by a bot only, no decision                       mkoenig   1h
 .g
- ✓ ✓ᵇ     #7 Approved by a bot alone                            mkoenig      1h
+ ✓ ✓ᵇ #7 Approved by a bot alone                                   mkoenig   1h
 .g.gm
- ✓ ✓      #8 Approved by a person and a bot                     mkoenig      1h
+ ✓ ✓  #8 Approved by a person and a bot                            mkoenig   1h
 .g.g
                                                               torben@github.com
  enter open · : command · j/k move · / filter · q quit · ? all keys

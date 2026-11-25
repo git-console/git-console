@@ -1695,7 +1695,8 @@ mod agent {
             .skip_while(|l| !l.contains(" TIME   REPO "))
             .skip(1)
             .take_while(|l| !l.contains("────────"))
-            .filter(|l| l.contains(" org/app "))
+            // Every row is of `org`, so the rows leave it out (#643).
+            .filter(|l| l.contains(" app "))
             .map(|l| {
                 (4..=9)
                     .find(|n| l.contains(&format!("topic-{n}")))

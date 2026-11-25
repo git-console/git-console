@@ -12,26 +12,26 @@ ccccc...........................................................................
  Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d
  1 All 7   2 Red 0   3 Reverts 0   4 Direct 0   5 Bots 0   6 Unreleased 4   7 Health 0   ──────────────────────────────
 ......cc
-  CI          TIME   PR       AUTHOR         TITLE                                            RELEASE               SIZE
+  C TIME   PR      TITLE                                                                        AUTHOR  RELEASE     SIZE
   Today
-› ✓ passing   11:51  #14440   lena-s         Fix the lock in refresh                          unreleased               ?
-c.ggggggggggg
-  ✓ passing   10:11  #14439   lena-s         Add gh run cancel --force                        unreleased               ?
-..ggggggggggg
-  ✓ passing   07:11  #14438   lena-s         Bump the TLS crate                               unreleased               ?
-..ggggggggggg
+› ✓ 11:51  #14440  Fix the lock in refresh                                                      lena-s  unreleased     ?
+c.g
+  ✓ 10:11  #14439  Add gh run cancel --force                                                    lena-s  unreleased     ?
+..g
+  ✓ 07:11  #14438  Bump the TLS crate                                                           lena-s  unreleased     ?
+..g
   Yesterday
-  ✓ passing   10:11  #14437   lena-s         Make search pages faster                         unreleased               ?
-..ggggggggggg
+  ✓ 10:11  #14437  Make search pages faster                                                     lena-s  unreleased     ?
+..g
   ── v2.103.3 · released Yesterday 11:11 · fixes #14350 #14351 cli/go-gh#12 +1 ──
-  ✓ passing   07:11  #14436   lena-s         Fix the status for a draft                       v2.103.3                 ?
-..ggggggggggg
+  ✓ 07:11  #14436  Fix the status for a draft                                                   lena-s  v2.103.3       ?
+..g
   Tue 22 Sep
   ── v2.103.2 · released Tue 22 Sep 13:11 · fixes #14321, more not known ──
-  ✓ passing   12:11  #14435   lena-s         Prepare v2.103.2                                 v2.103.2                 ?
-..ggggggggggg
-  ✓ passing   09:11  #14434   lena-s         Keep the token out of logs                       v2.103.2                 ?
-..ggggggggggg
+  ✓ 12:11  #14435  Prepare v2.103.2                                                             lena-s  v2.103.2       ?
+..g
+  ✓ 09:11  #14434  Keep the token out of logs                                                   lena-s  v2.103.2       ?
+..g
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Today 11:51 · cli/cli · aaaaaaa · by lena-s · unreleased
  ✓ passing

@@ -19,9 +19,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::columns::{self, Col, Grid, Repos};
 use super::filter_line::{self, FilterLine};
 use super::form;
-use super::landed::{TITLE_CAP, row_cells, title_before_note};
+use super::landed::{ROOMY, TITLE_CAP, title_before_note};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
@@ -148,12 +149,77 @@ const VERBS: &[(usize, Goal)] = &[
     (XRAY, Goal::Xray),
 ];
 
-/// The author's cells in a PR row.
-const AUTHOR_CELLS: usize = 16;
-/// A PR row's cells from `ROOMY` on (NEX-283): the lead and a number of
-/// 6 digits, the title, its note (24 cells hold `· 100 of 412 files
-/// read`), the author and the age.
-const ROW_MOST: usize = 4 + 7 + 2 + TITLE_CAP + 24 + 2 + AUTHOR_CELLS + 2 + AGO_W + 1;
+/// The most cells of the author in a PR row.
+const AUTHOR_CAP: usize = 16;
+/// A title's cells from `ROOMY` on (NEX-283), with its note (24 cells
+/// hold `· 100 of 412 files read`).
+const TITLE_MOST: usize = TITLE_CAP + 24;
+
+/// The widest values of the PR rows, measured when a map arrives (#643).
+#[derive(Debug, Clone, Default)]
+struct Widest {
+    repos: Repos,
+    number: usize,
+    author: usize,
+}
+
+impl Widest {
+    fn of(map: &Map) -> Self {
+        let grouped = map.groups.iter().flat_map(|g| g.prs.iter().map(|m| &m.pr));
+        let prs = grouped.chain(map.not_known.iter().map(|n| &n.pr));
+        let mut w = Self {
+            repos: Repos::of(map.groups.iter().map(|g| g.repo.as_str())),
+            ..Self::default()
+        };
+        for p in prs {
+            w.number = w.number.max(columns::number(p.pr_ref.number));
+            let author = columns::author_width(p.author_login.as_deref(), p.author_kind);
+            w.author = w.author.max(author);
+        }
+        w
+    }
+}
+
+/// The cells of a PR row's columns, gaps included; 0: not shown.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    cols: usize,
+    number: usize,
+    title: usize,
+    author: usize,
+    age: usize,
+}
+
+impl Columns {
+    fn new(cols: usize, w: &Widest) -> Self {
+        let Grid {
+            title,
+            cols: [author, age, number],
+        } = columns::fit(
+            cols,
+            // The title stops below, with its note.
+            0,
+            // The cursor, the mark and their gaps; one free cell.
+            4 + 1,
+            [
+                Col::new(w.author, 0, AUTHOR_CAP).shrinks(10).least(),
+                Col::fixed(AGO_W).least(),
+                Col::new(w.number, 1, 8),
+            ],
+        );
+        Self {
+            cols,
+            number,
+            title: if cols >= ROOMY {
+                title.min(TITLE_MOST)
+            } else {
+                title
+            },
+            author,
+            age,
+        }
+    }
+}
 
 /// Shared files shown under a group; the rest are counted.
 const PATHS_SHOWN: usize = 3;
@@ -249,6 +315,7 @@ pub struct OverlapView {
     lower: Vec<Vec<String>>,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: Arc<ngt_core::complete::Values>,
+    widest: Widest,
 }
 
 impl OverlapView {
@@ -269,6 +336,7 @@ impl OverlapView {
             passing: (0, 0),
             lower: Vec::new(),
             values: Arc::default(),
+            widest: Widest::default(),
         }
     }
 
@@ -625,7 +693,7 @@ impl OverlapView {
     }
 
     /// One PR: its conflict mark, number, title, author and age.
-    fn pr_line(pr: &PrSummary, note: Option<String>, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+    fn pr_line(pr: &PrSummary, note: Option<String>, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let (mark, style) = match pr.details.as_ref().and_then(|d| d.mergeable) {
             Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
@@ -638,31 +706,35 @@ impl OverlapView {
             super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let note = note.unwrap_or_default();
-        // Lead, mark, number and gaps, author (16 cells) and age (the
-        // widest age, so the author column stays; NEX-288).
-        let fixed = 2 + 1 + 1 + number.len() + 2 + 2 + AUTHOR_CELLS + 2 + AGO_W + 1;
-        let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed + width(&note));
-        Line::from(vec![
+        let title_w = c.title.saturating_sub(width(&note));
+        let cell = |w: usize| w.saturating_sub(columns::GAP);
+        let mut spans = vec![
             Span::raw("  "),
             Span::styled(mark, style),
             Span::raw(" "),
-            Span::styled(number, t.body),
-            Span::raw("  "),
+            Span::styled(format!("{number:<w$}", w = c.number), t.body),
             Span::raw(title_before_note(
                 &format!("{draft}{}", clean(&pr.title)),
-                cols,
+                c.cols,
                 title_w,
                 t.icons.ellipsis,
             )),
             Span::styled(note, t.warn),
-            Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+        ];
+        if c.author > 0 {
+            let author = fit(&author, cell(c.author), t.icons.ellipsis);
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(author, author_style));
+        }
+        if c.age > 0 {
+            spans.push(Span::styled(format!("  {age}"), t.muted));
+        }
+        Line::from(spans)
     }
 
     fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
+        let c = Columns::new(cols, &self.widest);
         let Some(map) = &self.map else {
             return Line::default();
         };
@@ -671,7 +743,10 @@ impl OverlapView {
                 let group = &map.groups[g];
                 // Over the glyphs, as landed's day heads (NEX-288).
                 Line::from(vec![
-                    Span::styled(format!("  {}", clean(&group.repo)), t.body),
+                    Span::styled(
+                        format!("  {}", clean(self.widest.repos.shown(&group.repo))),
+                        t.body,
+                    ),
                     Span::raw(format!(
                         " onto {} · {} change the same {}",
                         clean(&group.base),
@@ -683,7 +758,7 @@ impl OverlapView {
                     )),
                 ])
             }
-            Row::Member(g, m) => Self::pr_line(&map.groups[g].prs[m].pr, None, cols, ctx),
+            Row::Member(g, m) => Self::pr_line(&map.groups[g].prs[m].pr, None, &c, ctx),
             Row::Paths(g) => {
                 let group = &map.groups[g];
                 // As many whole paths as fit, then how many more; the
@@ -755,7 +830,7 @@ impl OverlapView {
                     Why::Cut { listed, total } => format!(" · {listed} of {total} files read"),
                     Why::NoBase => " · base not known".to_owned(),
                 };
-                Self::pr_line(&n.pr, Some(note), cols, ctx)
+                Self::pr_line(&n.pr, Some(note), &c, ctx)
             }
         }
     }
@@ -979,6 +1054,7 @@ impl Component for OverlapView {
         }
         match event {
             Update::Overlap(map) => {
+                self.widest = Widest::of(map);
                 self.map = Some(Arc::clone(map));
                 self.error = None;
                 // Once per map, not on each key of `/` (NEX-389).

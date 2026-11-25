@@ -621,13 +621,30 @@ actionable.
   new part goes into both, empty where it does not show. Each harness
   draw is a resize: a test at 159, then 160, crosses the threshold.
 
-- Column grids (NEX-288) use `text::cell` and landed's `WIDE`,
-  `AUTHOR_W` and `TITLE_MIN`. Measure a column's widest value when the
+- A list's columns come from `columns::fit` (#643): a `Col` per column,
+  in the order in which they drop and give cells (a `good` one goes for
+  `TITLE_GOOD`, a `least` one for `TITLE_MIN`, a `last` one after
+  those). Give it real widest values, measured over the rows the view
+  holds under the scope (`Widest::of`, `Repos`, `Sizes`), not over what
+  `/` shows. A view whose refilter runs at each key keeps `measured` and
+  measures again only for new rows or a scope. Names show through
+  `Repos` (`cell`, `numbered`, `shown`), never through `rsplit('/')`: the
+  org drops for all rows or none, and is cut before the name; a REPO
+  column is `Repos::col`. A link's label uses the same call and the same
+  cells as its row, cut or not, or the link finds nothing. A test that reads `org/repo` in a
+  row needs two orgs in its fixture.
+  `columns/cuts.rs` finds the cuts in a frame, at each new width: one
+  pass over the repos for each place, with hashes of their ends. Build no
+  text per try there (it took 166 ms at 1,000 repos); the old search is
+  its test, and `many_alike_repos_repaint_within_budget` its gate.
+- The other column grids (the x-ray, the runs; NEX-288) use
+  `text::cell` and landed's `AUTHOR_W` and `TITLE_MIN`. Measure a
+  column's widest value when the
   rows change (`build`, `update`); size an age column with
   `format::AGO_W`, so a minute that adds a digit never cuts it. A ref
-  that has a terminal link is never cut and stays one piece: the link
-  finds its whole label in the row's cells (`terminal::link`), so a cut
-  ref has no link. The title gives way instead.
+  that has a terminal link stays one piece: the link finds its whole
+  label, with the cut mark of a cut one, in the row's cells
+  (`terminal::link`).
   From `landed::ROOMY` (160) a grid passes its title to `share_title`
   (NEX-283): the title stops at `TITLE_CAP`, and the row ends sooner,
   so a test must not read a value's place from the terminal's right

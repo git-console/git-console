@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::columns::{self, Col, Grid, Repos};
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::form;
@@ -284,69 +285,67 @@ struct Columns {
     /// `#4812+2`: the FIX column's number and count of others.
     fix: usize,
     repo: usize,
-    /// The REPO column has room for every row's owner (at most
-    /// `REPO_WIDE` cells): names show whole, else without the owner.
-    owners: bool,
     number: usize,
     title: usize,
     updated: usize,
 }
 
-/// The widest values of the columns that size to their rows, measured
-/// when the rows change, never at a frame (crates/tui/AGENTS.md).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The widest values of the columns, measured when the rows or the scope
+/// change, never at a frame (`columns`, #643).
+#[derive(Debug, Clone, Default)]
 struct Widest {
     fix: usize,
     number: usize,
-    /// The widest `owner/name`, and the widest name alone.
-    repo: usize,
-    name: usize,
+    repos: Repos,
 }
 
-/// `REPO` at most, from 140 columns (as the PR list).
-const REPO_WIDE: usize = 28;
+/// The most cells of REPO before the title has cells to spare.
+const REPO_CAP: usize = 28;
 
 impl Columns {
     /// The lead (cursor, S and a space), FIX's glyph and a space, then
-    /// every column with the space after it, but the title's.
+    /// every column with the space after it.
+    #[cfg(test)]
     fn fixed(&self) -> usize {
-        3 + 2
-            + [self.fix, self.repo, self.number, self.updated]
-                .iter()
-                .filter(|w| **w > 0)
-                .map(|w| w + 1)
-                .sum::<usize>()
+        LEAD + [self.fix, self.repo, self.number, self.updated]
+            .iter()
+            .filter(|w| **w > 0)
+            .map(|w| w + 1)
+            .sum::<usize>()
     }
 
-    fn of(total: u16, terminal: u16, one_repo: bool, w: Widest) -> Self {
+    fn of(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Self {
         let total = usize::from(total);
         let wide = total >= 140;
-        let mut c = Self {
-            owners: false,
-            fix: w.fix.max(3),
-            repo: match (wide, one_repo) {
-                (true, _) => w.repo.clamp(4, REPO_WIDE),
-                (false, true) => 0,
-                (false, false) => w.name.clamp(4, 14),
-            },
-            number: w.number.max(1),
-            title: 0,
-            updated: 4,
-        };
-        if total.saturating_sub(c.fixed()) < 12 {
-            c.repo = 0;
-        }
-        c.title = total.saturating_sub(c.fixed() + 1);
-        let repo = if c.repo > 0 { REPO_WIDE.min(w.repo) } else { 0 };
-        super::landed::share_title(
+        let Grid { title, cols } = columns::fit(
+            total,
             usize::from(terminal),
-            &mut c.title,
-            &mut [(&mut c.repo, repo)],
+            // A space after the title too.
+            LEAD + 1,
+            [
+                w.repos
+                    .col("REPO", REPO_CAP, 14)
+                    .gap(1)
+                    .least()
+                    .when(wide || !one_repo),
+                Col::new(w.fix.max(3), 3, 12).gap(1),
+                Col::new(w.number.max(1), 1, 8).gap(1),
+                Col::fixed(4).gap(1),
+            ],
         );
-        c.owners = c.repo > 0 && c.repo >= w.repo.min(REPO_WIDE);
-        c
+        let [repo, fix, number, updated] = cols.map(|c| c.saturating_sub(1));
+        Self {
+            fix,
+            repo,
+            number,
+            title,
+            updated,
+        }
     }
 }
+
+/// The cursor, S, a space, FIX's glyph and a space.
+const LEAD: usize = 3 + 2;
 
 /// A description's rows, for the issue, the width and the theme stamp
 /// they were built for.
@@ -375,6 +374,9 @@ pub struct IssuesView {
     sizes: Vec<IssueTabSize>,
     counts: Vec<Size>,
     widest: Widest,
+    /// `widest` was measured under a scope or not; `None`: the rows or
+    /// the scope changed since (#643).
+    measured: Option<bool>,
     /// A row shown has a closing PR. Set where the rows are built.
     any_fix: bool,
     now_ms: Cell<i64>,
@@ -445,6 +447,7 @@ impl IssuesView {
             sizes: Vec::new(),
             counts: Vec::new(),
             widest: Widest::default(),
+            measured: None,
             any_fix: false,
             now_ms: Cell::new(0),
             syncing: None,
@@ -604,6 +607,13 @@ impl IssuesView {
             .collect();
         self.outside = outside;
         self.in_scope = self.issues().iter().filter(|i| held(i)).count();
+        // The columns fit the rows the tab holds under the scope, not
+        // what `/` shows of them (#643).
+        let scoped = scope.is_some();
+        if self.measured != Some(scoped) {
+            self.widest = widest(self.issues().iter().filter(|i| held(i)));
+            self.measured = Some(scoped);
+        }
         self.counts = counts(&self.tabs, &self.sizes, scope.as_ref());
         let issues = self.view.as_ref().map_or(&[][..], |v| v.issues.as_slice());
         self.marks_shown = self
@@ -620,7 +630,6 @@ impl IssuesView {
             self.shown
                 .sort_by_key(|&i| place.get(&issues[i].id).map_or((0, 0), |p| (1, *p)));
         }
-        self.widest = widest(self.shown.iter().filter_map(|&i| issues.get(i)));
         self.any_fix = (self.shown.iter().filter_map(|&i| issues.get(i)))
             .any(|i| Subject::of_issue(i).pr.is_some());
         self.cursor.set_total(self.shown.len());
@@ -762,6 +771,7 @@ impl IssuesView {
             self.hold = Some(shown);
         }
         self.view = Some(view);
+        self.measured = None;
         self.failed = None;
         // A new read of the tab: the pane reads its row again.
         self.refresh = true;
@@ -1199,22 +1209,19 @@ pub(super) fn page_of(i: &StoredIssue) -> Page {
 }
 
 /// The widest FIX number, issue number and repo name of `rows`.
-fn widest<'a>(rows: impl Iterator<Item = &'a StoredIssue>) -> Widest {
-    let mut w = Widest::default();
+fn widest<'a>(rows: impl Iterator<Item = &'a StoredIssue> + Clone) -> Widest {
+    let repos = rows.clone().map(|i| i.record.repo.full_name.as_str());
+    let mut w = Widest {
+        repos: Repos::of(repos),
+        ..Widest::default()
+    };
     for i in rows {
-        w.number = w.number.max(1 + digits(i.record.number));
-        let name = &i.record.repo.full_name;
-        w.repo = w.repo.max(width(name));
-        w.name = w.name.max(width(name.rsplit('/').next().unwrap_or(name)));
+        w.number = w.number.max(columns::number(i.record.number));
         if let Some(text) = fix_number(i) {
             w.fix = w.fix.max(width(&text));
         }
     }
     w
-}
-
-fn digits(n: u64) -> usize {
-    n.checked_ilog10().map_or(1, |d| d as usize + 1)
 }
 
 /// The FIX column's number: `#4812`, `#4812+2` with others, or `+2` when
@@ -1274,24 +1281,18 @@ pub(super) fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
 
 /// The repo of the fix whose release `Ship` names, when it is not the
 /// issue's own: `owner/name` with `owners`, else `name`.
-pub(super) fn ship_repo(i: &StoredIssue, owners: bool) -> Option<String> {
+pub(super) fn ship_repo(i: &StoredIssue) -> Option<&str> {
     let pr = i.record.fixes.as_ref()?.prs.get(i.ship_at?)?;
     if pr.repo.db_id == i.record.repo.db_id {
         return None;
     }
-    let name = pr.repo.full_name.as_str();
-    let shown = if owners {
-        name
-    } else {
-        name.rsplit('/').next().unwrap_or(name)
-    };
-    Some(clean(shown))
+    Some(&pr.repo.full_name)
 }
 
 /// The title's tags, each in its tone: the ship tag first, then what
-/// else the row is (docs/specs/issues.md). `owners`: the row has room
-/// for a repo's owner.
-fn tags(i: &StoredIssue, owners: bool, t: &Theme) -> Vec<(String, Style)> {
+/// else the row is (docs/specs/issues.md). `repos`: how the rows name a
+/// repo.
+fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
     let mut out = Vec::new();
     let standing = i.standing();
     if i.ship.tagged(standing) {
@@ -1302,7 +1303,8 @@ fn tags(i: &StoredIssue, owners: bool, t: &Theme) -> Vec<(String, Style)> {
             } => {
                 let pre = if *prerelease { t.icons.pre } else { "" };
                 // A fix in another repo ships in that repo's release.
-                let repo = ship_repo(i, owners).map_or(String::new(), |r| format!("{r} "));
+                let repo =
+                    ship_repo(i).map_or(String::new(), |r| format!("{} ", clean(repos.shown(r))));
                 out.push((format!("in {repo}{}{pre}", clean(release)), t.good));
             }
             Ship::NotReleased => out.push(("not released".into(), t.notable)),
@@ -1376,7 +1378,7 @@ pub(super) fn fields_fact(
 }
 
 /// One row of the list.
-fn row(i: &StoredIssue, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+fn row(i: &StoredIssue, c: &Columns, repos: &Repos, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
     let (s, s_style) = standing_glyph(i.standing(), t);
@@ -1400,14 +1402,8 @@ fn row(i: &StoredIssue, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> Line<'static
         " ".repeat(c.fix.saturating_sub(width(&num) + width(&more)) + 1),
     ));
     if c.repo > 0 {
-        let name = i.record.repo.full_name.as_str();
-        // The owner too where the column has room (from 140 columns).
-        let short = if c.owners {
-            name
-        } else {
-            name.rsplit('/').next().unwrap_or(name)
-        };
-        spans.push(Span::styled(fit(&clean(short), c.repo, ell), t.muted));
+        let repo = repos.cell(&i.record.repo.full_name, c.repo, ell);
+        spans.push(Span::styled(repo, t.muted));
         spans.push(Span::raw(" "));
     }
     spans.push(Span::styled(
@@ -1418,7 +1414,7 @@ fn row(i: &StoredIssue, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> Line<'static
     // The tags after the title, at its end; brackets without the
     // terminal's tones (ADR 0005).
     let bare = t.toned();
-    let tags = tags(i, c.owners, t);
+    let tags = tags(i, repos, t);
     let tag_text: Vec<String> = tags
         .iter()
         .map(|(tag, _)| {
@@ -1748,7 +1744,7 @@ pub(super) fn fix_facts(issue: &StoredIssue, t: &Theme, cols: usize) -> Vec<Line
 /// ship tag, the line says only where that PR is (second review of
 /// NEX-422).
 pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'static>>> {
-    let repo = ship_repo(issue, true);
+    let repo = ship_repo(issue).map(clean);
     let in_repo = repo.as_ref().map_or(String::new(), |r| format!(" in {r}"));
     let standing = issue.standing();
     if !issue.ship.tagged(standing) {
@@ -2270,6 +2266,7 @@ impl Component for IssuesView {
             Update::Scope(scope) => {
                 let keep = self.selected().map(|i| i.id.clone());
                 self.scope = scope.clone();
+                self.measured = None;
                 self.refilter(keep, true);
             }
             _ => {}
@@ -2397,13 +2394,10 @@ impl Component for IssuesView {
             .resize(usize::from(rows.height), self.shown.len())
             .follow(self.cursor.selected());
         self.viewport.set(view);
-        // The repo, when every row on screen is in it (NEX-160).
-        let mut on_screen = view.range().filter_map(|pos| self.shown_issue(pos));
-        let one_repo = on_screen
-            .next()
-            .map(|i| &i.record.repo.full_name)
-            .filter(|name| on_screen.all(|i| i.record.repo.full_name == **name));
-        let c = Columns::of(body.width, terminal, one_repo.is_some(), self.widest);
+        // The repo, when every row the tab holds is in it (NEX-160): `/`
+        // moves no column (#643).
+        let one_repo = self.widest.repos.only();
+        let c = Columns::of(body.width, terminal, one_repo.is_some(), &self.widest);
         let ell = t.icons.ellipsis;
         let mut header = String::from(" S ");
         header.push_str(&fit("FIX", c.fix + 2, ell));
@@ -2427,7 +2421,7 @@ impl Component for IssuesView {
             .range()
             .filter_map(|pos| self.shown_issue(pos).map(|i| (pos, i)))
             .map(|(pos, i)| {
-                let mut line = row(i, &c, cols, ctx);
+                let mut line = row(i, &c, &self.widest.repos, cols, ctx);
                 let selected = Some(pos) == self.cursor.selected();
                 let line = if selected {
                     ctx.select_row(rows, pos - view.range().start);
@@ -2603,16 +2597,15 @@ mod tests {
         let w = Widest {
             fix: 7,
             number: 6,
-            repo: 30,
-            name: 11,
+            repos: Repos::of(["ochre-labs/api-gateway", "ochre-labs/infra"]),
         };
         for total in 30..=260u16 {
             for one_repo in [false, true] {
-                let c = Columns::of(total, total, one_repo, w);
+                let c = Columns::of(total, total, one_repo, &w);
                 assert!(c.fixed() + c.title < usize::from(total).max(c.fixed() + 1));
             }
         }
-        let c80 = Columns::of(80, 80, false, w);
+        let c80 = Columns::of(80, 80, false, &w);
         assert_eq!((c80.repo, c80.fix), (11, 7));
     }
 }

@@ -396,19 +396,16 @@ fn long_authors() -> SectionView {
     view
 }
 
-/// NEX-283: from 160 columns the author keeps 16 cells beside the
-/// preview, so long logins show whole. Below 160 nothing moves.
+/// A long login shows whole beside the preview and below 160 columns:
+/// the author takes its longest value, up to 16 cells (#643).
 #[test]
 fn long_authors_show_whole_beside_the_preview() {
     let h = Harness::new(IconSet::Unicode).with(long_authors());
-    for (w, rows) in [(200, 50), (160, 50)] {
+    for (w, rows) in [(200, 50), (160, 50), (159, 50), (120, 35)] {
         let screen = h.screen(w, rows);
         assert!(screen.contains("williammartin "), "{w}: {screen}");
         assert!(screen.contains("(dependabot) "), "{w}: {screen}");
     }
-    let screen = h.screen(159, 50);
-    assert!(screen.contains("williamma⋯"), "{screen}");
-    assert!(screen.contains("(dependab⋯"), "{screen}");
 }
 
 #[test]
@@ -430,7 +427,7 @@ fn a_wide_list_caps_the_title_and_widens_the_author() {
     let h = Harness::new(IconSet::Unicode).with(view).no_preview();
     let screen = h.screen(200, 50);
     assert_eq!(cut_cells(&screen, "A very"), 72, "{screen}");
-    assert!(screen.contains("copilot-swe-agent-for-o⋯"), "{screen}");
+    assert!(screen.contains("copilot-swe-agent-for-org "), "{screen}");
     let screen = h.screen(159, 50);
     assert!(cut_cells(&screen, "A very") < 72, "{screen}");
     assert!(screen.contains("copilot-swe-age⋯"), "{screen}");
@@ -13109,7 +13106,7 @@ mod activity_view {
     /// NEX-162: an event names its PR and how many commits it landed.
     #[test]
     fn events_link_to_their_pr_and_count_commits() {
-        let screen = opened(IconSet::Unicode).screen(120, 24);
+        let screen = opened(IconSet::Unicode).no_preview().screen(160, 50);
         let line = |who: &str, what: &str| {
             screen
                 .lines()
@@ -13291,13 +13288,14 @@ mod activity_view {
             col(&screen, "TIME", "WHO") - col(&screen, "TIME", "REF"),
             11
         );
+        // Below 160 each stops at its cap; the org is cut first.
         let screen = h.screen(159, 50);
         assert!(!row(&screen).contains(who), "{screen}");
+        assert!(row(&screen).contains("copilot-pull-re⋯"), "{screen}");
         assert!(
-            row(&screen).contains("kubernetes-sigs/cluster-api⋯"),
+            row(&screen).contains("kubernetes-s⋯/cluster-api-ops "),
             "{screen}"
         );
-        assert!(col(&screen, "TIME", "WHO") - col(&screen, "TIME", "REF") > 11);
 
         let mut f = feed();
         for r in &mut f.rows {
@@ -13344,7 +13342,7 @@ mod activity_view {
     /// NEX-340 (founder 2026-11-10): with one repo read by name, the
     /// summary names it, so rows leave REPO out and WHO takes its place
     /// from 60 columns; By PR leaves REPO out too, and `f` offers no
-    /// `repo:` or `org:`. Several repos keep REPO, and WHO from 100.
+    /// `repo:` or `org:`. Several repos keep REPO, with WHO when it fits.
     #[test]
     fn one_repo_hides_repo_and_shows_who() {
         let mut h = one_repo(IconSet::Unicode, "").no_preview();
@@ -13370,7 +13368,7 @@ mod activity_view {
         let mut h = opened(IconSet::Unicode).no_preview();
         let screen = h.screen(80, 24);
         assert!(
-            screen.contains("REPO") && !screen.contains(" WHO"),
+            screen.contains("REPO") && screen.contains(" WHO"),
             "{screen}"
         );
         h.press(KeyCode::Char('f'));
@@ -17406,7 +17404,7 @@ mod landed_view {
             let head = screen.lines().find(|l| l.contains("SIZE")).unwrap();
             assert_eq!(
                 row.chars().position(|c| c == '+'),
-                head.find("SIZE").map(|at| at + "SIZE".len() - 10),
+                head.find("SIZE").map(|at| at + "SIZE".len() - 8),
                 "the counts stay aligned at {width}: {screen}"
             );
             assert!(screen.contains("CI took"), "{width}: {screen}");
@@ -18284,14 +18282,14 @@ mod landed_view {
         h
     }
 
-    /// NEX-283: from 160 columns the title stops at 72 cells, still cut
-    /// with the ellipsis, and the repo, the author and the release take
+    /// NEX-283: from 160 columns the title stops at 72 cells, its gap
+    /// included, still cut with the ellipsis, and the repo, the author and the release take
     /// its cells up to their widest value. Below 160 nothing moves.
     #[test]
     fn a_wide_terminal_caps_the_title_and_widens_the_others() {
         let h = with_long_values();
         let screen = h.screen(200, 50);
-        assert_eq!(cut_cells(&screen, "A very"), 71, "{screen}");
+        assert_eq!(cut_cells(&screen, "A very"), 70, "{screen}");
         let row = screen.lines().find(|l| l.contains("A very")).unwrap();
         for whole in [
             "kubernetes-sigs/cluster-api-ops",
@@ -18303,9 +18301,9 @@ mod landed_view {
         let screen = h.screen(159, 50);
         let row = screen.lines().find(|l| l.contains("A very")).unwrap();
         for cut in [
-            "kubernetes-sigs/cluster-api-⋯",
-            "dependabot-pr⋯",
-            "cluster-ap⋯ᵖ",
+            "kubernetes-s⋯/cluster-api-ops",
+            "dependabot-pre⋯",
+            "cluster-api@1.1⋯ᵖ",
         ] {
             assert!(row.contains(cut), "{row}");
         }
@@ -18352,7 +18350,7 @@ mod landed_view {
             let screen = h.screen(w, 30);
             let row = screen
                 .lines()
-                .find(|l| l.contains("kubernetes/"))
+                .find(|l| l.contains("A very long"))
                 .unwrap_or_else(|| panic!("{w}: {screen}"));
             let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
             assert!(!row.contains(&format!("{ell}#")), "{w}: {row}");
@@ -21959,7 +21957,11 @@ mod ci_board {
         assert_eq!(cut_cells(&screen, "A very"), 71, "{screen}");
         assert!(screen.contains(repo), "{screen}");
         let screen = h.screen(159, 60);
-        assert!(screen.contains("kubernetes-sigs/cluster-api⋯"), "{screen}");
+        // Both ends of a name too long for its column show.
+        assert!(
+            screen.contains(" cluster-api-pr⋯ider-azure-ops "),
+            "{screen}"
+        );
     }
 
     /// NEX-259 (founder, 2026-11-02): a new read marks what changed, as
@@ -22020,7 +22022,11 @@ mod ci_board {
         h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
         let rows = marked(&h);
         assert_eq!(rows.len(), 2, "the two red branches only: {rows:?}");
-        assert!(rows.iter().all(|r| r.contains("org/")), "{rows:?}");
+        let what = ["Rewrite the deploy script", "Bump the TLS crate"];
+        assert!(
+            what.iter().all(|w| rows.iter().any(|r| r.contains(w))),
+            "{rows:?}"
+        );
     }
 
     /// NEX-231 (colour, `painted`): running and waiting CI and the merge
@@ -22943,7 +22949,8 @@ mod search_view {
             .map(|hit| {
                 let r = &hit.pr.pr_ref;
                 (
-                    r.to_string(),
+                    // Every row is of `org`: its name leaves it out.
+                    r.to_string().replace("org/", ""),
                     format!("https://github.com/{}/pull/{}", r.full_name, r.number),
                 )
             })
@@ -23004,8 +23011,8 @@ mod search_view {
         }
     }
 
-    /// Review of #391: the title keeps 16 cells as in the board and the
-    /// x-ray; STATE, then WHEN give way, and REF never does.
+    /// Review of #391: the title keeps `TITLE_MIN`; STATE, then WHEN give
+    /// way, and REF never does.
     #[test]
     fn narrow_search_keeps_the_title_and_the_ref() {
         let mut h = shown(IconSet::Unicode);
@@ -23016,7 +23023,8 @@ mod search_view {
         assert!(heads.contains("WHEN"), "{screen}");
         let screen = h.screen(52, 24);
         assert!(
-            screen.contains("org/infra-terraform-modules#311  Bump aws"),
+            screen.contains("› infra-terraform-modules#311  Bump aws")
+                || screen.contains("  infra-terraform-modules#311  Bump aws"),
             "{screen}"
         );
         let heads = screen.lines().find(|l| l.contains("REF")).unwrap();
@@ -23529,26 +23537,28 @@ mod next_view {
 
     /// NEX-283: from 160 columns the title stops at 72 cells, cut with
     /// the ellipsis, and the PR and WHO take its cells up to their widest
-    /// value. Below 160 both stay as they were.
+    /// value. Below 160 the PR stops at its cap, with its number.
     #[test]
     fn a_wide_queue_caps_the_title_and_widens_the_pr_and_who() {
         let mut h = opened(IconSet::Unicode).no_preview();
         let mut s = shown();
         let first = &mut s.queue.rows[0].pr;
-        first.pr_ref.full_name = "org/cluster-api-provider-azure".into();
+        first.pr_ref.full_name = "org/cluster-api-provider-azure-ops".into();
         first.title = long_title();
         first.author_login = Some("copilot-swe-agent-of-org".into());
         answered(&mut h, s, false, None);
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("cluster-api-provider-azure#4812"),
+            screen.contains("cluster-api-provider-azure-ops#4812"),
             "{screen}"
         );
         assert!(screen.contains("copilot-swe-agent-of-org"), "{screen}");
         assert!(cut_cells(&screen, "A very") <= 72, "{screen}");
         let screen = h.screen(159, 50);
-        assert!(screen.contains("cluster-api-prov⋯#4812"), "{screen}");
-        assert!(screen.contains("copilot-swe-agent⋯"), "{screen}");
+        assert!(
+            screen.contains("cluster-api-provider-azure⋯#4812"),
+            "{screen}"
+        );
     }
 
     pub(super) fn answered(h: &mut Harness, shown: Shown, syncing: bool, problem: Option<&str>) {
@@ -24446,13 +24456,16 @@ mod next_view {
     /// `g` goes. A user who moved keeps the place.
     #[test]
     fn the_cursor_starts_on_the_first_row_shown() {
-        // The ref under the cursor, and the line above it.
+        // The number under the cursor, and the line above it.
         let chosen = |h: &Harness| -> (String, String) {
             let screen = h.screen(160, 50);
             let lines: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
             let at = lines.iter().position(|l| l.starts_with('›'));
             let at = at.unwrap_or_else(|| panic!("no cursor\n{screen}"));
-            let of = lines[at].split_whitespace().find(|w| w.contains('#'));
+            // Its number: an org shows once rows of two are there (#643).
+            let of = lines[at]
+                .split_whitespace()
+                .find_map(|w| w.find('#').map(|i| &w[i..]));
             (lines[at - 1].to_owned(), of.expect("a ref").to_owned())
         };
         // No PR waits on me: YOUR ISSUES is the first lane.
@@ -25022,13 +25035,13 @@ mod next_view {
             .find(|l| l.starts_with("\"›"))
             .expect("the chosen row");
         assert!(
-            row.contains("2 workflows wait for approval · re-review"),
+            row.contains("2 workflows wait for approval · re⋯"),
             "{wide}"
         );
         assert!(row.contains("│ "), "the preview is on: {wide}");
         let narrow = h.screen(80, 24);
         assert!(
-            narrow.contains("[new activity] Fix token⋯  2 workflows wait for ⋯"),
+            narrow.contains("[new activity] Fix token r⋯  2 workflows wait fo⋯"),
             "{narrow}"
         );
     }
@@ -26031,8 +26044,8 @@ mod size_and_conflicts {
             ],
             "{screen}"
         );
-        assert!(screen.contains("+1.2k  −340     8"), "{screen}");
-        assert!(screen.contains(" +150k  −20k   300"), "{screen}");
+        assert!(screen.contains("+1.2k −340     8"), "{screen}");
+        assert!(screen.contains(" +150k −20k   300"), "{screen}");
         assert!(!screen.contains("[conflict]"), "the column says it");
         insta::assert_snapshot!(screen);
     }
@@ -26045,7 +26058,7 @@ mod size_and_conflicts {
         let mut m = marks(&screen);
         m.sort();
         assert_eq!(m[0], (1, "X".to_owned()), "{screen}");
-        assert!(screen.contains("+1.2k  -340"), "{screen}");
+        assert!(screen.contains("+1.2k -340"), "{screen}");
         insta::assert_snapshot!(screen);
     }
 
@@ -37826,7 +37839,7 @@ mod feed_preview {
         }
         let moved = h.screen(200, 34);
         assert!(title_row(&moved).is_none(), "scrolled: {moved}");
-        assert!(moved.contains("› ✓ passing"), "the rows keep their cursor");
+        assert!(moved.contains("› ✓ 11:51"), "the rows keep their cursor");
         for _ in 0..500 {
             h.press(KeyCode::Char('J'));
         }
@@ -45184,8 +45197,8 @@ mod issues_view {
     /// Review of NEX-422: the ship tag says only what shipped the issue.
     /// A reverted fix reads `reverted`, never `in vX`; an open issue whose
     /// fix merged has no ship tag; an issue closed as not planned shows no
-    /// release; a fix in another repo names that repo's release, with the
-    /// owner where the row has room. The preview words each.
+    /// release; a fix in another repo names that repo's release, as the
+    /// rows name a repo. The preview words each.
     #[test]
     fn the_ship_tag_names_only_what_shipped_the_issue() {
         let theme = || Theme::new(IconSet::Unicode, false);
@@ -45198,10 +45211,7 @@ mod issues_view {
         };
         let h = open_with(theme(), ship_rows(), sync(MIN, None)).no_preview();
         let wide = h.screen(200, 34);
-        assert!(
-            line(&wide, "#1307").contains("in ochre-labs/go-gh v2.11.0"),
-            "{wide}"
-        );
+        assert!(line(&wide, "#1307").contains("in go-gh v2.11.0"), "{wide}");
         let narrow = h.screen(120, 30);
         assert!(
             line(&narrow, "#1307").contains("in go-gh v2.11.0"),
@@ -45289,16 +45299,25 @@ mod issues_view {
         );
     }
 
-    /// From 140 columns the REPO column shows the owner too, sized to the
-    /// widest name; narrower, the names alone.
+    /// The owner shows in every row or in none: not when every row has
+    /// the same one (#643), at any width.
     #[test]
-    fn a_wide_list_names_the_owner() {
+    fn a_list_of_two_orgs_names_the_owners() {
         let h = open(IconSet::Unicode).no_preview();
-        let wide = h.screen(200, 34);
-        assert!(wide.contains("ochre-labs/api-gateway #4788"), "{wide}");
-        let narrow = h.screen(120, 30);
-        assert!(narrow.contains(" api-gateway #4788"), "{narrow}");
-        assert!(!narrow.contains("ochre-labs/api-gateway #4788"), "{narrow}");
+        for (w, rows) in [(80, 24), (120, 30), (200, 34)] {
+            let screen = h.screen(w, rows);
+            assert!(screen.contains(" api-gateway #4788"), "{screen}");
+            assert!(!screen.contains("ochre-labs/"), "{screen}");
+        }
+        let mut two = super::issues_view::rows();
+        two[1].record.repo.full_name = "cli/cli".into();
+        let h = fill(Harness::new(IconSet::Unicode), two, sync(MIN, None)).no_preview();
+        for (w, rows) in [(120, 30), (200, 34)] {
+            let screen = h.screen(w, rows);
+            assert!(screen.contains(" ochre-labs/api-gateway #4788"), "{screen}");
+            assert!(screen.contains(" ochre-labs/billing "), "{screen}");
+            assert!(screen.contains(" cli/cli "), "{screen}");
+        }
     }
 
     /// NEX-422: the first sync's pages show their rows at once; the count
@@ -48724,5 +48743,425 @@ mod pane_below {
         // Narrower than the pane needs, and back.
         h.screen(80, 24);
         assert_eq!(cursor(&beside), cursor(&h.screen(160, 40)));
+    }
+}
+
+/// #643: the columns of every list fit the rows the view holds.
+mod fitted_columns {
+    use super::*;
+
+    /// 60 PRs of `org`, the longest values on the last, off the screen.
+    fn many(last_repo: &str) -> SectionView {
+        let mut view = normal();
+        view.prs = (0..60)
+            .map(|n| {
+                let (repo, author) = match n {
+                    59 => (last_repo, "a-long-login-16c"),
+                    _ => ("org/app", "ana"),
+                };
+                let ago = HOUR + i64::try_from(n).unwrap() * MIN;
+                pr(repo, 1000 + n, "A title", Some(author), ago, None)
+            })
+            .collect();
+        view
+    }
+
+    fn list(view: SectionView) -> Harness {
+        Harness::new(IconSet::Unicode).with(view).no_preview()
+    }
+
+    /// The places of the column heads, by their names.
+    fn places(h: &Harness, w: u16, name: &str) -> Vec<(String, usize)> {
+        let screen = h.screen(w, 30);
+        let row = screen
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("{name} at {w}: {screen}"));
+        let mut out: Vec<(String, usize)> = Vec::new();
+        let mut at = 0;
+        for word in row.split(' ') {
+            if !word.is_empty() {
+                out.push((word.to_owned(), at));
+            }
+            at += word.chars().count() + 1;
+        }
+        out
+    }
+
+    /// Scrolling to the longest values and typing a filter move no
+    /// column, at any width.
+    #[test]
+    fn columns_stay_while_the_user_scrolls_and_types() {
+        const WIDTHS: [u16; 4] = [80, 100, 120, 140];
+        let at = |h: &Harness, name: &str| WIDTHS.map(|w| places(h, w, name));
+        let mut h = list(many("org/a-long-repo"));
+        let at_top = at(&h, " AUTHOR");
+        h.press(KeyCode::Char('G'));
+        assert!(h.screen(120, 30).contains("a-long-login-16c"));
+        assert_eq!(at(&h, " AUTHOR"), at_top);
+        // All rows left are of one repo.
+        for key in "/ana".chars() {
+            h.press(KeyCode::Char(key));
+            assert_eq!(at(&h, " AUTHOR"), at_top, "{key}");
+        }
+        assert!(!h.screen(120, 30).contains("a-long-login-16c"));
+
+        // An issue tab: two repos, then the rows of one.
+        let mut h = super::issues_view::open(IconSet::Unicode).no_preview();
+        let at_top = at(&h, " UPD");
+        for key in "/4788".chars() {
+            h.press(KeyCode::Char(key));
+            assert_eq!(at(&h, " UPD"), at_top, "{key}");
+        }
+        assert!(!h.screen(140, 30).contains("#1219"));
+
+        let mut h = super::next_view::with_queue(IconSet::Unicode).no_preview();
+        let at_top = at(&h, "WHY IT IS HERE");
+        for key in "/billing".chars() {
+            h.press(KeyCode::Char(key));
+            assert_eq!(at(&h, "WHY IT IS HERE"), at_top, "{key}");
+        }
+
+        let mut h = super::landed_view::opened(IconSet::Unicode).no_preview();
+        let at_top = at(&h, "TITLE");
+        for key in "3/hotfix".chars() {
+            h.press(KeyCode::Char(key));
+            assert_eq!(at(&h, "TITLE"), at_top, "{key}");
+        }
+
+        let mut h = super::activity_view::opened(IconSet::Unicode).no_preview();
+        h.press(KeyCode::Char('2'));
+        let at_top = at(&h, "WHAT HAPPENED");
+        for key in "/lena-s".chars() {
+            h.press(KeyCode::Char(key));
+            assert_eq!(at(&h, "WHAT HAPPENED"), at_top, "{key}");
+        }
+    }
+
+    /// By PR with no known PR at all: the column of its number keeps a
+    /// cell for the `?`.
+    #[test]
+    fn by_pr_shows_groups_with_no_known_pr() {
+        let mut feed = super::activity_view::feed();
+        for r in &mut feed.rows {
+            r.pr = None;
+            (r.pr_title, r.pr_size) = (None, None);
+        }
+        let mut h = super::activity_view::opened(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Activity(Box::new(feed)));
+        h.press(KeyCode::Char('2'));
+        for w in [40, 80, 120, 200] {
+            let screen = h.screen(w, 30);
+            assert!(screen.contains(" ?  "), "{w}: {screen}");
+        }
+        // The rows `/` keeps have none.
+        let mut h = super::activity_view::opened(IconSet::Unicode).no_preview();
+        for key in "2/@mkoenig".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        assert!(h.screen(120, 30).contains("PR not known"));
+    }
+
+    /// `:next` of two orgs, two names alike.
+    fn two_orgs(icons: IconSet) -> Harness {
+        let mut h = super::next_view::opened(icons).no_preview();
+        let mut s = super::next_view::shown();
+        for (i, repo) in [
+            "org/api-gateway",
+            "org/app-gateway",
+            "ochre-labs/web-app",
+            "ochre-eu/web-app",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pr = &mut s.queue.rows[i].pr;
+            pr.pr_ref.full_name = repo.into();
+            pr.pr_ref.number = 4812;
+        }
+        super::next_view::answered(&mut h, s, false, None);
+        h
+    }
+
+    /// The org is cut first, the reasons give their cells before a name
+    /// is cut, and no two repos read the same. A cut ref keeps its link.
+    #[test]
+    fn next_cuts_the_org_before_the_name() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let h = two_orgs(icons);
+            for w in [80, 100, 120, 160, 200] {
+                let screen = h.screen(w, 40);
+                let refs: Vec<String> = screen
+                    .lines()
+                    .filter_map(|l| {
+                        let end = l.find("#4812")? + "#4812".len();
+                        Some(l[..end].split(' ').next_back().unwrap().to_owned())
+                    })
+                    .collect();
+                assert_eq!(refs.len(), 4, "{w}: {screen}");
+                let apart: std::collections::HashSet<&String> = refs.iter().collect();
+                assert_eq!(apart.len(), 4, "{w}: {refs:?}");
+                for name in ["/api-gateway#", "/app-gateway#", "/web-app#"] {
+                    assert!(refs.iter().any(|r| r.contains(name)), "{w}: {refs:?}");
+                }
+                let links = h.app.links();
+                for repo in ["org/api-gateway", "org/app-gateway", "ochre-eu/web-app"] {
+                    let url = format!("https://github.com/{repo}/pull/4812");
+                    let (_, label, _) = links
+                        .iter()
+                        .find(|(_, _, u)| *u == url)
+                        .unwrap_or_else(|| panic!("{w}: {url}: {links:?}"));
+                    assert!(refs.contains(label), "{w}: {label} of {refs:?}");
+                }
+                let mut buf = h.drawn(w, 40).buffer().clone();
+                ngt_tui::terminal::link(&mut buf, &links);
+                let linked = |url: &str| {
+                    buf.content()
+                        .iter()
+                        .any(|c| c.symbol().contains(&format!("{url}\x1b")))
+                };
+                for (_, label, url) in &links {
+                    assert!(linked(url), "{w}: {label} {url}");
+                }
+            }
+        }
+    }
+
+    /// The age of old facts is a warning: it stays, the reasons go.
+    #[test]
+    fn next_keeps_the_age_of_old_facts() {
+        let mut h = super::next_view::opened(IconSet::Unicode).no_preview();
+        let mut s = super::next_view::shown();
+        s.queue.rows[5].facts_at_ms = Some(NOW - 2 * HOUR);
+        s.queue.rows[0].pr.pr_ref.full_name = "ochre-labs/infra-terraform-modules".into();
+        super::next_view::answered(&mut h, s, false, None);
+        for w in [50, 60, 70, 79, 80] {
+            let screen = h.screen(w, 40);
+            assert!(screen.contains("facts 2h"), "{w}: {screen}");
+        }
+        // The column takes what its rows say, `facts 2h` with a cell for
+        // `facts 12h`: after a cut reason, the gap and the age's own room.
+        let screen = h.screen(80, 40);
+        assert!(screen.contains("wait fo⋯        12m"), "{screen}");
+    }
+
+    /// With one org too the reasons give their cells before a name is cut;
+    /// they are cut to their head before they drop; and an age shows whole
+    /// or not at all.
+    #[test]
+    fn next_gives_the_reasons_before_a_name_and_no_cut_age() {
+        let mut h = super::next_view::opened(IconSet::Unicode).no_preview();
+        let mut s = super::next_view::shown();
+        s.queue.rows[0].pr.updated_at_ms = NOW - 310 * DAY;
+        super::next_view::answered(&mut h, s, false, None);
+        for w in [100, 120, 160] {
+            let screen = h.screen(w, 40);
+            assert!(
+                screen.contains(" infra-terraform-modules#311 "),
+                "{w}: {screen}"
+            );
+        }
+        for w in [70, 74, 78] {
+            let screen = h.screen(w, 40);
+            assert!(screen.contains("WHY IT IS HERE"), "{w}: {screen}");
+        }
+        for w in 24..60 {
+            let screen = h.screen(w, 40);
+            let row = screen.lines().find(|l| l.contains("✗ ◦")).unwrap();
+            let cut = row.trim_end_matches(['"', ' ']);
+            assert!(
+                !cut.ends_with("10m") && !cut.ends_with(" 10"),
+                "{w}: {screen}"
+            );
+        }
+        assert!(h.screen(40, 40).contains("10mo"));
+    }
+
+    /// CI board, search and overlap: two orgs show on every row.
+    #[test]
+    fn the_other_lists_show_two_orgs() {
+        for w in [80, 120, 200] {
+            // The board: REPO gives way before STATE.
+            let mut h = super::ci_board::asked(IconSet::Unicode).no_preview();
+            let mut b = super::ci_board::board();
+            b.mine[0].pr.pr_ref.full_name = "ochre-labs/api-gateway".into();
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+            let screen = h.screen(w, 60);
+            // The two gateways never read the same.
+            let name = |number: &str| {
+                let row = screen.lines().find(|l| l.contains(number)).unwrap();
+                let words: String = row.chars().skip(4).collect();
+                words.split(' ').next().unwrap().to_owned()
+            };
+            assert_ne!(name("#4812"), name(" bbbbbbb "), "{w}: {screen}");
+            // A name without its org never looks whole.
+            for number in ["#4812", " bbbbbbb ", "#311 "] {
+                let name = name(number);
+                assert!(name.contains(['/', '⋯']), "{w}: {name}: {screen}");
+            }
+            if w == 200 {
+                assert_eq!(name("#4812"), "ochre-labs/api-gateway", "{screen}");
+            }
+            if w == 200 {
+                assert!(screen.contains(" org/infra "), "{screen}");
+                assert!(screen.contains(" cli/cli "), "{screen}");
+            }
+            if w == 120 {
+                assert!(
+                    screen.contains("no green run stored since 4w ago"),
+                    "{screen}"
+                );
+            }
+            // Search.
+            let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+            super::search_view::search_for(&mut h, "token refresh");
+            super::search_view::searches(&mut h);
+            let mut f = super::search_view::found();
+            let number = f.hits[0].pr.pr_ref.number;
+            f.hits[0].pr.pr_ref.full_name = "ochre-labs/api-gateway".into();
+            super::search_view::answered(&mut h, 1, f);
+            h.press(KeyCode::Esc);
+            let screen = h.screen(w, 40);
+            assert!(
+                screen.contains(&format!("/api-gateway#{number}")),
+                "{w}: {screen}"
+            );
+            assert!(screen.contains(" org/"), "{w}: {screen}");
+            // Overlap: a group's head.
+            let mut h = super::change_areas::asked(IconSet::Unicode).no_preview();
+            let mut m = super::change_areas::map();
+            m.groups[1].repo = "ochre-labs/api-gateway".into();
+            h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+            let screen = h.screen(w, 40);
+            assert!(screen.contains("  org/api-gateway "), "{w}: {screen}");
+            assert!(
+                screen.contains("  ochre-labs/api-gateway "),
+                "{w}: {screen}"
+            );
+        }
+    }
+
+    /// Under 160 cells the CI column is a glyph, and one glyph is
+    /// "cancelled" and "no runs": a cancelled row says so.
+    #[test]
+    fn a_cancelled_landing_says_so() {
+        use ngt_core::landed::Ci;
+        let mut feed = super::landed_view::feed();
+        for r in &mut feed.rows {
+            r.ci = Ci::NoRuns;
+        }
+        feed.rows[1].ci = Ci::Cancelled;
+        let mut h = super::landed_view::opened(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Landed(Box::new(feed)));
+        for w in [60, 80, 120, 159, 200] {
+            let screen = h.screen(w, 40);
+            let said = screen.lines().filter(|l| l.contains("cancelled")).count();
+            assert_eq!(said, 1, "{w}: {screen}");
+        }
+        // Beside other tags the last ones go first, not all.
+        let mut feed = super::landed_view::feed();
+        for r in &mut feed.rows {
+            r.ci = Ci::NoRuns;
+        }
+        let r = &mut feed.rows[1];
+        r.ci = Ci::Cancelled;
+        r.kind = "force_push".into();
+        r.reverted_by = ngt_core::landed::RevertLink::Commit {
+            oid: "1".repeat(40),
+            pr: ngt_core::landed::PrLink::None,
+        };
+        h.app.update(&Update::Landed(Box::new(feed)));
+        let rows: Vec<String> = (60..159)
+            .filter_map(|w| {
+                let screen = h.screen(w, 40);
+                let row = screen.lines().find(|l| l.contains("cancelled"));
+                row.map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(rows.len(), 99, "always said");
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("force push") && !r.contains("reverted")),
+            "{rows:#?}"
+        );
+    }
+
+    /// Two orgs: every row names its org, also the rows `/` keeps. The
+    /// filter reads the whole name, whatever the rows show.
+    #[test]
+    fn two_orgs_show_every_org() {
+        let mut h = list(many("cli/cli"));
+        assert!(h.screen(120, 30).contains(" org/app "));
+        for key in "/repo:org/app".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(150, 40);
+        assert!(screen.contains(" org/app "), "{screen}");
+        assert!(!screen.contains("cli/cli"), "{screen}");
+        // One org: the name alone; the preview and the filter keep it.
+        let mut h = Harness::new(IconSet::Unicode).with(many("org/a-long-repo"));
+        for key in "/repo:org/a-long-repo".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(150, 40);
+        assert!(screen.contains("org/a-long-repo#1059 ·"), "{screen}");
+        assert!(screen.contains(" #1059 A title"), "{screen}");
+    }
+
+    /// A read with a longer value widens its column; the cursor stays on
+    /// its PR, and the title gives the cells.
+    #[test]
+    fn a_longer_value_widens_its_column_under_the_cursor() {
+        let mut view = many("org/app");
+        view.prs.truncate(5);
+        view.prs[4].author_login = Some("ana".into());
+        let mut h = list(view.clone());
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let cursor = |h: &Harness| {
+            let screen = h.screen(120, 30);
+            let row = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+            (row.contains("#1002"), row.find(" ana ").unwrap())
+        };
+        let (here, before) = cursor(&h);
+        assert!(here);
+        view.prs[0].author_login = Some("a-long-login-16c".into());
+        h.app.update(&Update::Section(view));
+        let (here, after) = cursor(&h);
+        assert!(here, "the cursor stays on its PR");
+        // `AUTHOR` took 6 cells, now 16.
+        assert_eq!(before - after, 10);
+    }
+
+    /// Wide and combining characters count as the terminal draws them: no
+    /// row is wider than its columns.
+    #[test]
+    fn wide_characters_keep_the_columns() {
+        let mut view = many("org/app");
+        view.prs.truncate(3);
+        view.prs[0].title = "日本語のタイトル".into();
+        view.prs[1].title = "e\u{301}te\u{301} in the title".into();
+        view.prs[2].author_login = Some("山田太郎".into());
+        let h = list(view);
+        let buf = h.drawn(120, 30).buffer().clone();
+        let at = |y: u16, text: &str| (0..120).find(|x| buf[(*x, y)].symbol() == text).unwrap();
+        let rows: Vec<u16> = (0..30)
+            .filter(|y| (0..120).any(|x| buf[(x, *y)].symbol() == "#"))
+            .collect();
+        // The head row, then the three PRs: the author starts in one
+        // column on each.
+        let head = (0..120u16)
+            .find(|x| {
+                (0..6).all(|i| {
+                    buf[(x + i, rows[0])].symbol() == &"AUTHOR"[i as usize..i as usize + 1]
+                })
+            })
+            .unwrap();
+        assert_eq!(buf[(head, rows[1])].symbol(), "a");
+        assert_eq!(buf[(head, rows[2])].symbol(), "a");
+        assert_eq!(buf[(head, rows[3])].symbol(), "山");
+        assert!(at(rows[1], "日") < head);
     }
 }

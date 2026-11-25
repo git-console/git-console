@@ -14,21 +14,21 @@ ccccc...........................................................................
  CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1 waiting, 2 not known · 1 in a merge queue
 ......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
-   REPO        REF     TITLE                                   STATE                  WHEN     │ Fix token refresh race in session middleware
+   REPO        REF      TITLE                                   STATE                 WHEN     │ Fix token refresh race in session middleware
   MY PRS · updated                                                                             │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
-›✗ org/api-ga⋯ #4812   Fix token refresh race in session midd⋯ failing                12m ago  │
-cr.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+›✗ api-g⋯teway #4812    Fix token refresh race in session midd⋯ failing               12m ago  │
+cr..............................................................rrrrrrrrrrrrrrrrrrrrrr
       ✗ test (linux) · CI failing 2m ago                                                       │ Board   ✗ failing
 ......r..................................................................................................rrrrrrrrr
       ◉ test (macos) · CI running, started 2m ago                                              │ Checks  ✗ test (linux) · CI failing 2m ago
 ......c..................................................................................................r
       ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago                         │         ◉ test (macos) · CI running, started 2m ago
 .........................................................................................................c
- ✗ org/billing #1204   Handle Stripe webhook retries idempote⋯ failing                23h ago  │         ? deploy-preview · CI not known
-.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/billing #1204    Handle Stripe webhook retries idempote⋯ failing               23h ago  │         ? deploy-preview · CI not known
+.r..............................................................rrrrrrrrrrrrrrrrrrrrrr
       its checks were not read yet; C reads them                                               │         (COMPLETED/SOMETHING_NEW) 1m ago
- ◉ org/web-app #9921   Migrate settings page to the new router running                1h ago   │         read 1m ago
-.c.............................................................ccccccccccccccccccccccc
+ ◉ org/web-app #9921    Migrate settings page to the new router running               1h ago   │         read 1m ago
+.c..............................................................cccccccccccccccccccccc
       ✗ test (linux) · CI failing 2m ago                                                       │
 ......r
       ◉ test (macos) · CI running, started 2m ago                                              │ CI      ✗ failing · 2m ago
@@ -36,27 +36,27 @@ cr.............................................................rrrrrrrrrrrrrrrrr
       ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago                         │ Review  ◦ review required · asked: org/platform
       these checks are for an older commit; C reads them again                                 │ Merge   ? not known (not read for this head yet)
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
- ◦ org/infra-⋯ #311    Bump aws provider to 6.14               waiting                5h ago   │ Size    not known (not read for this head yet) · 1 open thread
-.c.............................................................ccccccccccccccccccccccc
+ ◦ infra⋯dules #311     Bump aws provider to 6.14               waiting               5h ago   │ Size    not known (not read for this head yet) · 1 open thread
+.c..............................................................cccccccccccccccccccccc
       ◦ 2 workflows wait for approval by a maintainer                                          │ updated 12m ago · 3 comments · data from 2m ago · detail from
 ......c
   DEFAULT BRANCHES · landed                                                                    │ 1m ago
- ✗ org/infra   eeeeeee Rewrite the deploy script               no green run stored s⋯ 16h ago  │
-.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/infra   eeeeeee  Rewrite the deploy script               no green run stored ⋯ 16h ago  │
+.r..............................................................rrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests                                                                     │ ── DESCRIPTION ────────────────────────────────────────────────
 rrrrrrrrrrrrrrrrrrrrrrrrrr
- ✗ org/api-ga⋯ bbbbbbb Bump the TLS crate                      red since 3h ago at 7⋯ 2h ago   │ The refresh held the lock across the await, so a second refresh
-.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+ ✗ api-g⋯teway bbbbbbb  Bump the TLS crate                      red since 3h ago at ⋯ 2h ago   │ The refresh held the lock across the await, so a second refresh
+.r..............................................................rrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests                                                                     │ waited for the first.
 rrrrrrrrrrrrrrrrrrrrrrrrrr
       1 landing after it, CI not settled yet                                                   │
- ✓ cli/cli     aaaaaaa Fix the lock in refresh                 passed on retry        20m ago  │
-.g.............................................................mmmmmmmmmmmmmmmmmmmmmmm
+ ✓ cli/cli     aaaaaaa  Fix the lock in refresh                 passed on retry       20m ago  │
+.g..............................................................mmmmmmmmmmmmmmmmmmmmmm
       passed on retry: Tests                                                                   │
 mmmmmmmmmmmmmmmmmmmmmmmmmmmm
   MERGE QUEUE · read                                                                           │
- ◉ org/api-ga⋯ #4807   Add rate-limit headers to public endpo⋯ #2 in queue · awaitin⋯ 3m ago   │
-.c.............................................................ccccccccccccccccccccccc
+ ◉ api-g⋯teway #4807    Add rate-limit headers to public endpo⋯ #2 in queue · awaiti⋯ 3m ago   │
+.c..............................................................cccccccccccccccccccccc
                                                                                                │
                                                                                                │
                                                                                                │

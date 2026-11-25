@@ -6,19 +6,19 @@ expression: "shot(&h, 120, 30)"
 ccccc
  1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort updated ▾ ──────────────────────────────
 ..................cc
- C R  REPO                # TI┌ keys ────────────────────────────────────────────────────┐              AUTHOR      UPD
-›✗ ◦  api-gateway     #4812 Fi│ ?                                                        │              mkoenig     12m
+ C R  REPO                    ┌ keys ────────────────────────────────────────────────────┐              AUTHOR      UPD
+›✗ ◦  api-gateway             │ ?                                                        │              mkoenig     12m
 cr
- ◉ ◦  web-app         #9921 [d│                                                          │              lena-s       1h
+ ◉ ◦  web-app                 │                                                          │              lena-s       1h
 .c
- ✓ ✓  api-gateway     #4807 Ad│ PR LIST · NAVIGATE                                       │              jdoe         3h
+ ✓ ✓  api-gateway             │ PR LIST · NAVIGATE                                       │              jdoe         3h
 .g.g
- ✓ ◦  infra-terrafo⋯   #311 Bu│›  enter      open                                        │              (renovate)   5h
+ ✓ ◦  infra-terraform-modules │›  enter      open                                        │              (renovate)   5h
 .g.............................c
- ! ◦  billing         #1204 Ha│   j/k        move                                        │              akira       23h
+ ! ◦  billing                 │   j/k        move                                        │              akira       23h
 .r
- - -  dotfiles-shar⋯    #57 Do│   g/G        first/last                                  │              (unknown)    4d
- ? ?  mobile-ios      #2210 Ca│   pgdn/pgup  page                                        │              nina         2w
+ - -  dotfiles-shared         │   g/G        first/last                                  │              (unknown)    4d
+ ? ?  mobile-ios              │   pgdn/pgup  page                                        │              nina         2w
                               │   tab/1-9    section                                     │
                               │   J/K        scroll preview                              │
                               │                                                          │

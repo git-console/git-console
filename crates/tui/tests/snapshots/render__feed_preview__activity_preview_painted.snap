@@ -17,23 +17,23 @@ ccccc...........................................................................
 .rrrrrrrrrrrrrrrrrrrrrrr
  1 Events 7   2 By PR 6   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 .........cc
-   TIME   REPO             KIND           REF                         PR                   SIZE│ Fix the lock in refresh
+   TIME   REPO             KIND           REF               WHO     PR                     SIZE│ Fix the lock in refresh
  Today                                                                                         │ cli/cli#14437 · trunk · Today 11:50
- ◉ 11:51  cli/cli          push           trunk                                               ?│
+ ◉ 11:51  cli/cli          push           trunk             BagToad                           ?│
 .cc
-›◉ 11:50  cli/cli          merged         Fix the lock in refresh     #14437         +120   −30│ Event   merged · trunk
-ccc........................ggggggggggggggg.........................................gggggg.rrrrr..........gggggg
- ◉ 10:11  org/api-gateway  force-push     fix-race                    #4812                   ?│ Before  8888888
+›◉ 11:50  cli/cli          merged         Fix the lock in ⋯ BagToad #14437 · 3 commits +120 −30│ Event   merged · trunk
+ccc........................ggggggggggggggg.............................................gggg.rrr..........gggggg
+ ◉ 10:11  org/api-gateway  force-push     fix-race          lena-s  #4812                     ?│ Before  8888888
 .cc........................mmmmmmmmmmmmmmm
- ◉ 01:30  org/api-gateway  push           night                       #4790                   ?│ After   9999999
+ ◉ 01:30  org/api-gateway  push           night             lena-s  #4790                     ?│ After   9999999
 .cc
  Yesterday                                                                                     │ Commits 3
-   19:11  org/web-app      push           main                                                ?│ Actor   BagToad
-   18:11  org/web-app      merged (queue) main                                                ?│
+   19:11  org/web-app      push           main              mkoenig                           ?│ Actor   BagToad
+   18:11  org/web-app      merged (queue) main              mkoenig                           ?│
 ...........................ggggggggggggggg
  Tue 22 Sep                                                                                    │ PR CI   ✓ passing · 2m ago
 .........................................................................................................g
-   20:11  org/infra        push           tag v1.4.0                                          ?│ Review  ✓ approved · asked: org/platform
+   20:11  org/infra        push           tag v1.4.0        jdoe                              ?│ Review  ✓ approved · asked: org/platform
 .........................................................................................................g
                                                                                                │ Size    not known (not read for this head yet) · 1 open thread
                                                                                                │ Labels  bug · auth

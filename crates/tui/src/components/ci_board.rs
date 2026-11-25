@@ -28,9 +28,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::columns::{self, Col, Grid, Repos};
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::landed::{REPO_W, TITLE_MIN, WIDE, share_title};
+use super::landed::{REPO_W, WIDE};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{cell, clean, wrap_indented};
@@ -183,24 +184,27 @@ const CHECKS_SHOWN: usize = 5;
 /// column (NEX-288).
 const LEAD: usize = 3;
 
-/// STATE keeps at least this many cells (`failing` and a space) before
-/// the repo and then the time give way.
-const STATE_MIN: usize = 8;
+/// STATE gives its cells over this many to a short title, after the repo
+/// gave its own.
+const STATE_MIN: usize = 16;
 
 /// What each kind of item's time is, in WHEN or in its part's head.
 const UPDATED: &str = "updated";
 const LANDED: &str = "landed";
 const READ: &str = "read";
 
-/// Below `WIDE`, the cells of the REPO column and its space (founder,
-/// 2026-11-04): the title gets the room.
-const REPO_NARROW: usize = 12;
+/// The repo gives its cells over this many to a short title (founder,
+/// 2026-11-04).
+const REPO_NARROW: usize = 10;
+
+/// The most cells of STATE before the title has cells to spare.
+const STATE_CAP: usize = 40;
 
 /// The widest value of each column, measured from the board's items when
 /// a board arrives (NEX-288): never in `render`.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Widths {
-    repo: usize,
+    repos: Repos,
     refs: usize,
     state: usize,
     when: usize,
@@ -220,38 +224,36 @@ struct Columns {
 }
 
 impl Columns {
-    /// As landed's (NEX-262): REPO up to a fifth of the width, STATE up to
-    /// a quarter, the title takes the rest and keeps `TITLE_MIN`. To keep
-    /// it, STATE gives way first (down to `STATE_MIN`), then the repo,
-    /// then the time. The PR's number or the commit never gives way.
-    /// Below `WIDE` (founder, 2026-11-04): REPO takes `REPO_NARROW` and
-    /// WHEN bare ages, so the title gets the room. From `ROOMY` on, REPO
-    /// takes what the title leaves (NEX-283).
-    fn new(cols: usize, w: Widths) -> Self {
-        let refs = w.refs + 1;
+    /// The widest values (`columns::fit`). REPO gives its cells first
+    /// (founder, 2026-11-04), then STATE; the repo, then the time drop. The PR's number or
+    /// the commit never gives way. Below `WIDE` (founder, 2026-11-04)
+    /// WHEN holds bare ages, so the title gets the room.
+    fn new(cols: usize, w: &Widths) -> Self {
         let bare = cols < WIDE;
-        let mut repo = match w.repo {
+        let when = match w.when {
             0 => 0,
-            r if bare => (r + 1).min(REPO_NARROW),
-            r => r.min(REPO_W).min(cols / 5) + 1,
+            _ if bare => AGO_W,
+            n => n,
         };
-        let mut when = match w.when {
-            0 => 0,
-            _ if bare => AGO_W + 1,
-            n => n + 1,
-        };
-        let want = (w.state + 1).min(cols / 4);
-        let room =
-            |repo: usize, when: usize| cols.saturating_sub(LEAD + refs + repo + when + TITLE_MIN);
-        if room(repo, when) < want.min(STATE_MIN) {
-            repo = 0;
-        }
-        if room(repo, when) < want.min(STATE_MIN) {
-            when = 0;
-        }
-        let state = want.min(room(repo, when));
-        let mut title = cols.saturating_sub(LEAD + refs + repo + when + state);
-        share_title(cols, &mut title, &mut [(&mut repo, w.repo + 1)]);
+        let Grid {
+            title,
+            cols: [repo, state, when, refs],
+        } = columns::fit(
+            cols,
+            cols,
+            LEAD,
+            [
+                Col::new(w.repos.widest(), "REPO".len(), REPO_W)
+                    .shrinks(REPO_NARROW)
+                    .least(),
+                Col::new(w.state, "STATE".len(), STATE_CAP)
+                    .shrinks(STATE_MIN)
+                    .last(),
+                // The last one ends the row.
+                Col::new(when, "WHEN".len(), when).gap(1).least(),
+                Col::new(w.refs, "REF".len(), w.refs),
+            ],
+        );
         Self {
             repo,
             refs,
@@ -285,17 +287,18 @@ impl Columns {
     fn line(
         &self,
         mark: (&'static str, Style),
-        values: [&str; 3],
+        (repos, repo): (&Repos, &str),
+        [refs, title]: [&str; 2],
         state: (String, Style),
         when: (&str, String),
         t: &crate::theme::Theme,
     ) -> Line<'static> {
         let ell = t.icons.ellipsis;
-        let [repo, refs, title] = values;
         let (verb, age) = when;
         let mut spans = vec![Span::raw(" "), Span::styled(mark.0, mark.1), Span::raw(" ")];
         if self.repo > 0 {
-            spans.push(Span::styled(cell(&clean(repo), self.repo, ell), t.muted));
+            let repo = repos.cell(repo, self.repo - 1, ell);
+            spans.push(Span::styled(format!("{repo} "), t.muted));
         }
         if self.refs > 0 {
             spans.push(Span::styled(cell(refs, self.refs, ell), t.muted));
@@ -973,7 +976,8 @@ impl CiBoardView {
             links: &links,
             selection: &selection,
         };
-        let lines = |i: usize| self.lines(self.rows[i], cols, &ctx).len().max(1);
+        let c = Columns::new(cols, &self.widths);
+        let lines = |i: usize| self.lines(self.rows[i], &c, &ctx).len().max(1);
         let (mut at, mut used, mut to) = (here, 0, None);
         if down {
             while at + 1 < self.rows.len() && used + lines(at) <= room {
@@ -1039,20 +1043,20 @@ impl CiBoardView {
         .max()
         .unwrap_or(0);
         Widths {
-            repo: repos.map(|r| r.chars().count()).max().unwrap_or(0),
+            repos: Repos::of(repos),
             refs,
             state: states.max().unwrap_or(0),
             when,
         }
     }
 
-    /// The lines of one row: an item's own line and its notes.
-    fn lines(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// The lines of one row in the columns `c`: an item's own
+    /// line and its notes.
+    fn lines(&self, row: Row, c: &Columns, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(b) = &self.board else {
             return Vec::new();
         };
-        let c = Columns::new(cols, self.widths);
         match row {
             Row::Heading(part) => {
                 // Faint capitals, as the other views' heads (NEX-259), over
@@ -1117,13 +1121,13 @@ impl CiBoardView {
             )],
             Row::Mine(i) => {
                 let r = &b.mine[i];
-                let mut out = vec![Self::pr_line(r, &c, ctx)];
+                let mut out = vec![Self::pr_line(r, c, &self.widths.repos, ctx)];
                 out.extend(Self::notes(r, ctx));
                 out
             }
-            Row::Red(i) => Self::branch_lines(&b.red[i], true, &c, ctx),
-            Row::Retried(i) => Self::branch_lines(&b.retried[i], false, &c, ctx),
-            Row::Queue(i) => vec![Self::queue_line(&b.queue[i], &c, ctx)],
+            Row::Red(i) => Self::branch_lines(&b.red[i], true, c, &self.widths.repos, ctx),
+            Row::Retried(i) => Self::branch_lines(&b.retried[i], false, c, &self.widths.repos, ctx),
+            Row::Queue(i) => vec![Self::queue_line(&b.queue[i], c, &self.widths.repos, ctx)],
         }
     }
 
@@ -1212,7 +1216,7 @@ impl CiBoardView {
         }
     }
 
-    fn pr_line(row: &BoardRow, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+    fn pr_line(row: &BoardRow, c: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let (mark, style) = match (Self::pr_state(row.ci), row.ci) {
             ((true, _), _) => (t.icons.bad, t.alert),
@@ -1222,7 +1226,8 @@ impl CiBoardView {
         let number = format!("#{}", row.pr.pr_ref.number);
         c.line(
             (mark, style),
-            [&row.pr.pr_ref.full_name, &number, &row.pr.title],
+            (repos, &row.pr.pr_ref.full_name),
+            [&number, &row.pr.title],
             (Self::pr_state(row.ci).1.to_owned(), style),
             (UPDATED, ago(ctx.now_ms, row.pr.updated_at_ms)),
             t,
@@ -1267,7 +1272,13 @@ impl CiBoardView {
         }
     }
 
-    fn branch_lines(b: &BranchRow, red: bool, c: &Columns, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    fn branch_lines(
+        b: &BranchRow,
+        red: bool,
+        c: &Columns,
+        repos: &Repos,
+        ctx: &Ctx<'_>,
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let tip = &b.tip;
         // A retry that passed: the mark says pass, the words are worth a
@@ -1285,7 +1296,8 @@ impl CiBoardView {
             .map_or_else(|| tip.headline.clone(), |f| f.title.clone());
         let mut out = vec![c.line(
             (mark, mark_style),
-            [&tip.repo, &oid, &what],
+            (repos, &tip.repo),
+            [&oid, &what],
             (state, style),
             (LANDED, ago(ctx.now_ms, tip.landed_at_ms)),
             t,
@@ -1333,12 +1345,13 @@ impl CiBoardView {
         state
     }
 
-    fn queue_line(q: &QueueRow, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+    fn queue_line(q: &QueueRow, c: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let number = format!("#{}", q.pr.pr_ref.number);
         c.line(
             (t.icons.pending, t.pending),
-            [&q.pr.pr_ref.full_name, &number, &q.pr.title],
+            (repos, &q.pr.pr_ref.full_name),
+            [&number, &q.pr.title],
             (Self::queue_state(q), t.pending),
             (READ, ago(ctx.now_ms, q.read_at_ms)),
             t,
@@ -1873,11 +1886,13 @@ impl Component for CiBoardView {
             _ => body,
         };
         let cols = usize::from(body.width.max(1));
+        // Once a frame: every row has the same.
+        let c = Columns::new(cols, &self.widths);
         // The column heads over the parts, as landed's (NEX-288).
         let body = if self.board.is_some() && self.rows.iter().any(|r| r.item()) {
             let [heads, body] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-            frame.render_widget(Columns::new(cols, self.widths).heads(ctx.theme), heads);
+            frame.render_widget(c.heads(ctx.theme), heads);
             body
         } else {
             body
@@ -1896,13 +1911,13 @@ impl Component for CiBoardView {
             height,
             self.rows.len(),
             |i| self.rows[i].kind(),
-            |i| self.lines(self.rows[i], cols, ctx).len(),
+            |i| self.lines(self.rows[i], &c, ctx).len(),
         );
         let mut lines: Vec<Line<'static>> = Vec::new();
         let mut chosen = None;
         for i in window {
             let r = &self.rows[i];
-            let mut own = self.lines(*r, cols, ctx).into_iter();
+            let mut own = self.lines(*r, &c, ctx).into_iter();
             let key = self.key_of(*r);
             let picked = i == self.list.at() && r.item();
             if picked {

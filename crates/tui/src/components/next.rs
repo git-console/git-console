@@ -24,10 +24,11 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::columns::{self, Col, Grid, Repos, TITLE_GOOD, TITLE_MIN};
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::form;
-use super::landed::share_title;
+use super::landed::TITLE_CAP;
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
@@ -216,20 +217,16 @@ const VERBS: &[(usize, Goal)] = &[
 /// Older than two missed alert rounds, `:next`'s data is stale.
 pub const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
 
-/// Cells for the reasons column, and from `WIDE` on (NEX-261).
-const REASONS_W: usize = 22;
-const REASONS_WIDE: usize = 38;
-/// The most a wide screen gives the reasons, and the least it leaves
-/// the title when they grow (NEX-261).
-const REASONS_MAX: usize = 80;
-const TITLE_MIN: usize = 40;
-/// From this width the rows show who wrote the PR (round 3 mockup 2).
-const WIDE: usize = 120;
-const WHO_W: usize = 18;
-/// The PR column at most: the repo's name and the number; less on a
-/// narrow screen, where the title needs the room.
-const REF_W: usize = 22;
-const REF_NARROW: usize = 16;
+/// The reasons give their cells over `WHY_MIN` to the title, and take at
+/// most `WHY_CAP` (NEX-261).
+const WHY_MIN: usize = 20;
+const WHY_CAP: usize = 80;
+/// The same for the PR column: the repo's name and the number.
+const REF_MIN: usize = 16;
+const REF_CAP: usize = 32;
+const WHO_CAP: usize = 18;
+/// The title's part of a narrow row, in percent.
+const TITLE_SHARE: usize = 35;
 
 /// The tone of a part of WHY IT IS HERE (NEX-261).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -409,6 +406,108 @@ type IssueKey = (String, u64);
 /// A PR in a popup: its repo and number.
 type PrKey = (String, u64);
 
+/// The widest values of the columns, measured when the rows or the scope
+/// change (#643).
+#[derive(Debug, Clone, Default)]
+struct Widest {
+    /// The PRs' and the issues' repos: one rule for the tab's rows.
+    repos: Repos,
+    refs: usize,
+    /// The widest ref with its name whole and its org cut.
+    named: usize,
+    why: usize,
+    who: usize,
+    ages: Ages,
+}
+
+/// The times that AGE shows, sorted: its cells follow from them at a
+/// frame, with no look at the rows.
+#[derive(Debug, Clone, Default)]
+struct Ages {
+    plain: Vec<i64>,
+    /// `waits 2h`.
+    waits: Vec<i64>,
+    /// `facts 2h`, when they are old: the first are from this time on.
+    facts: Vec<i64>,
+    facts_old_at: Option<i64>,
+}
+
+impl Ages {
+    fn sort(&mut self) {
+        for times in [&mut self.plain, &mut self.waits, &mut self.facts] {
+            times.sort_unstable();
+        }
+    }
+
+    /// AGE's cells. An age has 3 at most, but for `10mo` and `11mo`: no
+    /// minute, hour or day moves a column.
+    fn width(&self, now_ms: i64) -> usize {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+        let cells = |word: &str, times: &[i64]| {
+            if times.is_empty() {
+                return 0;
+            }
+            let from = times.partition_point(|t| *t <= now_ms - 365 * DAY_MS);
+            let first = times.get(from);
+            let long = first.is_some_and(|t| *t <= now_ms - 300 * DAY_MS);
+            word.len() + if long { 4 } else { 3 }
+        };
+        let facts = match self.facts_old_at {
+            Some(at) if now_ms > at => cells("facts ", &self.facts),
+            _ => 0,
+        };
+        let plain = cells("", &self.plain).max("AGE".len());
+        plain.max(cells("waits ", &self.waits)).max(facts)
+    }
+}
+
+impl Widest {
+    fn of<'a>(
+        rows: impl Iterator<Item = &'a NextRow> + Clone,
+        issues: impl Iterator<Item = &'a IssueRow> + Clone,
+    ) -> Self {
+        let repo = |r: &'a NextRow| r.pr.pr_ref.full_name.as_str();
+        let issue_repo = |r: &'a IssueRow| r.issue.record.repo.full_name.as_str();
+        let repos = Repos::of(rows.clone().map(repo).chain(issues.clone().map(issue_repo)));
+        let mut w = Self::default();
+        let mut ages = Ages::default();
+        let mut row = |repo: &str, number: u64, why: usize, who: usize| {
+            let (shown, number) = (repos.shown(repo), columns::number(number));
+            w.refs = w.refs.max(columns::cells(shown) + number);
+            w.named = w.named.max(repos.named_of(repo) + number);
+            w.why = w.why.max(why);
+            w.who = w.who.max(who);
+        };
+        for r in rows {
+            if let Some(at) = r.waits_since_ms() {
+                ages.waits.push(at);
+            } else {
+                ages.plain.push(r.pr.updated_at_ms);
+                ages.facts.extend(r.facts_at_ms);
+                if let Some(at) = r.facts_old_at_ms() {
+                    let first = ages.facts_old_at.map_or(at, |first| first.min(at));
+                    ages.facts_old_at = Some(first);
+                }
+            }
+            let who = columns::author_width(r.pr.author_login.as_deref(), r.pr.author_kind);
+            row(repo(r), r.pr.pr_ref.number, NextView::why_width(r), who);
+        }
+        for r in issues {
+            let i = &r.issue.record;
+            match r.waits_since_ms() {
+                Some(at) => ages.waits.push(at),
+                None => ages.plain.push(i.updated_at_ms),
+            }
+            let who = columns::author_width(i.author_login.as_deref(), i.author_kind);
+            row(issue_repo(r), i.number, issue_why_width(r), who);
+        }
+        ages.sort();
+        w.repos = repos;
+        w.ages = ages;
+        w
+    }
+}
+
 /// The columns' widths for `cols` cells (NEX-261).
 #[derive(Debug, Clone, Copy)]
 struct Columns {
@@ -420,118 +519,67 @@ struct Columns {
 }
 
 impl Columns {
-    /// The gutter, CI and review glyphs and the gaps take the rest. The
-    /// title gives way first, then who, then the PR's width.
-    fn new(
-        cols: usize,
-        rows: &[&NextRow],
-        issues: &[&IssueRow],
-        widest: (usize, usize),
-        now_ms: i64,
-    ) -> Self {
-        let (why_widest, who_widest) = widest;
-        let most = if cols >= WIDE { REF_W } else { REF_NARROW };
-        // YOUR ISSUES' refs and ages share the columns (NEX-426).
-        let issue_ref = issues
-            .iter()
-            .map(|r| width(&issue_ref(r, usize::MAX, "")))
-            .max()
-            .unwrap_or(0);
-        let issue_age = issues
-            .iter()
-            .map(|r| width(&issue_age(r, now_ms)))
-            .max()
-            .unwrap_or(0);
-        let pr_widest = rows
-            .iter()
-            .map(|r| {
-                // `short_ref`'s width, without building it for every row.
-                let name = r.pr.pr_ref.full_name.as_str();
-                let repo = name.rsplit('/').next().unwrap_or(name);
-                let digits =
-                    r.pr.pr_ref
-                        .number
-                        .checked_ilog10()
-                        .map_or(1, |d| d as usize + 1);
-                width(repo) + 1 + digits
-            })
-            .max()
-            .unwrap_or(2)
-            .max(2)
-            .max(issue_ref);
-        let pr = pr_widest.min(most);
-        let age = rows
-            .iter()
-            .map(|r| width(&age_of(r, now_ms).0))
-            .max()
-            .unwrap_or(0)
-            .max(issue_age)
-            .max("AGE".len());
-        // A wide screen gives the reasons the room they need (NEX-261),
-        // up to `REASONS_MAX`, while the title keeps `TITLE_MIN`.
-        let (why, who) = if cols >= WIDE {
-            (why_widest.clamp(REASONS_WIDE, REASONS_MAX), WHO_W)
+    /// The cursor, the CI and review glyphs and their gaps, and one free
+    /// cell at the end. Who drops first. Of two orgs the PR's org gives its
+    /// cells, then the reasons, then the PR's name; of one the reasons,
+    /// then the name. The reasons are cut to their head and drop last. The age stays, as it can warn of old facts, while the row
+    /// holds it whole.
+    fn new(cols: usize, w: &Widest, now_ms: i64) -> Self {
+        const LEAD: usize = 1 + 6 + 1;
+        let age = w.ages.width(now_ms);
+        let refs = Col::new(w.refs, 2, REF_CAP);
+        let why = Col::new(w.why, "WHY IT IS HERE".len(), WHY_CAP)
+            .shrinks(WHY_MIN)
+            .cut_to("WHY IT IS HERE".len())
+            .least();
+        let one_org = w.repos.one_org();
+        let (first, second) = if one_org {
+            (why, refs.shrinks(REF_MIN))
         } else {
-            (REASONS_W, 0)
+            let named = w.named.clamp(REF_MIN, REF_CAP);
+            (refs.shrinks(named).cut_to(REF_MIN), why)
         };
-        let fixed = |pr: usize, why: usize| {
-            // The cursor in the first cell (NEX-288), ` C Rᵇ ` glyphs, a
-            // gap before each column, and one free cell at the end.
-            1 + 6 + pr + 2 + 2 + why + if who > 0 { 2 + who } else { 0 } + 2 + age + 1
-        };
-        let mut c = Self {
-            pr,
-            title: cols.saturating_sub(fixed(pr, why)),
-            why,
-            who,
-            age,
-        };
-        if c.why > REASONS_WIDE && c.title < TITLE_MIN {
-            c.why = c.why.saturating_sub(TITLE_MIN - c.title).max(REASONS_WIDE);
-            c.title = cols.saturating_sub(fixed(pr, c.why));
-        }
-        // Under `WIDE`, the reasons take the title's cells over
-        // `TITLE_MIN` too (NEX-342): the preview leaves the rows 119
-        // cells on a screen of 200.
-        if who == 0 && c.title > TITLE_MIN {
-            let more = why_widest
-                .min(REASONS_MAX)
-                .saturating_sub(c.why)
-                .min(c.title - TITLE_MIN);
-            c.why += more;
-            c.title -= more;
-        }
-        if c.title < 12 {
-            c.pr = pr.min(12);
-            c.title = cols.saturating_sub(fixed(c.pr, c.why));
-        }
-        share_title(
+        let Grid {
+            title,
+            cols: [who, first, second, age],
+        } = columns::fit_for(
             cols,
-            &mut c.title,
-            &mut [(&mut c.pr, pr_widest), (&mut c.who, who_widest)],
+            cols,
+            // The gap after the PR; each other gap is before its column.
+            LEAD,
+            // On a narrow row the reasons count as much as the title.
+            columns::Title {
+                good: (cols * TITLE_SHARE / 100).clamp(TITLE_MIN, TITLE_GOOD),
+                least: TITLE_MIN,
+                cap: TITLE_CAP,
+            },
+            [
+                Col::new(w.who, 3, WHO_CAP).good(),
+                first,
+                second,
+                Col::fixed(age),
+            ],
         );
-        c
-    }
-}
-
-/// Who wrote the PR, as its row says it: the PR list's author cell.
-fn who_of(row: &NextRow) -> String {
-    super::text::author_label(row.pr.author_login.as_deref(), row.pr.author_kind).0
-}
-
-/// `api-gateway#4812` in `w` cells: the repo's name without its owner,
-/// as the mockup; the whole name is in the link and the filter. A long
-/// name gives way; the number always shows whole, as it tells two PRs
-/// of one repo apart.
-fn short_ref(row: &NextRow, w: usize, ell: &str) -> String {
-    let name = row.pr.pr_ref.full_name.as_str();
-    let repo = name.rsplit('/').next().unwrap_or(name);
-    let number = format!("#{}", row.pr.pr_ref.number);
-    let room = w.saturating_sub(width(&number));
-    if width(repo) <= room {
-        fit(&format!("{repo}{number}"), w, ell)
-    } else {
-        format!("{}{number}", fit(repo, room, ell))
+        let (pr, why) = if one_org {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        // The free cell at the end can go.
+        let drawn = LEAD - 1 + pr + why + who + age;
+        let (title, age) = if drawn > cols {
+            (cols.saturating_sub(LEAD - 1 + pr), 0)
+        } else {
+            (title, age)
+        };
+        let cell = |c: usize| c.saturating_sub(columns::GAP);
+        Self {
+            pr: cell(pr),
+            title,
+            why: cell(why),
+            who: cell(who),
+            age: cell(age),
+        }
     }
 }
 
@@ -550,20 +598,15 @@ fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
     }
 }
 
-/// An issue row's ref, as `short_ref`: `billing#1219` (NEX-426).
-fn issue_ref(row: &IssueRow, w: usize, ell: &str) -> String {
-    let name = row.issue.record.repo.full_name.as_str();
-    let repo = clean(name.rsplit('/').next().unwrap_or(name));
-    let number = format!("#{}", row.issue.record.number);
-    if w == usize::MAX {
-        return format!("{repo}{number}");
-    }
-    let room = w.saturating_sub(width(&number));
-    if width(&repo) <= room {
-        fit(&format!("{repo}{number}"), w, ell)
-    } else {
-        format!("{}{number}", fit(&repo, room, ell))
-    }
+/// A row's ref in at most `w` cells, as the tab's rows name their repos.
+fn pr_text(row: &NextRow, widest: &Widest, w: usize, ell: &str) -> String {
+    let pr = &row.pr.pr_ref;
+    widest.repos.numbered(&pr.full_name, pr.number, w, ell)
+}
+
+fn issue_text(row: &IssueRow, widest: &Widest, w: usize, ell: &str) -> String {
+    let r = &row.issue.record;
+    widest.repos.numbered(&r.repo.full_name, r.number, w, ell)
 }
 
 /// How old an issue row and its data are, for its preview.
@@ -633,12 +676,6 @@ fn issue_why_width(row: &IssueRow) -> usize {
     parts.iter().map(|(p, _)| width(p)).sum::<usize>() + 3 * parts.len().saturating_sub(1)
 }
 
-/// Who reported the issue, as the WHO column says it.
-fn issue_who(row: &IssueRow) -> String {
-    let r = &row.issue.record;
-    super::text::author_label(r.author_login.as_deref(), r.author_kind).0
-}
-
 /// Its `Component::view_key`.
 pub const VIEW_KEY: &str = "next";
 
@@ -683,11 +720,11 @@ pub struct NextView {
     held: (usize, usize),
     /// An issue row shown has a closing PR. Set where the rows are built.
     any_fix: bool,
-    /// The widest reasons of the rows that pass (`why_width`), measured
-    /// when they change, not at each frame: 6,000 rows took 6 ms.
-    why_widest: usize,
-    /// The widest author shown (NEX-283), measured as `why_widest`.
-    who_widest: usize,
+    /// The columns' widest values, and the tab and whether a scope they
+    /// were measured for; `None`: the rows or the scope changed since
+    /// (#643).
+    widest: Widest,
+    measured: Option<(bool, bool)>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
     /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
@@ -1027,9 +1064,9 @@ impl NextView {
             scope: ngt_core::scope::Active::Off,
             outside: 0,
             held: (0, 0),
+            widest: Widest::default(),
+            measured: None,
             any_fix: false,
-            why_widest: 0,
-            who_widest: 0,
             now_ms: Cell::new(0),
             marks: Default::default(),
             tints: Default::default(),
@@ -1149,6 +1186,17 @@ impl NextView {
             .map(|(i, _)| i)
             .collect();
         self.outside = outside;
+        // The columns fit the tab's rows under the scope, not what `/`
+        // or a fold shows of them (#643).
+        let scoped = scope.is_some();
+        if self.measured != Some((self.snoozed, scoped)) {
+            let widest = Widest::of(
+                self.tab_rows().iter().filter(|r| held(r)),
+                self.tab_issues().iter().filter(|r| held_issue(r)),
+            );
+            self.widest = widest;
+            self.measured = Some((self.snoozed, scoped));
+        }
         self.held = self.shown.as_ref().map_or((0, 0), |s| {
             (
                 s.queue.rows.iter().filter(|r| held(r)).count()
@@ -1175,28 +1223,10 @@ impl NextView {
             .filter(|&i| fold && all[i].stale)
             .collect();
         passing.retain(|&i| !(fold && all[i].stale));
-        let widest = |cells: &dyn Fn(&NextRow) -> usize| {
-            passing.iter().map(|&i| cells(&all[i])).max().unwrap_or(0)
-        };
-        let (why, who) = (widest(&Self::why_width), widest(&|r| width(&who_of(r))));
         let issues = self.tab_issues();
-        let issue_widest = |cells: &dyn Fn(&IssueRow) -> usize| {
-            self.issue_passing
-                .iter()
-                .filter_map(|&i| issues.get(i))
-                .map(cells)
-                .max()
-                .unwrap_or(0)
-        };
-        let (issue_why, issue_who_w) = (
-            issue_widest(&issue_why_width),
-            issue_widest(&|r| width(&issue_who(r))),
-        );
         let fix = |r: &IssueRow| crate::subject::Subject::of_issue(&r.issue).pr.is_some();
         let any_fix = self.issue_passing.iter().any(|&i| fix(&issues[i]));
         self.any_fix = any_fix;
-        self.why_widest = why.max(issue_why);
-        self.who_widest = who.max(issue_who_w);
         self.passing = passing;
         self.folded = folded;
         self.stale = stale;
@@ -1518,7 +1548,13 @@ impl NextView {
     /// One row, as round 3 mockup 2 (NEX-261): the cursor, CI and
     /// review, the PR, the title with its tags, why it is here, who wrote
     /// it (wide screens), and its age.
-    fn row_line(row: &NextRow, c: Columns, chosen: bool, ctx: &Ctx<'_>) -> Line<'static> {
+    fn row_line(
+        row: &NextRow,
+        c: Columns,
+        w: &Widest,
+        chosen: bool,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
         let t = ctx.theme;
         let ell = t.icons.ellipsis;
         let dim = |s: Style| {
@@ -1578,11 +1614,11 @@ impl NextView {
             Span::styled(rv, dim(rv_style)),
             Span::styled(by, dim(by_style)),
             Span::raw(" "),
-            Span::styled(short_ref(row, c.pr, ell), dim(t.muted)),
+            Span::styled(fit(&pr_text(row, w, c.pr, ell), c.pr, ell), dim(t.muted)),
             Span::raw("  "),
             Span::styled(tag, dim(t.body)),
             Span::styled(title, dim(Style::default())),
-            Span::raw("  "),
+            Span::raw(if c.why > 0 { "  " } else { "" }),
         ];
         // The parts, ` · ` between them, cut to the column and padded.
         let mut why: Vec<Span<'static>> = Vec::new();
@@ -1609,14 +1645,22 @@ impl NextView {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(fit(&who, c.who, ell), dim(style)));
         }
-        spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
+        if c.age > 0 {
+            spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
+        }
         Line::from(spans)
     }
 
     /// One row of YOUR ISSUES (NEX-426): the cursor, the issue's S and
     /// FIX glyphs as the issues view's Flow row, its ref, title, why it
     /// is here, who reported it (wide screens) and its age.
-    fn issue_line(row: &IssueRow, c: Columns, chosen: bool, ctx: &Ctx<'_>) -> Line<'static> {
+    fn issue_line(
+        row: &IssueRow,
+        c: Columns,
+        w: &Widest,
+        chosen: bool,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
         let t = ctx.theme;
         let ell = t.icons.ellipsis;
         let r = &row.issue.record;
@@ -1630,10 +1674,10 @@ impl NextView {
             Span::raw(" "),
             Span::styled(f, f_style),
             Span::raw("  "),
-            Span::styled(issue_ref(row, c.pr, ell), t.muted),
+            Span::styled(fit(&issue_text(row, w, c.pr, ell), c.pr, ell), t.muted),
             Span::raw("  "),
             Span::styled(fit(&clean(&r.title), c.title, ell), Style::default()),
-            Span::raw("  "),
+            Span::raw(if c.why > 0 { "  " } else { "" }),
         ];
         let mut why: Vec<Span<'static>> = Vec::new();
         for (i, (text, tone)) in issue_why(row).into_iter().enumerate() {
@@ -1657,7 +1701,9 @@ impl NextView {
             spans.push(Span::styled(fit(&who, c.who, ell), style));
         }
         let age = issue_age(row, ctx.now_ms);
-        spans.push(Span::styled(format!("  {age:>w$}", w = c.age), t.muted));
+        if c.age > 0 {
+            spans.push(Span::styled(format!("  {age:>w$}", w = c.age), t.muted));
+        }
         Line::from(spans)
     }
 
@@ -1888,16 +1934,20 @@ impl NextView {
         // columns on a narrow screen.
         let ell = t.icons.ellipsis;
         let mut text = format!(
-            "{:7}{}  {}  {}",
+            "{:7}{}  {}",
             "",
             fit("PR", c.pr, ell),
             fit("TITLE", c.title, ell),
-            fit("WHY IT IS HERE", c.why, ell),
         );
+        if c.why > 0 {
+            text.push_str(&format!("  {}", fit("WHY IT IS HERE", c.why, ell)));
+        }
         if c.who > 0 {
             text.push_str(&format!("  {}", fit("WHO", c.who, ell)));
         }
-        text.push_str(&format!("  {:>w$}", "AGE", w = c.age));
+        if c.age > 0 {
+            text.push_str(&format!("  {:>w$}", "AGE", w = c.age));
+        }
         Line::styled(text, t.faint)
     }
 
@@ -2624,12 +2674,14 @@ impl Component for NextView {
             let known: Vec<i64> = asks.clone().filter_map(NextRow::asked_at_ms).collect();
             self.asks = (asks.count(), known.len(), known.into_iter().min());
             self.shown = Some(Arc::clone(shown));
+            self.measured = None;
             self.syncing = *syncing;
             self.problem = problem.clone();
             self.refilter(Gone::Place);
         }
         if let Update::Scope(scope) = event {
             self.scope = scope.clone();
+            self.measured = None;
             self.refilter(Gone::Place);
         }
         if let Update::NextFailed { problem } = event {
@@ -2793,8 +2845,7 @@ impl Component for NextView {
             _ => body,
         };
         let cols = usize::from(body.width.max(1));
-        let widest = (self.why_widest, self.who_widest);
-        let c = Columns::new(cols, &rows, &issues, widest, ctx.now_ms);
+        let c = Columns::new(cols, &self.widest, ctx.now_ms);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
@@ -2836,7 +2887,7 @@ impl Component for NextView {
                     if chosen {
                         ctx.select_row(body, y);
                     }
-                    let line = Self::issue_line(issues[k], c, chosen, ctx);
+                    let line = Self::issue_line(issues[k], c, &self.widest, chosen, ctx);
                     if chosen { line.style(t.selected) } else { line }
                 }
                 Place::Group(k, g) => {
@@ -2853,7 +2904,7 @@ impl Component for NextView {
                     if chosen {
                         ctx.select_row(body, y);
                     }
-                    let mut line = Self::row_line(rows[k], c, chosen, ctx);
+                    let mut line = Self::row_line(rows[k], c, &self.widest, chosen, ctx);
                     let id = &rows[k].pr.id;
                     // Changed by a read, not chosen yet (NEX-255).
                     if !chosen && self.marks.contains(id) {
@@ -2872,8 +2923,8 @@ impl Component for NextView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
-        // Each row's ref links to its PR (NEX-84), an issue row's to its
-        // issue (NEX-426).
+        // Each row's ref, cut or not, links to its PR (NEX-84), an issue
+        // row's to its issue (NEX-426).
         for (p, y) in shown.zip(body.y..body.bottom()) {
             if let Place::Issue(k) = *p {
                 let r = &issues[k].issue.record;
@@ -2883,7 +2934,7 @@ impl Component for NextView {
                         height: 1,
                         ..body
                     },
-                    format!("{}#{}", clean(&r.repo.full_name), r.number),
+                    issue_text(issues[k], &self.widest, c.pr, t.icons.ellipsis),
                     Page::Issue {
                         repo: r.repo.full_name.clone(),
                         number: r.number,
@@ -2899,7 +2950,7 @@ impl Component for NextView {
                     height: 1,
                     ..body
                 },
-                r.pr.pr_ref.to_string(),
+                pr_text(r, &self.widest, c.pr, t.icons.ellipsis),
                 Page::Pr {
                     repo: r.pr.pr_ref.full_name.clone(),
                     number: r.pr.pr_ref.number,

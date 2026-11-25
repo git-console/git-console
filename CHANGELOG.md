@@ -1483,6 +1483,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The columns of every list fit the rows (#643): a column takes its
+  longest value, and the title the rest. The org drops from the repo
+  names only when every row has the same one; else each row shows
+  `org/repo`, and a narrow row cuts the org before the name. Columns
+  drop in a fixed order when space is short, and the title keeps 40
+  cells before extra columns show. Scrolling and typing a filter move no
+  column. Landed shows the CI glyph alone under 160
+  cells, and the author after the title. Activity shows WHO, and `:next`
+  links its refs, at every width with room.
 - The approve dialog names the Viewed marks that wait for the same commit
   (NEX-441): `y` sends the approve, then the marks, once GitHub has the
   approve. Before, the diff asked a second time when it left.

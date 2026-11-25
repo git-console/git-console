@@ -696,19 +696,25 @@ pub fn send_to_clipboard<W: Write>(
 /// holds the whole link and counts as its width; the cells it covers are
 /// skipped, and differ from plain cells, so a link that goes away is drawn
 /// again in full. Only the first place each label shows in its area, and
-/// only when every cell of it looks alike. Call it after the views drew,
+/// only when every cell of it looks alike. A label is plain ASCII, with
+/// the cut mark of a cut ref (#643). Call it after the views drew,
 /// only for a real terminal: snapshots stay free of escapes.
 pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)]) {
     use ratatui::buffer::CellDiffOption;
+    let mark = crate::theme::Icons::for_set(ngt_core::config::IconSet::Unicode).ellipsis;
     for (area, label, url) in links {
-        let Ok(w) = u16::try_from(label.len()) else {
+        // One cell a char, as the check below makes sure.
+        let chars: Vec<char> = label.chars().collect();
+        let Ok(w) = u16::try_from(chars.len()) else {
             continue;
         };
         let Some(width) = std::num::NonZeroU16::new(w) else {
             continue;
         };
         if !ngt_core::web::is_built(url)
-            || !label.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+            || !chars
+                .iter()
+                .all(|c| *c == ' ' || c.is_ascii_graphic() || mark.chars().eq([*c]))
         {
             continue;
         }
@@ -726,9 +732,9 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
                     let alone = (x == area.left() || !joins(x - 1, y, b"-_./#@"))
                         && (x + w == area.right() || !joins(x + w, y, b"_"));
                     alone
-                        && label.bytes().enumerate().all(|(i, b)| {
+                        && chars.iter().enumerate().all(|(i, c)| {
                             let cell = &buf[(x + i as u16, y)];
-                            cell.symbol().as_bytes() == [b] && cell.style() == style
+                            cell.symbol().chars().eq([*c]) && cell.style() == style
                         })
                 })
                 .map(|x| (x, y))
@@ -1383,6 +1389,18 @@ mod link_tests {
         }
     }
 
+    /// #643: a cut ref keeps its link.
+    #[test]
+    fn a_cut_ref_is_one_link() {
+        let b = linked(" o\u{22ef}/web-app#7 x ", "o\u{22ef}/web-app#7", URL);
+        assert_eq!(
+            b[(1, 0)].diff_option,
+            CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(12).unwrap())
+        );
+        assert_eq!(b[(12, 0)].diff_option, CellDiffOption::Skip);
+        assert_eq!(b[(13, 0)].symbol(), " ");
+    }
+
     /// Only URLs of ngt's shape, and labels of plain cells that look
     /// alike: no escape can ride in, and no style is lost.
     #[test]
@@ -1396,6 +1414,8 @@ mod link_tests {
             assert_eq!(linked(" x #7 y ", "#7", url), plain, "{url:?}");
         }
         assert_eq!(linked(" x #7 y ", "#8", URL), plain, "not drawn");
+        let wide = Buffer::with_lines([" \u{e9}#7 y "]);
+        assert_eq!(linked(" \u{e9}#7 y ", "\u{e9}#7", URL), wide, "not ASCII");
         let mut two = Buffer::with_lines([" x #7 y "]);
         two[(4, 0)].set_style(Style::new().fg(Color::Red));
         let before = two.clone();

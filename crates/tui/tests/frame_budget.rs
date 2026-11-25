@@ -564,6 +564,77 @@ fn typed_filter(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str)
     times
 }
 
+/// #643: 1,000 repos of two orgs whose names share their ends, cut to a
+/// narrow column, in the list, `:next` and the CI board: the arrival, and
+/// the first frame at another width, find each one's cut again. A ref has
+/// a width for each length of its number.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn many_alike_repos_repaint_within_budget() {
+    use ngt_core::session::Update;
+    let _serial = serial();
+    let pr = |i: usize| {
+        let mut pr = queue::pr(i as u64);
+        let org = ["acme", "beta"][i % 2];
+        pr.pr_ref.full_name = format!("{org}/platform-service-{i:03}-production-worker");
+        pr.pr_ref.number = [7, 42, 512, 9_311][i % 4];
+        pr
+    };
+    let prs: Vec<_> = (0..ngt_core::session::LIST_LIMIT).map(pr).collect();
+    let alike = |what: &str, app: &mut ngt_tui::app::App, update: Update| {
+        let (mut wide, mut narrow) = (queue::sink(200, 50), queue::sink(80, 24));
+        let (mut arrivals, mut resizes) = (Vec::new(), Vec::new());
+        for _ in 0..RUNS {
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut narrow, |f| app.render_linked(f)).unwrap();
+            arrivals.push(start.elapsed());
+            // New rows: no width is known yet.
+            app.update(&update);
+            draw_synced(&mut wide, |f| app.render_linked(f)).unwrap();
+            let start = Instant::now();
+            draw_synced(&mut narrow, |f| app.render_linked(f)).unwrap();
+            resizes.push(start.elapsed());
+        }
+        within_budget(&format!("{what} of alike repos: arrival"), arrivals);
+        within_budget(&format!("{what} of alike repos: a new width"), resizes);
+    };
+
+    let (mut app, _) = queue::app_with_full_list();
+    alike("list", &mut app, queue::review_queue(prs.clone()));
+
+    let (mut app, _) = queue::app_with_full_list();
+    let mut shown = (*open_full_next(&mut app, false)).clone();
+    shown.queue.rows.truncate(prs.len());
+    for (row, pr) in shown.queue.rows.iter_mut().zip(&prs) {
+        row.pr = pr.clone();
+    }
+    let next = Update::Next {
+        shown: std::sync::Arc::new(shown),
+        syncing: false,
+        problem: None,
+    };
+    alike("next", &mut app, next);
+
+    let (mut app, _) = queue::app_with_full_list();
+    for c in ":ci".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let mine = prs.into_iter().map(|pr| ngt_core::ci::BoardRow {
+        pr,
+        ci: ngt_proto::CiState::Failure,
+        detail: None,
+    });
+    let board = ngt_core::ci::CiBoard {
+        mine: mine.collect(),
+        mine_total: ngt_core::session::LIST_LIMIT,
+        ..Default::default()
+    };
+    let board = Update::CiBoard(std::sync::Arc::new(board));
+    alike("CI board", &mut app, board);
+}
+
 /// The fewest runs a gate times. A step that happens once in a test
 /// (an arrival, a tab switch, a first frame) is timed this often too.
 const RUNS: usize = 20;

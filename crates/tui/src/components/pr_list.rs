@@ -6,7 +6,6 @@
 //! (AGENTS.md): unknown is `?`, never a state; "nothing waiting" only after a
 //! successful sync; old data stays on screen with its age after a failure.
 
-use crate::format::compact;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::filter::Facets;
@@ -22,10 +21,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use std::cell::Cell;
 
+use super::columns::{self, Col, Grid, Repos, Sizes};
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::form;
-use super::landed::{ROOMY, share_title};
 use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
 use super::rows::{Gone, Place, Places};
@@ -327,6 +326,10 @@ pub struct PrListView {
     /// do not move under the user (doc 39 §10). Taken by the next
     /// `refilter`.
     hold: Option<Vec<PrId>>,
+    /// The columns' widest values, and whether they were measured under
+    /// a scope; `None`: the rows or the scope changed since (#643).
+    widest: Widest,
+    measured: Option<bool>,
     /// The selected PR's preview (NEX-254).
     preview: super::preview::Preview,
     /// `p`'s choice, shared with every view that has a preview. The
@@ -377,6 +380,8 @@ impl PrListView {
             merges: Default::default(),
             burst: false,
             hold: None,
+            widest: Widest::default(),
+            measured: None,
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
             size: Cell::new((0, 0)),
@@ -481,6 +486,14 @@ impl PrListView {
             .collect();
         self.outside = outside;
         self.in_scope = self.prs().iter().filter(|p| held(p)).count();
+        // The columns fit the rows the list holds under the scope, not
+        // what `/` shows of them (#643).
+        let scoped = scope.is_some();
+        if self.measured != Some(scoped) {
+            let widest = Widest::of(self.prs().iter().filter(|p| held(p)));
+            self.widest = widest;
+            self.measured = Some(scoped);
+        }
         self.counts = counts(&self.sections, &self.sizes, scope);
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
         ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
@@ -807,6 +820,7 @@ impl PrListView {
             self.hold = Some(shown);
         }
         self.view = Some(view);
+        self.measured = None;
         let first = picked.as_ref().is_some_and(|(_, g)| *g == Gone::First);
         if let Some((place, _)) = &picked {
             // Its row and the rows around it, as the user left them.
@@ -1302,28 +1316,78 @@ struct Columns {
     updated: usize,
 }
 
-/// `+1.2k −340`: two counts of at most 5 cells each (NEX-160).
-const SIZE_CELLS: usize = 11;
-/// Cells of the author column when the title has cells to spare
-/// (NEX-283). The list measures no rows: this holds a long login.
-const AUTHOR_ROOMY: usize = 24;
-/// Cells of the repo column at most, from 140 columns.
-const REPO_WIDE: usize = 28;
+/// The most cells of the repo, the author, the labels and the area
+/// (`src/api/ +2`: the area, and how many more) before the title has
+/// cells to spare.
+const REPO_CAP: usize = 28;
+const AUTHOR_CAP: usize = 16;
+const LABELS_CAP: usize = 23;
+const AREA_CAP: usize = 18;
 /// From this width the list shows the area with the most changed files
-/// (NEX-173): at 200 columns every cell is taken, and the title keeps its
-/// `TITLE_CAP`.
+/// (NEX-173).
 const AREA_FROM: usize = 220;
-/// `src/api/ +2`: the area, and how many more.
-const AREA_CELLS: usize = 18;
+
+/// The widest values of the columns, measured when the rows or the scope
+/// change (#643): never in a frame, and not at a key of the `/` filter,
+/// so no column moves while the user types or scrolls.
+#[derive(Debug, Clone, Default)]
+struct Widest {
+    repos: Repos,
+    number: usize,
+    author: usize,
+    labels: usize,
+    sizes: Sizes,
+    files: usize,
+    area: usize,
+    comments: usize,
+}
+
+impl Widest {
+    fn of<'a>(rows: impl Iterator<Item = &'a PrSummary> + Clone) -> Self {
+        let mut w = Self {
+            repos: Repos::of(rows.clone().map(|p| p.pr_ref.full_name.as_str())),
+            ..Self::default()
+        };
+        for p in rows {
+            w.number = w.number.max(columns::number(p.id.number));
+            let author = columns::author_width(p.author_login.as_deref(), p.author_kind);
+            w.author = w.author.max(author);
+            let labels: usize = p.labels.iter().map(|l| columns::cells(&l.name) + 1).sum();
+            w.labels = w.labels.max(labels.saturating_sub(1));
+            w.comments = w.comments.max(columns::number(p.comments_count) - 1);
+            let details = p.details.as_ref();
+            if let Some(s) = details.and_then(|d| d.size) {
+                w.sizes.add(s);
+                w.files = w.files.max(columns::number(s.changed_files) - 1);
+            }
+            if let Some(a) = details.and_then(|d| d.areas.as_ref())
+                && let Some((first, _)) = a.areas.first()
+            {
+                let more = match a.areas.len() - 1 {
+                    0 => 0,
+                    n => 2 + columns::number(n as u64) - 1,
+                };
+                w.area = w.area.max(columns::cells(&first.label()) + more);
+            }
+        }
+        w
+    }
+}
 
 impl Columns {
     /// Lead space and the glyphs, each with a space after it. The review
     /// column has two cells: its glyph and the bot mark (NEX-248).
+    fn lead_of(conflict: bool) -> usize {
+        if conflict { 8 } else { 6 }
+    }
+
+    #[cfg(test)]
     fn lead(&self) -> usize {
-        if self.conflict { 8 } else { 6 }
+        Self::lead_of(self.conflict)
     }
 
     /// Every cell but the title's.
+    #[cfg(test)]
     fn fixed(&self) -> usize {
         self.lead()
             + [
@@ -1345,60 +1409,65 @@ impl Columns {
     }
 }
 
-/// `one_repo`: every row on screen is in one repo, so a narrow list
-/// leaves the repo out (NEX-160); the header names it. `terminal`: the
-/// width without the preview, which narrows the list (NEX-283): from
-/// `ROOMY` the author keeps 16 cells beside it, and the title gives its
-/// cells over `TITLE_CAP` to the author, the repo, then the labels.
-fn columns(total: u16, terminal: u16, one_repo: bool) -> Columns {
+/// The columns for a list of `total` cells, at their widest values
+/// (`columns::fit`). `one_repo`: every row held is in one repo, so a
+/// narrow list leaves the repo out (NEX-160); the header names it.
+/// `terminal`: the width without the preview, which narrows the list
+/// (NEX-283).
+fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
     let total = usize::from(total);
-    let terminal = usize::from(terminal);
     let wide = total >= 140;
     let full = total >= 200;
-    let mut c = Columns {
-        conflict: wide,
-        repo: match (wide, one_repo) {
-            (true, _) => REPO_WIDE,
-            (false, true) => 0,
-            (false, false) => 14,
-        },
-        number: if wide { 7 } else { 6 },
-        title: 0,
-        author: if wide || terminal >= ROOMY { 16 } else { 10 },
-        labels: match (full, wide) {
-            (true, _) => 23, // the title keeps `TITLE_CAP` at 200 (NEX-248)
-            (false, true) => 16,
-            (false, false) => 0,
-        },
-        size: if wide { SIZE_CELLS } else { 0 },
-        files: if full { 5 } else { 0 },
-        area: if total >= AREA_FROM { AREA_CELLS } else { 0 },
-        comments: if wide { 4 } else { 0 },
-        created: if wide { 4 } else { 0 },
-        updated: 4,
-    };
-    // Keep at least 12 cells of title: drop author, then repo.
-    if total.saturating_sub(c.fixed()) < 12 {
-        c.author = 0;
-    }
-    if total.saturating_sub(c.fixed()) < 12 {
-        c.repo = 0;
-    }
-    c.title = total.saturating_sub(c.fixed() + 1);
-    // A column that is not shown stays so: its gap is not in the sum.
-    let repo = if c.repo > 0 { REPO_WIDE } else { 0 };
-    let labels = if c.labels > 0 { usize::MAX } else { 0 };
-    let author = if c.author > 0 { AUTHOR_ROOMY } else { 0 };
-    share_title(
-        terminal,
-        &mut c.title,
-        &mut [
-            (&mut c.author, author),
-            (&mut c.repo, repo),
-            (&mut c.labels, labels),
+    let col = |widest, head, cap| Col::new(widest, head, cap).gap(1);
+    let Grid { title, cols } = columns::fit(
+        total,
+        usize::from(terminal),
+        // A space after the title too.
+        Columns::lead_of(wide) + 1,
+        [
+            col(w.area, 4, AREA_CAP).good().when(total >= AREA_FROM),
+            col(w.files.max(1), 5, 5).good().when(full),
+            col(w.comments.max(1), 3, 5).good().when(wide),
+            Col::fixed(4).gap(1).good().when(wide),
+            col(w.labels, 6, LABELS_CAP).good().when(wide),
+            w.sizes.col().gap(1).good().when(wide),
+            col(w.author, 6, AUTHOR_CAP).shrinks(10).least(),
+            w.repos
+                .col("REPO", REPO_CAP, 14)
+                .gap(1)
+                .least()
+                .when(wide || !one_repo),
+            col(w.number, 1, 8),
+            Col::fixed(4).gap(1),
         ],
     );
-    c
+    // The gap is drawn by itself.
+    let [
+        area,
+        files,
+        comments,
+        created,
+        labels,
+        size,
+        author,
+        repo,
+        number,
+        updated,
+    ] = cols.map(|c| c.saturating_sub(1));
+    Columns {
+        conflict: wide,
+        repo,
+        number,
+        title,
+        author,
+        labels,
+        size,
+        files,
+        area,
+        comments,
+        created,
+        updated,
+    }
 }
 
 impl Component for PrListView {
@@ -1810,6 +1879,7 @@ impl Component for PrListView {
             Update::Scope(scope) => {
                 let keep = self.selected().map(|p| p.id.clone());
                 self.scope = scope.clone();
+                self.measured = None;
                 self.refilter(keep, true);
             }
             // Other views' events: a new session event needs no edit here.
@@ -1946,13 +2016,10 @@ impl Component for PrListView {
             .resize(usize::from(rows.height), self.shown.len())
             .follow(self.cursor.selected());
         self.viewport.set(view);
-        // NEX-160: the repo, when every row on screen is in it.
-        let mut on_screen = view.range().filter_map(|pos| self.shown_pr(pos));
-        let one_repo = on_screen
-            .next()
-            .map(|p| &p.pr_ref.full_name)
-            .filter(|name| on_screen.all(|p| p.pr_ref.full_name == **name));
-        let c = columns(body.width, terminal, one_repo.is_some());
+        // NEX-160: the repo, when every row the list holds is in it: `/`
+        // moves no column (#643).
+        let one_repo = self.widest.repos.only().map(clean);
+        let c = columns(body.width, terminal, one_repo.is_some(), &self.widest);
         let ell = t.icons.ellipsis;
         let mut header = String::from(if c.conflict { " C R  M " } else { " C R  " });
         if c.repo > 0 {
@@ -1997,7 +2064,7 @@ impl Component for PrListView {
             .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
             .map(|(pos, pr)| {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
-                let mut line = row(pr, &c, ctx, &marks, me, synced);
+                let mut line = row(pr, &c, &self.widest, ctx, &marks, me, synced);
                 let selected = Some(pos) == self.cursor.selected();
                 let line = if selected {
                     ctx.select_row(rows, pos - view.range().start);
@@ -2141,6 +2208,7 @@ fn unseen(pr: &PrSummary, synced: Option<i64>) -> bool {
 fn row(
     pr: &PrSummary,
     c: &Columns,
+    w: &Widest,
     ctx: &Ctx<'_>,
     marks: &[(&str, bool)],
     me: Option<&str>,
@@ -2198,13 +2266,8 @@ fn row(
     }
     let mark = t.matched;
     if c.repo > 0 {
-        let name = pr.pr_ref.full_name.as_str();
-        let short = if c.repo >= 28 {
-            name
-        } else {
-            name.rsplit('/').next().unwrap_or(name)
-        };
-        spans.extend(marked_as(fit(short, c.repo, ell), marks, mark, t.muted));
+        let name = w.repos.cell(&pr.pr_ref.full_name, c.repo, ell);
+        spans.extend(marked_as(name, marks, mark, t.muted));
         spans.push(Span::raw(" "));
     }
     spans.extend(marked_as(
@@ -2311,18 +2374,7 @@ fn row(
     }
     if c.size > 0 {
         let size = pr.details.as_ref().and_then(|d| d.size);
-        match size {
-            None => spans.push(Span::styled(right("?", c.size, ell), t.muted)),
-            Some(s) => {
-                // Each count right-aligned in its half, so they line up.
-                let half = (c.size - 1) / 2;
-                let added = format!("+{}", compact(s.additions));
-                let removed = format!("{}{}", t.icons.minus, compact(s.deletions));
-                spans.push(Span::styled(right(&added, c.size - 1 - half, ell), t.added));
-                spans.push(Span::raw(" "));
-                spans.push(Span::styled(right(&removed, half, ell), t.removed));
-            }
-        }
+        spans.extend(w.sizes.spans(size, false, t));
         spans.push(Span::raw(" "));
     }
     if c.files > 0 {
@@ -2360,49 +2412,87 @@ fn row(
 mod tests {
     use super::super::landed::TITLE_CAP;
     use super::*;
+    use crate::format::compact;
+
+    /// Values as long as a list holds, from two orgs.
+    fn long() -> Widest {
+        let mut sizes = Sizes::default();
+        sizes.add(ngt_core::cache::Size {
+            additions: 1_234,
+            deletions: 5_678,
+            changed_files: 300,
+        });
+        Widest {
+            repos: Repos::of(["ochre-labs/infra-terraform-modules", "cli/cli"]),
+            number: 6,
+            author: 30,
+            labels: 60,
+            sizes,
+            files: 3,
+            area: 30,
+            comments: 3,
+        }
+    }
 
     #[test]
     fn columns_fit_every_width_without_panic() {
         for w in 0..=260u16 {
             for one_repo in [false, true] {
-                let c = columns(w, w, one_repo);
-                let used = c.fixed() + c.title + 1;
-                if w >= 40 {
-                    assert!(used <= usize::from(w), "width {w}: {c:?}");
-                }
-                if w >= 200 {
-                    assert_eq!(used, usize::from(w), "width {w}: {c:?}");
+                for widest in [long(), Widest::default()] {
+                    let c = columns(w, w, one_repo, &widest);
+                    let used = c.fixed() + c.title + 1;
+                    if w >= 40 {
+                        assert!(used <= usize::from(w), "width {w}: {c:?}");
+                    }
+                    // The number and the age never drop.
+                    if w >= 44 {
+                        assert!(c.title >= columns::TITLE_MIN, "width {w}: {c:?}");
+                    }
                 }
             }
         }
-        let c80 = columns(80, 80, false);
+        let c80 = columns(80, 80, false, &long());
         assert_eq!(
             (c80.repo, c80.author, c80.title, c80.labels, c80.size),
-            (14, 10, 35, 0, 0)
+            // Two orgs: the names stay whole.
+            (26, 10, 23, 0, 0)
         );
         assert!(!c80.conflict);
-        assert!(columns(200, 200, false).labels > 0);
+    }
+
+    /// A column takes its longest value, up to its cap, and the title the
+    /// rest (#643).
+    #[test]
+    fn short_values_leave_the_title_their_cells() {
+        let short = Widest {
+            repos: Repos::of(["org/app", "org/web-app"]),
+            number: 5,
+            author: 8,
+            ..Widest::default()
+        };
+        let c = columns(120, 120, false, &short);
+        assert_eq!((c.repo, c.number, c.author), (7, 5, 8));
+        assert_eq!(c.title, 120 - 6 - 8 - 6 - 9 - 5 - 1);
+        // No label and no size: their columns hold a head at most.
+        let c = columns(149, 149, false, &short);
+        assert_eq!((c.labels, c.size), (0, 4));
     }
 
     /// NEX-160: from 140 columns the size and the conflict mark; from 200
     /// the title stops at `TITLE_CAP`; a narrow list of one repo leaves
-    /// the repo out.
+    /// the repo out. An extra column drops before the title gets short.
     #[test]
     fn wide_lists_give_room_to_size_and_conflicts() {
-        let c140 = columns(140, 140, false);
+        let c140 = columns(140, 140, false, &long());
         assert!(c140.conflict);
-        assert_eq!((c140.size, c140.files), (SIZE_CELLS, 0));
-        assert!(c140.title >= 30, "{c140:?}");
-        for w in [200, 260] {
-            let c = columns(w, w, false);
-            assert_eq!((c.title, c.files), (TITLE_CAP, 5), "{w}");
-        }
-        assert!(columns(260, 260, false).labels > columns(200, 200, false).labels);
-        let narrow = columns(80, 80, true);
-        assert_eq!((narrow.repo, narrow.title), (0, 50));
-        assert_eq!(
-            columns(200, 200, true).repo,
-            REPO_WIDE,
+        assert_eq!((c140.size, c140.files), (11, 0));
+        assert!(c140.title >= columns::TITLE_GOOD, "{c140:?}");
+        let c = columns(260, 260, false, &long());
+        assert_eq!((c.title, c.files), (TITLE_CAP, 5));
+        let narrow = columns(80, 80, true, &long());
+        assert_eq!(narrow.repo, 0);
+        assert!(
+            columns(200, 200, true, &long()).repo > 0,
             "wide lists keep the repo"
         );
     }
@@ -2412,12 +2502,10 @@ mod tests {
     /// fits at every width beside the preview and without it.
     #[test]
     fn the_preview_keeps_the_cells_of_a_wide_terminal() {
-        assert_eq!(columns(119, 200, false).author, 16);
-        assert_eq!(columns(95, 159, false).author, 10);
         for terminal in 160..=400u16 {
             for one_repo in [false, true] {
                 for list in [terminal, terminal - terminal * 2 / 5] {
-                    let c = columns(list, terminal, one_repo);
+                    let c = columns(list, terminal, one_repo, &long());
                     let used = c.fixed() + c.title + 1;
                     assert!(used <= usize::from(list), "{list} of {terminal}: {c:?}");
                     assert!(c.title <= TITLE_CAP, "{list} of {terminal}: {c:?}");

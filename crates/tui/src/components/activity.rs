@@ -19,16 +19,17 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::columns::{self, Col, Grid, Repos, Sizes};
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::form;
-use super::landed::{REPO_W, TITLE_CAP, TITLE_MIN, share_over};
+use super::landed::{REPO_MIN, REPO_W, TITLE_CAP};
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
     partial_empty,
 };
-use super::text::{clean, fit, right, width, wrap_indented};
+use super::text::{cell, clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -280,7 +281,9 @@ pub struct ActivityView {
     all_groups: usize,
     /// The groups the events that pass `/` make: By PR's tab count.
     group_count: usize,
-    group_widest: GroupWidest,
+    /// The widest values of every group, for the feed they were measured
+    /// in.
+    group_widest: Option<GroupWidest>,
 }
 
 /// What a compare of a group's heads holds when the feed was read with
@@ -312,12 +315,26 @@ struct Said {
 }
 
 /// The widest value of the "By PR" tab's columns, measured when the
-/// groups are built.
+/// groups are built. The repos are the feed's (`Widest`).
 #[derive(Debug, Clone, Copy, Default)]
 struct GroupWidest {
-    repo: usize,
     pr: usize,
     what: usize,
+    sizes: Sizes,
+}
+
+impl GroupWidest {
+    fn of(groups: &[PrGroup], said: &[Said]) -> Self {
+        let mut widest = Self::default();
+        for (g, w) in groups.iter().zip(said) {
+            widest.pr = widest.pr.max(width(&w.pr));
+            widest.what = widest.what.max(width(&w.what));
+            if let Some((s, _)) = g.size {
+                widest.sizes.add(s);
+            }
+        }
+        widest
+    }
 }
 
 /// Body rows the activity view needs before it shows the heatmap
@@ -508,7 +525,7 @@ impl ActivityView {
             said: Vec::new(),
             all_groups: 0,
             group_count: 0,
-            group_widest: GroupWidest::default(),
+            group_widest: None,
         }
     }
 
@@ -816,13 +833,19 @@ impl ActivityView {
         } else {
             group_count
         };
-        let said: Vec<Said> = groups.iter().map(|g| said(g, &feed.rows, tz)).collect();
-        let mut widest = GroupWidest::default();
-        for (g, w) in groups.iter().zip(&said) {
-            widest.repo = widest.repo.max(width(&clean(g.repo())));
-            widest.pr = widest.pr.max(width(&w.pr));
-            widest.what = widest.what.max(width(&w.what));
-        }
+        let said_of = |groups: &[PrGroup]| -> Vec<Said> {
+            groups.iter().map(|g| said(g, &feed.rows, tz)).collect()
+        };
+        let said = said_of(&groups);
+        // The columns fit every group of the feed, not what `/` shows.
+        let group_widest = match self.group_widest {
+            None if self.tab == BY_PR && filter.is_some() => {
+                let all = by_pr::group(&feed.rows, 0..feed.rows.len());
+                Some(GroupWidest::of(&all, &said_of(&all)))
+            }
+            None if self.tab == BY_PR => Some(GroupWidest::of(&groups, &said)),
+            measured => measured,
+        };
         let mut rows = Vec::new();
         let mut day = None;
         let (mut any_pr, mut any_page, mut any_push) = (false, false, false);
@@ -861,7 +884,7 @@ impl ActivityView {
         self.said = said;
         self.all_groups = all_groups;
         self.group_count = group_count;
-        self.group_widest = widest;
+        self.group_widest = group_widest;
         let Some(feed) = &self.feed else {
             return;
         };
@@ -1115,34 +1138,33 @@ impl ActivityView {
         super::tabs::line(t, &tabs, self.tab, more, cols)
     }
 
-    /// The "By PR" columns at `cols` (NEX-314): the repo, the PR, the
-    /// title, what happened and the size. What happened gives way to
-    /// keep the title half the room, at least 16 cells; from 160 columns
-    /// the title stops at 72.
+    /// The "By PR" columns at `cols` (NEX-314, `columns::fit`). What
+    /// happened gives its cells first; from 160 columns the title stops
+    /// at 72.
     fn group_widths(&self, cols: usize) -> GroupWidths {
-        let w = self.group_widest;
-        let repo = if cols >= 60 && !self.one_repo() {
-            w.repo.min(REPO_W).min(cols / 5)
-        } else {
-            0
-        };
-        let pr = w.pr.max("PR".len()) + 1;
-        let size = if cols >= 80 {
-            super::feed::SIZE_W + 4
-        } else {
-            0
-        };
-        let fixed = 3 + if repo > 0 { repo + 2 } else { 0 } + pr + size;
-        let rest = cols.saturating_sub(fixed);
-        // The title keeps half the room, at least its 16 cells.
-        let mut what = (w.what + 1).min(rest.saturating_sub(TITLE_MIN.max(rest / 2)));
-        let mut title = rest - what;
-        if cols >= super::landed::ROOMY && title > TITLE_CAP {
-            // The title stops; what happened takes the cells it needs.
-            let spare = title - TITLE_CAP;
-            title = TITLE_CAP;
-            what = (what + spare).min(w.what + 1);
-        }
+        let w = self.group_widest.unwrap_or_default();
+        let Grid {
+            title,
+            cols: [what, size, repo, pr],
+        } = columns::fit(
+            cols,
+            cols,
+            // The cursor, the mark and their gap.
+            3,
+            [
+                Col::new(w.what, "WHAT HAPPENED".len(), WHAT_CAP)
+                    .shrinks(WHAT_MIN)
+                    .least(),
+                // The last one: its gap is the title's.
+                w.sizes.col().gap(0).least(),
+                self.widest
+                    .repos
+                    .col("REPO", REPO_W, REPO_MIN)
+                    .least()
+                    .when(!self.one_repo()),
+                Col::new(w.pr.max(1), "PR".len(), 8),
+            ],
+        );
         GroupWidths {
             repo,
             pr,
@@ -1155,19 +1177,18 @@ impl ActivityView {
     fn group_heads(w: GroupWidths, t: &crate::theme::Theme) -> Line<'static> {
         let ell = t.icons.ellipsis;
         let mut text = "   ".to_owned();
-        if w.repo > 0 {
-            text.push_str(&format!("{}  ", fit("REPO", w.repo, ell)));
-        }
-        text.push_str(&format!("{} ", fit("PR", w.pr - 1, ell)));
-        text.push_str(&format!(
-            "{} ",
-            fit("TITLE", w.title.saturating_sub(1), ell)
-        ));
-        if w.what > 0 {
-            text.push_str(&format!("{} ", fit("WHAT HAPPENED", w.what - 1, ell)));
+        for (head, width) in [
+            ("REPO", w.repo),
+            ("PR", w.pr),
+            ("TITLE", w.title),
+            ("WHAT HAPPENED", w.what),
+        ] {
+            if width > 0 {
+                text.push_str(&cell(head, width, ell));
+            }
         }
         if w.size > 0 {
-            text.push_str(&format!("    {} ", right("SIZE", super::feed::SIZE_W, ell)));
+            text.push_str(&right("SIZE", w.size, ell));
         }
         Line::styled(text.trim_end().to_owned(), t.faint)
     }
@@ -1193,10 +1214,8 @@ impl ActivityView {
             },
         ];
         if w.repo > 0 {
-            spans.push(Span::raw(format!(
-                "{}  ",
-                fit(&clean(group.repo()), w.repo, ell)
-            )));
+            let repo = self.widest.repos.cell(group.repo(), w.repo - 1, ell);
+            spans.push(Span::raw(format!("{repo} ")));
         }
         // A PR not known has no number: the ref, and that it is not known.
         if group.pr().is_some() {
@@ -1241,8 +1260,8 @@ impl ActivityView {
         }
         if w.size > 0 {
             let (size, later) = group.size.map_or((None, false), |(s, l)| (Some(s), l));
-            spans.push(Span::raw("    "));
-            spans.extend(super::feed::size(size, later, t));
+            let sizes = self.group_widest.unwrap_or_default().sizes;
+            spans.extend(sizes.spans(size, later, t));
         }
         Line::from(spans)
     }
@@ -1377,94 +1396,81 @@ impl ActivityView {
     }
 
     /// The widths of an event row's columns for `cols` cells (0: not
-    /// shown); the ref takes what is left.
-    /// `one_repo`: the feed reads one repo by name, which the summary
-    /// names: no REPO column, and WHO takes its place (NEX-340).
-    fn widths(cols: usize, widest: Widest, one_repo: bool) -> Widths {
-        let mut repo = if cols >= 60 && !one_repo {
-            widest.repo.min(REPO_W).min(cols / 5)
-        } else {
-            0
-        };
+    /// shown), `columns::fit`. The title takes what is left; with no
+    /// TITLE column, the ref does. `one_repo`: the feed reads one repo by
+    /// name, which the summary names: no REPO column (NEX-340).
+    fn widths(cols: usize, w: &Widest, one_repo: bool) -> Widths {
         let time = if cols >= 35 { 10 } else { 0 };
-        let kind = if cols >= 60 {
-            15
-        } else if cols >= 35 {
-            11
+        let repo = w
+            .repos
+            .col("REPO", REPO_W, REPO_MIN)
+            .least()
+            .when(!one_repo && cols >= 60);
+        let kind = Col::new(w.kind, "KIND".len(), KIND_CAP).gap(1);
+        let kind = if cols < 60 {
+            kind.shrinks(10).least()
         } else {
-            0
+            kind
         };
-        let mut who = if cols >= 100 {
-            17
-        } else if one_repo && cols >= 60 {
-            (widest.who.max("WHO".len()) + 1).min(17)
-        } else {
-            0
-        };
-        let shas = if cols >= 160 { 17 } else { 0 };
-        let links = if cols >= 120 {
-            25
-        } else if cols >= 60 {
-            9
-        } else {
-            0
-        };
-        let size = if cols >= 80 {
-            super::feed::SIZE_W + 4
-        } else {
-            0
-        };
-        let mut links = links;
-        let fixed = |repo: usize, who: usize, links: usize| {
-            time + kind + who + shas + links + size + if repo > 0 { repo + 2 } else { 0 }
-        };
-        let mut rest = cols.saturating_sub(fixed(repo, who, links));
-        let mut title = 0;
-        if cols >= TITLE_FROM && widest.titles > 0 {
-            // The title before the PR column's commit count and the
-            // repo's end (down to `REPO_CUT` cells).
-            let need = REF_MIN + TITLE_MIN;
-            // WHO's blank cells go to the title.
-            who = who.min(widest.who + 1);
-            if cols.saturating_sub(fixed(repo, who, links)) < need && links > 9 {
-                links = 9;
-            }
-            let short = need.saturating_sub(cols.saturating_sub(fixed(repo, who, links)));
-            if short > 0 && repo > 0 {
-                repo -= short.min(repo.saturating_sub(REPO_CUT));
-            }
-            rest = cols.saturating_sub(fixed(repo, who, links));
-            if rest >= need {
-                // The ref takes its widest value, up to half the room.
-                let most = rest - TITLE_MIN.max(rest / 2);
-                let git_ref = (widest.git_ref.max("REF".len()) + 1).clamp(REF_MIN.min(most), most);
-                title = rest - git_ref;
+        let who = Col::new(w.who, "WHO".len(), WHO_CAP).gap(1).least();
+        let shas = Col::fixed(16).gap(1).good().when(cols >= 160);
+        // The last one: its gap is the column's before it.
+        let size = w.sizes.col().gap(0).least().when(cols >= 60);
+        // The PR with how many commits it landed, else its number alone.
+        let links = |widest: usize| Col::new(widest, "PR".len(), LINKS_CAP).gap(1).least();
+        let both = [w.links, w.prs];
+        if cols >= TITLE_FROM && w.titles > 0 {
+            let git_ref = Col::new(w.git_ref, "REF".len(), REF_CAP)
+                .gap(1)
+                .shrinks(REF_MIN);
+            let grid = |l: usize| {
+                columns::fit(
+                    cols,
+                    cols,
+                    time,
+                    [shas, git_ref, repo, who, size, links(l), kind],
+                )
+            };
+            let grids = both.map(grid);
+            let Grid {
+                title,
+                cols: [shas, git_ref, repo, who, size, links, kind],
+            } = whole(grids, columns::TITLE_GOOD);
+            if title >= columns::TITLE_MIN {
+                return Widths {
+                    time,
+                    repo,
+                    kind,
+                    git_ref,
+                    who,
+                    shas,
+                    links,
+                    title,
+                    size,
+                };
             }
         }
-        let mut git_ref = rest - title;
-        if title > 0 {
-            // The title stops at `TITLE_CAP`; the ref, who and the repo
-            // take the cells it leaves, up to their widest values.
-            share_over(
+        // A ref is short: its column needs no more than its widest value
+        // (NEX-283), so the values after it stay near.
+        let rest = columns::Title {
+            good: w.git_ref.clamp("REF".len(), REF_CAP) + 1,
+            least: REF_MIN,
+            cap: TITLE_CAP.min(w.git_ref.max("REF".len()) + 1),
+        };
+        let grid = |l: usize| {
+            columns::fit_for(
                 cols,
-                TITLE_CAP,
-                &mut title,
-                &mut [
-                    (&mut git_ref, widest.git_ref.max("REF".len()) + 1),
-                    (&mut who, widest.who + 1),
-                    (&mut repo, widest.repo),
-                ],
-            );
-        } else {
-            // A ref is short: its column needs no more than its widest
-            // value (NEX-283), so the values after it stay near.
-            share_over(
                 cols,
-                TITLE_CAP.min(widest.git_ref.max("REF".len()) + 1),
-                &mut git_ref,
-                &mut [(&mut who, widest.who + 1), (&mut repo, widest.repo)],
-            );
-        }
+                time,
+                rest,
+                [shas, who, size, repo, links(l), kind],
+            )
+        };
+        let grids = both.map(grid);
+        let Grid {
+            title: git_ref,
+            cols: [shas, who, size, repo, links, kind],
+        } = whole(grids, rest.good);
         Widths {
             time,
             repo,
@@ -1473,7 +1479,7 @@ impl ActivityView {
             who,
             shas,
             links,
-            title,
+            title: 0,
             size,
         }
     }
@@ -1486,10 +1492,8 @@ impl ActivityView {
         if w.time > 0 {
             text.push_str(&format!("   {:<7}", "TIME"));
         }
-        if w.repo > 0 {
-            text.push_str(&format!("{}  ", fit("REPO", w.repo, ell)));
-        }
         for (head, width) in [
+            ("REPO", w.repo),
             ("KIND", w.kind),
             ("REF", w.git_ref),
             ("WHO", w.who),
@@ -1502,7 +1506,7 @@ impl ActivityView {
             }
         }
         if w.size > 0 {
-            text.push_str(&format!("    {} ", right("SIZE", super::feed::SIZE_W, ell)));
+            text.push_str(&right("SIZE", w.size, ell));
         }
         Line::styled(text.trim_end().to_owned(), t.faint)
     }
@@ -1513,6 +1517,7 @@ impl ActivityView {
         ctx: &Ctx<'_>,
         tz: &TimeZone,
         w: Widths,
+        widest: &Widest,
         chosen: bool,
     ) -> Line<'static> {
         let t = ctx.theme;
@@ -1534,14 +1539,6 @@ impl ActivityView {
             (None, None) => String::new(),
         };
         let (who, who_style) = who_of(e, t);
-        // Its PR and how many commits it landed, when known (NEX-162).
-        let mut links = Vec::new();
-        if let Some(n) = r.pr {
-            links.push(format!("#{n}"));
-        }
-        if let Some(n) = r.commits {
-            links.push(count(n, "commit", "commits"));
-        }
         let (repo_w, time_w, kind_w, who_w, shas_w, links_w, size_w, ref_w) = (
             w.repo, w.time, w.kind, w.who, w.shas, w.links, w.size, w.git_ref,
         );
@@ -1563,10 +1560,8 @@ impl ActivityView {
             spans.push(Span::styled(format!("{time}  "), t.muted));
         }
         if repo_w > 0 {
-            spans.push(Span::raw(format!(
-                "{}  ",
-                fit(&r.repo, repo_w, t.icons.ellipsis)
-            )));
+            let repo = widest.repos.cell(&r.repo, repo_w - 1, t.icons.ellipsis);
+            spans.push(Span::raw(format!("{repo} ")));
         }
         if kind_w > 0 {
             spans.push(Span::styled(
@@ -1605,7 +1600,7 @@ impl ActivityView {
             ));
         }
         if links_w > 0 {
-            let mut text = links.join(" · ");
+            let mut text = links_of(r);
             // Keep a whole fact. The selected row's footer has every link.
             if width(&text) > links_w - 1 {
                 text = r.pr.map_or(String::new(), |n| format!("#{n}"));
@@ -1630,49 +1625,94 @@ impl ActivityView {
         // The PR's size under the SIZE head; `?` also when the PR is not
         // known, as Enter says (NEX-280): `None` is not "no PR".
         if size_w > 0 {
-            spans.push(Span::raw("    "));
-            spans.extend(super::feed::size(r.pr.and(r.pr_size), r.pr_size_later, t));
+            spans.extend(widest.sizes.spans(r.pr.and(r.pr_size), r.pr_size_later, t));
             spans.push(Span::raw(" "));
         }
         Line::from(spans)
     }
 }
 
-/// The widest value of each column that grows on a wide terminal,
-/// measured when a feed arrives (NEX-283): never in `render`.
-#[derive(Debug, Clone, Copy, Default)]
+/// The widest value of each column, measured when a feed arrives
+/// (NEX-283, #643): never in `render`.
+#[derive(Debug, Clone, Default)]
 struct Widest {
-    repo: usize,
+    repos: Repos,
+    kind: usize,
     git_ref: usize,
     who: usize,
+    /// The PR with its commits (`links_of`), and its number alone.
+    links: usize,
+    prs: usize,
+    sizes: Sizes,
     /// Some row has a PR title: 0 or 1, as no title is ever measured.
     titles: usize,
 }
 
 impl Widest {
     fn of(feed: &Feed) -> Self {
-        let mut w = Self::default();
+        let mut w = Self {
+            repos: Repos::of(feed.rows.iter().map(|r| r.repo.as_str())),
+            ..Self::default()
+        };
         for r in &feed.rows {
-            w.repo = w.repo.max(r.repo.chars().count());
-            w.git_ref = w.git_ref.max(width(&clean(&ref_name(&r.event.git_ref))));
+            w.kind = w.kind.max(kind_width(&r.event.kind));
+            w.git_ref = w.git_ref.max(columns::cells(&ref_name(&r.event.git_ref)));
             w.who = w.who.max(who_width(&r.event));
+            w.links = w.links.max(width(&links_of(r)));
+            w.prs = w.prs.max(r.pr.map_or(0, columns::number));
+            if let Some(s) = r.pr.and(r.pr_size) {
+                w.sizes.add(s);
+            }
             if title_of(r).is_some() {
                 w.titles = 1;
             }
         }
+        // A row with no PR can have commits.
+        w.prs = w.prs.max(if w.links > 0 { 2 } else { 0 });
         w
     }
 }
+
+/// The first of `grids`, when its title has `good` cells and no more
+/// columns show in the second.
+fn whole<const N: usize>(grids: [Grid<N>; 2], good: usize) -> Grid<N> {
+    let shown = |g: &Grid<N>| g.cols.iter().filter(|w| **w > 0).count();
+    let [a, b] = grids;
+    if a.title >= good && shown(&a) >= shown(&b) {
+        a
+    } else {
+        b
+    }
+}
+
+/// An event's PR and how many commits it landed, when known (NEX-162).
+fn links_of(r: &FeedRow) -> String {
+    let mut links = Vec::new();
+    if let Some(n) = r.pr {
+        links.push(format!("#{n}"));
+    }
+    if let Some(n) = r.commits {
+        links.push(count(n, "commit", "commits"));
+    }
+    links.join(" · ")
+}
+
+/// The most cells of KIND, REF, WHO and PR, and of WHAT HAPPENED, before
+/// the title has cells to spare.
+const KIND_CAP: usize = 14;
+const REF_CAP: usize = 32;
+const WHO_CAP: usize = 16;
+const LINKS_CAP: usize = 24;
+const WHAT_CAP: usize = 48;
+/// WHAT HAPPENED gives its cells over this many to a short title.
+const WHAT_MIN: usize = 16;
 
 /// From this width the Events tab has a TITLE column (NEX-339, founder
 /// 2026-11-10), when the ref keeps `REF_MIN` and the title `TITLE_MIN`.
 const TITLE_FROM: usize = 100;
 
 /// The fewest cells the ref keeps beside a TITLE column.
-const REF_MIN: usize = 8;
-
-/// The fewest cells the repo keeps when it gives way to a TITLE column.
-const REPO_CUT: usize = 12;
+const REF_MIN: usize = 10;
 
 /// The PR's title as an event row shows it: only with its PR known.
 fn title_of(r: &FeedRow) -> Option<&str> {
@@ -1683,6 +1723,17 @@ fn title_of(r: &FeedRow) -> Option<&str> {
 /// PR's title in the ref's cell when no TITLE column shows (NEX-339).
 fn is_merge(kind: &str) -> bool {
     matches!(kind, "pr_merge" | "merge_queue_merge")
+}
+
+/// The cells of an event's kind as its row says it (`kind_word`).
+fn kind_width(kind: &str) -> usize {
+    match kind {
+        "pr_merge" => "merged".len(),
+        "merge_queue_merge" => "merged (queue)".len(),
+        "branch_creation" => "new branch".len(),
+        "branch_deletion" => "deleted branch".len(),
+        other => columns::cells(other),
+    }
 }
 
 /// An event's kind as its row says it, in its tone.
@@ -1883,7 +1934,7 @@ fn who_of(e: &EventRecord, t: &crate::theme::Theme) -> (String, Style) {
 /// The width of `who_of`'s text.
 fn who_width(e: &EventRecord) -> usize {
     let login = actor_login(e.actor_login.as_deref(), e.actor_kind);
-    width(&super::text::author_label(login, e.actor_kind).0)
+    columns::author_width(login, e.actor_kind)
 }
 
 /// Who acted, in a line of text: `dependabot (bot)`.
@@ -2446,6 +2497,7 @@ impl Component for ActivityView {
                 self.feed = Some((**feed).clone());
                 self.read_under = self.scope.clone();
                 self.widest = Widest::of(feed);
+                self.group_widest = None;
                 self.error = None;
                 self.build(Gone::Place);
             }
@@ -2652,7 +2704,7 @@ impl Component for ActivityView {
             return;
         }
         let t = ctx.theme;
-        let w = Self::widths(cols, self.widest, self.one_repo());
+        let w = Self::widths(cols, &self.widest, self.one_repo());
         let gw = self.group_widths(cols);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
@@ -2678,9 +2730,12 @@ impl Component for ActivityView {
                 ),
                 Row::Event(i) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
-                    Self::event_line(&feed.rows[*i], ctx, &self.tz, w, true).style(t.selected)
+                    Self::event_line(&feed.rows[*i], ctx, &self.tz, w, &self.widest, true)
+                        .style(t.selected)
                 }
-                Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, w, false),
+                Row::Event(i) => {
+                    Self::event_line(&feed.rows[*i], ctx, &self.tz, w, &self.widest, false)
+                }
                 Row::Group(g) if at == self.list.at() => {
                     ctx.select_row(body, at - top);
                     self.group_line(*g, ctx, gw, true).style(t.selected)
