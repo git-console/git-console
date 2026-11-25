@@ -25,10 +25,15 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 89 (NEX-304): no failed jobs on a run. The other `UNDO_`
+/// texts undo it too, as for `UNDO_85`.
+const UNDO_89: &str = "ALTER TABLE workflow_runs DROP COLUMN failed_jobs;";
+
 /// Undoes step 88 (#661): no state read alone. Run it first in a test
 /// that sets `user_version` to 87. The other `UNDO_` texts undo it too,
 /// as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -39,6 +44,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -50,6 +56,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -64,6 +71,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_85: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -77,6 +85,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN 
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -92,6 +101,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -109,6 +119,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -127,6 +138,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -145,6 +157,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -165,6 +178,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -186,6 +200,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -211,6 +226,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -262,6 +278,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -321,6 +338,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 DROP INDEX pr_state_due;
 ALTER TABLE pull_requests DROP COLUMN state_fetched;
 ALTER TABLE pull_requests DROP COLUMN state_next_ms;
@@ -13013,6 +13031,212 @@ mod flow_rows {
         assert_eq!(got.ci, feed.rows[0].ci);
         assert_eq!(got.landed_at_ms, Some(feed.rows[0].landed_at_ms));
         assert_eq!(got.headline, Some(feed.rows[0].headline.clone()));
+    }
+
+    fn failed_job(id: u64, conclusion: &str) -> crate::rerun::JobInfo {
+        crate::rerun::JobInfo {
+            id,
+            name: format!("job {id}"),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            started_at_ms: Some(T),
+            completed_at_ms: Some(T + 60_000),
+        }
+    }
+
+    /// NEX-304: the failed jobs of a run's stored attempt come with its
+    /// landing, in the host's order. Not read is not "none failed", and
+    /// neither is "no job ran". A failed sync leaves them; a new attempt
+    /// takes them away, since they are another attempt's.
+    #[tokio::test]
+    async fn a_runs_failed_jobs_hold_for_their_attempt() {
+        let (_dir, cache) = setup(
+            "run-failed-jobs",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        let runs = vec![
+            run(1, 1, "Tests", 'a', "failure", 1),
+            run(2, 2, "Lint", 'a', "failure", 1),
+            run(3, 3, "Docs", 'a', "failure", 1),
+        ];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let read = || cache.landing_runs("org/repo1".into(), oid('a'));
+        assert_eq!(read().await.unwrap().jobs, []);
+        let store = |run: u64, attempt: u32, jobs: Vec<crate::rerun::JobInfo>| {
+            cache.record_run_jobs("org/repo1".into(), run, attempt, Arc::new(jobs))
+        };
+        let (b, a) = (failed_job(12, "failure"), failed_job(11, "timed_out"));
+        let all = vec![b.clone(), failed_job(13, "success"), a.clone()];
+        assert!(store(1, 1, all.clone()).await.unwrap());
+        assert!(store(2, 1, vec![]).await.unwrap());
+        let got = read().await.unwrap();
+        let tests = got.jobs_of(1).unwrap();
+        assert_eq!((tests.total, &tests.failed), (3, &vec![b, a]));
+        let lint = got.jobs_of(2).unwrap();
+        assert_eq!((lint.total, lint.failed.len()), (0, 0));
+        assert_eq!(got.jobs_of(3), None, "not read");
+        // Another attempt's jobs, another repo's, and a run ngt does not
+        // hold: nothing is stored.
+        let before = got;
+        assert!(!store(3, 2, all.clone()).await.unwrap());
+        assert!(!store(9, 1, all.clone()).await.unwrap());
+        let other = cache.record_run_jobs("org/repo2".into(), 3, 1, Arc::new(all.clone()));
+        assert!(!other.await.unwrap());
+        cache
+            .record_landed_failure(1, T + 1, "HTTP 403".into())
+            .await
+            .unwrap();
+        assert_eq!(read().await.unwrap().jobs, before.jobs);
+        // The same attempt read again keeps them; the next one does not.
+        let again = |attempt| {
+            let mut r = run(1, 1, "Tests", 'a', "failure", attempt);
+            r.updated_at_ms = Some(T + 90_000);
+            landed(vec![], &[], vec![r])
+        };
+        cache.record_landed(again(1), T + 2, T + 2).await.unwrap();
+        assert_eq!(read().await.unwrap().jobs, before.jobs);
+        cache.record_landed(again(2), T + 3, T + 3).await.unwrap();
+        let got = read().await.unwrap();
+        assert_eq!(got.jobs_of(1), None, "another attempt's jobs");
+        assert_eq!(got.jobs_of(2), before.jobs_of(2));
+    }
+
+    /// NEX-304: a push run that did not start has no job (microsoft/vscode
+    /// 39774020435). That its jobs are read changes no count: its landing
+    /// is still red, and the window's count says the same. A cancelled run
+    /// with no job is still no run.
+    #[tokio::test]
+    async fn stored_jobs_of_a_run_that_did_not_start_keep_its_landing_red() {
+        use crate::landed::{Ci, Filter};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "run-jobs-startup",
+            vec![ev(1, "push", main, 'a'), ev(2, "push", main, 'b')],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'a', 0, PrLink::None, None),
+            commit(2, 'b', 0, PrLink::None, None),
+        ];
+        let runs = vec![
+            run(1, 1, "Tests", 'a', "startup_failure", 1),
+            run(2, 1, "Tests", 'b', "failure", 1),
+        ];
+        // GitHub's rollup is not read: the runs alone say that it failed.
+        let mut stored = landed(commits, &[1, 2], runs);
+        stored.rollups = Default::default();
+        cache.record_landed(stored, T, T).await.unwrap();
+        let feed = || cache.landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true);
+        let before = feed().await.unwrap();
+        assert_eq!((before.failed, before.rows.len()), (2, 2));
+        assert!(before.rows.iter().all(|r| r.ci == Ci::Fail));
+        for id in [1, 2] {
+            let none = Arc::new(vec![]);
+            let stored = cache.record_run_jobs("org/repo1".into(), id, 1, none);
+            assert!(stored.await.unwrap());
+        }
+        let after = feed().await.unwrap();
+        assert_eq!(after.failed, before.failed);
+        assert_eq!(after.rows, before.rows);
+    }
+
+    /// NEX-304: a list with a job that has not ended is not final, also
+    /// when the run ended.
+    #[tokio::test]
+    async fn a_list_with_a_running_job_is_not_stored() {
+        let (_dir, cache) = setup(
+            "run-jobs-one-running",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        let runs = vec![run(1, 1, "Tests", 'a', "failure", 1)];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let held = |repo: &str, run| cache.run_attempt(repo.into(), run);
+        assert_eq!(held("org/repo1", 1).await.unwrap(), Some((1, true)));
+        assert_eq!(held("org/repo1", 9).await.unwrap(), None, "no such run");
+        assert_eq!(held("org/repo2", 1).await.unwrap(), None, "another repo's");
+        let mut running = failed_job(12, "failure");
+        running.status = "in_progress".into();
+        running.conclusion = None;
+        let jobs = Arc::new(vec![failed_job(11, "failure"), running]);
+        let stored = cache.record_run_jobs("org/repo1".into(), 1, 1, jobs);
+        assert!(!stored.await.unwrap());
+        let got = cache.landing_runs("org/repo1".into(), oid('a')).await;
+        assert_eq!(got.unwrap().jobs, []);
+    }
+
+    /// NEX-304: the jobs of a run that still runs can change, so they are
+    /// not stored, and the database refuses them too.
+    #[tokio::test]
+    async fn a_running_runs_jobs_are_not_stored() {
+        let (_dir, cache) = setup(
+            "run-jobs-running",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let mut running = run(1, 1, "Tests", 'a', "success", 1);
+        running.status = "in_progress".into();
+        running.conclusion = None;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        let runs = vec![running, run(2, 2, "Lint", 'a', "failure", 1)];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let jobs = Arc::new(vec![failed_job(11, "failure")]);
+        let stored = cache.record_run_jobs("org/repo1".into(), 1, 1, jobs);
+        assert!(!stored.await.unwrap());
+        let got = cache.landing_runs("org/repo1".into(), oid('a')).await;
+        assert_eq!(got.unwrap().jobs, []);
+        let conn = Connection::open(cache.path()).unwrap();
+        for bad in [
+            "UPDATE workflow_runs SET jobs = 1, failed_jobs = '[]' WHERE run_id = 1",
+            "UPDATE workflow_runs SET jobs = NULL, failed_jobs = '[]' WHERE run_id = 2",
+            "UPDATE workflow_runs SET jobs = 1, failed_jobs = '{}' WHERE run_id = 2",
+            "UPDATE workflow_runs SET jobs = 1, failed_jobs = 'x' WHERE run_id = 2",
+        ] {
+            assert!(conn.execute_batch(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Step 89 (NEX-304) upgrades a cache in place: the runs stay, and
+    /// their jobs are not read.
+    #[tokio::test]
+    async fn step_89_upgrades_in_place() {
+        let (dir, cache) = setup(
+            "run-jobs-upgrade",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        let runs = vec![run(1, 1, "Tests", 'a', "failure", 1)];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let before = cache
+            .landing_runs("org/repo1".into(), oid('a'))
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_89).unwrap();
+        conn.execute_batch("PRAGMA user_version = 88;").unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let got = cache.landing_runs("org/repo1".into(), oid('a')).await;
+        assert_eq!(got.unwrap(), before);
     }
 
     /// NEX-290: no stored run says what is known. A runs list that does

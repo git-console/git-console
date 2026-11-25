@@ -6862,11 +6862,12 @@ mod actions {
             serde_json::from_str(include_str!("fixtures/run_jobs_cli_cli.json")).unwrap();
         server
             .mock_async(|when, then| {
-                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs");
                 then.status(200).json_body(answer);
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs.len(), 6);
@@ -6889,14 +6890,15 @@ mod actions {
         let (server, client) = client().await;
         server
             .mock_async(|when, then| {
-                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs");
                 then.status(200).json_body(json!({ "jobs": [
                     { "id": 7, "name": "test", "status": "in_progress", "conclusion": null,
                       "started_at": "soon", "completed_at": null }
                 ] }));
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs[0].id, 7);
@@ -6907,13 +6909,14 @@ mod actions {
         server.reset_async().await;
         server
             .mock_async(|when, then| {
-                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs");
                 then.status(200).json_body(json!({ "jobs": [
                     { "id": 7, "name": "test", "conclusion": "failure" }
                 ] }));
             })
             .await;
-        let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+        let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host, "{err}");
@@ -6932,7 +6935,7 @@ mod actions {
         let mock1 = server
             .mock_async(|when, then| {
                 when.method("GET")
-                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs")
                     .query_param("page", "1");
                 then.and(jobs_page(&server, Value::Array(green), true));
             })
@@ -6940,12 +6943,12 @@ mod actions {
         let mock2 = server
             .mock_async(|when, then| {
                 when.method("GET")
-                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs")
                     .query_param("page", "2");
                 then.and(jobs_page(&server, json!([job(101, "failure")]), false));
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs.len(), 101);
@@ -6997,7 +7000,8 @@ mod actions {
             let server = MockServer::start_async().await;
             server
                 .mock_async(|when, then| {
-                    when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                    when.method("GET")
+                        .path("/repos/o/r/actions/runs/42/attempts/3/jobs");
                     then.and(send);
                 })
                 .await;
@@ -7010,7 +7014,7 @@ mod actions {
                 },
             )
             .unwrap();
-            let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
                 .await
                 .unwrap_err();
             assert_eq!(err.code(), code, "{name}: {err}");
@@ -7021,7 +7025,7 @@ mod actions {
         server
             .mock_async(|when, then| {
                 when.method("GET")
-                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs")
                     .query_param("page", "1");
                 then.and(jobs_page(&server, json!([job]), true));
             })
@@ -7029,12 +7033,12 @@ mod actions {
         server
             .mock_async(|when, then| {
                 when.method("GET")
-                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .path("/repos/o/r/actions/runs/42/attempts/3/jobs")
                     .query_param("page", "2");
                 then.status(429).header("retry-after", "60");
             })
             .await;
-        let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+        let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::RateLimited, "partial page: {err}");

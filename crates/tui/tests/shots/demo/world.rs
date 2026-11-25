@@ -1844,10 +1844,24 @@ pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
         .unwrap_or_else(|| panic!("{oid} is not a landing of the world"));
     let row = landed_row(landing);
     assert_eq!(row.repo, repo, "{oid} landed in another repo");
+    let runs = workflow_runs(landing);
+    // The failing runs' jobs are stored (NEX-304).
+    let stored = runs
+        .iter()
+        .filter(|r| r.outcome() == ngt_core::checks::Outcome::Failed)
+        .map(|r| {
+            let jobs = jobs(r.run_id);
+            ngt_core::landed::RunJobs {
+                run_id: r.run_id,
+                total: jobs.len() as u64,
+                failed: jobs.into_iter().filter(|j| j.failed()).collect(),
+            }
+        })
+        .collect();
     ngt_core::landed::LandingRuns {
         repo: repo.into(),
         oid: oid.into(),
-        runs: workflow_runs(landing),
+        runs,
         replaced: 0,
         ci: row.ci,
         landed_at_ms: Some(row.landed_at_ms),
@@ -1858,6 +1872,7 @@ pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
         sync_failed: false,
         failed_checks: vec![],
         ci_on: None,
+        jobs: stored,
     }
 }
 

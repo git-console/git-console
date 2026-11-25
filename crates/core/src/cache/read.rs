@@ -6950,6 +6950,51 @@ fn stored_commit_runs(
     .map_err(|e| Error::cache("read landing run", e))
 }
 
+/// The attempt of a run the cache holds, and whether it ended (NEX-304).
+pub(super) fn run_attempt(
+    conn: &Connection,
+    full_name: &str,
+    run_id: u64,
+) -> Result<Option<(u32, bool)>> {
+    conn.query_row(
+        "SELECT attempt, status = 'completed' FROM workflow_runs
+         WHERE run_id = ?1
+           AND repo_db_id = (SELECT repo_db_id FROM repos WHERE full_name = ?2)",
+        params![run_id as i64, full_name],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| Error::cache("read a run's attempt", e))
+}
+
+/// The jobs stored of these runs (NEX-304).
+fn stored_run_jobs(
+    conn: &Connection,
+    runs: &[crate::landed::WorkflowRun],
+) -> Result<Vec<crate::landed::RunJobs>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT jobs, failed_jobs FROM workflow_runs
+             WHERE run_id = ?1 AND failed_jobs IS NOT NULL",
+        )
+        .map_err(|e| Error::cache("prepare run jobs", e))?;
+    let mut out = Vec::new();
+    for r in runs {
+        let stored: Option<(i64, String)> = stmt
+            .query_row([r.run_id as i64], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+            .map_err(|e| Error::cache("read run jobs", e))?;
+        if let Some((total, json)) = stored {
+            out.push(crate::landed::RunJobs {
+                run_id: r.run_id,
+                total: total as u64,
+                failed: serde_json::from_str(&json).map_err(|_| corrupt("failed jobs", &json))?,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// A commit's stored facts in one transaction. A missing landing keeps
 /// CI unknown; a landing uses the feed's completeness and CI rules.
 pub(super) fn landing_runs(
@@ -7079,6 +7124,7 @@ pub(super) fn landing_runs(
             repo,
             oid,
             replaced: stored.len() - runs.len(),
+            jobs: stored_run_jobs(&tx, &runs)?,
             runs,
             ci: Ci::Unknown,
             landed_at_ms: None,
@@ -7140,6 +7186,7 @@ pub(super) fn landing_runs(
         replaced: stored.len() - runs.len(),
         repo,
         oid,
+        jobs: stored_run_jobs(&tx, &runs)?,
         runs,
         ci,
         landed_at_ms: Some(at),
@@ -7976,7 +8023,7 @@ fn failed_ci() -> String {
             "EXISTS (
     SELECT 1 FROM workflow_runs w
     WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = {ON}
-      AND {ended} AND w.jobs IS NOT 0
+      AND {ended}
       AND NOT EXISTS (
         SELECT 1 FROM workflow_runs v
         WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
@@ -7987,7 +8034,8 @@ fn failed_ci() -> String {
         )
     };
     let failed = newest("w.conclusion IN ('failure', 'timed_out', 'startup_failure')");
-    let cancelled = newest("w.conclusion = 'cancelled'");
+    // A failed run with no job failed all the same: a bad workflow file.
+    let cancelled = newest("w.conclusion = 'cancelled' AND w.jobs IS NOT 0");
     format!(
         "({failed} OR EXISTS (
     SELECT 1 FROM landed_commits u

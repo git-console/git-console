@@ -592,16 +592,20 @@ pub enum Update {
         oid: String,
         message: String,
     },
-    /// The jobs of a run's latest attempt (NEX-290), named by the run.
+    /// The jobs of a run's attempt (NEX-290), named by both, and whether
+    /// the cache holds them now, or why not (NEX-304).
     RunJobs {
         repo: String,
         run_id: u64,
+        attempt: u32,
         jobs: std::sync::Arc<Vec<crate::rerun::JobInfo>>,
+        list: crate::rerun::JobList,
     },
-    /// Reading a run's jobs failed. Nothing is stored.
+    /// Reading the jobs of a run's attempt failed. Nothing is stored.
     RunJobsFailed {
         repo: String,
         run_id: u64,
+        attempt: u32,
         message: String,
     },
     /// The PRs a search found (NEX-32), for the query sent as `seq`.
@@ -1158,10 +1162,17 @@ pub enum Command {
     /// The stored runs of one landing (NEX-290): only the cache, never
     /// the host. Answered with `LandingRuns` or `LandingRunsFailed`.
     LandingRuns { repo: String, oid: String },
-    /// Read the jobs of a run's latest attempt from the host (NEX-290),
-    /// in the user's lane. Not stored. Answered with `RunJobs` or
-    /// `RunJobsFailed`; a newer request replaces one still running.
-    RunJobs { repo: String, run_id: u64 },
+    /// Read the jobs of one attempt of a run from the host (NEX-290), and
+    /// store the failed ones when they are final (NEX-304). `open`: the
+    /// user waits for them, in the user's lane; else the view reads ahead,
+    /// in the background. Answered with `RunJobs` or `RunJobsFailed`; a
+    /// newer request replaces one still running.
+    RunJobs {
+        repo: String,
+        run_id: u64,
+        attempt: u32,
+        open: bool,
+    },
     /// `:next` (NEX-64): send the queue as stored; then, when `sync` or a
     /// built-in search is due for a focused refresh, sync the searches
     /// and my PRs' details, and send it again. Answered with `Next`.
@@ -2764,7 +2775,15 @@ enum Done<P> {
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
     /// A run's jobs read (NEX-290): the repo, the run, and the result.
-    Jobs(String, u64, Result<Vec<crate::rerun::JobInfo>>),
+    Jobs(
+        String,
+        u64,
+        u32,
+        Result<(
+            std::sync::Arc<Vec<crate::rerun::JobInfo>>,
+            crate::rerun::JobList,
+        )>,
+    ),
     /// A file's text for the lines around its hunks (NEX-206).
     Context(PrId, String, Result<(String, crate::diff::FileText)>),
     /// A search, and the cache of the account it read.
@@ -2907,6 +2926,37 @@ async fn colour_files<P: Provider + Send + Sync>(
     .await
     .map_err(|e| Error::stopped("the colour worker", &e))?;
     Ok(Coloured { head_oid, files })
+}
+
+/// The jobs of one attempt of a run from the host, stored when they are
+/// final (NEX-304). A list read while the run runs can lack jobs, also
+/// when a sync ends the run before it comes.
+async fn run_jobs<P: Provider>(
+    provider: &P,
+    cache: Option<Cache>,
+    repo: &str,
+    run_id: u64,
+    attempt: u32,
+) -> Result<(Arc<Vec<crate::rerun::JobInfo>>, crate::rerun::JobList)> {
+    use crate::rerun::JobList;
+    let held = async || match &cache {
+        Some(c) => c.run_attempt(repo.to_owned(), run_id).await,
+        None => Ok(None),
+    };
+    let ended = held().await? == Some((attempt, true));
+    let jobs = Arc::new(provider.run_jobs(repo, run_id, attempt).await?);
+    if let Some(c) = cache.as_ref().filter(|_| ended)
+        && c.record_run_jobs(repo.to_owned(), run_id, attempt, jobs.clone())
+            .await?
+    {
+        return Ok((jobs, JobList::Final));
+    }
+    let list = match held().await? {
+        Some((now, _)) if now != attempt => JobList::OtherAttempt,
+        Some((_, false)) => JobList::Running,
+        _ => JobList::NotFinal,
+    };
+    Ok((jobs, list))
 }
 
 /// The text of `path` at the head of the stored diff of `id` (NEX-206),
@@ -8963,27 +9013,35 @@ pub async fn run<P, C, F>(
                         s.send(Update::LandingRunsFailed { repo, oid, message: "no account yet".into() }).await
                     } else { true }
                 },
-                Some(Command::RunJobs { repo, run_id }) => match s.provider.clone() {
+                Some(Command::RunJobs { repo, run_id, attempt, open }) => match s.provider.clone() {
                     Some(provider) => {
+                        let cache = s.shown.as_ref().map(|(cache, _)| cache.clone());
+                        let clock = s.clock;
                         // A newer request replaces one still running.
-                        // The user waits for the jobs (NEX-154).
-                        let (shown, clock) = (s.shown.clone(), s.clock);
-                        jobs_pending = Some(Box::pin(as_user(async move {
+                        let work = async move {
                             let result = async {
-                                if let Some((cache, _)) = &shown {
+                                if let Some(cache) = &cache {
                                     crate::events::not_held(cache, clock).await?;
                                 }
-                                provider.run_jobs(&repo, run_id).await
+                                run_jobs(provider.as_ref(), cache, &repo, run_id, attempt).await
                             }
                             .await;
-                            Done::Jobs(repo, run_id, result)
-                        })));
+                            Done::Jobs(repo, run_id, attempt, result)
+                        };
+                        // The user waits for the jobs (NEX-154), or the
+                        // view reads ahead.
+                        jobs_pending = Some(if open {
+                            Box::pin(as_user(work))
+                        } else {
+                            Box::pin(work)
+                        });
                         true
                     }
                     None => {
                         s.send(Update::RunJobsFailed {
                             repo,
                             run_id,
+                            attempt,
                             message: "not connected to the host".into(),
                         })
                         .await
@@ -9747,12 +9805,12 @@ pub async fn run<P, C, F>(
             done = async { jobs_pending.as_mut().expect("guarded").await }, if jobs_pending.is_some() => {
                 jobs_pending = None;
                 match done {
-                    Done::Jobs(repo, run_id, Ok(jobs)) => {
-                        s.send(Update::RunJobs { repo, run_id, jobs: std::sync::Arc::new(jobs) }).await
+                    Done::Jobs(repo, run_id, attempt, Ok((jobs, list))) => {
+                        s.send(Update::RunJobs { repo, run_id, attempt, jobs, list }).await
                     }
-                    Done::Jobs(repo, run_id, Err(e)) => {
+                    Done::Jobs(repo, run_id, attempt, Err(e)) => {
                         let message = logged("reading a run's jobs failed", &e);
-                        s.send(Update::RunJobsFailed { repo, run_id, message }).await
+                        s.send(Update::RunJobsFailed { repo, run_id, attempt, message }).await
                     }
                     _ => unreachable!("only jobs run here"),
                 }

@@ -102,19 +102,21 @@ fn too_many(client: &Client, what: &str) -> Error {
     }
 }
 
-/// The latest attempt's jobs, from every page: a failure can be on page
-/// two (NEX-127). A page that fails fails the read.
+/// A run's jobs, from every page: a failure can be on page two (NEX-127).
+/// A page that fails fails the read. `list` is the path below the run, up
+/// to its query.
 async fn job_pages<T: DeserializeOwned>(
     client: &Client,
     full_name: &str,
     run_id: u64,
+    list: &str,
 ) -> Result<Vec<T>> {
     let name = checked_name(full_name)?;
     let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let (jobs, next) = client
             .rest_get::<Jobs<T>>(&format!(
-                "/repos/{name}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}"
+                "/repos/{name}/actions/runs/{run_id}/{list}per_page=100&page={page}"
             ))
             .await?;
         all.extend(jobs.jobs);
@@ -127,7 +129,7 @@ async fn job_pages<T: DeserializeOwned>(
 
 /// The names of the latest attempt's jobs that did not pass.
 pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<String>> {
-    let jobs: Vec<JobState> = job_pages(client, full_name, run_id).await?;
+    let jobs: Vec<JobState> = job_pages(client, full_name, run_id, "jobs?filter=latest&").await?;
     Ok(jobs
         .into_iter()
         .filter(|j| did_not_pass(j.conclusion.as_deref()))
@@ -135,11 +137,18 @@ pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Resul
         .collect())
 }
 
-/// The latest attempt's jobs (NEX-290). A job with no ID or status is an
+/// One attempt's jobs (NEX-290), never "the latest": ngt shows them under
+/// the attempt it stored (NEX-304). A job with no ID or status is an
 /// answer ngt cannot judge: it fails the read. A time that does not
 /// parse is `None`: the host did not say.
-pub async fn run_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<JobInfo>> {
-    let rows: Vec<JobRow> = job_pages(client, full_name, run_id).await?;
+pub async fn run_jobs(
+    client: &Client,
+    full_name: &str,
+    run_id: u64,
+    attempt: u32,
+) -> Result<Vec<JobInfo>> {
+    let list = format!("attempts/{attempt}/jobs?");
+    let rows: Vec<JobRow> = job_pages(client, full_name, run_id, &list).await?;
     rows.into_iter()
         .map(|j| {
             let time = |t: Option<&str>| t.and_then(parse_ms);

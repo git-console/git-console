@@ -1348,7 +1348,7 @@ fn cases() -> Vec<Case> {
         Case {
             fixtures: &["run_jobs_cli_cli.json"],
             replay: Replay::Rest(
-                "/repos/cli/cli/actions/runs/41720844033/jobs?filter=latest&per_page=100&page=1",
+                "/repos/cli/cli/actions/runs/41720844033/attempts/1/jobs?per_page=100&page=1",
             ),
         },
         // NEX-81. GitHub deletes check runs after the repo's retention

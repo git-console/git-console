@@ -2542,6 +2542,17 @@ ALTER TABLE pull_requests ADD COLUMN state_fetched TEXT
 CREATE INDEX pr_state_due ON pull_requests (state_next_ms, fetched_at_ms DESC)
   WHERE state <> 'merged';
 "#,
+    // Step 89 (NEX-304): the failed jobs of a run's stored attempt, as a
+    // JSON array of `rerun::JobInfo` in the host's order, host text. Only
+    // of an attempt that ended, with its job count in `jobs`: they do not
+    // change. `[]`: none failed. NULL: not read. A new attempt sets it to
+    // NULL.
+    r#"
+ALTER TABLE workflow_runs ADD COLUMN failed_jobs TEXT
+  CHECK (failed_jobs IS NULL
+         OR (status = 'completed' AND jobs IS NOT NULL AND json_valid(failed_jobs)
+             AND json_type(failed_jobs) = 'array'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

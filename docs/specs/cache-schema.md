@@ -2332,7 +2332,8 @@ only when the stored field of its own direction is 0.
       landing says "passed on retry" (uv f4dc197fe). An attempt GitHub no
       longer has (404) counts as read, with nothing failed. A failed read
       leaves the rest for the next sync.
-    - `workflow_runs.jobs` is the job count of the stored attempt of a
+    - `workflow_runs.jobs` is the job count of the stored attempt, of a
+      run whose failed jobs are stored (rule 89) and of a
       cancelled run, read once (`attempts/{n}/jobs?per_page=1`, about
       2 KB), at most 20 a repo a sync. A run GitHub deleted (404) keeps
       NULL, and the runs after it are still read. A new attempt sets it
@@ -3223,7 +3224,23 @@ No CLI or MCP command starts this optional work.
       host's: a PR that ended since its fetch is "changed since".
     - Alerts, snoozes, change tints and `:next` read sections; the pass
       reads only PRs outside them, and moves none of their facts.
-
+89. The failed jobs of a run (schema step 89, NEX-304).
+    - `workflow_runs.failed_jobs`: the failed jobs of the stored attempt
+      (`attempts/{n}/jobs`, every page), as a JSON array in the host's
+      order: `{id, name, status, conclusion, started_at_ms,
+      completed_at_ms}`, host text, NULL where the host said nothing.
+      `[]`: none failed. NULL: not read. `jobs` is written with it.
+    - Stored only for the attempt the row holds, only when the row said
+      that it ended before the jobs were asked for, and only when each job
+      ended: the jobs then do not change, and none is missing. A sync that
+      ends the run while they are read changes nothing. The database
+      refuses them on a run that has not ended. A run whose jobs are
+      stored is not asked again. A new attempt sets both to NULL. A failed read, or
+      part of a list, stores nothing.
+    - A job failed when its conclusion is `failure`, `timed_out` or
+      `startup_failure`, as a run fails.
+    - `jobs` 0 takes only a cancelled run out of a landing's CI and the
+      window's counts (rule 64). A failed run with no job failed.
 
 ## Tests the implementation must have
 

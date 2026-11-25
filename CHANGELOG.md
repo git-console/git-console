@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A landing's runs show the failing jobs of each failing run as rows
+  under it, and Enter on one opens its log (NEX-304). In that log `}` and
+  `{` go to the run's next failing job and the one before, and the head
+  says which one it is (`failing job 2 of 3`). The jobs of an attempt that
+  ended are read once and kept in the cache; jobs not read yet say so.
 - `Q` opens `:next` and `M` the CI board, from every view where `I`, `L`
   and `A` open theirs (NEX-441).
 - The palette's GO TO lists the places first: pull requests, next,

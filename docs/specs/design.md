@@ -817,10 +817,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     a1b2c3d Fix the header · org/web-app
     RUNS 1 failing, 2 passing
 
-      RUN            STATE     TIME  EVENT
-  › ✗ Tests          failing    12m  push
-    ✓ Lint           passing     2m  push
-    ✓ Build          passing     6m  push
+      RUN              STATE      TIME  EVENT
+    ✗ Tests            failing     12m  push
+  ›    ✗ test (linux)  failing     11m
+       ✗ e2e           timed out   12m
+    ✓ Lint             passing      2m  push
+    ✓ Build            passing      6m  push
 
     enter log · o open run · esc back
   ```
@@ -834,8 +836,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   age on the top line is the repo's last landed sync; when that sync
   failed the top line says so, the view says the rows may be old, and
   the rows stay. Rows from a list that does not reach the landing can
-  miss runs: the head adds `runs list not whole` in warn. The jobs are
-  read only on Enter, and never stored. With no row the view says which
+  miss runs: the head adds `runs list not whole` in warn. With no row the view says which
   it is, and never `passing`: `Reading the runs` (the first read), `Runs
   not read yet · r syncs` (no sync reached it yet), `The runs list does
   not reach this commit · o opens it` (a newer sync did not reach it,
@@ -845,9 +846,41 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   commit past the repo's retention), `cannot read the runs` (the cache
   read failed; rows
   read before stay). Enter on a run that did not pass opens the first
-  failing job's log, and its head says how many more jobs failed. A
-  failed jobs read says why above the rows. A run whose newest attempt
-  has no failing job, or that has no job, opens nothing and says so.
+  failing job's log. A failed jobs read says why above the rows. A run
+  whose attempt has no failing job, or that has no job, opens nothing
+  and says so.
+- The failing jobs of a landing's run (NEX-304, founder 2026-11-24: both
+  forms). Under a failing run are its failing jobs, in the host's order,
+  three cells further right, with the job's state (`timed out` and the
+  like as GitHub says it) and its own time. The cursor goes through runs
+  and jobs; Enter on a job opens its log, and `o` the job's page. The
+  rows come from the cache: the failed jobs of the attempt it holds,
+  when that attempt had ended before they were read, and each job too.
+  Where they are not stored the row says `failing jobs not known: not
+  read yet`, `the read failed · enter reads again`, or `read, not final ·
+  enter reads again` (a job of an ended run had not ended, or the run
+  ended while its jobs were read), never an empty list; where they are, `no job ran` or `no failing job in this
+  attempt`. The view reads the jobs of the failing runs that are not
+  stored by itself, after a frame. The bound: one run at a time, worst
+  first, at most 10 a visit, none after a read that failed, and once for
+  each attempt. These reads go in the background lane. Enter on such a
+  run reads them in the user lane, also when the background read is on
+  its way. A sync can bring another attempt while Enter reads, to the rows or only
+  to the cache: then no log opens, the header says the run ran again, and
+  the view reads its rows again when they are behind. Rows of final jobs
+  stay when a cache read that started earlier lacks them. The jobs of a run
+  that still runs are read on Enter, never stored, and never rows.
+  In the log, `}` and `{` go to the next failing job's log and the one
+  before. The log is read after the frame, so a burst of keys reads one;
+  the log read before shows again without a read. The head says `failing
+  job 2 of 3 · next: e2e`, with the name cut to the room left; of a run
+  that still runs `failing job 1 of 2 so far`, and of an ended run whose
+  list is not final `failing job 1 of 2 so far · the list is not final`. At an end the key says
+  so, and of such a run `no later failing job read yet: the run still
+  runs`. The `/` filter stays, with no count until the log comes. A run
+  with one failing job has no such keys and no count; a PR's job log has
+  none either. For an ended job without a log (404) the view says
+  `GitHub has no log for this job`.
 - Landed (NEX-262, founder 2026-10-31 from the landed mockup): a
   summary strip over the whole window, not only the rows read: `Landed`
   (bold, the view's title), the scope (`last 24 hours · 41 commits in 7

@@ -196,7 +196,8 @@ each one.
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
 | `l` `h` | `:next` | show, fold the stale review requests: no activity for 14 days (NEX-341) |
 | Enter, `l` | checks | job log |
-| Enter, `l` | a landing's runs | read the run's jobs and open the failing job's log (NEX-290) |
+| Enter, `l` | a landing's runs | on a run, open its first failing job's log, and read its jobs first when they are not stored (NEX-290); on a job, open its log (NEX-304) |
+| `o` | a landing's runs | open the run on GitHub; on a job's row, the job (NEX-304) |
 | `m` | list, PR | merge, when ready |
 | `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window (1, 7, 14, 30 days), up to 30 days in landed and 90 days in activity, as long as the cache keeps events (NEX-340; past the history syncs read, the feed says `complete only from …`); keep the selection and `/` filter |
 | `m` | path | older: twice the window of merged PRs, up to 90 days; what the cache lacks is read from GitHub. The rows shown keep their own window in their heading until the answer comes; at 90 days `m` says it is the longest window (NEX-349) |
@@ -234,6 +235,7 @@ each one.
 | `T` | diff, x-ray, versions compared | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray, versions compared; NEX-349): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
+| `{` `}` | log, from a landing's runs | previous, next failing job of the run, when more than one failed (NEX-304) |
 | `u` | diff | next unviewed file |
 | `U` | diff | next unseen hunk: one whose lines have not all been on screen (NEX-258) |
 | `v` | PR, diff | approve |

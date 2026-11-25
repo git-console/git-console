@@ -3106,8 +3106,9 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
 fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
     let _serial = serial();
     use ngt_core::landed::{
-        Ci, Feed, LandedRow, LandingRuns, MAX_FEED_LIMIT, PrLink, Release, WorkflowRun,
+        Ci, Feed, LandedRow, LandingRuns, MAX_FEED_LIMIT, PrLink, Release, RunJobs, WorkflowRun,
     };
+    use ngt_core::rerun::JobInfo;
     use ngt_core::session::Update;
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
@@ -3180,6 +3181,25 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             updated_at_ms: Some(queue::NOW - (i as i64 % 50) * 60_000),
         })
         .collect();
+    // NEX-304: each failing run shows ten failing jobs.
+    let jobs: Vec<RunJobs> = runs
+        .iter()
+        .filter(|r| r.conclusion.as_deref() == Some("failure"))
+        .map(|r| RunJobs {
+            run_id: r.run_id,
+            total: 12,
+            failed: (0..10)
+                .map(|j| JobInfo {
+                    id: r.run_id * 100 + j,
+                    name: format!("test ({} ✓ {j}, {})", "os".repeat(1 + j as usize), r.run_id),
+                    status: "completed".into(),
+                    conclusion: Some("failure".into()),
+                    started_at_ms: Some(queue::NOW - 3_600_000),
+                    completed_at_ms: Some(queue::NOW - 3_000_000),
+                })
+                .collect(),
+        })
+        .collect();
     let answer = std::sync::Arc::new(LandingRuns {
         repo: "org/repo".into(),
         oid,
@@ -3194,6 +3214,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         sync_failed: false,
         failed_checks: Vec::new(),
         ci_on: None,
+        jobs,
     });
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -5507,6 +5528,7 @@ fn the_feed_previews_repaint_within_budget() {
         sync_failed: false,
         failed_checks: Vec::new(),
         ci_on: Some("e".repeat(40)),
+        jobs: Vec::new(),
     };
 
     for (w, h) in PREVIEW_SIZES {

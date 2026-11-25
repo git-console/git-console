@@ -659,7 +659,12 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no failed-jobs answer".into())))
     }
 
-    async fn run_jobs(&self, _full_name: &str, _run_id: u64) -> Result<Vec<crate::rerun::JobInfo>> {
+    async fn run_jobs(
+        &self,
+        _full_name: &str,
+        _run_id: u64,
+        _attempt: u32,
+    ) -> Result<Vec<crate::rerun::JobInfo>> {
         self.0.request("run_jobs").await;
         let next = self.0.run_jobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no jobs answer".into())))
@@ -16901,28 +16906,34 @@ async fn a_sync_records_when_it_ended() {
 mod model;
 
 /// NEX-290: a landing's runs come from the cache; a run's jobs from the
-/// host, named by their request, in the user's lane, and never stored.
+/// host, named by their request, in the user's lane or in the background,
+/// and stored when they are final (NEX-304).
 mod landing_runs {
-    /// #659: a run's jobs wait for a stored rate limit.
+    /// #659: a run's jobs wait for a stored rate limit, also those the
+    /// view reads ahead (NEX-304).
     #[tokio::test(start_paused = true)]
     async fn a_runs_jobs_wait_for_a_stored_rate_limit() {
         fresh_clock();
-        let (mut run, state, dir, _cache) = session("run-jobs-held").await;
-        let command = Command::RunJobs {
-            repo: "org/app".into(),
-            run_id: 42,
-        };
-        asks_nothing(&mut run, &state, &dir, command, |u| match u {
-            Update::RunJobsFailed { message, .. } => Some(message),
-            _ => None,
-        })
-        .await;
+        for (name, open) in [("run-jobs-held", true), ("run-jobs-ahead-held", false)] {
+            let (mut run, state, dir, _cache) = session(name).await;
+            let command = Command::RunJobs {
+                repo: "org/app".into(),
+                run_id: 42,
+                attempt: 1,
+                open,
+            };
+            asks_nothing(&mut run, &state, &dir, command, |u| match u {
+                Update::RunJobsFailed { message, .. } => Some(message),
+                _ => None,
+            })
+            .await;
+        }
     }
 
     use super::*;
     use crate::events::{EventRecord, RepoEvents};
     use crate::landed::{Ci, EventState, Frontier, LandedCommit, PrLink, RepoLanded, WorkflowRun};
-    use crate::rerun::JobInfo;
+    use crate::rerun::{JobInfo, JobList};
 
     fn sha() -> String {
         "a".repeat(40)
@@ -16936,6 +16947,49 @@ mod landing_runs {
             conclusion: Some(conclusion.into()),
             started_at_ms: None,
             completed_at_ms: None,
+        }
+    }
+
+    /// The direct push on `org/app`, with its run in this state.
+    fn landing(status: &str, conclusion: Option<&str>) -> RepoLanded {
+        RepoLanded {
+            repo_db_id: 7,
+            branch: Some("main".into()),
+            commits: vec![LandedCommit {
+                oid: sha(),
+                event_key: "activity:1".into(),
+                position: 0,
+                headline: "Fix it".into(),
+                author_login: Some("lena".into()),
+                pr: PrLink::None,
+                pr_facts: None,
+                reverts: None,
+            }],
+            events: vec![("activity:1".into(), EventState::Done)],
+            runs: vec![WorkflowRun {
+                run_id: 42,
+                workflow_id: 1,
+                name: "Tests".into(),
+                event: "push".into(),
+                head_sha: sha(),
+                status: status.into(),
+                conclusion: conclusion.map(str::to_owned),
+                attempt: 1,
+                created_at_ms: clock(),
+                started_at_ms: None,
+                updated_at_ms: None,
+            }],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+            frontier: Frontier::Keep,
+            chain_below: None,
+            sizes: Vec::new(),
+            closes: Default::default(),
+            run_facts: Default::default(),
+            rollups: Default::default(),
         }
     }
 
@@ -16972,49 +17026,7 @@ mod landing_runs {
             .await
             .unwrap();
         cache
-            .record_landed(
-                RepoLanded {
-                    repo_db_id: 7,
-                    branch: Some("main".into()),
-                    commits: vec![LandedCommit {
-                        oid: sha(),
-                        event_key: "activity:1".into(),
-                        position: 0,
-                        headline: "Fix it".into(),
-                        author_login: Some("lena".into()),
-                        pr: PrLink::None,
-                        pr_facts: None,
-                        reverts: None,
-                    }],
-                    events: vec![("activity:1".into(), EventState::Done)],
-                    runs: vec![WorkflowRun {
-                        run_id: 42,
-                        workflow_id: 1,
-                        name: "Tests".into(),
-                        event: "push".into(),
-                        head_sha: sha(),
-                        status: "completed".into(),
-                        conclusion: Some("failure".into()),
-                        attempt: 1,
-                        created_at_ms: clock(),
-                        started_at_ms: None,
-                        updated_at_ms: None,
-                    }],
-                    push: None,
-                    queue: None,
-                    runs_full: false,
-                    chain: None,
-                    releases: None,
-                    frontier: Frontier::Keep,
-                    chain_below: None,
-                    sizes: Vec::new(),
-                    closes: Default::default(),
-                    run_facts: Default::default(),
-                    rollups: Default::default(),
-                },
-                clock(),
-                clock(),
-            )
+            .record_landed(landing("completed", Some("failure")), clock(), clock())
             .await
             .unwrap();
         let state = Arc::new(State::default());
@@ -17068,7 +17080,7 @@ mod landing_runs {
     #[tokio::test(start_paused = true)]
     async fn a_runs_jobs_name_their_request() {
         fresh_clock();
-        let (mut run, state, _dir, _cache) = session("run-jobs-read").await;
+        let (mut run, state, _dir, cache) = session("run-jobs-read").await;
         state
             .run_jobs
             .lock()
@@ -17077,16 +17089,28 @@ mod landing_runs {
         run.send(Command::RunJobs {
             repo: "org/app".into(),
             run_id: 42,
+            attempt: 1,
+            open: true,
         })
         .await;
         let u = run
             .until(|u| matches!(u, Update::RunJobs { .. } | Update::RunJobsFailed { .. }))
             .await;
-        let Update::RunJobs { repo, run_id, jobs } = u else {
+        let Update::RunJobs {
+            repo,
+            run_id,
+            attempt,
+            jobs,
+            list: JobList::Final,
+        } = u
+        else {
             panic!("{u:?}");
         };
-        assert_eq!((repo.as_str(), run_id), ("org/app", 42));
+        assert_eq!((repo.as_str(), run_id, attempt), ("org/app", 42, 1));
         assert_eq!(jobs[0].id, 7);
+        // NEX-304: stored before the answer, for the next visit.
+        let stored = cache.landing_runs("org/app".into(), sha()).await.unwrap();
+        assert_eq!(stored.jobs_of(42).unwrap().failed, *jobs);
         assert_eq!(
             state.lanes_of("run_jobs"),
             [crate::provider::Lane::User],
@@ -17094,12 +17118,135 @@ mod landing_runs {
         );
     }
 
+    /// NEX-304: a sync ends the run while its jobs are read. The list was
+    /// asked for while the run ran, so it can lack jobs: it is answered as
+    /// not final and nothing is stored. Read again, it is stored.
+    #[tokio::test(start_paused = true)]
+    async fn jobs_asked_for_while_the_run_ran_are_not_stored() {
+        fresh_clock();
+        let (mut run, state, _dir, cache) = session("run-jobs-part").await;
+        // A re-run of attempt 2 still runs.
+        let mut again = landing("in_progress", None);
+        again.runs[0].attempt = 2;
+        cache.record_landed(again, clock(), clock()).await.unwrap();
+        let ask = Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+            attempt: 2,
+            open: true,
+        };
+        let list = || Ok(vec![job(7, "failure")]);
+        state.run_jobs.lock().unwrap().extend([list(), list()]);
+        *state.serial.lock().unwrap() = Some(Duration::from_secs(10));
+        run.send(ask.clone()).await;
+        while state.lanes_of("run_jobs").is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let mut ended = landing("completed", Some("failure"));
+        ended.runs[0].attempt = 2;
+        cache.record_landed(ended, clock(), clock()).await.unwrap();
+        let answer =
+            |u: &Update| matches!(u, Update::RunJobs { .. } | Update::RunJobsFailed { .. });
+        let u = run.until(answer).await;
+        assert!(
+            matches!(&u, Update::RunJobs { attempt: 2, list: JobList::NotFinal, jobs, .. } if jobs.len() == 1),
+            "{u:?}"
+        );
+        let jobs = || cache.landing_runs("org/app".into(), sha());
+        assert_eq!(jobs().await.unwrap().jobs, []);
+        run.send(ask).await;
+        let u = run.until(answer).await;
+        assert!(
+            matches!(
+                &u,
+                Update::RunJobs {
+                    list: JobList::Final,
+                    ..
+                }
+            ),
+            "{u:?}"
+        );
+        assert_eq!(jobs().await.unwrap().jobs.len(), 1);
+    }
+
+    /// NEX-304: the answer says why a list is not final: the run runs, the
+    /// cache holds another attempt, or a job had not ended. Nothing is
+    /// stored then.
+    #[tokio::test(start_paused = true)]
+    async fn a_list_that_is_not_final_says_why() {
+        fresh_clock();
+        let (mut run, state, _dir, cache) = session("run-jobs-why").await;
+        let mut going = job(8, "failure");
+        going.status = "in_progress".into();
+        going.conclusion = None;
+        let half = vec![job(7, "failure"), going];
+        let mut second = landing("in_progress", None);
+        second.runs[0].attempt = 2;
+        for (attempt, held, jobs, want) in [
+            (1, None, half, JobList::NotFinal),
+            // The cache holds attempt 2 now, which runs.
+            (
+                1,
+                Some(second),
+                vec![job(7, "failure")],
+                JobList::OtherAttempt,
+            ),
+            (2, None, vec![job(9, "failure")], JobList::Running),
+            (3, None, vec![job(9, "failure")], JobList::OtherAttempt),
+        ] {
+            if let Some(held) = held {
+                cache.record_landed(held, clock(), clock()).await.unwrap();
+            }
+            state.run_jobs.lock().unwrap().push_back(Ok(jobs));
+            run.send(Command::RunJobs {
+                repo: "org/app".into(),
+                run_id: 42,
+                attempt,
+                open: true,
+            })
+            .await;
+            let u = run.until(|u| matches!(u, Update::RunJobs { .. })).await;
+            assert!(
+                matches!(&u, Update::RunJobs { attempt: a, list, .. } if (*a, *list) == (attempt, want)),
+                "{u:?}"
+            );
+            let stored = cache.landing_runs("org/app".into(), sha()).await.unwrap();
+            assert_eq!(stored.jobs, []);
+        }
+    }
+
+    /// NEX-304: the view's own reads go in the background: they never hold
+    /// up the log that the user opens.
+    #[tokio::test(start_paused = true)]
+    async fn jobs_read_ahead_go_in_the_background() {
+        fresh_clock();
+        let (mut run, state, _dir, _cache) = session("run-jobs-ahead").await;
+        let answer = Ok(vec![job(7, "failure")]);
+        state.run_jobs.lock().unwrap().push_back(answer);
+        run.send(Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+            attempt: 1,
+            open: false,
+        })
+        .await;
+        run.until(|u| matches!(u, Update::RunJobs { .. })).await;
+        assert_eq!(
+            state.lanes_of("run_jobs"),
+            [crate::provider::Lane::Background]
+        );
+    }
+
     /// A failed jobs read names the run it was for, so the view that
-    /// asked says why. Jobs are not stored: no cache to compare here.
+    /// asked says why. The jobs stored before stay (NEX-304).
     #[tokio::test(start_paused = true)]
     async fn a_failed_jobs_read_names_its_run() {
         fresh_clock();
-        let (mut run, state, _dir, _cache) = session("run-jobs-failed").await;
+        let (mut run, state, _dir, cache) = session("run-jobs-failed").await;
+        let kept = Arc::new(vec![job(7, "failure")]);
+        let stored = cache.record_run_jobs("org/app".into(), 42, 1, kept);
+        assert!(stored.await.unwrap());
+        let before = cache.landing_runs("org/app".into(), sha()).await.unwrap();
         let e = Error::Host {
             host: "github.com".into(),
             message: "HTTP 403: Forbidden".into(),
@@ -17109,16 +17256,32 @@ mod landing_runs {
         run.send(Command::RunJobs {
             repo: "org/app".into(),
             run_id: 42,
+            attempt: 1,
+            open: true,
         })
         .await;
         let u = run
             .until(|u| matches!(u, Update::RunJobs { .. } | Update::RunJobsFailed { .. }))
             .await;
         assert!(
-            matches!(&u, Update::RunJobsFailed { repo, run_id: 42, message }
+            matches!(&u, Update::RunJobsFailed { repo, run_id: 42, attempt: 1, message }
                 if repo == "org/app" && *message == said),
             "{u:?}"
         );
+        // Also after the answer: the session's next one comes last.
+        run.send(Command::LandingRuns {
+            repo: "org/app".into(),
+            oid: sha(),
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::LandingRuns(_))).await;
+        assert!(
+            matches!(&u, Update::LandingRuns(d) if d.jobs == before.jobs),
+            "{u:?}"
+        );
+        assert_eq!(before.jobs_of(42).unwrap().failed.len(), 1);
+        let after = cache.landing_runs("org/app".into(), sha()).await.unwrap();
+        assert_eq!(after, before, "the stored jobs stay");
     }
 
     /// Before an account connects there is no host to read.
@@ -17130,6 +17293,8 @@ mod landing_runs {
         run.send(Command::RunJobs {
             repo: "org/app".into(),
             run_id: 42,
+            attempt: 1,
+            open: true,
         })
         .await;
         let u = run

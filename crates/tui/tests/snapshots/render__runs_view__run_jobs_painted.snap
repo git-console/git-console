@@ -1,0 +1,37 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 80, 24)"
+---
+ ngt · landed › ccccccc runs                                    synced just now
+ccccc
+ ccccccc Hotfix: header height · org/web-app
+ RUNS 3 failing, 1 running, 1 passing
+
+    RUN             STATE        TIME  EVENT
+› ✗ Tests           failing       12m  push
+ccr.................rrrrrrrrrr
+     ✗ test (linux) failing        5m
+cc...r..............rrrrrrrrrr
+     ✗ test (macos) failing        5m
+cc...r..............rrrrrrrrrr
+     ✗ e2e          timed out      5m
+cc...r..............rrrrrrrrrr
+  ✗ Lint            failing        2m  push
+ccr.................rrrrrrrrrr
+       failing jobs not known: not read yet
+  ✗ Docs            failing        0s  push
+ccr.................rrrrrrrrrr
+       no job ran
+  ◉ Deploy          running       59m  push
+ccc.................cccccccccc
+  ✓ Build           passing        6m  push
+ccg.................gggggggggg
+
+
+
+
+
+
+
+
+ j/k move · enter log · o open run · : command · r sync · esc back · ? all keys

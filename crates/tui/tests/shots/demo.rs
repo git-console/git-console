@@ -118,9 +118,16 @@ impl Take {
                 Command::LandingRuns { repo, oid } => {
                     Update::LandingRuns(Arc::new(world::runs(&repo, &oid)))
                 }
-                Command::RunJobs { repo, run_id } => Update::RunJobs {
+                Command::RunJobs {
                     repo,
                     run_id,
+                    attempt,
+                    ..
+                } => Update::RunJobs {
+                    repo,
+                    run_id,
+                    attempt,
+                    list: ngt_core::rerun::JobList::Final,
                     jobs: Arc::new(world::jobs(run_id)),
                 },
                 Command::CiBoard => Update::CiBoard(Arc::new(world::board())),

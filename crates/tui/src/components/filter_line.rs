@@ -485,6 +485,19 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         used
     }
 
+    /// `render_row` while the rows are not known: no count (NEX-304).
+    pub fn render_row_uncounted(&self, frame: &mut Frame, area: Rect, t: &Theme, values: &Values) {
+        if self.editing {
+            return self.render_input(frame, area, t, values);
+        }
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(self.chips(t, 0, 0));
+        // The count is the last one.
+        spans.pop();
+        spans.push(Span::styled(" · esc clears", t.muted));
+        frame.render_widget(Line::from(spans), area);
+    }
+
     /// The values offered for the token at the cursor, in a popup at the
     /// bottom of `area` (the rows above the input). Draw it after the
     /// rows, so it covers them.

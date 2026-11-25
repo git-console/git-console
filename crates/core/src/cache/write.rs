@@ -3447,6 +3447,36 @@ pub(super) fn record_blobs(
     tx.commit().map_err(|e| Error::cache("commit blobs", e))
 }
 
+/// Store the failed jobs of a run's attempt and its job count (NEX-304).
+/// Only for the attempt stored, and only when it and each job ended: else
+/// the jobs are of another attempt, or can still change. The caller read
+/// them after the attempt ended (`run_attempt`): a list read before can lack
+/// jobs. `false`: nothing is stored.
+pub(super) fn record_run_jobs(
+    conn: &Connection,
+    full_name: &str,
+    run_id: u64,
+    attempt: u32,
+    jobs: &[crate::rerun::JobInfo],
+) -> Result<bool> {
+    if jobs.iter().any(|j| j.status != "completed") {
+        return Ok(false);
+    }
+    let failed: Vec<_> = jobs.iter().filter(|j| j.failed()).collect();
+    let failed = serde_json::to_string(&failed)
+        .map_err(|e| Error::Internal(format!("failed jobs as JSON: {e}")))?;
+    let run = to_i64(run_id, "run ID")?;
+    let total = to_i64(jobs.len() as u64, "job count")?;
+    conn.prepare_cached(
+        "UPDATE workflow_runs SET jobs = ?4, failed_jobs = ?5
+         WHERE run_id = ?1 AND attempt = ?3 AND status = 'completed'
+           AND repo_db_id = (SELECT repo_db_id FROM repos WHERE full_name = ?2)",
+    )
+    .and_then(|mut s| s.execute(params![run, full_name, attempt, total, failed]))
+    .map(|n| n > 0)
+    .map_err(|e| Error::cache(format!("store the jobs of run {run_id}"), e))
+}
+
 /// Store one repo's event sync in one transaction: new events (stored
 /// once; a known key changes nothing), where the history stands, and the
 /// removal of events older than the retention limit.
@@ -4421,7 +4451,10 @@ pub(super) fn record_landed(
                      ELSE workflow_runs.earlier_read END,
                    -- A job count holds for its attempt only.
                    jobs = CASE WHEN excluded.attempt > workflow_runs.attempt THEN NULL
-                               ELSE workflow_runs.jobs END
+                               ELSE workflow_runs.jobs END,
+                   -- Failed jobs too (NEX-304).
+                   failed_jobs = CASE WHEN excluded.attempt > workflow_runs.attempt THEN NULL
+                                      ELSE workflow_runs.failed_jobs END
                  WHERE (excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
                         OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12)
                    AND (excluded.attempt > workflow_runs.attempt

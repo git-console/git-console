@@ -874,8 +874,9 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         run_id: u64,
+        attempt: u32,
     ) -> Result<Vec<ngt_core::rerun::JobInfo>> {
-        actions::run_jobs(&self.client, full_name, run_id).await
+        actions::run_jobs(&self.client, full_name, run_id, attempt).await
     }
 
     async fn runs_for_head(

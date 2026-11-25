@@ -13984,7 +13984,7 @@ mod activity_view {
 mod runs_view {
     use super::*;
     use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
-    use ngt_core::rerun::JobInfo;
+    use ngt_core::rerun::{JobInfo, JobList};
     use ngt_core::web::Page;
     use std::sync::Arc;
 
@@ -14031,6 +14031,7 @@ mod runs_view {
             sync_failed: false,
             failed_checks: Vec::new(),
             ci_on: None,
+            jobs: Vec::new(),
         })
     }
 
@@ -14131,12 +14132,33 @@ mod runs_view {
         }
     }
 
+    /// The jobs of attempt 1, as the cache stored them.
     fn jobs(run_id: u64, jobs: Vec<JobInfo>) -> Update {
+        jobs_of(run_id, 1, JobList::Final, jobs)
+    }
+
+    fn jobs_of(run_id: u64, attempt: u32, list: JobList, jobs: Vec<JobInfo>) -> Update {
         Update::RunJobs {
             repo: REPO.into(),
             run_id,
+            attempt,
             jobs: Arc::new(jobs),
+            list,
         }
+    }
+
+    /// Enter reads the jobs, then the failing job's log is asked for after
+    /// the frame; what else a frame asks is not.
+    fn asked_after(h: &mut Harness) -> Vec<Command> {
+        let mut out = commands_of(h);
+        h.screen(80, 24);
+        h.app.ask_prefetch();
+        out.extend(
+            commands_of(h)
+                .into_iter()
+                .filter(|c| matches!(c, Command::JobLog { .. })),
+        );
+        out
     }
 
     /// The run the cursor is on asked for its jobs.
@@ -14148,6 +14170,8 @@ mod runs_view {
             [Command::RunJobs {
                 repo: REPO.into(),
                 run_id,
+                attempt: 1,
+                open: true,
             }]
         );
     }
@@ -14179,6 +14203,807 @@ mod runs_view {
     fn runs_painted() {
         let h = in_colour(|| shown(IconSet::Unicode));
         insta::assert_snapshot!(super::diff_view::painted(&h, 80, 24));
+    }
+
+    /// NEX-304: the failing jobs of Tests are stored, those of Lint are not
+    /// read, and no job of Docs ran.
+    pub(super) fn red_jobs() -> Arc<LandingRuns> {
+        let failed = vec![
+            job(71, "test (linux)", "failure"),
+            job(72, "test (macos)", "failure"),
+            job(73, "e2e", "timed_out"),
+        ];
+        let stored = |run_id, total, failed| ngt_core::landed::RunJobs {
+            run_id,
+            total,
+            failed,
+        };
+        Arc::new(LandingRuns {
+            jobs: vec![stored(1, 5, failed), stored(3, 0, vec![])],
+            ..(*landing(
+                vec![
+                    run(1, "Tests", Some("failure"), 12 * MIN),
+                    run(2, "Lint", Some("failure"), 2 * MIN),
+                    run(3, "Docs", Some("startup_failure"), 0),
+                    run(4, "Deploy", None, 0),
+                    run(5, "Build", Some("success"), 6 * MIN),
+                ],
+                Ci::Fail,
+            ))
+            .clone()
+        })
+    }
+
+    pub(super) fn shown_jobs(icons: IconSet) -> Harness {
+        let mut h = reading(icons);
+        h.app.update(&Update::LandingRuns(red_jobs()));
+        h
+    }
+
+    /// The log of the failing job with the cursor, read.
+    pub(super) fn job_log(icons: IconSet) -> Harness {
+        let mut h = shown_jobs(icons);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        h.app.update(&log_of(71));
+        h
+    }
+
+    fn log_of(job_id: u64) -> Update {
+        Update::JobLog {
+            job_id,
+            log: Arc::new(ngt_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
+        }
+    }
+
+    fn asks_log(job_id: u64) -> Command {
+        Command::JobLog {
+            repo: REPO.into(),
+            job_id,
+        }
+    }
+
+    /// The runs whose jobs the view asks for after a frame.
+    fn reads(h: &mut Harness) -> Vec<u64> {
+        let _ = commands_of(h);
+        h.screen(80, 24);
+        h.app.ask_prefetch();
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::RunJobs { run_id, open, .. } => {
+                    assert!(!open, "nobody waits for it");
+                    Some(run_id)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn run_jobs_80x24() {
+        insta::assert_snapshot!(shown_jobs(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn run_jobs_200x50() {
+        insta::assert_snapshot!(shown_jobs(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn run_jobs_ascii_80x24() {
+        insta::assert_snapshot!(shown_jobs(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn run_jobs_painted() {
+        let h = in_colour(|| shown_jobs(IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 80, 24));
+    }
+
+    #[test]
+    fn a_job_of_a_run_log_80x24() {
+        insta::assert_snapshot!(job_log(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn a_job_of_a_run_log_200x50() {
+        insta::assert_snapshot!(job_log(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn a_job_of_a_run_log_ascii_80x24() {
+        insta::assert_snapshot!(job_log(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-304: the stored failing jobs are rows under their run, and
+    /// Enter on one opens that job's log without a read of the jobs. `o`
+    /// opens the job's page. Enter on the run opens the first one.
+    #[test]
+    fn enter_on_a_job_row_opens_that_jobs_log() {
+        let mut h = shown_jobs(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        let rows: Vec<&str> = screen.lines().skip(5).take(7).collect();
+        for (row, text) in rows.iter().zip([
+            "Tests",
+            "test (linux)",
+            "test (macos)",
+            "e2e",
+            "Lint",
+            "not known",
+            "Docs",
+        ]) {
+            assert!(row.contains(text), "{text}:\n{screen}");
+        }
+        let _ = commands_of(&mut h);
+        assert!(offers(&mut h, "o", "open run"));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "o", "open job"));
+        assert!(!offers(&mut h, "o", "open run"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [Page::Run {
+                repo: REPO.into(),
+                run_id: 1,
+                job: Some(72),
+            }]
+        );
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), [asks_log(72)]);
+        assert!(top(&h).contains("runs › log test (macos)"), "{}", top(&h));
+        h.press(KeyCode::Esc);
+        assert!(cursor_row(&h.screen(80, 24)).contains("test (macos)"));
+        h.press(KeyCode::Char('g'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), [asks_log(71)]);
+    }
+
+    /// NEX-304: jobs that are not read are not known, never an empty
+    /// list; a run whose jobs were read and did not fail says that.
+    #[test]
+    fn a_failing_run_never_shows_an_empty_list() {
+        let row_under = |h: &Harness, run: &str| {
+            let screen = h.screen(80, 24);
+            let at = screen.lines().position(|l| l.contains(run)).unwrap();
+            screen.lines().nth(at + 1).unwrap().to_owned()
+        };
+        let h = shown_jobs(IconSet::Unicode);
+        let lint = row_under(&h, "Lint");
+        assert!(
+            lint.contains("failing jobs not known: not read yet"),
+            "{lint}"
+        );
+        let docs = row_under(&h, "Docs");
+        assert!(docs.contains("no job ran"), "{docs}");
+        let mut d = (*red_jobs()).clone();
+        d.jobs[1].total = 2;
+        let docs = row_under(&with(Arc::new(d)), "Docs");
+        assert!(docs.contains("no failing job in this attempt"), "{docs}");
+        // A run that passes or still runs has no such row.
+        let deploy = row_under(&h, "Deploy");
+        assert!(deploy.contains("Build"), "{deploy}");
+    }
+
+    /// NEX-304: the view reads the jobs that are not stored, one run at a
+    /// time, after the frame. They become rows, open nothing, and leave
+    /// the cursor on its row. A run is asked for once a visit.
+    #[test]
+    fn the_jobs_not_stored_are_read_after_the_frame() {
+        let mut h = with(landing(
+            vec![
+                run(1, "Tests", Some("failure"), MIN),
+                run(2, "Lint", Some("failure"), MIN),
+                run(3, "Deploy", None, 0),
+                run(4, "Build", Some("success"), MIN),
+            ],
+            Ci::Fail,
+        ));
+        h.press(KeyCode::Char('j'));
+        assert!(cursor_row(&h.screen(80, 24)).contains("Lint"));
+        assert_eq!(reads(&mut h), [1]);
+        assert_eq!(reads(&mut h), [0; 0], "one at a time");
+        h.app.update(&jobs(
+            1,
+            vec![job(70, "build", "success"), job(71, "unit", "failure")],
+        ));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("unit"), "{screen}");
+        assert!(
+            !screen.contains("build "),
+            "only the failing ones: {screen}"
+        );
+        assert!(cursor_row(&screen).contains("Lint"), "{screen}");
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        assert_eq!(reads(&mut h), [2]);
+        h.app.update(&jobs(2, vec![]));
+        assert!(h.screen(80, 24).contains("no job ran"));
+        assert_eq!(reads(&mut h), [0; 0], "a running run's jobs change");
+    }
+
+    /// NEX-304: after a failed read the view says why, the jobs stay not
+    /// known, and it asks for no other run by itself.
+    #[test]
+    fn a_failed_read_of_the_jobs_stops_them() {
+        let mut d = (*red_jobs()).clone();
+        d.jobs.clear();
+        let mut h = with(Arc::new(d));
+        assert_eq!(reads(&mut h), [1]);
+        h.app.update(&Update::RunJobsFailed {
+            repo: REPO.into(),
+            run_id: 1,
+            attempt: 1,
+            message: "rate limited by github.com".into(),
+        });
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("cannot read the jobs of Tests"), "{screen}");
+        let under = |screen: &str, run: &str| {
+            let at = screen.lines().position(|l| l.contains(run)).unwrap();
+            screen.lines().nth(at + 1).unwrap().to_owned()
+        };
+        let tests = under(&screen, "› ✗ Tests");
+        assert!(
+            tests.contains("not known: the read failed · enter reads again"),
+            "{tests}"
+        );
+        assert!(under(&screen, "Lint").contains("not read yet"), "{screen}");
+        assert_eq!(reads(&mut h), [0; 0]);
+        // Enter reads again; a good answer takes the words away.
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(71, "unit", "failure")]));
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("the read failed"));
+    }
+
+    /// NEX-304: one visit reads the jobs of ten runs by itself.
+    #[test]
+    fn a_visit_reads_the_jobs_of_ten_runs() {
+        let runs = (1..=12)
+            .map(|i| run(i, &format!("Suite {i}"), Some("failure"), MIN))
+            .collect();
+        let mut h = with(landing(runs, Ci::Fail));
+        for i in 1..=10 {
+            assert_eq!(reads(&mut h), [i]);
+            h.app.update(&jobs(i, vec![job(70 + i, "unit", "failure")]));
+        }
+        assert_eq!(reads(&mut h), [0; 0]);
+        // Enter reads the jobs of the others.
+        h.press(KeyCode::Char('G'));
+        asks_jobs(&mut h, 12);
+    }
+
+    /// NEX-304: Enter on a run whose jobs are read in the background asks
+    /// for them again, as the user's read, once. The first answer opens the
+    /// log; the second opens nothing.
+    #[test]
+    fn enter_while_the_jobs_are_read_opens_their_answer() {
+        let mut h = with(landing(
+            vec![run(1, "Tests", Some("failure"), MIN)],
+            Ci::Fail,
+        ));
+        assert_eq!(reads(&mut h), [1]);
+        asks_jobs(&mut h, 1);
+        assert!(top(&h).contains("reading the jobs of Tests"), "{}", top(&h));
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), []);
+        let came = jobs(1, vec![job(71, "unit", "failure")]);
+        h.app.update(&came);
+        assert_eq!(commands_of(&mut h), [asks_log(71)]);
+        let depth = h.app.depth();
+        h.app.update(&came);
+        assert_eq!(h.app.depth(), depth, "one log");
+    }
+
+    /// Enter on a run takes the place of another run's background read:
+    /// that run is read after it, not left as "not read yet".
+    #[test]
+    fn a_read_that_enter_replaced_is_read_again() {
+        let mut h = with(landing(
+            vec![
+                run(1, "Tests", Some("failure"), MIN),
+                run(2, "Lint", Some("failure"), MIN),
+            ],
+            Ci::Fail,
+        ));
+        assert_eq!(reads(&mut h), [1]);
+        h.press(KeyCode::Char('j'));
+        asks_jobs(&mut h, 2);
+        assert_eq!(reads(&mut h), [0; 0], "one at a time");
+        h.app.update(&jobs(2, vec![]));
+        assert_eq!(reads(&mut h), [1]);
+    }
+
+    /// NEX-304: the jobs of an attempt that is no longer the stored one
+    /// never show under the run.
+    #[test]
+    fn jobs_of_another_attempt_are_no_rows() {
+        let data = |attempt| {
+            let mut r = run(1, "Tests", Some("failure"), MIN);
+            r.attempt = attempt;
+            landing(vec![r], Ci::Fail)
+        };
+        let mut h = with(data(1));
+        assert_eq!(reads(&mut h), [1]);
+        h.app.update(&Update::LandingRuns(data(2)));
+        h.app.update(&jobs(1, vec![job(71, "unit", "failure")]));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("unit"), "{screen}");
+        assert!(screen.contains("not known: not read yet"), "{screen}");
+        assert_eq!(reads(&mut h), [1], "the new attempt's");
+    }
+
+    /// A run at `attempt`, failing, whose jobs are not stored.
+    fn at_attempt(attempt: u32) -> Arc<LandingRuns> {
+        let mut r = run(1, "Tests", Some("failure"), MIN);
+        r.attempt = attempt;
+        landing(vec![r], Ci::Fail)
+    }
+
+    /// Enter reads attempt 1's jobs, and a sync brings attempt 2 before
+    /// they come: they open no log, and the view says the run ran again.
+    #[test]
+    fn a_run_that_ran_again_opens_no_old_log() {
+        let mut h = with(at_attempt(1));
+        asks_jobs(&mut h, 1);
+        h.app.update(&Update::LandingRuns(at_attempt(2)));
+        h.app.update(&jobs(1, vec![job(71, "unit", "failure")]));
+        assert_eq!(asked_after(&mut h), []);
+        assert!(
+            top(&h).contains("Tests ran again: attempt 2 · enter reads its jobs"),
+            "{}",
+            top(&h)
+        );
+        assert!(!h.screen(80, 24).contains("unit"));
+    }
+
+    /// Attempt 1's answer, and its failure, are in the channel while Enter
+    /// asks for attempt 2: neither answers it.
+    #[test]
+    fn an_answer_for_another_attempt_is_dropped() {
+        let mut h = with(at_attempt(1));
+        asks_jobs(&mut h, 1);
+        h.app.update(&Update::LandingRuns(at_attempt(2)));
+        h.press(KeyCode::Enter);
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::RunJobs {
+                repo: REPO.into(),
+                run_id: 1,
+                attempt: 2,
+                open: true,
+            }]
+        );
+        h.app.update(&jobs(1, vec![job(71, "old", "failure")]));
+        h.app.update(&Update::RunJobsFailed {
+            repo: REPO.into(),
+            run_id: 1,
+            attempt: 1,
+            message: "gone".into(),
+        });
+        assert_eq!(asked_after(&mut h), []);
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("old"), "{screen}");
+        assert!(!screen.contains("gone"), "{screen}");
+        h.app.update(&jobs_of(
+            1,
+            2,
+            JobList::Final,
+            vec![job(81, "new", "failure")],
+        ));
+        assert_eq!(asked_after(&mut h), [asks_log(81)]);
+        assert!(top(&h).contains("log new"), "{}", top(&h));
+    }
+
+    /// The jobs of a run that still runs are not all of them: they are no
+    /// rows, and its log says `so far` and never "the last".
+    #[test]
+    fn a_run_in_progress_has_no_known_total() {
+        let mut h = with(landing(vec![run(1, "Deploy", None, 0)], Ci::Running));
+        asks_jobs(&mut h, 1);
+        let failed = vec![job(71, "eu", "failure"), job(72, "us", "failure")];
+        h.app.update(&jobs_of(1, 1, JobList::Running, failed));
+        assert_eq!(asked_after(&mut h), [asks_log(71)]);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("failing job 1 of 2 so far · next: us"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), [asks_log(72)]);
+        assert!(h.screen(200, 50).contains("failing job 2 of 2 so far"));
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), []);
+        assert!(
+            top(&h).contains("no later failing job read yet: the run still runs"),
+            "{}",
+            top(&h)
+        );
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("eu  "), "no row");
+        // None failed yet says so: more can.
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs_of(
+            1,
+            1,
+            JobList::Running,
+            vec![job(70, "build", "success")],
+        ));
+        assert!(
+            top(&h).contains("no failing job of Deploy yet: the run still runs"),
+            "{}",
+            top(&h)
+        );
+    }
+
+    /// Input B of the review: the run ended, and a job of its list did
+    /// not. No row shows, the run's row says why, and the view asks no more
+    /// by itself. Enter reads again; its log says the list is not final,
+    /// and never that the run runs.
+    #[test]
+    fn a_list_that_is_not_final_says_so() {
+        let mut h = with(at_attempt(1));
+        assert_eq!(reads(&mut h), [1]);
+        let part = || jobs_of(1, 1, JobList::NotFinal, vec![job(71, "unit", "failure")]);
+        h.app.update(&part());
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("unit"), "{screen}");
+        assert!(
+            screen.contains("failing jobs not known: read, not final · enter reads again"),
+            "{screen}"
+        );
+        assert!(!screen.contains("not read yet"), "{screen}");
+        assert_eq!(reads(&mut h), [0; 0]);
+        asks_jobs(&mut h, 1);
+        h.app.update(&part());
+        assert_eq!(asked_after(&mut h), [asks_log(71)]);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("failing job 1 of 1 so far · the list is not final"),
+            "{screen}"
+        );
+        assert!(!screen.contains("still runs"), "{screen}");
+        h.press(KeyCode::Esc);
+        asks_jobs(&mut h, 1);
+        let two = vec![job(71, "unit", "failure"), job(72, "e2e", "failure")];
+        h.app.update(&jobs_of(1, 1, JobList::NotFinal, two));
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Char('}'));
+        assert!(
+            top(&h).contains("no later failing job read: the list is not final"),
+            "{}",
+            top(&h)
+        );
+        h.press(KeyCode::Esc);
+        asks_jobs(&mut h, 1);
+        let none = vec![job(70, "build", "success")];
+        h.app.update(&jobs_of(1, 1, JobList::NotFinal, none));
+        assert!(
+            top(&h).contains("no failing job of Tests read: the list is not final"),
+            "{}",
+            top(&h)
+        );
+        // A final list takes the words away.
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(71, "unit", "failure")]));
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains("not final"));
+    }
+
+    /// Input A of the review: the view shows attempt 1, and the cache
+    /// already holds attempt 2. No old log opens; the view says that the
+    /// run ran again, and reads its rows again.
+    #[test]
+    fn a_newer_attempt_in_the_cache_opens_no_old_log() {
+        let rows = || Command::LandingRuns {
+            repo: REPO.into(),
+            oid: oid(),
+        };
+        let after = |h: &mut Harness| {
+            let _ = commands_of(h);
+            h.screen(80, 24);
+            h.app.ask_prefetch();
+            let sent = commands_of(h);
+            sent.into_iter()
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Command::LandingRuns { .. }
+                            | Command::JobLog { .. }
+                            | Command::RunJobs { .. }
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let old = || {
+            jobs_of(
+                1,
+                1,
+                JobList::OtherAttempt,
+                vec![job(71, "unit", "failure")],
+            )
+        };
+        let mut h = with(at_attempt(1));
+        asks_jobs(&mut h, 1);
+        h.app.update(&old());
+        assert!(
+            top(&h).contains("Tests ran again: reading its newest attempt"),
+            "{}",
+            top(&h)
+        );
+        assert_eq!(after(&mut h), [rows()]);
+        assert_eq!(after(&mut h), [], "once");
+        assert!(!h.screen(80, 24).contains("unit"));
+        h.app.update(&Update::LandingRuns(at_attempt(2)));
+        assert_eq!(reads(&mut h), [1], "the new attempt's jobs");
+        // The background read's answer says nothing and reads them too.
+        let mut h = with(at_attempt(1));
+        assert_eq!(reads(&mut h), [1]);
+        h.app.update(&old());
+        assert!(!top(&h).contains("ran again"), "{}", top(&h));
+        assert_eq!(after(&mut h), [rows()]);
+    }
+
+    /// Enter reads a run's jobs, and a sync brings a newer run of its
+    /// workflow: the view says why nothing opens.
+    #[test]
+    fn a_run_that_a_newer_run_replaced_says_so() {
+        let mut h = with(at_attempt(1));
+        asks_jobs(&mut h, 1);
+        let newer = run(9, "Tests", Some("success"), MIN);
+        h.app
+            .update(&Update::LandingRuns(landing(vec![newer], Ci::Pass)));
+        h.app.update(&jobs(1, vec![job(71, "unit", "failure")]));
+        assert_eq!(asked_after(&mut h), []);
+        assert!(
+            top(&h).contains("a newer run replaced the one whose jobs you asked for"),
+            "{}",
+            top(&h)
+        );
+    }
+
+    /// A cache read that started before the jobs were stored lacks them.
+    /// They are final: their rows stay, the cursor too, and nothing is
+    /// asked. Another attempt's rows go.
+    #[test]
+    fn a_late_cache_read_keeps_the_job_rows() {
+        let mut h = with(at_attempt(1));
+        assert_eq!(reads(&mut h), [1]);
+        let two = vec![job(71, "unit", "failure"), job(72, "e2e", "failure")];
+        h.app.update(&jobs(1, two));
+        h.press(KeyCode::Char('G'));
+        assert!(cursor_row(&h.screen(80, 24)).contains("e2e"));
+        h.app.update(&Update::LandingRuns(at_attempt(1)));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("unit"), "{screen}");
+        assert!(cursor_row(&screen).contains("e2e"), "{screen}");
+        assert_eq!(reads(&mut h), [0; 0]);
+        h.app.update(&Update::LandingRuns(at_attempt(2)));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("unit"), "{screen}");
+        assert!(screen.contains("not read yet"), "{screen}");
+    }
+
+    /// The cursor stays on its job when a read reorders the rows, and goes
+    /// to the row in its place when the job is gone.
+    #[test]
+    fn a_new_read_keeps_the_chosen_job() {
+        let mut h = shown_jobs(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let mut d = (*red_jobs()).clone();
+        d.runs.rotate_right(1);
+        d.jobs[0].failed.rotate_right(1);
+        h.app.update(&Update::LandingRuns(Arc::new(d.clone())));
+        let screen = h.screen(80, 24);
+        assert!(cursor_row(&screen).contains("test (macos)"), "{screen}");
+        // Another attempt: its jobs are not read.
+        d.jobs.clear();
+        for r in &mut d.runs {
+            r.attempt = 2;
+        }
+        h.app.update(&Update::LandingRuns(Arc::new(d)));
+        let screen = h.screen(80, 24);
+        // Its place holds a row that is no item: the next one.
+        assert!(cursor_row(&screen).contains("Docs"), "{screen}");
+    }
+
+    /// NEX-304: in the log, `}` and `{` read the next failing job's log and
+    /// the one before. The head says which one and what comes next; at
+    /// an end they say so and read nothing.
+    #[test]
+    fn braces_step_between_the_failing_jobs() {
+        let mut h = job_log(IconSet::Unicode);
+        assert!(offers(&mut h, "{/}", "previous/next failing job"));
+        let head = |h: &Harness| h.screen(200, 50);
+        assert!(
+            head(&h).contains("failing job 1 of 3 · next: test (macos)"),
+            "{}",
+            head(&h)
+        );
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('{'));
+        assert_eq!(asked_after(&mut h), []);
+        assert!(top(&h).contains("this is the first failing job"));
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), [asks_log(72)]);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("failing job 2 of 3 · next: e2e"),
+            "{screen}"
+        );
+        assert!(screen.contains("log test (macos)"), "{screen}");
+        assert!(screen.contains("reading the log"), "{screen}");
+        assert!(!screen.contains("29 lines"), "the old log: {screen}");
+        // The old job's late answer is not this job's log.
+        h.app.update(&log_of(71));
+        assert!(!h.screen(200, 50).contains("29 lines"));
+        h.app.update(&log_of(72));
+        assert!(h.screen(200, 50).contains("error 1 of"));
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), [asks_log(73)]);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("failing job 3 of 3"), "{screen}");
+        assert!(!screen.contains("next:"), "{screen}");
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), []);
+        assert!(top(&h).contains("this is the last failing job"));
+        // The log read before shows again without a read.
+        h.press(KeyCode::Char('{'));
+        assert_eq!(asked_after(&mut h), []);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("failing job 2 of 3"), "{screen}");
+        assert!(screen.contains("error 1 of 3"), "{screen}");
+        assert!(screen.contains("job finished"), "{screen}");
+        // `r` and `o` are the job's that shows.
+        h.press(KeyCode::Char('r'));
+        assert_eq!(commands_of(&mut h), [asks_log(72)]);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [Page::Run {
+                repo: REPO.into(),
+                run_id: 1,
+                job: Some(72),
+            }]
+        );
+    }
+
+    /// A burst of `}` reads one log: the one it ends on.
+    #[test]
+    fn a_burst_of_braces_reads_one_log() {
+        let mut h = job_log(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Char('}'));
+        assert_eq!(asked_after(&mut h), [asks_log(73)]);
+        // Back to the first: its log is still held.
+        h.press(KeyCode::Char('{'));
+        h.press(KeyCode::Char('{'));
+        assert_eq!(asked_after(&mut h), []);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("failing job 1 of 3"), "{screen}");
+        assert!(screen.contains("29 lines"), "{screen}");
+        // A late answer for the job passed over changes nothing.
+        h.app.update(&Update::JobLogFailed {
+            job_id: 73,
+            not_ready: false,
+            message: "gone".into(),
+        });
+        assert!(!h.screen(200, 50).contains("gone"));
+    }
+
+    /// While the next job's log is read, the filter's row counts nothing:
+    /// `0 of 0` would say the log is empty.
+    #[test]
+    fn the_filter_counts_nothing_until_the_log_comes() {
+        let mut h = job_log(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "goroutine");
+        h.press(KeyCode::Enter);
+        let row = |h: &Harness| {
+            let screen = h.screen(80, 24);
+            let row = screen.lines().find(|l| l.contains("/goroutine"));
+            row.unwrap_or_else(|| panic!("{screen}")).to_owned()
+        };
+        assert!(row(&h).contains(" of 29"), "{}", row(&h));
+        h.press(KeyCode::Char('}'));
+        assert!(!row(&h).contains(" of "), "{}", row(&h));
+        assert!(row(&h).contains("esc clears"), "{}", row(&h));
+        h.app.update(&log_of(72));
+        assert!(row(&h).contains(" of 29"), "{}", row(&h));
+    }
+
+    /// The next job's name takes the room left on the head's row.
+    #[test]
+    fn the_next_jobs_name_is_cut_to_the_room_left() {
+        let mut d = (*red_jobs()).clone();
+        d.jobs[0].failed[1].name = format!("test ({})", "macos ".repeat(30));
+        let mut h = with(Arc::new(d));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        for (w, rows) in [(80, 24), (200, 34), (40, 24)] {
+            let screen = h.screen(w, rows);
+            let mut lines = screen.lines().skip(1);
+            let head = lines.next().unwrap();
+            assert!(head.contains("test (linux)"), "{screen}");
+            assert!(!lines.next().unwrap().contains("macos"), "{screen}");
+            assert_eq!(
+                head.contains("⋯") || head.contains("…"),
+                w != 40,
+                "{screen}"
+            );
+        }
+    }
+
+    /// GitHub's 404 for a job that ended: it has no log, and it does not
+    /// "still run".
+    #[test]
+    fn an_ended_job_without_a_log_says_so() {
+        let mut h = shown_jobs(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::JobLogFailed {
+            job_id: 71,
+            not_ready: true,
+            message: "not found".into(),
+        });
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("GitHub has no log for this job"),
+            "{screen}"
+        );
+        assert!(!screen.contains("still runs"), "{screen}");
+        assert!(!screen.contains("no log yet"), "{screen}");
+    }
+
+    /// The `/` filter stays on the next job's log.
+    #[test]
+    fn a_step_keeps_the_filter() {
+        let mut h = job_log(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        for c in "goroutine".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let shown = |h: &Harness| {
+            let screen = h.screen(80, 24);
+            let rows = screen
+                .lines()
+                .filter(|l| l.starts_with("\"  ") && l.contains(char::is_alphanumeric));
+            rows.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let before = shown(&h);
+        assert!(
+            before.iter().any(|l| l.contains("goroutine 0")),
+            "{before:?}"
+        );
+        assert!(!before.iter().any(|l| l.contains("Fetching")), "{before:?}");
+        h.press(KeyCode::Char('}'));
+        h.app.update(&log_of(72));
+        assert_eq!(shown(&h), before);
+    }
+
+    /// One failing job has no other: the keys are not offered, and the
+    /// head counts nothing. So too in a PR's job log.
+    #[test]
+    fn braces_need_another_failing_job() {
+        let key = |h: &mut Harness| offers(h, "{/}", "previous/next failing job");
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        let two = vec![job(71, "test", "failure"), job(72, "e2e", "failure")];
+        h.app.update(&jobs(1, two));
+        assert!(key(&mut h), "with another one");
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        h.app.update(&log_of(71));
+        assert!(!offers(&mut h, "{/}", "previous/next failing job"));
+        assert!(!h.screen(80, 24).contains("failing job"));
+        let mut h = super::ci_view::with_log(IconSet::Unicode, super::ci_view::job_log(0));
+        assert!(!offers(&mut h, "{/}", "previous/next failing job"));
     }
 
     /// The first run is the failing one; worst first, as the cache sends
@@ -14434,7 +15259,8 @@ mod runs_view {
         // (NEX-391).
         assert!(!screen.contains("reading the jobs"), "{screen}");
         assert!(
-            screen.contains("org/web-app@ccccccc · Tests · 1 more job failed"),
+            screen
+                .contains("org/web-app@ccccccc · Tests · failing job 1 of 2 · next: test (macos)"),
             "{screen}"
         );
         // A failed job's log opens at its first error.
@@ -14466,6 +15292,7 @@ mod runs_view {
         h.app.update(&Update::RunJobsFailed {
             repo: REPO.into(),
             run_id: 1,
+            attempt: 1,
             message: "rate limited by github.com".into(),
         });
         let screen = h.screen(80, 24);
@@ -14481,15 +15308,15 @@ mod runs_view {
         assert!(top(&h).contains("log test"), "{}", top(&h));
     }
 
-    /// No failing job: the newest attempt passed since the last sync, or
-    /// the run failed before any job ran. Nothing opens, and it says why.
+    /// No failing job: the host gives none for the attempt, or the run
+    /// failed before any job ran. Nothing opens, and it says why.
     #[test]
     fn no_failing_job_says_why() {
         let mut h = shown(IconSet::Unicode);
         asks_jobs(&mut h, 1);
         h.app.update(&jobs(1, vec![job(70, "build", "success")]));
         assert!(
-            top(&h).contains("no failing job in the newest attempt of Tests"),
+            top(&h).contains("no failing job in attempt 1 of Tests"),
             "{}",
             top(&h)
         );
@@ -14497,6 +15324,11 @@ mod runs_view {
             repo: REPO.into(),
             job_id: 70,
         }));
+        // The jobs of an ended attempt are known now: Enter reads nothing.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), []);
+        let mut h = shown(IconSet::Unicode);
         asks_jobs(&mut h, 1);
         h.app.update(&jobs(1, vec![]));
         assert!(top(&h).contains("no job ran in Tests"), "{}", top(&h));
@@ -14623,11 +15455,14 @@ mod runs_view {
         h.app.update(&Update::RunJobs {
             repo: "org/other".into(),
             run_id: 1,
+            attempt: 1,
+            list: ngt_core::rerun::JobList::Final,
             jobs: Arc::new(vec![job(71, "test", "failure")]),
         });
         h.app.update(&Update::RunJobsFailed {
             repo: REPO.into(),
             run_id: 2,
+            attempt: 1,
             message: "gone".into(),
         });
         assert!(commands_of(&mut h).is_empty(), "no log opened");
@@ -14952,11 +15787,15 @@ mod runs_view {
                 [Command::RunJobs {
                     repo: repo.clone(),
                     run_id: 1,
+                    attempt: 1,
+                    open: true,
                 }]
             );
             h.app.update(&Update::RunJobs {
                 repo: repo.clone(),
                 run_id: 1,
+                attempt: 1,
+                list: ngt_core::rerun::JobList::Final,
                 jobs: Arc::new(vec![job(71, "test", "failure")]),
             });
             assert_eq!(commands_of(&mut h), [Command::JobLog { repo, job_id: 71 }]);
@@ -17873,6 +18712,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("activity", activity_view::opened(IconSet::Unicode)),
         ("by PR", activity_view::by_pr(IconSet::Unicode)),
         ("runs", runs_view::shown(IconSet::Unicode)),
+        ("run jobs", runs_view::shown_jobs(IconSet::Unicode)),
         (
             "activity facets",
             with_keys(
@@ -19575,9 +20415,11 @@ mod ci_view {
     #[test]
     fn a_running_job_says_its_log_comes_later() {
         let mut h = shown(IconSet::Unicode);
+        // The job that runs: one that ended has no log to wait for.
+        h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('l'));
         h.app.update(&Update::JobLogFailed {
-            job_id: 6,
+            job_id: 3,
             not_ready: true,
             message: "not found".into(),
         });
@@ -34667,6 +35509,10 @@ mod shots {
                 ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))
             }),
             view("landing runs", &|| runs_view::shown(IconSet::Unicode)),
+            view("landing run jobs", &|| {
+                runs_view::shown_jobs(IconSet::Unicode)
+            }),
+            view("landing job log", &|| runs_view::job_log(IconSet::Unicode)),
             view("landing runs reading", &|| {
                 runs_view::reading(IconSet::Unicode)
             }),

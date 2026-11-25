@@ -909,13 +909,14 @@ pub trait Provider {
         run_id: u64,
     ) -> impl Future<Output = Result<Vec<String>>> + Send;
 
-    /// The jobs of a run's latest attempt, in the host's order (NEX-290):
+    /// The jobs of one attempt of a run, in the host's order (NEX-290):
     /// every page, or an error. Part of a list must not look like all
     /// of it.
     fn run_jobs(
         &self,
         full_name: &str,
         run_id: u64,
+        attempt: u32,
     ) -> impl Future<Output = Result<Vec<crate::rerun::JobInfo>>> + Send;
 
     /// The workflow runs of one commit, newest first (`ci rerun`).
@@ -1416,8 +1417,9 @@ impl<P: Provider> Provider for Guarded<P> {
         &self,
         full_name: &str,
         run_id: u64,
+        attempt: u32,
     ) -> impl Future<Output = Result<Vec<crate::rerun::JobInfo>>> + Send {
-        self.inner.run_jobs(full_name, run_id)
+        self.inner.run_jobs(full_name, run_id, attempt)
     }
 
     fn run_attempt(

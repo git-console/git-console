@@ -23,8 +23,23 @@ pub struct RunInfo {
     pub head_sha: String,
 }
 
-/// A job of a run's latest attempt, as the host reports it (NEX-290).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a job list of a run's attempt is worth (NEX-304).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobList {
+    /// All its jobs, for good: the cache holds them.
+    Final,
+    /// The run still runs, as the cache holds it.
+    Running,
+    /// The cache holds another attempt of the run.
+    OtherAttempt,
+    /// The run ended, but after the list was asked for, or before one of
+    /// the jobs: more can have failed.
+    NotFinal,
+}
+
+/// A job of a run's attempt, as the host reports it (NEX-290). Failed jobs
+/// are stored in this shape (NEX-304): keep the field names.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct JobInfo {
     /// Its check run's database ID: `job_log` reads its log by it.
     pub id: u64,
@@ -46,6 +61,14 @@ impl JobInfo {
             self.conclusion.as_deref(),
             Some("failure" | "timed_out" | "startup_failure")
         )
+    }
+
+    /// How long it ran. `None` when the host gave no times, or they are
+    /// out of order.
+    pub fn took_ms(&self) -> Option<i64> {
+        self.completed_at_ms?
+            .checked_sub(self.started_at_ms?)
+            .filter(|ms| *ms >= 0)
     }
 
     /// The job as a check of `workflow`, in the shape the job log reads:

@@ -1339,6 +1339,26 @@ impl Cache {
             .await
     }
 
+    /// The attempt of a run the cache holds, and whether it ended.
+    pub async fn run_attempt(&self, repo: String, run_id: u64) -> Result<Option<(u32, bool)>> {
+        self.read(move |conn| read::run_attempt(conn, &repo, run_id))
+            .await
+    }
+
+    /// Store the failed jobs of one attempt of a run (NEX-304), if that is
+    /// the attempt stored, it ended, and each job did. `jobs`: all of its
+    /// jobs, from a read that started when the attempt had ended.
+    pub async fn record_run_jobs(
+        &self,
+        repo: String,
+        run_id: u64,
+        attempt: u32,
+        jobs: std::sync::Arc<Vec<crate::rerun::JobInfo>>,
+    ) -> Result<bool> {
+        self.call(move |conn| write::record_run_jobs(conn, &repo, run_id, attempt, &jobs))
+            .await
+    }
+
     /// Claim the shared event sync until `until_ms` (ADR 0015's claim, for
     /// the scope `events`). `force`: the user asked (`r`), as for a
     /// section's `claim_sync` (NEX-172).

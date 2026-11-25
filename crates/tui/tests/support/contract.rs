@@ -340,6 +340,8 @@ const VIEWS: &[View] = &[
             h.app.update(&Update::RunJobs {
                 repo: "org/web-app".into(),
                 run_id,
+                attempt: 1,
+                list: ngt_core::rerun::JobList::Final,
                 jobs: Arc::new(vec![ngt_core::rerun::JobInfo {
                     id: 1,
                     name: "job".into(),
@@ -355,6 +357,22 @@ const VIEWS: &[View] = &[
         prs: false,
         slash: false,
         tail: false,
+        slack: 0,
+    },
+    // A landing's runs with their failing jobs (NEX-304).
+    View {
+        name: "run jobs",
+        open: runs,
+        fill: fill_run_jobs,
+        narrow: None,
+        sixth: None,
+        tabs: None,
+        opens: Some(nothing),
+        names: "530",
+        empty: "No workflow ran on this commit",
+        prs: false,
+        slash: false,
+        tail: true,
         slack: 0,
     },
     View {
@@ -882,6 +900,38 @@ fn fill_runs(h: &mut Harness, ids: &[u64]) {
             r
         })
         .collect();
+    h.app.update(&Update::LandingRuns(Arc::new(l)));
+}
+
+/// Each fourth item is a failing run; the items after it are its failing
+/// jobs. A run with none says so in a row that is no item.
+fn fill_run_jobs(h: &mut Harness, ids: &[u64]) {
+    let mut l = (*super::runs_view::red()).clone();
+    let run = l.runs[0].clone();
+    l.runs.clear();
+    for n in ids {
+        if n % 4 == 0 || l.runs.is_empty() {
+            let mut r = run.clone();
+            r.run_id = 100 + n;
+            r.workflow_id = 100 + n;
+            r.name = token(*n);
+            l.jobs.push(ngt_core::landed::RunJobs {
+                run_id: r.run_id,
+                total: 4,
+                failed: Vec::new(),
+            });
+            l.runs.push(r);
+        } else if let Some(jobs) = l.jobs.last_mut() {
+            jobs.failed.push(ngt_core::rerun::JobInfo {
+                id: 500 + n,
+                name: token(*n),
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                started_at_ms: None,
+                completed_at_ms: None,
+            });
+        }
+    }
     h.app.update(&Update::LandingRuns(Arc::new(l)));
 }
 
@@ -1732,7 +1782,7 @@ fn fail_read(v: &View, h: &mut Harness) {
             code: "host",
             message: message(),
         },
-        "runs" => Update::LandingRunsFailed {
+        "runs" | "run jobs" => Update::LandingRunsFailed {
             repo: "org/web-app".into(),
             oid: "c".repeat(40),
             message: message(),
@@ -2423,7 +2473,7 @@ const LETTERS: &[(char, &[&str])] = &[
     ('m', &["older", "older: a longer window of merges"]),
     ('n', &["next/previous red"]),
     ('N', &["next/previous red"]),
-    ('o', &["open in browser", "open run"]),
+    ('o', &["open in browser", "open run", "open job"]),
     ('O', &["overlap"]),
     ('p', &["preview"]),
     ('r', &["sync"]),
@@ -2484,6 +2534,7 @@ fn a_letter_means_one_thing_in_every_view_with_rows() {
         let name = match v.name {
             "health" => "landed",
             "by PR" => "activity",
+            "run jobs" => "runs",
             name => name,
         };
         let mut h = filled(v, &items());

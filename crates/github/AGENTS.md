@@ -348,6 +348,9 @@ actionable.
   answers `{"total_count":0,"jobs":[]}` (microsoft/vscode 39774020435):
   that is an answer, not a failed read. git/git's 47 jobs are 118 KB and
   took GitHub 2.4 to 5.1 s, with `gh api` too: the wait is the host's.
+  ngt reads `attempts/{n}/jobs` (NEX-304): the jobs of that attempt
+  alone, each with `run_attempt` n, also after a re-run of the failed
+  jobs (astral-sh/uv 45260941876: 71 jobs in attempt 1 and in 3).
 
 - Merged PR sizes by number (founder report 2026-11-05, cli/cli):
   `pullRequest(number:) { merged additions deletions changedFiles }`,

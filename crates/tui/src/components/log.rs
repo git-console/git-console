@@ -10,7 +10,8 @@
 //! shows the whole log again with the same line on top. At most the
 //! log's last 4 MiB are read; the header says what was
 //! left out. A job that still runs has no log yet, and it says so. From a
-//! landing's runs (NEX-290) it names the commit and the run, not a PR.
+//! landing's runs (NEX-290) it names the commit and the run, not a PR, and
+//! `{` and `}` step between the run's failing jobs (NEX-304).
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -21,6 +22,8 @@ use jiff::tz::TimeZone;
 use ngt_core::cache::CheckRecord;
 use ngt_core::ci_log::{Kind, LogRows};
 use ngt_core::complete::Values;
+use ngt_core::landed::WorkflowRun;
+use ngt_core::rerun::{JobInfo, JobList};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -29,8 +32,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
-use super::status::NOT_KNOWN;
-use super::text::{clean, fit, prefix, visible, width, wrap_line};
+use super::status::{Message, NOT_KNOWN};
+use super::text::{clean, fit, prefix, span_width, visible, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -138,6 +141,14 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "clear filter",
     },
+    Entry {
+        keys: &[Key::char('{'), Key::char('}')],
+        hint: "{/}",
+        label: "previous/next failing job",
+        priority: 1,
+        group: Group::Navigate,
+        short: "jobs",
+    },
     crate::keys::COPY,
 ];
 
@@ -151,20 +162,30 @@ const READ: usize = 6;
 const BROWSE: usize = 7;
 const FILTER: usize = 8;
 const CLEAR: usize = 9;
+const JOBS: usize = 10;
 
 /// Cells a sideways step moves.
 const SIDE_STEP: usize = 8;
 /// Lines shown above an error when the view jumps to it.
 const ABOVE: usize = 3;
 
+/// Before the next failing job's name, and the cells the name needs.
+const NEXT: &str = " · next: ";
+const NEXT_MIN: usize = 6;
+
 /// What the job belongs to: where `o` goes, and what the header names.
 enum Source {
     Pr(u64),
-    /// A landing's run; `more`: how many other jobs of it failed.
+    /// A landing's run, with its failing jobs (NEX-304) and which of them
+    /// shows. `list`: whether these are all of them.
     Landing {
         oid: String,
         run_id: u64,
-        more: usize,
+        workflow: String,
+        event: String,
+        jobs: Vec<JobInfo>,
+        at: usize,
+        list: JobList,
     },
 }
 
@@ -196,6 +217,11 @@ pub struct LogView {
     /// While `/` filters: the errors it shows, as indexes into
     /// `log.errors`, in order. `n`/`N` go between these.
     shown_errors: Vec<usize>,
+    note: Option<Message>,
+    /// The job to read after the next frame: the last of a burst of `}`.
+    asks: Option<u64>,
+    /// The job read before, with its log, for the step back to it.
+    kept: Option<(u64, Arc<LogRows>)>,
 }
 
 impl LogView {
@@ -204,18 +230,94 @@ impl LogView {
         Self::of(repo, Source::Pr(number), job_id, check, tz)
     }
 
-    /// The failing job of a landing's run; `more` other jobs failed too.
+    /// Job `at` of the failing jobs of a landing's run, and whether they
+    /// are all of them.
     pub fn of_landing(
         repo: String,
         oid: String,
-        run_id: u64,
-        job_id: u64,
-        check: CheckRecord,
-        more: usize,
+        run: &WorkflowRun,
+        (jobs, list): (Vec<JobInfo>, JobList),
+        at: usize,
         tz: TimeZone,
     ) -> Self {
-        let source = Source::Landing { oid, run_id, more };
+        let job = &jobs[at];
+        let (job_id, check) = (job.id, job.check(&run.name, &run.event));
+        let source = Source::Landing {
+            oid,
+            run_id: run.run_id,
+            workflow: run.name.clone(),
+            event: run.event.clone(),
+            jobs,
+            at,
+            list,
+        };
         Self::of(repo, source, job_id, check, tz)
+    }
+
+    /// The next failing job of the run, or the one before (NEX-304): its
+    /// log is read after the frame, so a burst of keys reads one, and the
+    /// view is as it opens. The `/` filter stays.
+    fn step(&mut self, forward: bool) -> Action {
+        let Source::Landing {
+            workflow,
+            event,
+            jobs,
+            at,
+            list,
+            ..
+        } = &mut self.source
+        else {
+            return Action::Consumed;
+        };
+        let to = if forward {
+            Some(*at + 1).filter(|to| *to < jobs.len())
+        } else {
+            at.checked_sub(1)
+        };
+        let Some(to) = to else {
+            self.note = Some(Message::info(match (forward, *list) {
+                (true, JobList::Final) => "this is the last failing job",
+                (true, JobList::Running) => "no later failing job read yet: the run still runs",
+                (true, _) => "no later failing job read: the list is not final",
+                (false, _) => "this is the first failing job",
+            }));
+            return Action::Consumed;
+        };
+        *at = to;
+        let before = std::mem::replace(&mut self.job_id, jobs[to].id);
+        self.check = jobs[to].check(workflow, event);
+        let log = self.kept.take_if(|(id, _)| *id == self.job_id);
+        if let Some(read) = self.log.take() {
+            self.kept = Some((before, read));
+        }
+        self.error = None;
+        self.not_ready = false;
+        self.reading = log.is_none();
+        self.asks = log.is_none().then_some(self.job_id);
+        self.top = 0;
+        self.ends_at = None;
+        self.left = 0;
+        self.at_error = None;
+        self.shown = None;
+        self.shown_errors.clear();
+        if let Some((_, log)) = log {
+            self.take_log(log);
+        }
+        Action::Consumed
+    }
+
+    /// The log of the job shown: an ended job's log does not change.
+    fn take_log(&mut self, log: Arc<LogRows>) {
+        self.reading = false;
+        self.log = Some(log);
+        self.ends_at = None;
+        self.error = None;
+        self.not_ready = false;
+        // A filter stays on a log read again (`r`).
+        if self.query.is_some() {
+            self.refilter();
+        }
+        self.place();
     }
 
     fn of(repo: String, source: Source, job_id: u64, check: CheckRecord, tz: TimeZone) -> Self {
@@ -238,6 +340,9 @@ impl LogView {
             query: None,
             shown: None,
             shown_errors: Vec::new(),
+            note: None,
+            asks: None,
+            kept: None,
         }
     }
 
@@ -410,6 +515,11 @@ impl LogView {
         }
     }
 
+    /// The job ended, as ngt last read it.
+    fn ended(&self) -> bool {
+        self.check.status.as_deref() == Some("COMPLETED")
+    }
+
     fn local_time(&self, time: &str) -> String {
         time.parse::<Timestamp>().map_or_else(
             |_| "--:--:--".into(),
@@ -417,7 +527,7 @@ impl LogView {
         )
     }
 
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    fn header(&self, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let workflow = self
             .check
@@ -426,24 +536,39 @@ impl LogView {
             .map_or(String::new(), |w| format!(" · {}", clean(w)));
         let whence = match &self.source {
             Source::Pr(number) => format!("{}#{number}{workflow}", self.repo),
-            Source::Landing { oid, more: 0, .. } => {
-                format!("{}@{:.7}{workflow}", self.repo, oid)
-            }
-            Source::Landing { oid, more, .. } => {
-                let jobs = if *more == 1 { "job" } else { "jobs" };
-                format!(
-                    "{}@{:.7}{workflow} · {more} more {jobs} failed",
-                    self.repo, oid
-                )
-            }
+            Source::Landing { oid, .. } => format!("{}@{:.7}{workflow}", self.repo, oid),
         };
-        let mut out = vec![Line::from(vec![
+        let mut head = vec![
             Span::styled(format!(" {} ", clean(&self.check.name)), t.title),
             Span::styled(whence, t.muted),
-        ])];
+        ];
+        if let Source::Landing { jobs, at, list, .. } = &self.source
+            && (jobs.len() > 1 || *list != JobList::Final)
+        {
+            let so_far = match list {
+                JobList::Final => "",
+                JobList::Running => " so far",
+                _ => " so far · the list is not final",
+            };
+            head.push(Span::styled(
+                format!(" · failing job {} of {}{so_far}", at + 1, jobs.len()),
+                t.alert,
+            ));
+            // Its name takes what is free on the row.
+            let used: usize = head.iter().map(span_width).sum();
+            let room = cols.saturating_sub(used + width(NEXT));
+            if let Some(next) = jobs.get(at + 1).filter(|_| room >= NEXT_MIN) {
+                let name = fit(&next.name, room, t.icons.ellipsis);
+                let name = name.trim_end();
+                head.push(Span::styled(format!("{NEXT}{name}"), t.muted));
+            }
+        }
+        let mut out = vec![Line::from(head)];
         // Whether the log is read, and why not, is in the app's header
         // (NEX-157); what to do about a running job stays here.
-        if self.not_ready {
+        if self.not_ready && self.ended() {
+            out.push(Line::styled(" GitHub has no log for this job.", t.warn));
+        } else if self.not_ready {
             out.push(Line::styled(
                 " The job still runs: GitHub writes its log when it ends. r syncs.",
                 t.warn,
@@ -618,6 +743,15 @@ impl Component for LogView {
         None
     }
 
+    /// The job a burst of `{` and `}` ended on (NEX-304).
+    fn wants_read_next(&mut self) -> Option<Command> {
+        let job_id = self.asks.take()?;
+        Some(Command::JobLog {
+            repo: self.repo.clone(),
+            job_id,
+        })
+    }
+
     fn subject(&self) -> Subject<'_> {
         match &self.source {
             Source::Pr(number) => Subject {
@@ -630,6 +764,10 @@ impl Component for LogView {
 
     fn keymap(&self) -> &'static [Entry] {
         KEYS
+    }
+
+    fn take_message(&mut self) -> Option<Message> {
+        self.note.take()
     }
 
     fn typing_hints(&self) -> Option<&'static [Entry]> {
@@ -668,6 +806,7 @@ impl Component for LogView {
             ERRORS => self.errors_shown() > 0,
             SCROLL | PAGE | ENDS | SIDEWAYS | TIMES | FILTER => self.log.is_some(),
             CLEAR => self.query.is_some(),
+            JOBS => matches!(&self.source, Source::Landing { jobs, .. } if jobs.len() > 1),
             _ => true,
         }
     }
@@ -713,6 +852,7 @@ impl Component for LogView {
                 self.query = None;
                 self.refilter();
             }
+            (JOBS, code) => return self.step(code == KeyCode::Char('}')),
             (TIMES, _) => self.times = !self.times,
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
@@ -758,7 +898,12 @@ impl Component for LogView {
             return Line::styled(format!(" reading the log{}", t.icons.ellipsis), t.muted);
         }
         if self.not_ready {
-            return Line::styled(" no log yet", t.muted);
+            let words = if self.ended() {
+                " no log"
+            } else {
+                " no log yet"
+            };
+            return Line::styled(words, t.muted);
         }
         // A finished job's log does not change: it has no age.
         Line::styled(" job finished", t.muted)
@@ -767,16 +912,7 @@ impl Component for LogView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::JobLog { job_id, log } if *job_id == self.job_id => {
-                self.reading = false;
-                self.log = Some(Arc::clone(log));
-                self.ends_at = None;
-                self.error = None;
-                self.not_ready = false;
-                // A filter stays on a log read again (`r`).
-                if self.query.is_some() {
-                    self.refilter();
-                }
-                self.place();
+                self.take_log(Arc::clone(log));
             }
             Update::JobLogFailed {
                 job_id,
@@ -794,7 +930,7 @@ impl Component for LogView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let cols = usize::from(area.width.max(1));
         let head: Vec<Line<'static>> = self
-            .header(ctx)
+            .header(cols, ctx)
             .iter()
             .flat_map(|l| wrap_line(l, cols))
             .collect();
@@ -809,8 +945,13 @@ impl Component for LogView {
             Some(q) if q.shown() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                let total = self.log.as_ref().map_or(0, |l| l.rows.len());
-                q.render_row(frame, row, t, &Values::default(), (self.rows(), total));
+                let none = Values::default();
+                match &self.log {
+                    Some(l) => {
+                        q.render_row(frame, row, t, &none, (self.rows(), l.rows.len()));
+                    }
+                    None => q.render_row_uncounted(frame, row, t, &none),
+                }
                 body
             }
             _ => body,

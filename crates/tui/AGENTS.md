@@ -676,6 +676,13 @@ actionable.
   sends `Command::Find` itself and opens the compare from
   `take_action` on `Update::Found`: `Goal` holds no data, and its
   `opening` words live in landed.
+- The runs view (NEX-304) has three kinds of rows (`Row`): runs, their
+  failing jobs, and a text row that says why a failing run shows none.
+  It asks for jobs in `wants_read_next`; the harness does not call
+  `ask_prefetch`, so a test calls it after the frame. A jobs answer is
+  rows only when its list is `Final`, so the view and the cache agree; it
+  names its attempt, and the run shown can have another one by then.
+  `jobs = 0` on a stored run means "no run" only for a cancelled one.
 - Activity's By PR tab (NEX-314) groups in core (`events::by_pr`) when
   the rows change; `chosen()` on a group is its newest event, so Enter,
   `d`, `C`, `o` and the preview's read need no group code. The `f`

@@ -6828,6 +6828,7 @@ mod tests {
             sync_failed: false,
             failed_checks: Vec::new(),
             ci_on: None,
+            jobs: Vec::new(),
         })));
         while app.commands.try_send(Command::Active).is_ok() {}
         press(&mut app, KeyCode::Enter);
@@ -6836,6 +6837,8 @@ mod tests {
             asked.contains(&Command::RunJobs {
                 repo: "o/r".into(),
                 run_id: 42,
+                attempt: 1,
+                open: true,
             }),
             "{asked:?}"
         );
@@ -6843,6 +6846,8 @@ mod tests {
         app.update(&Update::RunJobs {
             repo: "o/r".into(),
             run_id: 42,
+            attempt: 1,
+            list: ngt_core::rerun::JobList::Final,
             jobs: std::sync::Arc::new(vec![ngt_core::rerun::JobInfo {
                 id: 7,
                 name: "test".into(),

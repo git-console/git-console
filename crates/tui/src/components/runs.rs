@@ -1,17 +1,21 @@
 //! A landing's workflow runs (NEX-290): Enter or `C` on a landed commit
 //! with no PR, or `C` on a red one. The newest run of each workflow, from the cache, worst
-//! first. Enter on a run that did not pass reads its jobs and opens the
-//! failing job's log, so a red direct push ends in ngt, not in the
-//! browser. A PR's checks have their own view (`ci.rs`): they are job
-//! rows of a PR's detail; these are run rows of a commit.
+//! first. Enter on a run that did not pass opens its first failing job's
+//! log, so a red direct push ends in ngt, not in the browser. Under a
+//! failing run are its failing jobs (NEX-304), as the cache holds them;
+//! Enter on one opens its log. The jobs of a run are read once for each
+//! attempt and stored; until then its row says they are not known. A PR's
+//! checks have their own view (`ci.rs`): they are job rows of a PR's
+//! detail; these are run rows of a commit.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::checks::Outcome;
-use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
-use ngt_core::rerun::JobInfo;
+use ngt_core::landed::{Ci, LandingRuns, RunJobs, WorkflowRun};
+use ngt_core::rerun::{JobInfo, JobList};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -113,6 +117,17 @@ const BEYOND_KEYS: &[Entry] = &{
     keys
 };
 
+/// The keys on a job's row: `o` opens the job.
+const JOB_KEYS: &[Entry] = &{
+    let mut keys = ENTRIES;
+    keys[BROWSE] = Entry {
+        label: "open job",
+        short: "open job",
+        ..ENTRIES[BROWSE]
+    };
+    keys
+};
+
 const MOVE: usize = 0;
 const LOG: usize = 1;
 const PAGE: usize = 2;
@@ -122,6 +137,8 @@ const BROWSE: usize = 5;
 
 /// The cursor, a space, the run's mark and a space.
 const LEAD: usize = 4;
+/// A job's row is this much further right than its run's.
+const INDENT: usize = 3;
 /// Cells of the time: `23h 59m`.
 const TIME_W: usize = 7;
 /// Cells of the event: `merge_group`, the longest stored, and a space.
@@ -163,6 +180,52 @@ impl Columns {
     }
 }
 
+/// The failing runs whose jobs one visit reads by itself, worst first. The
+/// jobs of the others are read on Enter.
+const JOBS_PER_VISIT: usize = 10;
+
+/// What the rows are named by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Id {
+    Run(u64),
+    Job(u64),
+}
+
+/// One row: a run, a failing job of a run, or why a failing run shows no
+/// job. Indexes into the data.
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    Run(usize),
+    /// The run, its place in `jobs`, the job.
+    Job(usize, usize, usize),
+    /// The run, and its place in `jobs` when they are read.
+    NoJobs(usize, Option<usize>),
+}
+
+impl Row {
+    fn kind(self) -> Kind {
+        match self {
+            Self::Run(_) | Self::Job(..) => Kind::Item,
+            Self::NoJobs(..) => Kind::Text,
+        }
+    }
+
+    fn run(self) -> usize {
+        match self {
+            Self::Run(r) | Self::Job(r, ..) | Self::NoJobs(r, _) => r,
+        }
+    }
+}
+
+/// A read of a run's jobs on its way.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    run_id: u64,
+    attempt: u32,
+    /// Enter asked: the answer opens the first failing job's log.
+    open: bool,
+}
+
 /// A run that did not pass may have a failing job to read.
 fn may_have_failed(r: &WorkflowRun) -> bool {
     !matches!(r.outcome(), Outcome::Passed | Outcome::Skipped)
@@ -179,17 +242,27 @@ pub(super) fn word(r: &WorkflowRun) -> String {
     }
 }
 
+/// A failed job's state; `timed_out` and the like as the host says it.
+fn job_word(j: &JobInfo) -> String {
+    match j.conclusion.as_deref() {
+        Some("failure") | None => Outcome::Failed.word().to_owned(),
+        Some(c) => clean(c).replace('_', " "),
+    }
+}
+
 pub struct RunsView {
     repo: String,
     oid: String,
     /// The commit's first line: host text.
     title: String,
     data: Option<Arc<LandingRuns>>,
+    /// The rows shown: the runs, with the failing jobs under theirs.
+    rows: Vec<Row>,
     /// The widest name and state of the rows, in cells.
     names: usize,
     words: usize,
-    /// The chosen run and the scroll (NEX-441).
-    list: Rows<u64>,
+    /// The chosen run or job and the scroll (NEX-441).
+    list: Rows<Id>,
     /// The last read of the cache failed: why. Rows read before stay.
     error: Option<String>,
     /// The first read on its way.
@@ -197,18 +270,22 @@ pub struct RunsView {
     /// My world's sync runs now.
     reading: bool,
     note: Option<Message>,
-    /// The run whose jobs Enter asked for, until they come.
-    asked: Option<u64>,
+    /// The run whose jobs were asked for, until they come.
+    asked: Option<Asked>,
+    /// The runs and attempts whose jobs this visit asked for by itself.
+    read: HashSet<(u64, u32)>,
+    /// Those whose last read failed.
+    failed: HashSet<(u64, u32)>,
+    /// Those whose last read gave a list that is not final.
+    not_final: HashSet<(u64, u32)>,
+    /// The cache holds a newer attempt of a run than the rows: read them
+    /// again after the frame.
+    reread: bool,
     /// The last read of a run's jobs failed: why.
     jobs_error: Option<String>,
     /// The log to open: the app takes it (`Component::take_action`).
     opens: Option<Action>,
     tz: TimeZone,
-}
-
-/// Every row of the view is an item.
-fn item(_: usize) -> Kind {
-    Kind::Item
 }
 
 impl RunsView {
@@ -218,6 +295,7 @@ impl RunsView {
             oid,
             title,
             data: None,
+            rows: Vec::new(),
             names: 0,
             words: "STATE".len(),
             list: Rows::default(),
@@ -226,6 +304,10 @@ impl RunsView {
             reading: false,
             note: None,
             asked: None,
+            read: HashSet::new(),
+            failed: HashSet::new(),
+            not_final: HashSet::new(),
+            reread: false,
             jobs_error: None,
             opens: None,
             tz,
@@ -236,8 +318,36 @@ impl RunsView {
         self.data.as_ref().map_or(&[], |d| d.runs.as_slice())
     }
 
+    /// The run under the cursor, or the run of the job there.
     fn chosen(&self) -> Option<&WorkflowRun> {
-        self.runs().get(self.list.at())
+        let row = self.rows.get(self.list.at())?;
+        self.runs().get(row.run())
+    }
+
+    /// The failing job under the cursor: its run's jobs, and its place.
+    fn chosen_job(&self) -> Option<(&RunJobs, usize)> {
+        match *self.rows.get(self.list.at())? {
+            Row::Job(_, jobs, at) => Some((self.data.as_ref()?.jobs.get(jobs)?, at)),
+            _ => None,
+        }
+    }
+
+    /// Enter opens a log, or reads the jobs to open one.
+    fn opens_a_log(&self) -> bool {
+        self.chosen_job().is_some() || self.chosen().is_some_and(may_have_failed)
+    }
+
+    fn id(&self, row: Row) -> Option<Id> {
+        let d = self.data.as_ref()?;
+        match row {
+            Row::Run(r) => Some(Id::Run(d.runs.get(r)?.run_id)),
+            Row::Job(_, jobs, at) => Some(Id::Job(d.jobs.get(jobs)?.failed.get(at)?.id)),
+            Row::NoJobs(..) => None,
+        }
+    }
+
+    fn kind(&self) -> impl Fn(usize) -> Kind + '_ {
+        |i| self.rows.get(i).map_or(Kind::Text, |r| r.kind())
     }
 
     /// A sync came after the landing, and its list does not reach it.
@@ -251,68 +361,198 @@ impl RunsView {
 
     /// The cursor on row `at`.
     fn go(&mut self, at: Option<usize>) {
-        let key = at.and_then(|i| self.runs().get(i)).map(|r| r.run_id);
+        let key = at.and_then(|i| self.rows.get(i)).and_then(|r| self.id(*r));
         self.list.put(at, key);
     }
 
-    /// New rows; the cursor stays on its run if it is still there.
+    /// `data` with the jobs held of the same attempts: a cache read that
+    /// started before they were stored lacks them, and they do not change.
+    fn with_held_jobs(&self, data: &Arc<LandingRuns>) -> Arc<LandingRuns> {
+        let Some(old) = self.data.as_ref().filter(|d| !d.jobs.is_empty()) else {
+            return Arc::clone(data);
+        };
+        let attempt = |r: &WorkflowRun| (r.run_id, r.attempt);
+        let before: HashMap<u64, u32> = old.runs.iter().map(attempt).collect();
+        let now: HashMap<u64, u32> = data.runs.iter().map(attempt).collect();
+        let come: HashSet<u64> = data.jobs.iter().map(|j| j.run_id).collect();
+        let held: Vec<RunJobs> = old
+            .jobs
+            .iter()
+            .filter(|j| !come.contains(&j.run_id))
+            .filter(|j| {
+                now.get(&j.run_id)
+                    .is_some_and(|a| before.get(&j.run_id) == Some(a))
+            })
+            .cloned()
+            .collect();
+        if held.is_empty() {
+            return Arc::clone(data);
+        }
+        let mut data = (**data).clone();
+        data.jobs.extend(held);
+        Arc::new(data)
+    }
+
+    /// New rows; the cursor stays on its run or job if it is still there.
     fn take(&mut self, data: &Arc<LandingRuns>) {
+        let data = &self.with_held_jobs(data);
+        let places: HashMap<u64, usize> = data
+            .jobs
+            .iter()
+            .enumerate()
+            .map(|(i, j)| (j.run_id, i))
+            .collect();
+        self.rows.clear();
+        for (r, run) in data.runs.iter().enumerate() {
+            self.rows.push(Row::Run(r));
+            let place = places.get(&run.run_id).copied();
+            let failed = place.map_or(0, |p| data.jobs[p].failed.len());
+            if let Some(p) = place {
+                self.rows.extend((0..failed).map(|j| Row::Job(r, p, j)));
+            }
+            if failed == 0 && run.outcome() == Outcome::Failed {
+                self.rows.push(Row::NoJobs(r, place));
+            }
+        }
+        let jobs = || data.jobs.iter().flat_map(|j| &j.failed);
         self.names = data
             .runs
             .iter()
             .map(|r| width(&clean(&r.name)))
+            .chain(jobs().map(|j| INDENT + width(&clean(&j.name))))
             .max()
             .unwrap_or(0);
         self.words = data
             .runs
             .iter()
             .map(|r| width(&word(r)))
+            .chain(jobs().map(|j| width(&job_word(j))))
             .chain(["STATE".len()])
             .max()
             .unwrap_or(0);
         self.data = Some(Arc::clone(data));
         self.error = None;
         self.wait.end();
-        let at = self.list.placed(Gone::Place, data.runs.len(), item, |id| {
-            data.runs.iter().position(|r| r.run_id == *id)
-        });
+        let at = self
+            .list
+            .placed(Gone::Place, self.rows.len(), self.kind(), |id| {
+                self.rows.iter().position(|r| self.id(*r) == Some(*id))
+            });
         self.go(at);
     }
 
-    /// The jobs Enter asked for came: open the failing job's log.
-    fn jobs_came(&mut self, run_id: u64, jobs: &[JobInfo]) {
-        let Some(run) = self.runs().iter().find(|r| r.run_id == run_id) else {
+    /// The jobs of a run came. They show under it when they are final;
+    /// after Enter, the failing job's log opens. A sync can have brought
+    /// another attempt meanwhile, to the rows or only to the cache: then
+    /// they are not the jobs of the run shown.
+    fn jobs_came(&mut self, asked: Asked, jobs: &[JobInfo], list: JobList) {
+        let Some(data) = self.data.clone() else {
             return;
         };
+        let Some(run) = data.runs.iter().find(|r| r.run_id == asked.run_id) else {
+            if asked.open {
+                let text = "a newer run replaced the one whose jobs you asked for";
+                self.note = Some(Message::info(text));
+            }
+            return;
+        };
+        if run.attempt != asked.attempt {
+            if asked.open {
+                self.note = Some(Message::info(format!(
+                    "{} ran again: attempt {} · enter reads its jobs",
+                    clean(&run.name),
+                    run.attempt
+                )));
+            }
+            return;
+        }
+        if list == JobList::OtherAttempt {
+            self.reread = true;
+            // Nothing more of the old attempt.
+            self.read.insert((asked.run_id, asked.attempt));
+            if asked.open {
+                self.note = Some(Message::info(format!(
+                    "{} ran again: reading its newest attempt",
+                    clean(&run.name)
+                )));
+            }
+            return;
+        }
+        if list != JobList::Final {
+            self.not_final.insert((run.run_id, run.attempt));
+        }
+        let jobs = RunJobs {
+            run_id: run.run_id,
+            total: jobs.len() as u64,
+            failed: jobs.iter().filter(|j| j.failed()).cloned().collect(),
+        };
+        if list == JobList::Final {
+            let mut data = (*data).clone();
+            data.jobs.retain(|j| j.run_id != run.run_id);
+            data.jobs.push(jobs.clone());
+            self.take(&Arc::new(data));
+        }
+        if asked.open {
+            self.opens = self.open_log(run, &jobs, list, 0);
+        }
+    }
+
+    /// The log of the run's failing job `at`; with none, a message why.
+    /// `list`: whether these are all its jobs.
+    fn open_log(
+        &mut self,
+        run: &WorkflowRun,
+        jobs: &RunJobs,
+        list: JobList,
+        at: usize,
+    ) -> Option<Action> {
         let name = clean(&run.name);
-        let failed: Vec<&JobInfo> = jobs.iter().filter(|j| j.failed()).collect();
-        match failed.first() {
-            Some(job) => {
-                let check = job.check(&run.name, &run.event);
-                let log = super::log::LogView::of_landing(
-                    self.repo.clone(),
-                    self.oid.clone(),
-                    run_id,
-                    job.id,
-                    check,
-                    failed.len() - 1,
-                    self.tz.clone(),
-                );
-                self.opens = Some(Action::Push(Box::new(log)));
-            }
-            // A run that fails before it starts has no job: a bad
-            // workflow file, for example.
-            None if jobs.is_empty() => {
-                self.note = Some(Message::info(format!(
-                    "no job ran in {name} · o opens the run"
-                )));
-            }
-            // Its newest attempt can have passed since the last sync.
-            None => {
-                self.note = Some(Message::info(format!(
-                    "no failing job in the newest attempt of {name} · r syncs · o opens the run"
-                )));
-            }
+        if jobs.failed.is_empty() {
+            self.note = Some(Message::info(match list {
+                JobList::Running => {
+                    format!("no failing job of {name} yet: the run still runs · o opens the run")
+                }
+                // A run that fails before it starts has no job: a bad
+                // workflow file, for example.
+                JobList::Final if jobs.total == 0 => {
+                    format!("no job ran in {name} · o opens the run")
+                }
+                JobList::Final => {
+                    let attempt = run.attempt;
+                    format!(
+                        "no failing job in attempt {attempt} of {name} · r syncs · o opens the run"
+                    )
+                }
+                _ => format!(
+                    "no failing job of {name} read: the list is not final · o opens the run"
+                ),
+            }));
+            return None;
+        }
+        let log = super::log::LogView::of_landing(
+            self.repo.clone(),
+            self.oid.clone(),
+            run,
+            (jobs.failed.clone(), list),
+            at,
+            self.tz.clone(),
+        );
+        Some(Action::Push(Box::new(log)))
+    }
+
+    /// Read the jobs of a run's attempt from the host.
+    fn ask(&mut self, run_id: u64, attempt: u32, open: bool) -> Command {
+        self.asked = Some(Asked {
+            run_id,
+            attempt,
+            open,
+        });
+        self.jobs_error = None;
+        Command::RunJobs {
+            repo: self.repo.clone(),
+            run_id,
+            attempt,
+            open,
         }
     }
 
@@ -458,6 +698,46 @@ impl RunsView {
     }
 }
 
+impl RunsView {
+    /// A failing job, under its run and in its columns. The event is the
+    /// run's.
+    fn job_line(j: &JobInfo, c: Columns, chosen: bool, t: &Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let (glyph, style) = checks::mark(Outcome::Failed, t);
+        let cursor = if chosen { t.icons.cursor } else { " " };
+        let mut spans = vec![
+            Span::styled(format!("{cursor} "), t.accent),
+            Span::raw(" ".repeat(INDENT)),
+            Span::styled(glyph, style),
+            Span::raw(" "),
+            Span::raw(cell(&clean(&j.name), c.name.saturating_sub(INDENT), ell)),
+            Span::styled(cell(&job_word(j), c.state, ell), style),
+        ];
+        if c.time > 0 {
+            // Blank when the host gave no times: never a guess.
+            let took = j.took_ms().map_or_else(String::new, duration);
+            spans.push(Span::raw(right(&took, c.time, ell)));
+        }
+        Line::from(spans)
+    }
+
+    /// Why a failing run shows no job: never an empty list.
+    fn no_jobs_line(
+        jobs: Option<&RunJobs>,
+        (failed, not_final): (bool, bool),
+        t: &Theme,
+    ) -> Line<'static> {
+        let why = match jobs {
+            None if failed => "failing jobs not known: the read failed · enter reads again",
+            None if not_final => "failing jobs not known: read, not final · enter reads again",
+            None => "failing jobs not known: not read yet",
+            Some(j) if j.total == 0 => "no job ran",
+            Some(_) => "no failing job in this attempt",
+        };
+        Line::styled(format!("{}{why}", " ".repeat(LEAD + INDENT)), t.muted)
+    }
+}
+
 impl Component for RunsView {
     fn name(&self) -> &'static str {
         NAME
@@ -466,6 +746,8 @@ impl Component for RunsView {
     fn keymap(&self) -> &'static [Entry] {
         if self.beyond_list() {
             BEYOND_KEYS
+        } else if self.chosen_job().is_some() {
+            JOB_KEYS
         } else {
             KEYS
         }
@@ -510,7 +792,7 @@ impl Component for RunsView {
         match index {
             MOVE | PAGE | ENDS => self.chosen().is_some(),
             BROWSE => self.chosen().is_some() || self.beyond_list(),
-            LOG => self.chosen().is_some_and(may_have_failed),
+            LOG => self.opens_a_log(),
             _ => true,
         }
     }
@@ -563,19 +845,44 @@ impl Component for RunsView {
     }
 
     fn waiting(&self) -> bool {
-        self.asked.is_some()
+        self.asked.is_some_and(|a| a.open)
     }
 
-    /// Back on top: an answer that came while it was hidden was dropped.
+    /// Back on top: another view's read can have replaced the one on its
+    /// way, and an answer that came while it was hidden opens nothing.
     fn came_back(&mut self) {
-        self.asked = None;
+        if let Some(a) = self.asked.take() {
+            self.read.remove(&(a.run_id, a.attempt));
+        }
         self.opens = None;
+    }
+
+    /// The jobs of the next failing run whose jobs are not stored
+    /// (NEX-304): one at a time, at most `JOBS_PER_VISIT` a visit, and
+    /// none after a read that failed. First the rows, when the cache holds
+    /// a newer attempt than they do.
+    fn wants_read_next(&mut self) -> Option<Command> {
+        if std::mem::take(&mut self.reread) {
+            return self.reopen();
+        }
+        if self.asked.is_some() || self.jobs_error.is_some() || self.read.len() >= JOBS_PER_VISIT {
+            return None;
+        }
+        let (run_id, attempt) = self
+            .rows
+            .iter()
+            .filter(|r| matches!(r, Row::NoJobs(_, None)))
+            .filter_map(|r| self.runs().get(r.run()))
+            .map(|r| (r.run_id, r.attempt))
+            .find(|key| !self.read.contains(key))?;
+        self.read.insert((run_id, attempt));
+        Some(self.ask(run_id, attempt, false))
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         match (index, key.code) {
             (MOVE | ENDS | PAGE, code) => {
-                let at = self.list.moved(code, self.runs().len(), item);
+                let at = self.list.moved(code, self.rows.len(), self.kind());
                 self.go(at);
             }
             // New data comes back through `on_events_changed`.
@@ -586,7 +893,7 @@ impl Component for RunsView {
                     Some(r) => Page::Run {
                         repo,
                         run_id: r.run_id,
-                        job: None,
+                        job: self.chosen_job().map(|(j, at)| j.failed[at].id),
                     },
                     None => Page::Commit {
                         repo,
@@ -595,23 +902,33 @@ impl Component for RunsView {
                 }));
             }
             (LOG, _) => {
-                let Some(r) = self.chosen() else {
+                let Some(r) = self.chosen().cloned() else {
                     return Action::Consumed;
                 };
-                let (run_id, name) = (r.run_id, clean(&r.name));
-                if !may_have_failed(r) {
-                    let state = word(r);
+                let name = clean(&r.name);
+                let stored = self.data.as_ref().and_then(|d| d.jobs_of(r.run_id));
+                if let Some(jobs) = stored.cloned() {
+                    let at = self.chosen_job().map_or(0, |(_, at)| at);
+                    if let Some(log) = self.open_log(&r, &jobs, JobList::Final, at) {
+                        return log;
+                    }
+                } else if !may_have_failed(&r) {
+                    let state = word(&r);
                     self.note = Some(Message::info(format!(
                         "no failing job: {name} is {state} · o opens the run"
                     )));
-                } else if self.asked != Some(run_id) {
-                    self.asked = Some(run_id);
-                    self.jobs_error = None;
-                    self.note = Some(Message::info(format!("reading the jobs of {name}")));
-                    return Action::Send(Command::RunJobs {
-                        repo: self.repo.clone(),
-                        run_id,
-                    });
+                } else {
+                    let key = (r.run_id, r.attempt);
+                    let on_its_way = self.asked.map(|a| ((a.run_id, a.attempt), a.open));
+                    if on_its_way != Some((key, true)) {
+                        // It takes the place of another run's read, or of
+                        // its own in the background: the user waits now.
+                        if let Some((other, _)) = on_its_way.filter(|(k, _)| *k != key) {
+                            self.read.remove(&other);
+                        }
+                        self.note = Some(Message::info(format!("reading the jobs of {name}")));
+                        return Action::Send(self.ask(key.0, key.1, true));
+                    }
                 }
             }
             _ => return Action::None,
@@ -628,18 +945,31 @@ impl Component for RunsView {
             {
                 self.error = Some(message.clone());
             }
-            Update::RunJobs { repo, run_id, jobs }
-                if *repo == self.repo && self.asked == Some(*run_id) =>
-            {
-                self.asked = None;
-                self.jobs_came(*run_id, jobs);
+            Update::RunJobs {
+                repo,
+                run_id,
+                attempt,
+                jobs,
+                list,
+            } if *repo == self.repo => {
+                let key = (*run_id, *attempt);
+                if let Some(asked) = self.asked.take_if(|a| (a.run_id, a.attempt) == key) {
+                    self.failed.remove(&key);
+                    self.jobs_came(asked, jobs, *list);
+                }
             }
             Update::RunJobsFailed {
                 repo,
                 run_id,
+                attempt,
                 message,
-            } if *repo == self.repo && self.asked == Some(*run_id) => {
+            } if *repo == self.repo
+                && self
+                    .asked
+                    .is_some_and(|a| (a.run_id, a.attempt) == (*run_id, *attempt)) =>
+            {
                 self.asked = None;
+                self.failed.insert((*run_id, *attempt));
                 let name = self
                     .runs()
                     .iter()
@@ -677,13 +1007,23 @@ impl Component for RunsView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
         let height = usize::from(body.height);
-        let window = self.list.window(height, d.runs.len(), item, |_| 1);
+        let window = self
+            .list
+            .window(height, self.rows.len(), self.kind(), |_| 1);
         let first = window.start;
         let lines: Vec<Line> = window
-            .map(|at| (at, &d.runs[at]))
-            .map(|(at, r)| {
+            .map(|at| (at, self.rows[at]))
+            .map(|(at, row)| {
                 let chosen = at == self.list.at();
-                let line = Self::run_line(r, d.synced_at_ms, c, chosen, t);
+                let line = match row {
+                    Row::Run(r) => Self::run_line(&d.runs[r], d.synced_at_ms, c, chosen, t),
+                    Row::Job(_, jobs, j) => Self::job_line(&d.jobs[jobs].failed[j], c, chosen, t),
+                    Row::NoJobs(r, jobs) => {
+                        let key = (d.runs[r].run_id, d.runs[r].attempt);
+                        let why = (self.failed.contains(&key), self.not_final.contains(&key));
+                        Self::no_jobs_line(jobs.map(|p| &d.jobs[p]), why, t)
+                    }
+                };
                 if chosen {
                     ctx.select_row(body, at - first);
                     line.style(t.selected)

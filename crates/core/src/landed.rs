@@ -968,6 +968,9 @@ pub struct LandingRuns {
     pub ci: Ci,
     /// `None`: the cache holds no such landing.
     pub landed_at_ms: Option<i64>,
+    /// The jobs stored of these runs (NEX-304). A run with none here: its
+    /// jobs are not read, which is not "no job".
+    pub jobs: Vec<RunJobs>,
     /// The commit's first line, from a stored landing or PR commit. Host text.
     /// `None`: no headline is stored.
     pub headline: Option<String>,
@@ -986,7 +989,22 @@ pub struct LandingRuns {
     pub ci_on: Option<String>,
 }
 
+/// The stored jobs of a run's attempt (NEX-304): how many it has, and the
+/// failed ones in the host's order. Only of an attempt that ended, so they
+/// do not change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunJobs {
+    pub run_id: u64,
+    pub total: u64,
+    pub failed: Vec<crate::rerun::JobInfo>,
+}
+
 impl LandingRuns {
+    /// The jobs stored of a run. `None`: not read.
+    pub fn jobs_of(&self, run_id: u64) -> Option<&RunJobs> {
+        self.jobs.iter().find(|j| j.run_id == run_id)
+    }
+
     /// A sync newer than the landing did not reach it: the runs walk
     /// stops at `MAX_RUN_PAGES`, so the next sync will not either.
     pub fn beyond_list(&self) -> bool {

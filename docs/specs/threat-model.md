@@ -190,10 +190,10 @@ Controls:
 - A landing's runs (NEX-290): workflow names, job names, a commit's first
   line and a run's raw conclusion reach the runs view, the breadcrumb, the
   header's messages and the job log. All go through `clean` before they
-  show, and job names are read only for the run the user chose, in the
-  user's lane. The log itself reaches the same view as a PR's job log, by
-  the job's numeric ID, under the same rules. Nothing of a run's jobs is
-  stored but the job count of a cancelled run, a number (NEX-335). The
+  show, and jobs are read only for runs of the commit the user opened. The log itself reaches the same view as a PR's job log,
+  by the job's numeric ID, under the same rules. Of a run's jobs the cache
+  holds the job count (NEX-335) and, of an attempt that ended, the failed
+  jobs: ID, name, state and times (NEX-304). The
   names of a landing's cancelled workflows reach its row, the preview and
   `landed`'s JSON `cancelled` field: `clean`ed, and tagged untrusted.
 - A landing's rollup (NEX-333): two more GraphQL reads per landed sync,
@@ -896,7 +896,9 @@ Controls:
   at most about 512 KB (GitHub cuts the text there; a cut or a binary
   file is "unknown"); it keeps at most 200 co-change rows
   (`crates/core/src/xray/path.rs`).
-- A run's jobs (NEX-290): at most 10 pages of 100, read only on Enter.
+- A run's jobs (NEX-290): at most 10 pages of 100, read on Enter, and in
+  the background for at most 10 failing runs of the commit on screen, one
+  at a time (NEX-304).
   A longer list fails the read, as a re-run's list does
   (`crates/github/src/actions.rs`). A landing's runs are a cache read of
   one commit's rows; the view measures them when they come, and a
