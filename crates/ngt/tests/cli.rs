@@ -446,10 +446,24 @@ fn hanging_gh(sb: &Sandbox) -> String {
     bin.display().to_string()
 }
 
-/// Every gh `hanging_gh` started has ended.
+/// Every gh `hanging_gh` started has ended. A gh writes its process ID
+/// in its first line. On a busy machine ngt stopped a gh before that
+/// line, also with 2 s for it, and there was no file to read. So the
+/// process list is asked first: until its `exec`, a gh has the path of
+/// its script in its arguments. After that line the file names it.
 #[cfg(unix)]
 fn no_gh_left(sb: &Sandbox) {
-    let pids = std::fs::read_to_string(sb.root.join("gh-pids")).unwrap();
+    let script = sb.root.join("hung-bin").join("gh").display().to_string();
+    let list = std::process::Command::new("ps")
+        .args(["-A", "-o", "args="])
+        .output()
+        .unwrap();
+    assert!(list.status.success(), "ps: {:?}", list.status);
+    // Only its own lines: the list holds every command on the machine.
+    let list = String::from_utf8_lossy(&list.stdout);
+    let left: Vec<&str> = list.lines().filter(|l| l.contains(&script)).collect();
+    assert!(left.is_empty(), "a gh still runs: {left:?}");
+    let pids = std::fs::read_to_string(sb.root.join("gh-pids")).unwrap_or_default();
     for pid in pids.lines() {
         let alive = std::process::Command::new("/bin/kill")
             .args(["-0", pid])
@@ -471,14 +485,17 @@ fn a_gh_that_never_answers_is_stopped() {
     let path = hanging_gh(&sb);
     let start = std::time::Instant::now();
     // Time for the fake gh to write its PID: with 300 ms, a busy machine
-    // stopped it before its first line, and `no_gh_left` found no file
-    // (NEX-184).
+    // stopped it before its first line (NEX-184). With 2 s it still did
+    // at a load of 35: `no_gh_left` reads the process list for that.
     let out = sb.run(
         &["next", "--sync"],
         &[("PATH", &path), ("NGT_DEBUG_GH_TIMEOUT_MS", "2000")],
     );
     assert_eq!(out.status.code(), Some(3), "{out:?}");
-    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    // The 2 s limit stopped it, not gh's own 65 s (`GH_LIMIT`). On a busy
+    // machine the start of ngt and of gh took more than 10 s together.
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(40), "took {took:?}");
     let err = json_error(&out);
     assert_eq!(err["error"]["code"], "auth");
     assert!(
@@ -516,7 +533,7 @@ fn a_gh_that_never_answers_is_stopped() {
     );
     let took = start.elapsed();
     assert_eq!(out.status.code(), Some(10), "{out:?}");
-    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+    assert!(took < std::time::Duration::from_secs(40), "took {took:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let end: serde_json::Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
     assert_eq!(end["outcome"], "timeout", "{stdout}");
