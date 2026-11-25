@@ -72,10 +72,12 @@ html, body {
 
 .screen {
   position: relative;
+  overflow: hidden;
 }
 
 .screen pre {
   margin: 0;
+  transform-origin: 0 0;
   font-family: var(--mono);
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;

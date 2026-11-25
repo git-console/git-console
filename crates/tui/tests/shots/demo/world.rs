@@ -858,8 +858,17 @@ fn detail(p: &Pr) -> PrDetailView {
         .filter(|r| r.state != "COMMENTED")
         .cloned()
         .collect();
+    let approvals: Vec<ReviewRecord> = all
+        .iter()
+        .filter(|r| r.state == "APPROVED")
+        .cloned()
+        .collect();
     PrDetailView {
-        asks: None,
+        // Read, and nobody asks the viewer by name.
+        asks: Some(ngt_core::next::asks::Digest {
+            me: ME.to_owned(),
+            state: ngt_core::next::asks::AskState::No,
+        }),
         fetched_at_ms: NOW - 25_000,
         pr_updated_at_ms: Some(NOW - p.upd),
         checks_at_ms: NOW - 25_000,
@@ -918,6 +927,11 @@ fn detail(p: &Pr) -> PrDetailView {
         }),
         life: Some(ngt_core::life::Life {
             reviews_total: all.len() as u64,
+            journey: Some(ngt_core::life::JourneyFacts {
+                approvals_total: approvals.len() as u64,
+                approvals,
+                ..Default::default()
+            }),
             reviews: all,
             ..Default::default()
         }),

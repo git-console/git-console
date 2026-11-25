@@ -12,6 +12,8 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
    light. Named frames are the ones the films show. The normal test
    suite runs the takes too, without writing, and checks each named
    frame: a changed key or view fails a test.
+   Each take is 120x35; `<take>_wide` is the same at 156x35, with the
+   preview beside the rows, for the 16:9 films.
 2. **Films.** `films.js` lists each film as beats: a named frame of a
    take, how long it stays, its caption. The frames on the way to it
    play one key at a time, and their keys show as key caps.

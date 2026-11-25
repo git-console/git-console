@@ -10,6 +10,15 @@ const TYPE_STEP = 0.075;
 const KEY_STEP = 0.34;
 const FADE = 0.2;
 
+// The camera: a beat's `focus` ([row0, row1, col0, col1], in cells) fills
+// the screen after the whole view has shown for a moment. Going to
+// another frame zooms out first. The text is drawn again at each scale,
+// so it stays sharp.
+const LOOK = 0.7;
+const ZOOM_IN = 0.75;
+const ZOOM_OUT = 0.3;
+const MAX_ZOOM = 1.9;
+
 // Colours around the frames, per theme and mode. The frames bring their
 // own colours. Text on the backdrop has a contrast of 4.5:1 or more.
 const LOOKS = {
@@ -181,7 +190,7 @@ function compile(film) {
     for (let i = from; i <= idx; i++) {
       const f = take.frames[i];
       addKeys(tokens, f);
-      const d = i === idx ? b.hold : f.kind === "type" ? TYPE_STEP : KEY_STEP;
+      const d = i === idx ? b.hold : b.step || (f.kind === "type" ? TYPE_STEP : KEY_STEP);
       segs.push({ t0: t, t1: t + d, kind: "frame", take, frame: i, tokens: tokens.map((x) => ({ ...x })), beat: b, start, final: i === idx });
       t += d;
     }
@@ -256,6 +265,50 @@ function layout(take) {
   }
 }
 
+// ---- camera ----
+
+const WHOLE = { s: 1, x: 0, y: 0 };
+
+function ease(p) {
+  p = Math.max(0, Math.min(1, p));
+  return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+}
+
+// The scale and place that show a beat's focus, in shares of the text's
+// own size. It never shows a part outside the frame.
+function target(beat, take) {
+  if (!beat || !beat.focus) return WHOLE;
+  const [r0, r1, c0, c1] = beat.focus;
+  const s = Math.min(MAX_ZOOM, take.rows / (r1 - r0), take.cols / (c1 - c0));
+  if (s <= 1) return WHOLE;
+  const clamp = (v) => Math.max(0, Math.min(1 - 1 / s, v));
+  return {
+    s,
+    x: clamp((c0 + c1) / 2 / take.cols - 0.5 / s),
+    y: clamp((r0 + r1) / 2 / take.rows - 0.5 / s),
+  };
+}
+
+function between(a, b, p) {
+  const m = (u, v) => u + (v - u) * p;
+  return { s: m(a.s, b.s), x: m(a.x, b.x), y: m(a.y, b.y) };
+}
+
+function camera(segs, i, t) {
+  const seg = segs[i];
+  if (seg.kind !== "frame") return WHOLE;
+  const before = segs.slice(0, i).reverse().find((x) => x.beat !== seg.beat);
+  const was = before && before.kind === "frame" ? target(before.beat, before.take) : WHOLE;
+  const last = segs.filter((x) => x.beat === seg.beat).at(-1);
+  const goal = target(seg.beat, seg.take);
+  // The same frame again (a second focus on it): straight from one to the other.
+  const same = before && before.kind === "frame" && before.take === seg.take && before.frame === last.frame;
+  if (same) return between(was, goal, ease((t - seg.start) / ZOOM_IN));
+  const out = between(was, WHOLE, ease((t - seg.start) / ZOOM_OUT));
+  if (goal === WHOLE || t < last.t0 + LOOK) return out;
+  return between(WHOLE, goal, ease((t - last.t0 - LOOK) / ZOOM_IN));
+}
+
 function keysHtml(tokens) {
   const size = F.key;
   return tokens
@@ -308,6 +361,11 @@ function renderAt(t) {
     current.frame = fseg.frame;
   }
 
+  // The camera moves the text inside the window; the window stays.
+  const cam = camera(segs, i === -1 ? segs.length - 1 : i, t);
+  const move = cam.s === 1 ? "none" : `scale(${cam.s.toFixed(4)}) translate(${(-cam.x * 100).toFixed(3)}%, ${(-cam.y * 100).toFixed(3)}%)`;
+  if (dom.pre.style.transform !== move) dom.pre.style.transform = move;
+
   // Caption: from the start of the beat, kept across beats with the same words.
   let capOp = 0;
   let capText = "";
@@ -340,7 +398,7 @@ function renderAt(t) {
   dom.keys.style.opacity = Math.max(0, keyOp).toFixed(3);
 
   const q = (x) => Math.round(Math.max(0, x) * 24);
-  return [fseg ? fseg.take.id : "", current.frame, q(cardOp), cardOp ? dom.card.dataset.beat : "", q(capOp), capText, q(keyOp), keys].join("|");
+  return [fseg ? fseg.take.id : "", current.frame, move, q(cardOp), cardOp ? dom.card.dataset.beat : "", q(capOp), capText, q(keyOp), keys].join("|");
 }
 
 // ---- start ----

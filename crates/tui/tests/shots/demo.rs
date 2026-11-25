@@ -383,9 +383,27 @@ use KeyCode::{Char, Enter, Esc};
 /// Labels are the films' contract (`docs/demo/films.js`); each named
 /// frame checks what it shows, so a key that moved fails here.
 fn takes(p: &'static Palette, dir: Option<&str>) {
+    takes_at(p, 120, "", dir);
+    // The 16:9 films: wide enough for the preview beside the rows.
+    takes_at(p, 156, "_wide", dir);
+
+    // A small terminal: the queue, what landed, one diff.
+    let mut t = Take::new(p, 96, 30);
+    t.step(Char(':'))
+        .typed("next")
+        .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
+    t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
+    t.step(Esc);
+    t.step(Enter)
+        .key(Char('d'), "diff", &["#4812 › diff ", "src/session.rs"]);
+    t.write(dir, "social");
+}
+
+/// The takes of 35 rows, `w` columns wide; `end` ends each name.
+fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     // The hero loop: queue, why, one PR, its diff, what landed,
     // what is red, search, and back to the queue.
-    let mut t = Take::new(p, 120, 35);
+    let mut t = Take::new(p, w, 35);
     t.step(Char(':'))
         .typed("next")
         .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
@@ -404,10 +422,10 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
         .key(Enter, "search", &["ngt · search ", "search lock"]);
     t.step(Esc)
         .key(Esc, "end", &[" ngt    ", "Needs my review 6"]);
-    t.write(dir, "hero");
+    t.write(dir, &format!("hero{end}"));
 
     // Why a PR waits, and its history: commits, versions, threads.
-    let mut t = Take::new(p, 120, 35);
+    let mut t = Take::new(p, w, 35);
     t.step(Char(':'))
         .typed("next")
         .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
@@ -425,11 +443,11 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
         "xray2",
         &["no longer in the PR (force push", ":85 ana-oc · 1d ago"],
     );
-    t.write(dir, "next");
+    t.write(dir, &format!("next{end}"));
 
     // What landed, the red landing, its runs, the failed job's log at
     // its first error, once the "reading" message went.
-    let mut t = Take::new(p, 120, 35);
+    let mut t = Take::new(p, w, 35);
     t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
     t.step(Char('n')).step(Char('n')).key(
         Char('n'),
@@ -440,10 +458,10 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
     t.press(Enter)
         .wait(ngt_tui::components::status::MESSAGE_MS)
         .shot("log", &["› log test (linux)", "error 1 of 3"]);
-    t.write(dir, "landed");
+    t.write(dir, &format!("landed{end}"));
 
     // A review: the diff, the next open thread, approve, cancel.
-    let mut t = Take::new(p, 120, 35);
+    let mut t = Take::new(p, w, 35);
     t.key(Enter, "pr", &["Needs my review › #4812 "]);
     t.key(
         Char('d'),
@@ -457,10 +475,10 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
         &["Approve ochre-labs/api-gateway#4812"],
     );
     t.key(Esc, "cancelled", &["cancelled; nothing was sent"]);
-    t.write(dir, "review");
+    t.write(dir, &format!("review{end}"));
 
     // Activity, and the theme picker.
-    let mut t = Take::new(p, 120, 35);
+    let mut t = Take::new(p, w, 35);
     t.key(
         Char('A'),
         "activity",
@@ -471,18 +489,22 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
         .typed("theme")
         .key(Enter, "theme", &["┌ theme "]);
     t.key(Esc, "back", &[" ngt    ", "Needs my review 6"]);
-    t.write(dir, "tour");
+    t.write(dir, &format!("tour{end}"));
 
-    // A small terminal: the queue, what landed, one diff.
-    let mut t = Take::new(p, 96, 30);
+    // How it feels: from view to view, one key each.
+    let mut t = Take::new(p, w, 35);
+    t.step(Char('j')).step(Char('j')).step(Char('j'));
+    t.step(Char('k')).step(Char('k')).step(Char('k'));
+    t.step(Enter).step(Char('d')).step(Char('n')).step(Esc);
+    t.step(Esc).step(Char('L')).step(Char('n')).step(Char('n'));
+    t.step(Char('n')).step(Char('A')).step(Char('j'));
+    t.step(Char(':'))
+        .typed("ci")
+        .key(Enter, "ci", &["ngt · ci ", "branches red"]);
     t.step(Char(':'))
         .typed("next")
         .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
-    t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
-    t.step(Esc);
-    t.step(Enter)
-        .key(Char('d'), "diff", &["#4812 › diff ", "src/session.rs"]);
-    t.write(dir, "social");
+    t.write(dir, &format!("speed{end}"));
 }
 
 /// The takes hold in the normal suite: every take, one palette, every
