@@ -623,6 +623,29 @@ fn timed_switches(
         .collect()
 }
 
+/// A step that a view takes once (its first frame, its first answer,
+/// each larger answer of a read in steps) plays in `RUNS` fresh views
+/// (#660): a second run in the same view does less work, and one run
+/// alone lets one stalled frame decide. `play` builds a view and times
+/// its steps. Gives the last view and, for each step, its times over the
+/// views: each step goes through its own `within_budget`.
+fn timed_in_fresh_views<V, const N: usize>(
+    mut play: impl FnMut() -> (V, [Duration; N]),
+) -> (V, [Vec<Duration>; N]) {
+    let mut steps: [Vec<Duration>; N] = std::array::from_fn(|_| Vec::with_capacity(RUNS));
+    let mut view = None;
+    for _ in 0..RUNS {
+        // The view before goes first: never two at their limit at once.
+        drop(view.take());
+        let (next, times) = play();
+        for (step, time) in steps.iter_mut().zip(times) {
+            step.push(time);
+        }
+        view = Some(next);
+    }
+    (view.expect("RUNS is not 0"), steps)
+}
+
 /// NEX-389: `/` in a view at its limit. Each key of `text` typed and
 /// deleted (`typed_filter`); then, with `text` applied, each move and
 /// each arrival of `arrive`: the rows are laid out again under it. The
@@ -1862,21 +1885,6 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
             diff.rows.rows.len(),
             start.elapsed()
         );
-        let (mut app, mut term) = queue::app_with_full_list();
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
-            queue::pr(0),
-            Versions {
-                a: a.clone(),
-                a_label: "v2".into(),
-                b: b.clone(),
-                b_label: "v3".into(),
-                path: path.into(),
-                paths: vec![path.into()],
-            },
-            None,
-        ))));
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         // As the session sends it (NEX-347): built off the UI loop.
         let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
         let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
@@ -1885,19 +1893,35 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
             vec![(f.clone(), Some(diff))],
             false,
         ));
-        let start = Instant::now();
-        app.update(&Update::CompareDiff {
-            id: queue::pr(0).id,
-            a: a.clone(),
-            b: b.clone(),
-            whole,
+        // A view takes its first answer once: the same answer again skips
+        // the texts it took. So each run is a fresh view (#660).
+        let ((mut app, mut term), [arrival]) = timed_in_fresh_views(|| {
+            let (mut app, mut term) = queue::app_with_full_list();
+            app.handle_key(KeyEvent::from(KeyCode::Enter));
+            app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                queue::pr(0),
+                Versions {
+                    a: a.clone(),
+                    a_label: "v2".into(),
+                    b: b.clone(),
+                    b_label: "v3".into(),
+                    path: path.into(),
+                    paths: vec![path.into()],
+                },
+                None,
+            ))));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            let start = Instant::now();
+            app.update(&Update::CompareDiff {
+                id: queue::pr(0).id,
+                a: a.clone(),
+                b: b.clone(),
+                whole: std::sync::Arc::clone(&whole),
+            });
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            ((app, term), [start.elapsed()])
         });
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-        let arrival = start.elapsed();
-        eprintln!("{what}: arrival {arrival:?}");
-        // One event, not `within_budget`: the same answer again skips
-        // the texts it took, so a second run times less work.
-        assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+        within_budget(&format!("{what}: arrival"), arrival);
         // The colours come after, from the colour worker.
         let start = Instant::now();
         let colours = job.unwrap().run();
@@ -2056,21 +2080,6 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
             start.elapsed()
         );
         assert!(diff.rows.rows.len() > 3, "{what}: lines to show");
-        let (mut app, mut term) = queue::app_with_full_list();
-        app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
-            queue::pr(0),
-            Versions {
-                a: a.clone(),
-                a_label: "v2".into(),
-                b: b.clone(),
-                b_label: "v3".into(),
-                path: path.into(),
-                paths: vec![path.into()],
-            },
-            None,
-        ))));
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         // As the session sends it (NEX-347): built off the UI loop.
         let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
         let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
@@ -2079,19 +2088,35 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
             vec![(f.clone(), Some(diff))],
             false,
         ));
-        let start = Instant::now();
-        app.update(&Update::CompareDiff {
-            id: queue::pr(0).id,
-            a: a.clone(),
-            b: b.clone(),
-            whole,
+        // A view takes its first answer once: the same answer again skips
+        // the texts it took. So each run is a fresh view (#660).
+        let ((mut app, mut term), [arrival]) = timed_in_fresh_views(|| {
+            let (mut app, mut term) = queue::app_with_full_list();
+            app.handle_key(KeyEvent::from(KeyCode::Enter));
+            app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                queue::pr(0),
+                Versions {
+                    a: a.clone(),
+                    a_label: "v2".into(),
+                    b: b.clone(),
+                    b_label: "v3".into(),
+                    path: path.into(),
+                    paths: vec![path.into()],
+                },
+                None,
+            ))));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            let start = Instant::now();
+            app.update(&Update::CompareDiff {
+                id: queue::pr(0).id,
+                a: a.clone(),
+                b: b.clone(),
+                whole: std::sync::Arc::clone(&whole),
+            });
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            ((app, term), [start.elapsed()])
         });
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-        let arrival = start.elapsed();
-        eprintln!("{what}: arrival {arrival:?}");
-        // One event, not `within_budget`: the same answer again skips
-        // the texts it took, so a second run times less work.
-        assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+        within_budget(&format!("{what}: arrival"), arrival);
         let start = Instant::now();
         let colours = job.unwrap().run();
         eprintln!("{what}: coloured by the worker in {:?}", start.elapsed());
@@ -2209,64 +2234,66 @@ fn a_whole_compare_at_its_limit_repaints_within_budget() {
     // first, then the files after it and those before it.
     let chosen = 150;
     let order: Vec<usize> = (chosen..MAX_FILES).chain(0..chosen).collect();
-    let steps: Vec<_> = [1, 40, 80, 120, 160, 200, 240, 280, MAX_FILES]
-        .iter()
-        .map(|&n| {
-            let done: std::collections::HashSet<usize> = order[..n].iter().copied().collect();
-            let parts = (0..MAX_FILES)
-                .map(|i| (files[i].clone(), done.contains(&i).then(|| read[i].clone())))
-                .collect();
-            std::sync::Arc::new(of(&a, &b, parts, n < MAX_FILES))
-        })
-        .collect();
+    let read_at = [1, 40, 80, 120, 160, 200, 240, 280, MAX_FILES];
+    let steps = read_at.map(|n| {
+        let done: std::collections::HashSet<usize> = order[..n].iter().copied().collect();
+        let parts = (0..MAX_FILES)
+            .map(|i| (files[i].clone(), done.contains(&i).then(|| read[i].clone())))
+            .collect();
+        std::sync::Arc::new(of(&a, &b, parts, n < MAX_FILES))
+    });
     eprintln!(
         "whole compare: {} rows, built by the worker in {:?}",
-        steps.last().unwrap().rows.rows.len(),
+        steps[steps.len() - 1].rows.rows.len(),
         start.elapsed()
     );
-    let (mut app, mut term) = queue::app_with_full_list();
-    app.handle_key(KeyEvent::from(KeyCode::Enter));
-    app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
-        queue::pr(0),
-        Versions {
-            a: a.clone(),
-            a_label: "v2".into(),
-            b: b.clone(),
-            b_label: "v3".into(),
-            path: paths[chosen].clone(),
-            paths,
-        },
-        None,
-    ))));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     let screen = |app: &ngt_tui::app::App| {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()
     };
-    let mut arrivals = Vec::new();
-    for whole in steps {
-        let start = Instant::now();
-        app.update(&Update::CompareDiff {
-            id: queue::pr(0).id,
-            a: a.clone(),
-            b: b.clone(),
-            whole,
-        });
+    // Each step is another answer, larger than the one before, and a view
+    // takes each once. So the steps play in fresh views (#660).
+    let ((mut app, mut term), arrivals) = timed_in_fresh_views(|| {
+        let (mut app, mut term) = queue::app_with_full_list();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+            queue::pr(0),
+            Versions {
+                a: a.clone(),
+                a_label: "v2".into(),
+                b: b.clone(),
+                b_label: "v3".into(),
+                path: paths[chosen].clone(),
+                paths: paths.clone(),
+            },
+            None,
+        ))));
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-        arrivals.push(start.elapsed());
-        let shown = screen(&app);
-        assert!(shown.contains("src/module_150/file.rs  +100"), "{shown}");
+        let times = steps.each_ref().map(|whole| {
+            let start = Instant::now();
+            app.update(&Update::CompareDiff {
+                id: queue::pr(0).id,
+                a: a.clone(),
+                b: b.clone(),
+                whole: std::sync::Arc::clone(whole),
+            });
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            let took = start.elapsed();
+            let shown = screen(&app);
+            assert!(shown.contains("src/module_150/file.rs  +100"), "{shown}");
+            took
+        });
+        ((app, term), times)
+    });
+    // Each step must fit, so each has its own gate: never one over all
+    // steps, which lets the smaller steps hide the largest.
+    for (n, times) in read_at.iter().zip(arrivals) {
+        within_budget(
+            &format!("whole compare: arrival with {n} of {MAX_FILES} files"),
+            times,
+        );
     }
-    arrivals.sort();
-    let max = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "whole compare arrival: median {:?}, max {max:?}",
-        arrivals[arrivals.len() / 2]
-    );
-    // Each step is another answer, larger than the one before, and each
-    // must fit: this gate takes the max, not `within_budget`.
-    assert!(max < BUDGET, "arrival {max:?} ≥ {BUDGET:?}");
     let key = |c| KeyEvent::from(KeyCode::Char(c));
     let keys = [
         key('}'),
@@ -4426,10 +4453,14 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
         start.elapsed(),
         doc.lines.len()
     );
-    let (mut app, mut term) = queue::app_with_every_thread_and(&body, Some(conversation));
-    let start = Instant::now();
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let first = start.elapsed();
+    // A view draws its first frame once. So each run is a fresh view
+    // (#660).
+    let ((mut app, mut term), [first]) = timed_in_fresh_views(|| {
+        let (app, mut term) = queue::app_with_every_thread_and(&body, Some(conversation.clone()));
+        let start = Instant::now();
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        ((app, term), [start.elapsed()])
+    });
     let keys = [
         KeyCode::Char('n'),
         KeyCode::Char('j'),
@@ -4467,10 +4498,7 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
         "b again: median {fold:?} ≥ {:?}",
         BUDGET / 4
     );
-    eprintln!("pr view with a long description: first frame {first:?}");
-    // One event, not `within_budget`: the first frame of a new view.
-    // Another run needs another app.
-    assert!(first < BUDGET, "first frame {first:?} ≥ {BUDGET:?}");
+    within_budget("pr view with a long description: first frame", first);
     within_budget("pr view with a long description: key to frame", times);
 }
 

@@ -144,7 +144,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   slowest). One stalled frame on a runner failed a p99 of 20 runs three
   times. Time a step that happens once (an arrival, a tab) `RUNS` times
   (`timed_arrivals`, `timed_switches`), but only where a second run does
-  the same work.
+  the same work. Where it does less (a first frame, a first answer, the
+  steps of one read), play the steps in `RUNS` fresh views
+  (`timed_in_fresh_views`, #660) and gate each step alone: one timing of
+  a step, or the max over steps, lets one stalled frame decide.
   The wall-clock cache test is `#[ignore]`d; CI runs it alone:
   `cargo test -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast`.
 - Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.
