@@ -28,8 +28,8 @@ tests never start in them.
 | 3 | No blank rows below while rows are hidden above | nine views |
 | 4 | Back restores item, scroll, tab, filter | – |
 | 5 | Tab away and back is exact | all five tabbed views |
-| 6 | Enter opens the main thing, in ngt | CI board (decided), triage |
-| 7 | A letter means one thing in row views; a write letter is never a toggle | `W`, `i`, `x`, `m`, `s` |
+| 6 | Enter opens the main thing, in ngt | CI board (#706) |
+| 7 | A letter means one thing in row views; a write letter is never a toggle | `i`, `x`, `m`, `s` |
 | 8 | `d` `C` `T` on every row with a PR | – (slice 5) |
 | 9 | `/` is at the bottom | – (slice 6) |
 | 10 | One form each for loading, stale, held, failed, empty, no match | lists: – (slice 6); see below |

@@ -1878,10 +1878,7 @@ fn letters_of(h: &Harness) -> Vec<(char, &'static str)> {
 
 /// Breaks today: the view, the check, and what ends the break. A check
 /// that passes must leave this list.
-const KNOWN: &[(&str, &str, &str)] = &[
-    ("triage", "4 back", "doc 73, section 6: the issue view"),
-    ("triage", "6 enter", "doc 73, section 6: the issue view"),
-];
+const KNOWN: &[(&str, &str, &str)] = &[];
 
 /// Every check, over every view; each break must be in `KNOWN`, and each
 /// of `KNOWN` must break.

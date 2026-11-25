@@ -3562,11 +3562,15 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
                 "section [1]",
                 "sizes [1]",
                 "values",
+                // Two accounts of the host (NEX-441).
+                "AccountsOnHost(2)",
                 "connecting true",
                 "account bob@github.com was Some(\"alice@github.com\")",
                 "section [2]",
                 "sizes [1]",
                 "values",
+                // Two accounts of the host (NEX-441).
+                "AccountsOnHost(2)",
                 "connecting false",
                 "syncing true",
                 // NEX-220: the search page as it comes, then the sync.
@@ -8532,6 +8536,42 @@ mod diffs {
         }
     }
 
+    /// Review of #709: a connect says how many accounts of the host have a
+    /// cache on this machine, when there are two or more. Another host's
+    /// account does not count.
+    #[tokio::test(start_paused = true)]
+    async fn a_connect_counts_the_accounts_of_its_host() {
+        // From the last session's cache, and from a first connect.
+        for (name, kept, others, want) in [
+            ("one", true, vec![], None),
+            ("two", true, vec![("github.com", 99)], Some(2)),
+            ("two-first", false, vec![("github.com", 99)], Some(2)),
+            ("other-host", true, vec![("ghe.example.com", 99)], None),
+        ] {
+            fresh_clock();
+            let dir = Dir::new(&format!("accounts-{name}"));
+            let cache = Cache::open(&dir.0, &owner()).unwrap();
+            for (host, user_db_id) in others {
+                let mut other = owner();
+                other.account = AccountId {
+                    host: Host::parse(host).unwrap(),
+                    user_db_id,
+                };
+                drop(Cache::open(&dir.0, &other).unwrap());
+            }
+            let state = Arc::new(State::default());
+            let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+            let shown = kept.then(|| (cache, "me@github.com".into()));
+            let mut run = Run::start(shown, connect);
+            run.sync_done().await;
+            let said = run.seen.iter().find_map(|u| match u {
+                Update::AccountsOnHost(n) => Some(*n),
+                _ => None,
+            });
+            assert_eq!(said, want, "{name}");
+        }
+    }
+
     /// NEX-84: a page whose parts fail their checks is never copied. (A
     /// good page would fill this machine's clipboard here; the bytes are
     /// tested in `ngt/tests/terminal.rs` over SSH.)
@@ -8544,6 +8584,7 @@ mod diffs {
             CopyWhat::Label,
             CopyWhat::Number,
             CopyWhat::Checkout,
+            CopyWhat::AgentContext(None),
             CopyWhat::Title("t".into()),
         ] {
             let page = crate::web::Page::Commit {

@@ -145,11 +145,11 @@ pub const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "transfer",
     },
-    // A staged row: its writes, to drop one. Else the browser.
+    // A staged row: its writes, to drop one. Else the issue view.
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "edit staged / open",
+        label: "edit staged / open issue",
         priority: HELP_ONLY,
         group: Group::Navigate,
         short: "edit",
@@ -926,14 +926,17 @@ impl TriageTab {
         })
     }
 
-    /// Enter: a staged row's writes, to drop one; else the browser (the
-    /// issue view comes with NEX-423).
+    /// Enter: a staged row's writes, to drop one; else the issue view, as
+    /// on every issue row (founder, 2026-11-24). `o` is the browser.
     fn enter(&mut self) -> Action {
         let Some(row) = self.selected() else {
             return Action::Consumed;
         };
         let Some(staged) = row.staged.clone() else {
-            return self.browse();
+            return Action::OpenIssue(
+                Box::new(ngt_core::grammar::IssueTarget::Id(row.issue.id.clone())),
+                Some(Box::new(row.issue.clone())),
+            );
         };
         let opts: Vec<Opt> = staged
             .writes

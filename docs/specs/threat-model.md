@@ -225,7 +225,7 @@ Controls:
   `meta.trust` counts it. Enter opens such a PR only through `Find`, by repo and
   number, never by a URL from the host. Test
   `every_record_shape_is_golden` (an escape in a duplicate's title).
-- `W` in the diff (NEX-258) folds only changes whose sole difference is
+- `_` in the diff (NEX-258) folds only changes whose sole difference is
   ASCII whitespace, as git's `-w` does: a change that adds a no-break,
   zero-width or other odd space is a real change and is never folded
   or drawn faint (review of #369; test
@@ -286,7 +286,9 @@ Controls:
   (`crates/tui/src/terminal.rs:352`, `web.rs:240`).
 - OSC 52: write only, never a query; base64, so no byte ends the sequence
   (`crates/core/src/clip.rs:154`); at most 100,000 bytes (`clip.rs:21`).
-  It copies a URL, a ref, `#n`, `gh pr checkout n -R owner/name`, a title
+  It copies a URL, a ref, `#n`, `gh pr checkout n -R owner/name`,
+  `ngt agent-context '<URL>' [--account login@host]` (from checked parts,
+  never the PR's text), a title
   cleaned to one line, or a head branch that passes `checked_branch` and
   is not from a fork (`web.rs:65`, `web.rs:160`).
 - OSC 9 alerts: ngt's words and a cleaned name, then printable ASCII only

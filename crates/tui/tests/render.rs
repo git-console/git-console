@@ -9855,12 +9855,12 @@ mod diff_view {
     }
 
     /// Shown, a whitespace-only hunk says so, and its file's header counts
-    /// it. `W` folds it to its head, which says how to show it; the thread
+    /// it. `_` folds it to its head, which says how to show it; the thread
     /// on its line stays, under the head. In a mixed hunk, the re-spaced
-    /// pair is faint and the real change keeps its colour. `W` again shows
-    /// all; each press is saved and said.
+    /// pair is faint and the real change keeps its colour. `_` again
+    /// shows all; each press is saved and said.
     #[test]
-    fn w_folds_whitespace_only_changes() {
+    fn underscore_folds_whitespace_only_changes() {
         let mut h = open_pane(Theme::new(IconSet::Unicode, true), space_sample(), false);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let screen = h.screen(120, 30);
@@ -9874,11 +9874,11 @@ mod diff_view {
         );
         assert!(screen.contains("let guard = lock.lock();"), "{screen}");
         let _ = commands_of(&mut h);
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         assert!(commands_of(&mut h).contains(&Command::DiffHideSpace(true)));
         let screen = h.screen(120, 30);
         assert!(
-            screen.contains("whitespace-only changes hidden (1 hunk) · W shows them"),
+            screen.contains("whitespace-only changes hidden (1 hunk) · _ shows them"),
             "{screen}"
         );
         assert!(
@@ -9886,7 +9886,7 @@ mod diff_view {
             "{screen}"
         );
         assert!(
-            screen.contains("whitespace only, hidden (W shows)"),
+            screen.contains("whitespace only, hidden (_ shows)"),
             "{screen}"
         );
         assert!(
@@ -9906,7 +9906,7 @@ mod diff_view {
             super::colour_of(&h, "let y = 1;"),
             super::colour_of(&h, "let z = 3;")
         );
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         assert!(commands_of(&mut h).contains(&Command::DiffHideSpace(false)));
         assert!(h.screen(120, 30).contains("let guard = lock.lock();"));
         // The account's saved choice folds them at once.
@@ -9919,7 +9919,39 @@ mod diff_view {
         assert!(!h.screen(120, 30).contains("let guard = lock.lock();"));
     }
 
-    /// Review of #369: a thread whose line `W` folds opens at the folded
+    /// `W` writes in the PR view (doc 73, rule 7): in the diff it is the
+    /// old key of `_`, in `?` only, for one release, and says so.
+    #[test]
+    fn w_is_the_old_key_of_whitespace_for_one_release() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, false), space_sample(), false);
+        let hint = |h: &Harness, key: &str| h.app.hints().iter().any(|(e, _)| e.hint == key);
+        assert!(hint(&h, "_") && !hint(&h, "W"));
+        assert!(offers(&mut h, "_", "hide/show whitespace-only changes"));
+        assert!(offers(&mut h, "W", "whitespace-only changes (now _)"));
+        let _ = commands_of(&mut h);
+        for (hide, is) in [(true, "hidden"), (false, "shown")] {
+            h.press(KeyCode::Char('W'));
+            assert!(commands_of(&mut h).contains(&Command::DiffHideSpace(hide)));
+            // What replaces it comes first: a narrow header cuts the end.
+            let screen = h.screen(80, 24);
+            let said = "use _, W goes in the next release";
+            assert!(screen.contains(said), "{screen}");
+            let screen = h.screen(160, 30);
+            let said = format!("{said} · whitespace-only changes {is} (1 hunk)");
+            assert!(screen.contains(&said), "{screen}");
+        }
+        // In the input it is a letter of the text.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "a_b");
+        assert!(h.screen(140, 30).contains("/a_b"));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::DiffHideSpace(_)))
+        );
+    }
+
+    /// Review of #369: a thread whose line `_` folds opens at the folded
     /// hunk's head, where the thread shows, and says why; never
     /// "outdated".
     #[test]
@@ -9949,7 +9981,7 @@ mod diff_view {
         });
         let screen = h.screen(120, 30);
         assert!(
-            screen.contains("the thread's line only changes whitespace · W shows it"),
+            screen.contains("the thread's line only changes whitespace · _ shows it"),
             "{screen}"
         );
         assert!(!screen.contains("outdated"), "{screen}");
@@ -9986,7 +10018,7 @@ mod diff_view {
             path: path.clone(),
             text: std::sync::Arc::new(ngt_core::diff::FileText::new(&path, &text, false)),
         });
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         // The rows near the fold: line 82, then the head.
         for _ in 0..80 {
             h.press(KeyCode::Char('j'));
@@ -10000,12 +10032,12 @@ mod diff_view {
                 .unwrap_or_else(|| panic!("no {needle}\n{screen}"))
         };
         assert!(
-            at("// line 82") < at("whitespace only, hidden (W shows)"),
+            at("// line 82") < at("whitespace only, hidden (_ shows)"),
             "{screen}"
         );
     }
 
-    /// Review of #369: when `W` folds the line on top, its hunk's head
+    /// Review of #369: when `_` folds the line on top, its hunk's head
     /// takes its place on top; the view does not jump to another file.
     #[test]
     fn w_keeps_a_folded_line_on_top() {
@@ -10024,7 +10056,7 @@ mod diff_view {
                 .contains("lines 83-84 · impl Session { · whitespace only · 3 lines above"),
             "a folded line\n{before}"
         );
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         let after = h.screen(120, 12);
         // The hunk's head is on top, under the sticky file header; its
         // thread follows.
@@ -11195,7 +11227,7 @@ mod diff_view {
 
     fn space_hidden(icons: IconSet) -> Harness {
         let mut h = open_pane(Theme::new(icons, false), space_sample(), false);
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         h
     }
 
@@ -11212,7 +11244,7 @@ mod diff_view {
     #[test]
     fn diff_whitespace_hidden_painted() {
         let mut h = open_pane(Theme::new(IconSet::Unicode, true), space_sample(), false);
-        h.press(KeyCode::Char('W'));
+        h.press(KeyCode::Char('_'));
         insta::assert_snapshot!(painted(&h, 120, 20));
     }
 
@@ -25125,11 +25157,12 @@ mod copy_menu {
         let mut h = open(IconSet::Unicode);
         let screen = h.screen(100, 24);
         for row in [
-            "URL       https://github.com/org/api-gateway/pull/4812",
-            "number    #4812",
-            "ref       org/api-gateway#4812",
-            "checkout  gh pr checkout 4812 -R org/api-gateway",
-            "title     Fix token refresh race in session middleware",
+            "URL           https://github.com/org/api-gateway/pull/4812",
+            "number        #4812",
+            "ref           org/api-gateway#4812",
+            "checkout      gh pr checkout 4812 -R org/api-gateway",
+            "title         Fix token refresh race in session middleware",
+            "agent context ngt agent-context 'https://github.com/org/api-ga",
         ] {
             assert!(screen.contains(row), "{row}\n{screen}");
         }
@@ -25142,9 +25175,10 @@ mod copy_menu {
             (2, CopyWhat::Label),
             (3, CopyWhat::Checkout),
             (
-                9,
+                4,
                 CopyWhat::Title("Fix token refresh race in session middleware".into()),
             ),
+            (9, CopyWhat::AgentContext(None)),
         ] {
             let mut h = open(IconSet::Unicode);
             let _ = commands_of(&mut h);
@@ -25160,6 +25194,36 @@ mod copy_menu {
         assert!(!h.screen(100, 24).contains("checkout"), "closed");
         h.press(KeyCode::Char('Y'));
         assert_eq!(copied(&mut h), [CopyWhat::Label]);
+    }
+
+    /// Review of #709: with two accounts of the host on this machine the
+    /// command names its own; after a switch it is the new account's count.
+    #[test]
+    fn the_agent_command_names_its_account_when_there_are_two() {
+        let command = |h: &mut Harness| {
+            h.press(KeyCode::Char('y'));
+            for _ in 0..9 {
+                h.press(KeyCode::Char('j'));
+            }
+            let _ = commands_of(h);
+            h.press(KeyCode::Enter);
+            copied(h).pop().expect("copied")
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        assert_eq!(command(&mut h), CopyWhat::AgentContext(None));
+        h.app.update(&Update::AccountsOnHost(1));
+        assert_eq!(command(&mut h), CopyWhat::AgentContext(None));
+        h.app.update(&Update::AccountsOnHost(2));
+        assert_eq!(
+            command(&mut h),
+            CopyWhat::AgentContext(Some("torben@github.com".into()))
+        );
+        h.app.update(&Update::Account {
+            label: "other@ghe.example.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        h.app.update(&Update::Section(normal()));
+        assert_eq!(command(&mut h), CopyWhat::AgentContext(None));
     }
 
     /// A direct push has no PR: only its commit's URL and ref.

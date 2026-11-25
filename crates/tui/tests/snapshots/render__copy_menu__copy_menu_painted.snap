@@ -18,14 +18,14 @@ cr
  ! ◦  billing         #1204 Handle Stripe webhook retries idempotently    akira       23h
 .r
  - -  dot┌ copy ────────────────────────────────────────────────────────────────┐n)    4d
- ? ?  mob│›URL       https://github.com/org/api-gateway/pull/4812               │      2w
+ ? ?  mob│›URL           https://github.com/org/api-gateway/pull/4812           │      2w
 ..........c
-         │ number    #4812                                                      │
-         │ ref       org/api-gateway#4812                                       │
-         │ checkout  gh pr checkout 4812 -R org/api-gateway                     │
-         │ title     Fix token refresh race in session middleware               │
+         │ number        #4812                                                  │
+         │ ref           org/api-gateway#4812                                   │
+         │ checkout      gh pr checkout 4812 -R org/api-gateway                 │
+         │ title         Fix token refresh race in session middleware           │
+         │ agent context ngt agent-context 'https://github.com/org/api-gateway/⋯│
          └ j/k move · g/G ends · enter copy · esc/q close ──────────────────────┘
-
 
 
 

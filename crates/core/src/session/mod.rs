@@ -224,6 +224,10 @@ pub enum Update {
         label: String,
         previous: Option<String>,
     },
+    /// How many accounts of the shown account's host this machine has a
+    /// cache for (NEX-441): with two, a command names its account. Sent
+    /// after `Account`, only when there are two or more.
+    AccountsOnHost(usize),
     /// A section with its freshness, read from the cache in one go.
     Section(SectionView),
     /// Every section's size, in the sections' order, for the list's tabs
@@ -777,6 +781,7 @@ impl Update {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Account { .. } => "Account",
+            Self::AccountsOnHost(_) => "AccountsOnHost",
             Self::Section(_) => "Section",
             Self::SectionSizes(_) => "SectionSizes",
             Self::Syncing(_) => "Syncing",
@@ -905,6 +910,10 @@ pub enum CopyWhat {
     Number,
     /// `gh pr checkout 123 -R owner/name`.
     Checkout,
+    /// `ngt agent-context '<the PR's URL>'`: the command, never host text
+    /// (founder, 2026-11-24). With the account as `login@host`, when a
+    /// second one of the host is on this machine.
+    AgentContext(Option<String>),
     /// A PR's title, as the view shows it: host text, cleaned when copied.
     Title(String),
     /// A PR's head branch name (NEX-170): host text, copied only when it
@@ -3646,6 +3655,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.show_section().await
             && self.send_values().await
             && self.send_red_mains().await
+            && self.send_accounts().await
             && match reopen {
                 Some(id) => self.open(id).await,
                 None => true,
@@ -3872,6 +3882,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         let scope = crate::scope::Active::of(prefs.scope.as_ref(), &self.scopes);
         self.scope = scope.clone();
         self.send(Update::Prefs(prefs)).await && self.send(Update::Scope(scope)).await
+    }
+
+    /// How many accounts of this host have a cache on this machine, off
+    /// the loop. Last of what a connect sends: only the copy menu needs it.
+    async fn send_accounts(&self) -> bool {
+        let Some((cache, _)) = &self.shown else {
+            return true;
+        };
+        let path = cache.path().to_owned();
+        let n = tokio::task::spawn_blocking(move || crate::cache::inspect::beside(&path))
+            .await
+            .unwrap_or(1);
+        // One is what the front-end takes a new account for.
+        n < 2 || self.send(Update::AccountsOnHost(n)).await
     }
 
     /// Change and save the view choices. Awaited, so two saves never
@@ -8162,7 +8186,8 @@ pub async fn run<P, C, F>(
             || !s.send_prefs().await
             || !s.show_section().await
             || !s.send_values().await
-            || !s.send_red_mains().await)
+            || !s.send_red_mains().await
+            || !s.send_accounts().await)
     {
         return;
     }

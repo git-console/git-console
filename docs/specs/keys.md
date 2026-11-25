@@ -103,7 +103,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `I` | issues (NEX-422, `docs/specs/issues.md`; as you left it: the tab, the row, the filter; it reads again). Last among the keys of the header's grid and footer, so no view's key gives way to it; `?` and the palette list it |
 | `.` | go to (NEX-441): a picker of where the thing under the cursor leads, in every view whose row leads somewhere: the landed row, its CI runs, the PR's checks, the PR it reverts or that reverted it, the issues it fixes or the PRs that fix it, the parent, blockers and sub-issues (issue view), the stack's other layers, the author's PRs in the cache, the path view. It lists only what ngt knows and reads nothing to build the list; a fact older than 5 minutes says its age, and a state with no stored read time (a landing's CI) is not said. A kind shows 20 entries and says how many more. The palette lists it under THIS ROW. Typing finds: a letter alone puts its entry first, and only Enter opens, so a letter never jumps. Esc closes, and Esc from the view it opened comes back to the same row. It opens again on the kind last chosen in that view |
-| `y` `Y` | copy menu, copy the ref (views with `o`) |
+| `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context` (NEX-441): the command `ngt agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine |
 | `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |
 | PgDn PgUp, Space | page |
@@ -144,7 +144,7 @@ GitHub until `w`. With marked rows (Space), a key decides for each.
 | Space | mark the row |
 | `u` | undo the last decision staged here; after a send, stage the inverse of the last sent one |
 | `w` | send: every staged issue is read again, then one dialog lists each write; an issue that changed since you decided is held (`k` keeps it, `d` drops it); `y` sends, anything else does not |
-| Enter | on a staged row: its writes (`d` drops one, `D` all); on a row that may have gone out (a send stopped after a write): its writes, `D` drops it after you checked GitHub; else the browser |
+| Enter | on a staged row: its writes (`d` drops one, `D` all); on a row that may have gone out (a send stopped after a write): its writes, `D` drops it after you checked GitHub; else the issue view (NEX-441; before, the browser) |
 | `o`, `y`, `r`, `p`, `J` `K`, Tab, `1`-`9` | as in the other tabs |
 
 ## The issue view (NEX-423, `docs/specs/issues.md` "The issue view")
@@ -239,7 +239,8 @@ each one.
 | `v` | PR, diff | approve |
 | `V` | diff | mark the file on top Viewed on GitHub and go to the next file not viewed (NEX-297). The mark waits here: the pane shows it in the pending tone and the header says `1 to send`. `V` on a file that waits takes the mark back; on a file viewed on GitHub it takes that mark off. When the diff leaves (Esc, `q`, `-`, a top-level view, the bar), one dialog asks `Mark 2 files Viewed on GitHub?`: `y` sends, `n` `q` Esc Enter keep the marks local, and the next leave asks again. Ctrl-C and `:q` quit and send nothing. While the marks are on their way, `V` in that PR's diff changes none of them. Not offered in commit steps (`C`), in a versions diff, for an older head than the PR's, or in read-only mode. In the change since your review (`i`), only on a file that GitHub listed for this head: the range can hold a file the PR does not have, and there `V` says so |
 | `w` | diff | wrap or cut long lines |
-| `W` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
+| `_` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
+| `W` | diff | deprecated (NEX-441): as `_`. It goes in the next release; `?` lists it, and it says so |
 | `C` | diff | commit steps: one commit of the PR at a time, from the chosen thread's commit or the first; `C` again or Esc: the whole PR (NEX-258). It leaves the change since your review (`i`): one scope at a time (NEX-299) |
 | `(` `)` | diff, in commit steps | previous, next commit; merges are skipped (NEX-258) |
 | `W` | PR | ready for review, or draft |

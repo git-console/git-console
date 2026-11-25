@@ -263,6 +263,18 @@ fn pr_of(page: &Page) -> Option<(&str, u64)> {
     }
 }
 
+/// `login@host` as a word of a shell: only characters that no shell reads.
+fn checked_account(account: &str) -> Option<&str> {
+    let (login, host) = account.split_once('@')?;
+    let login_ok = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let host_ok = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':');
+    let ok = login.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !host.is_empty()
+        && login.bytes().all(login_ok)
+        && host.bytes().all(host_ok);
+    ok.then_some(account)
+}
+
 /// The text `y` copies (NEX-84, NEX-158). Everything but a title is built
 /// from checked parts; a title is host text and is cleaned, so it holds no
 /// newline that a shell would run on paste. `None` when a part does not
@@ -279,6 +291,23 @@ pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<St
                 Some(h) => format!("gh pr checkout {n} -R {h}/{repo}"),
                 None => format!("gh pr checkout {n} -R {repo}"),
             })
+        }
+        CopyWhat::AgentContext(account) => {
+            let (repo, number) = pr_of(page)?;
+            // The URL names its host; a ref is of the shell's (`GH_HOST`).
+            let pr = Page::Pr {
+                repo: repo.to_owned(),
+                number,
+                files: false,
+            };
+            let url = url(&pr, host?)?;
+            let account = match account.as_deref().map(checked_account) {
+                None => String::new(),
+                Some(Some(a)) => format!(" --account {a}"),
+                // Never the command without the account it needs.
+                Some(None) => return None,
+            };
+            Some(format!("ngt agent-context '{url}'{account}"))
         }
         CopyWhat::Branch(name) => {
             pr_of(page)?;
@@ -659,6 +688,43 @@ mod tests {
             Some("gh pr checkout 12 -R ghe.example.com/cli/cli")
         );
         assert_eq!(text(&pr("a/b;rm -rf ~"), CopyWhat::Checkout, &gh), None);
+        // The command for an agent names the PR by its URL, so no shell's
+        // `GH_HOST` changes it; with two accounts it names its own. Never
+        // host text.
+        let agent = |account: Option<&str>| CopyWhat::AgentContext(account.map(str::to_owned));
+        for (host, name) in [(&gh, "github.com"), (&ghe, "ghe.example.com")] {
+            let url = format!("https://{name}/cli/cli/pull/12");
+            let own = format!("me_corp@{name}");
+            for (account, want) in [
+                (None, format!("ngt agent-context '{url}'")),
+                (
+                    Some(own.as_str()),
+                    format!("ngt agent-context '{url}' --account {own}"),
+                ),
+            ] {
+                assert_eq!(text(&pr("cli/cli"), agent(account), host), Some(want));
+            }
+            assert_eq!(text(&pr("a/b;rm -rf ~"), agent(None), host), None);
+            assert_eq!(
+                crate::grammar::PrTarget::parse(&url).unwrap(),
+                crate::grammar::PrTarget::Ref {
+                    host: Some(host.clone()),
+                    full_name: "cli/cli".into(),
+                    number: 12,
+                }
+            );
+        }
+        for bad in [
+            "-x@github.com",
+            "me;rm -rf ~@github.com",
+            "me@git hub",
+            "me",
+            "@github.com",
+            "$(x)@h",
+        ] {
+            assert_eq!(text(&pr("cli/cli"), agent(Some(bad)), &gh), None, "{bad}");
+        }
+        assert_eq!(copy_text(&pr("cli/cli"), &agent(None), None), None);
         let title = |t: &str| CopyWhat::Title(t.into());
         assert_eq!(
             text(
@@ -710,6 +776,7 @@ mod tests {
         for what in [
             CopyWhat::Number,
             CopyWhat::Checkout,
+            agent(None),
             title("t"),
             branch("main"),
         ] {

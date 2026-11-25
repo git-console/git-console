@@ -136,6 +136,18 @@ pub fn find(cache_root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// How many accounts have a cache on the host of the cache at `path`, its
+/// own included: one `cache.db` in each directory beside its own.
+pub fn beside(path: &Path) -> usize {
+    let host = path.parent().and_then(Path::parent);
+    let users = host.and_then(|host| std::fs::read_dir(host).ok());
+    users
+        .into_iter()
+        .flat_map(|users| users.flatten())
+        .filter(|user| user.path().join("cache.db").is_file())
+        .count()
+}
+
 /// Read one cache file without changing it. `full` runs SQLite's
 /// `integrity_check` instead of `quick_check`; `now_ms` is for the check
 /// of times in the future.

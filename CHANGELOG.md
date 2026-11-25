@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The copy menu (`y`) of a PR has `agent context` (NEX-441): the command
+  `ngt agent-context '<the PR's URL>'` to paste to an agent, never host
+  text. With two accounts of a host it names the account.
 - The checks view (`C`) and the PR view's check rows say which checks are
   `required` before the merge and which runs ran again (`attempt 2`)
   (#676). The count line says how many failing checks block the merge:
@@ -1464,6 +1467,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Enter on a row of Triage that has no staged write opens the issue view
+  (NEX-441). It opened the browser; `o` still does.
+- `_` hides or shows whitespace-only changes in the diff (NEX-441). `W`
+  is ready or draft in the PR view.
 - The diff's chosen thread row has the `›` cursor in the first column, in
   the hunk rail's cell, as every list has (NEX-302).
 - `/` is in the bottom row of the PR list and the issues view too, as in
@@ -2218,6 +2225,8 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Deprecated
+- `W` in the diff goes in the next release (NEX-441): use `_`. It still
+  works, and it says so.
 - `f` in the diff goes in the next release (NEX-298). It now does what
   Tab and `/` do, and it says so. It opens no popup: the names filter in
   the files pane.

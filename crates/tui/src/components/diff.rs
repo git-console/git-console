@@ -323,10 +323,12 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "order",
     },
-    // NEX-258 (founder 2026-11-02, diff v2 mockup F2).
+    // NEX-258 (founder 2026-11-02, diff v2 mockup F2). `W` writes in the
+    // PR view (doc 73, rule 7). One cell, so no key leaves the grid; `_`
+    // is free in every view.
     Entry {
-        keys: &[Key::char('W')],
-        hint: "W",
+        keys: &[Key::char('_')],
+        hint: "_",
         label: "hide/show whitespace-only changes",
         priority: 5,
         group: Group::View,
@@ -403,6 +405,15 @@ const KEYS: &[Entry] = &[
         priority: 8,
         group: Group::View,
         short: "all text",
+    },
+    // NEX-441: goes in the next release; `_` takes its place.
+    Entry {
+        keys: &[Key::char('W')],
+        hint: "W",
+        label: "whitespace-only changes (now _)",
+        priority: HELP_ONLY,
+        group: Group::View,
+        short: "whitespace",
     },
 ];
 
@@ -565,6 +576,7 @@ const PICK: usize = 31;
 const SINCE: usize = 32;
 const MARK: usize = 33;
 const ALL_TEXT: usize = 34;
+const OLD_SPACE: usize = 35;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -688,7 +700,7 @@ struct Drawn<'a> {
     hidden_chars: bool,
     /// A line of a patch of patches (NEX-247): what it is in its patch.
     inner: Option<Inner>,
-    /// Its change only touches whitespace and `W` hides such changes
+    /// Its change only touches whitespace and `_` hides such changes
     /// (NEX-258): drawn faint, not as a change.
     space: bool,
     /// Its block moved (NEX-300).
@@ -1131,7 +1143,7 @@ pub struct DiffView {
     /// The width of the last frame's body: `t` hides the pane on a wide
     /// screen, and opens the tree on a narrow one.
     body_w: Cell<u16>,
-    /// Changes that only touch whitespace are hidden (`W`, NEX-258): such
+    /// Changes that only touch whitespace are hidden (`_`, NEX-258): such
     /// hunks fold to their head, such lines are faint. Kept per account.
     hide_space: bool,
     /// Commit steps (`C`, NEX-258): one commit at a time.
@@ -1480,7 +1492,7 @@ impl DiffView {
             self.reshow();
         }
         let header = self.file_place(i).unwrap_or(0);
-        // A line `W` folds (review of #369): its hunk's head, where its
+        // A line `_` folds (review of #369): its hunk's head, where its
         // threads show.
         if let Some(head) = row
             .filter(|r| self.place_of_row(*r).is_none())
@@ -1489,7 +1501,7 @@ impl DiffView {
         {
             self.top
                 .set(at.saturating_sub(2).max(header).min(self.max_top()));
-            self.note("the thread's line only changes whitespace · W shows it");
+            self.note("the thread's line only changes whitespace · _ shows it");
             return;
         }
         match row.and_then(|r| self.place_of_row(r)) {
@@ -1963,7 +1975,7 @@ impl DiffView {
                 .as_ref()
                 .and_then(|s| s.items.get(self.top.get()).copied());
             let built = self.build_shown(cols);
-            // A line `W` just folded keeps its place at its hunk's head.
+            // A line `_` just folded keeps its place at its hunk's head.
             // When `/` ends (NEX-296), its row of folded files goes to the
             // end, and a head an open gap replaces to the gap's first line.
             let place = |a: Item| {
@@ -2178,7 +2190,7 @@ impl DiffView {
             plus.clear();
         };
         // A hunk whose changes only touch whitespace folds to its head
-        // while `W` hides them (NEX-258): its lines are skipped.
+        // while `_` hides them (NEX-258): its lines are skipped.
         let mut skipping = false;
         for &r in &self.layout().rows {
             if skipping {
@@ -2661,7 +2673,7 @@ impl DiffView {
         place_of(&self.shown().items, Item::Row(r))
     }
 
-    /// The head of the hunk that `W` folds and that holds diff row `r`
+    /// The head of the hunk that `_` folds and that holds diff row `r`
     /// (NEX-258, review of #369); `None` when `r` shows.
     fn folded_head(&self, r: usize) -> Option<usize> {
         let d = self.diff.as_ref().filter(|_| self.hide_space)?;
@@ -2825,7 +2837,7 @@ impl DiffView {
     /// its first line's hunk in `Shown::hunks`.
     fn hunk_head_place(&self, k: usize) -> Option<usize> {
         let first = self.hunk_ids.get(k)?.first;
-        // A hunk `W` folds shows its head only.
+        // A hunk `_` folds shows its head only.
         let at = self
             .place_of_row(first)
             .or_else(|| self.place_of_row(self.folded_head(first)?))?;
@@ -2858,7 +2870,7 @@ impl DiffView {
                     .is_some_and(|&k| !seen.contains(&self.hunk_ids[k].hash))
             })
         };
-        // A hunk `W` or `/` folds is not seen (review of #369, NEX-296).
+        // A hunk `_` or `/` folds is not seen (review of #369, NEX-296).
         let unseen = || {
             let seen = self.seen.borrow();
             self.hunk_ids.iter().any(|h| !seen.contains(&h.hash))
@@ -2878,7 +2890,7 @@ impl DiffView {
                 self.note("every hunk shown is seen · esc shows the others")
             }
             None if folded_unseen => {
-                self.note("every hunk shown is seen · W shows the whitespace-only ones")
+                self.note("every hunk shown is seen · _ shows the whitespace-only ones")
             }
             None => self.note("every hunk is seen"),
         }
@@ -3175,7 +3187,7 @@ impl DiffView {
     /// The current hunk and the diff row of its head, while the head is
     /// above the screen or under the file header: it sticks under the
     /// file header (NEX-295). Not when it would cover the hunk's last
-    /// row: that row shows instead; nor for a hunk `W` or `/` folds, which
+    /// row: that row shows instead; nor for a hunk `_` or `/` folds, which
     /// is only its head.
     fn sticky_hunk(&self, s: &Shown) -> Option<(usize, usize)> {
         let j = self.current_hunk(s)?;
@@ -3314,7 +3326,7 @@ impl DiffView {
             .filter(|p| self.on_screen().contains(p))
             .map(|p| p - self.top.get());
         let n = super::status::count(ids.len() as u64, "thread", "threads");
-        // A thread that `/` or `W` hides keeps its fold.
+        // A thread that `/` or `_` hides keeps its fold.
         if ids.iter().all(|id| self.unfolded.contains(id)) {
             for id in &ids {
                 self.unfolded.remove(id);
@@ -4626,7 +4638,7 @@ impl DiffView {
             spans.push(Span::styled(" · ", t.faint));
             spans.extend(self.marked(section, t.muted, t));
         }
-        // NEX-258: its changes only touch whitespace; folded while `W`
+        // NEX-258: its changes only touch whitespace; folded while `_`
         // hides them.
         if self
             .diff
@@ -4635,7 +4647,7 @@ impl DiffView {
         {
             spans.push(Span::styled(
                 if self.hide_space {
-                    " · whitespace only, hidden (W shows)"
+                    " · whitespace only, hidden (_ shows)"
                 } else {
                     " · whitespace only"
                 },
@@ -6401,7 +6413,7 @@ fn inner_style(inner: Inner, t: &crate::theme::Theme) -> Style {
 }
 
 /// `line_style` of a drawn line: a change that only touches whitespace,
-/// while `W` hides them, keeps its sign but is faint (NEX-258).
+/// while `_` hides them, keeps its sign but is faint (NEX-258).
 fn drawn_style(l: &Drawn<'_>, t: &crate::theme::Theme) -> (&'static str, Style, Style) {
     let (mark, style, numbers) = line_style(l.kind, t);
     if l.space {
@@ -7136,10 +7148,10 @@ impl Component for DiffView {
             (SINCE, _) => return self.enter_since(),
             (STEP, KeyCode::Char('(')) => return self.step_commit(false),
             (STEP, _) => return self.step_commit(true),
-            (SPACE, _) => {
+            (SPACE | OLD_SPACE, _) => {
                 self.hide_space = !self.hide_space;
                 self.reshow();
-                // The hunks `W` folds: not those of generated files, which
+                // The hunks it folds: not those of generated files, which
                 // stay folded (review of #369).
                 let n = self.diff.as_ref().map_or(0, |d| {
                     d.space_hunks
@@ -7152,14 +7164,15 @@ impl Component for DiffView {
                         .count()
                 });
                 let hunks = super::status::count(n as u64, "hunk", "hunks");
-                self.said = Some((
-                    if self.hide_space {
-                        format!("whitespace-only changes hidden ({hunks}) · W shows them")
-                    } else {
-                        format!("whitespace-only changes shown ({hunks}) · W hides them")
-                    },
-                    false,
-                ));
+                let is = if self.hide_space { "hidden" } else { "shown" };
+                let what = format!("whitespace-only changes {is} ({hunks})");
+                let text = match (index, self.hide_space) {
+                    // First, as a narrow header cuts the end.
+                    (OLD_SPACE, _) => format!("use _, W goes in the next release · {what}"),
+                    (_, true) => format!("{what} · _ shows them"),
+                    (_, false) => format!("{what} · _ hides them"),
+                };
+                self.said = Some((text, false));
                 return Action::Send(Command::DiffHideSpace(self.hide_space));
             }
             (UNVIEWED, _) => self.next_unviewed(),

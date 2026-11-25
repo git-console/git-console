@@ -1747,7 +1747,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   moved leaves the file in view to lead. A key of the diff in the pane,
   `[` and `]` too, does nothing and notes `tab goes back to the diff`.
   `f` is Tab and `/` for one release; the file picker popup is gone.
-- Whitespace (NEX-258, diff v2 F2; founder 2026-11-02: `W`, hunks and
+- Whitespace (NEX-258, diff v2 F2; founder 2026-11-02; `_` since
+  NEX-441, before `W`; hunks and
   lines). A changed line whose paired line differs from it only in
   whitespace is found by git's `-w` rule: whitespace is ASCII only
   (space, tab, CR, LF, VT, FF), so a no-break or other odd space is a
@@ -1756,13 +1757,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   blank line is a change. A hunk whose every change is
   such a line says `· whitespace only` in its head, and its file's
   header says `· whitespace only` (every hunk) or `· 1 of 3 hunks
-  whitespace only`. `W` hides them, says so with the count, and the
+  whitespace only`. `_` hides them, says so with the count, and the
   account keeps the choice: such a hunk folds to its head, which ends
-  `· whitespace only, hidden (W shows)`, and the threads on its lines
+  `· whitespace only, hidden (_ shows)`, and the threads on its lines
   show under the head; in other hunks such a line keeps its sign and
   numbers but is faint, with no tint, word marks or syntax colour. Seen
   marks do not change: a folded hunk is not seen, and `U` says when
-  only folded ones are left. The line on top that `W` folds leaves its
+  only folded ones are left. The line on top that `_` folds leaves its
   hunk's head on top; a thread opened on a folded line opens at its
   hunk's head and says why. With the lines above it all shown (`E`),
   they come before the head. A file's header keeps its own name whole
@@ -1973,7 +1974,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   sticks under the file header with its words, without the seen mark,
   then `· 31 lines above` faint (code lines of the hunk above the first
   row shown; no arrow, founder 2026-11-03). It does not stick when it
-  would cover the hunk's last row, or for a hunk `W` folds. The sticky
+  would cover the hunk's last row, or for a hunk `_` folds. The sticky
   head covers its row: Enter, `a` and `e` act on the rows below it, so
   they act in the current hunk first. `n`, `N`, Ctrl-N and Ctrl-P put
   the thread a row lower under a sticky head, so its line shows; a page

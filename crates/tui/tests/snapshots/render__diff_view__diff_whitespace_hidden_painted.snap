@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 120, 20)"
 ---
- ngt · torben@github.com   whitespace-only changes hidden (1 hunk) · W shows them                         synced 2m ago
+ ngt · torben@github.com   whitespace-only changes hidden (1 hunk) · _ shows them                         synced 2m ago
 ccccc
  org/api-gateway#4812 · 2 files · +3 −3 · on 3f7d57f · unified (auto)                  0 of 2 files seen · 0 of 6 lines
 ..................................gg.rr
 ─ M src/session.rs  +1 −1 · 1 thread · whitespace only, hidden · not seen · file 1/2 ───────────────────────────────────
 ..y...............ggggrrr
-       ⋯ 82 unchanged lines · lines 83-84 · impl Session { · whitespace only, hidden (W shows) · ◦ not seen
+       ⋯ 82 unchanged lines · lines 83-84 · impl Session { · whitespace only, hidden (_ shows) · ◦ not seen
 ..............................................................................................ccccccccccccc
 ▌        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply
 ...........cc

@@ -532,6 +532,8 @@ pub struct App {
     suspend: bool,
     /// `login@host` once the session knows it.
     account: Option<String>,
+    /// Accounts of its host on this machine (`Update::AccountsOnHost`).
+    accounts: usize,
     /// The last session's account, when this session shows another one.
     previous_account: Option<String>,
     commands: mpsc::Sender<Command>,
@@ -820,6 +822,7 @@ impl App {
             quit: false,
             suspend: false,
             account: None,
+            accounts: 1,
             previous_account: None,
             commands,
             preview_read: None,
@@ -2668,6 +2671,9 @@ impl App {
             }
             wants.push((CopyWhat::Title(pr.title), "title"));
         }
+        // Last: the rows above keep their places.
+        let account = self.account.clone().filter(|_| self.accounts > 1);
+        wants.push((CopyWhat::AgentContext(account), "agent context"));
         let items: Vec<(CopyWhat, &'static str, String)> = wants
             .into_iter()
             .filter_map(|(what, name)| {
@@ -3689,6 +3695,10 @@ impl App {
                     self.send(Command::Close);
                 }
             }
+            // Its count comes after what it shows.
+            if self.account.as_ref() != Some(label) {
+                self.accounts = 1;
+            }
             self.account = Some(label.clone());
             self.previous_account = previous.clone();
         }
@@ -3900,6 +3910,7 @@ impl App {
                     self.paths = Some(paths.clone());
                 }
             }
+            Update::AccountsOnHost(n) => self.accounts = *n,
             Update::Prefs(prefs) => {
                 self.small_header = prefs.small_header;
                 self.pane.set_hidden(prefs.hide_preview);
@@ -4675,7 +4686,9 @@ impl App {
         let t = &self.theme;
         let width = area.width.saturating_sub(4).min(72);
         // Inside the border: a space, the name, a space, the text.
-        let room = usize::from(width).saturating_sub(2 + 1 + 9 + 1);
+        let name_w = (menu.items.iter()).map(|(_, name, _)| name.len()).max();
+        let name_w = name_w.unwrap_or(0).max(9);
+        let room = usize::from(width).saturating_sub(2 + 1 + name_w + 1);
         let height = u16::try_from(menu.items.len() + 2)
             .unwrap_or(u16::MAX)
             .min(area.height);
@@ -4687,7 +4700,7 @@ impl App {
             .skip(skip)
             .map(|(i, (_, name, text))| {
                 let row = Line::from(vec![
-                    Span::styled(format!(" {name:<9} "), t.key),
+                    Span::styled(format!(" {name:<name_w$} "), t.key),
                     Span::raw(fit(&clean(text), room, t.icons.ellipsis)),
                 ]);
                 if i == menu.choice.get() {
@@ -6239,6 +6252,10 @@ mod tests {
                 ("ref", "o/r#7".to_owned()),
                 ("checkout", "gh pr checkout 7 -R o/r".to_owned()),
                 ("title", "t".to_owned()),
+                (
+                    "agent context",
+                    "ngt agent-context 'https://github.com/o/r/pull/7'".to_owned(),
+                ),
             ]
         );
         press(&mut app, KeyCode::Esc);
