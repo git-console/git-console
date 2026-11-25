@@ -1002,6 +1002,16 @@ actionable.
   `placed` finds the item in the rows of now. The list and the issues
   keep `ListCursor` and `Viewport` and fill a `Place` from them; their
   rows come later, so they put it back when the rows come.
+- `Update::Blocked` comes once, when the connect fails (NEX-224). The app
+  keeps it (`App::blocked`) and gives it to a view that opens or comes
+  back later (`share_blocked`); a view that says it clears it on
+  `Reading { connecting }`. `cache_read` is a failed read of the list's
+  rows while the session can be connected (not kept, never "not
+  connected"); the code alone does not tell: a connect that cannot open
+  the cache has code `cache` too. `rate_limited` offers no `r`. The banner is the
+  one place for the cause and the hint (`form::Blocked::lines`); the
+  header says only `Blocked::header`. A key hint of such a view must
+  reconnect: check its session command while `provider` is `None`.
 - `Component::subject` (NEX-441, `subject.rs`) says what the cursor is
   on, from what the view holds; it is asked for in each frame, so it
   allocates nothing. A view whose rows name PRs lists its entries in

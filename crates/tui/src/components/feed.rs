@@ -120,6 +120,10 @@ pub(crate) fn empty(
         .collect()
 }
 
+/// Where a repo is added: ngt reads the config at its start.
+const IN_CONFIG: &str =
+    "[changes] repos in the config (:doctor shows where), then start ngt again.";
+
 /// An empty feed's lines while repos are not read (NEX-337): a repo
 /// asked for that ngt does not read, and how to add it; repos that wait
 /// for their first read, and what ngt reads first. `None`: every repo
@@ -130,7 +134,7 @@ fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
     Some(match (u.repo, u.asked) {
         (Some(r), RepoAsked::NotRead) => vec![
             format!("ngt does not read {}.", clean(r)),
-            "To read it, add it to [changes] repos in the config.".to_owned(),
+            format!("To read it, add it to {IN_CONFIG}"),
         ],
         (Some(r), RepoAsked::Queued) => vec![format!(
             "{} is in [changes] repos: the next sync reads it.",
@@ -141,7 +145,7 @@ fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
                 "GitHub did not find {}, or this account cannot see it.",
                 clean(r)
             ),
-            "Check its name in [changes] repos in the config.".to_owned(),
+            format!("Check its name in {IN_CONFIG}"),
         ],
         _ if u.repos + u.unsynced == 0 => vec![
             u.nothing.to_owned(),

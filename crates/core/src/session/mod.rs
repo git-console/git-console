@@ -786,6 +786,10 @@ pub enum Update {
         code: &'static str,
         message: String,
         remediation: Option<String>,
+        /// A read of the cache failed, not the connection: the session can
+        /// be connected, and another view's read can work. A connect that
+        /// cannot open the cache is none, though its code is `cache` too.
+        cache_read: bool,
     },
 }
 
@@ -909,7 +913,23 @@ impl Update {
         Self::Blocked {
             code: err.code().as_str(),
             message: err.to_string(),
+            remediation: match err {
+                // The session waits and connects by itself; the error's own
+                // advice is a command's.
+                Error::RateLimited { .. } => Some("ngt connects again when the limit ends.".into()),
+                _ => err.remediation(),
+            },
+            cache_read: false,
+        }
+    }
+
+    /// A read of the cache failed (`cache_read`).
+    fn read_failed(err: &Error) -> Self {
+        Self::Blocked {
+            code: err.code().as_str(),
+            message: err.to_string(),
             remediation: err.remediation(),
+            cache_read: true,
         }
     }
 }
@@ -3160,6 +3180,9 @@ struct Session<P> {
     blocked: bool,
     /// No try before this time (this process's backoff).
     backoff_until_ms: Option<i64>,
+    /// No connect before this time, not for `r` either: the last one met a
+    /// rate limit, and each try asks the host for the viewer.
+    connect_held_ms: Option<i64>,
     /// The backoff of a failed sync that was no rate limit (#760): its end,
     /// and when the sync failed. A good sync of a section that started
     /// later, by any process, ends it for that section (`allowed`), while
@@ -3413,7 +3436,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(Error::CacheReplaced) => return true,
             Err(e) => {
                 logged("cannot read the section", &e);
-                return self.send(Update::blocked(&e)).await;
+                return self.send(Update::read_failed(&e)).await;
             }
         };
         shown && self.send_sizes().await
@@ -3829,6 +3852,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.blocked = false;
         self.failures = 0;
         self.backoff_until_ms = None;
+        self.connect_held_ms = None;
         if same {
             return true;
         }
@@ -3872,6 +3896,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                          (it then fetches its rows again)."
                             .into(),
                     ),
+                    cache_read: false,
                 })
                 .await;
         }
@@ -3882,6 +3907,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             _ => schedule::backoff(err, self.failures + 1, schedule::random_unit()),
         };
         self.fail(retry_in);
+        self.connect_held_ms = match err {
+            Error::RateLimited { .. } => self.backoff_until_ms,
+            _ => None,
+        };
         // This try was the answer to a pending `r`; the next `r` tries again.
         self.refresh_wanted = false;
         self.round.clear();
@@ -3942,7 +3971,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             Err(e) => {
                 logged("cannot read the PR to open it", &e);
-                self.send(Update::blocked(&e)).await
+                self.send(Update::read_failed(&e)).await
             }
         }
     }
@@ -8405,6 +8434,7 @@ pub async fn run<P, C, F>(
         failures: 0,
         blocked: false,
         backoff_until_ms: None,
+        connect_held_ms: None,
         failed_sync: None,
         last_attempt_ms: std::collections::HashMap::new(),
         last_manual_ms: None,
@@ -8677,6 +8707,8 @@ pub async fn run<P, C, F>(
             s.last_manual_ms
                 .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
                 .max(now)
+                // Set only until a connect works.
+                .max(s.connect_held_ms.unwrap_or(now))
         });
         let earliest = |a: Option<i64>, b: Option<i64>| match (a, b) {
             (Some(a), Some(b)) => Some(a.min(b)),

@@ -2670,6 +2670,153 @@ async fn no_token_blocks_until_r() {
     .await;
 }
 
+/// NEX-224: `r` in the issues view connects again too, after a login: the
+/// view says that it does.
+#[tokio::test(start_paused = true)]
+async fn r_on_an_issues_tab_connects_again() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("blocked-issues");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, count) = connects(vec![
+            err(Error::Auth {
+                message: "gh is not logged in to github.com".into(),
+                remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+            }),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+        // Opening the view is no retry.
+        run.send(Command::IssueTab {
+            tab: 0,
+            sync: false,
+        })
+        .await;
+        tokio::time::sleep(30 * MIN).await;
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        run.send(Command::IssueTab { tab: 0, sync: true }).await;
+        run.until(|u| matches!(u, Update::IssueSyncing(Some(_))))
+            .await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    })
+    .await;
+}
+
+/// Review of #778: a connect that met a rate limit is not tried again
+/// before the limit ends, not with `r` in the list or in the issues view
+/// either: each try asks the host for the viewer. Then it connects once,
+/// by itself.
+#[tokio::test(start_paused = true)]
+async fn r_waits_for_a_rate_limit_that_stopped_the_connect() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("connect-limited");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, count) = connects(vec![
+            err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 600,
+            }),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        let Update::Blocked {
+            code, remediation, ..
+        } = run.until(|u| matches!(u, Update::Blocked { .. })).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(code, "rate_limited");
+        // Not a command's advice: the session goes on by itself.
+        assert_eq!(
+            remediation.as_deref(),
+            Some("ngt connects again when the limit ends.")
+        );
+        for _ in 0..5 {
+            run.send(Command::Refresh).await;
+            run.send(Command::IssueTab { tab: 0, sync: true }).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert_eq!(count.load(Ordering::SeqCst), 1, "connected in the limit");
+        }
+        run.sync_done().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    })
+    .await;
+}
+
+/// Review of #778: a failed read of the cache while the session is
+/// connected says that it is one: of a PR to open, and of the section.
+#[tokio::test(start_paused = true)]
+async fn a_failed_cache_read_says_that_it_is_one() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("read-failed");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], Duration::ZERO).await;
+        let state = Arc::new(State::default());
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Reading(r) if !r.connecting))
+            .await;
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute_batch("ALTER TABLE pull_requests RENAME TO pull_requests_unused")
+            .unwrap();
+        for cmd in [Command::Open(pr_id(1)), Command::Show(1)] {
+            run.send(cmd.clone()).await;
+            let Update::Blocked {
+                code, cache_read, ..
+            } = run.until(|u| matches!(u, Update::Blocked { .. })).await
+            else {
+                unreachable!()
+            };
+            assert_eq!((code, cache_read), ("cache", true), "{cmd:?}");
+        }
+    })
+    .await;
+}
+
+/// Review of #778: a first start whose connect cannot open the cache (here
+/// locked) is not connected, and `r` in the issues view connects again.
+#[tokio::test(start_paused = true)]
+async fn a_locked_cache_at_the_first_start_is_no_failed_read() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("first-locked");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let locked = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("database is locked".into()),
+        );
+        let (connect, count) = connects(vec![
+            err(Error::cache("open", locked)),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(None, connect);
+        let Update::Blocked {
+            code, cache_read, ..
+        } = run.until(|u| matches!(u, Update::Blocked { .. })).await
+        else {
+            unreachable!()
+        };
+        assert_eq!((code, cache_read), ("cache", false));
+        run.send(Command::IssueTab { tab: 0, sync: true }).await;
+        run.until(|u| matches!(u, Update::Account { .. })).await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    })
+    .await;
+}
+
 /// NEX-59: the token is refused mid-session (revoked). ngt reads the
 /// token again once (NEX-76); refused again, the sync blocks; cached data
 /// stays; the section, detail and event timers all stop, so nothing
@@ -4285,13 +4432,18 @@ async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
     };
     let other = Cache::open(&dir.0, &narrower).unwrap();
     seed(&other, vec![pr(7)], Duration::ZERO).await;
-    let Update::Blocked { code, message, .. } =
-        run.until(|u| matches!(u, Update::Blocked { .. })).await
+    let Update::Blocked {
+        code,
+        message,
+        cache_read,
+        ..
+    } = run.until(|u| matches!(u, Update::Blocked { .. })).await
     else {
         unreachable!()
     };
     assert_eq!(code, "cache");
     assert!(message.contains("another ngt uses this cache"), "{message}");
+    assert!(!cache_read, "the connection, not a read");
     use crate::cache::Rebuild;
     assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Refused);
     assert!(!other.replaced(), "the other ngt's cache was not rebuilt");

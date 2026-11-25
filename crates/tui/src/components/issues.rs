@@ -383,7 +383,7 @@ pub struct IssuesView {
     /// The session connects (NEX-182).
     connecting: bool,
     note: Option<Message>,
-    blocked: Option<(String, Option<String>)>,
+    blocked: Option<form::Blocked>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     /// Rows a read changed (NEX-255): marked until selected.
@@ -853,19 +853,19 @@ impl IssuesView {
             &self.failed,
             s.and_then(|s| s.last_error.as_ref()),
         ) {
-            (Some((message, _)), _, _) => Some(message.clone()),
-            (None, Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED.to_owned()),
+            (Some(b), _, _) => Some(b.header()),
+            (None, Some(_), _) if !self.on_triage() => Some(super::status::READ_FAILED),
             (None, ..) if self.on_triage() && self.triage.failed() => {
-                Some(super::status::READ_FAILED.to_owned())
+                Some(super::status::READ_FAILED)
             }
-            (None, _, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
+            (None, _, Some(_)) => Some(super::status::SYNC_FAILED),
             (None, _, None) => None,
         };
         Fresh {
             at_ms: s.and_then(|s| s.last_synced_at_ms),
             reading: self.reading(),
             connecting: self.connecting,
-            failed: failed.as_deref(),
+            failed,
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: s.and_then(|s| s.last_synced_end_ms),
             no_age: None,
@@ -980,15 +980,16 @@ impl IssuesView {
 
     /// Why the tab cannot be read, or that a sync failed: the rows are
     /// the last good ones, and how old they are (as the PR list's).
-    fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
-        let t = ctx.theme;
-        if let Some((message, hint)) = &self.blocked {
-            let mut text = clean(message);
-            if let Some(h) = hint {
-                text.push_str(&format!(" · {}", clean(h)));
-            }
-            return Some(form::banner(&text, t));
+    fn banner(&self, ctx: &Ctx<'_>, cols: u16) -> Vec<Line<'static>> {
+        let rows = !self.shown.is_empty();
+        match &self.blocked {
+            Some(blocked) => blocked.lines(rows, cols, ctx.theme),
+            None => form::banner_lines(self.own_banner(ctx), rows, cols),
         }
+    }
+
+    fn own_banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
         if let Some(why) = &self.failed {
             return Some(form::banner(
                 &format!("cannot read the cache: {}", clean(why)),
@@ -1051,9 +1052,14 @@ impl IssuesView {
     fn empty_text(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(view) = &self.view else {
-            return vec![match &self.failed {
-                Some(why) => form::says(&format!("Could not read the tab: {why}"), &[], t),
-                None => form::loading("the stored issues", t),
+            return vec![match (&self.failed, &self.blocked) {
+                // The banner says why (NEX-224), and has room for one.
+                (Some(_), None) => form::says("Not read", &[], t),
+                (Some(why), Some(_)) => {
+                    form::says(&format!("Not read: cannot read the cache: {why}"), &[], t)
+                }
+                (None, Some(blocked)) => blocked.not_read(t),
+                (None, None) => form::loading("the stored issues", t),
             }];
         };
         form::NoRows {
@@ -1061,7 +1067,7 @@ impl IssuesView {
             name: &self.tab().title,
             sync: view.sync.as_ref(),
             blocked: self.blocked.as_ref(),
-            reading: self.reading(),
+            reading: self.reading() || self.connecting,
             stale: self.is_stale(ctx.now_ms),
             host: &self.host,
         }
@@ -1989,6 +1995,10 @@ impl Component for IssuesView {
         Some(cmd)
     }
 
+    fn share_blocked(&mut self, blocked: Option<&form::Blocked>) {
+        self.blocked = blocked.cloned();
+    }
+
     fn share_preview(&mut self, pane: &super::preview::Shared) {
         self.pane = pane.clone();
     }
@@ -2263,11 +2273,13 @@ impl Component for IssuesView {
                     self.blocked = None;
                 }
             }
-            Update::Blocked {
-                message,
-                remediation,
-                ..
-            } => self.blocked = Some((message.clone(), remediation.clone())),
+            // A failed read of the cache is the list's; this view's own
+            // is `IssueTabFailed`.
+            Update::Blocked { .. } => {
+                if let Some(b) = form::Blocked::of(event).filter(|b| !b.is_read()) {
+                    self.blocked = Some(b);
+                }
+            }
             Update::Account { label, .. } => self.set_account(label),
             Update::Prefs(prefs) => self.pane.set_hidden(prefs.hide_preview),
             Update::Scope(scope) => {
@@ -2294,10 +2306,19 @@ impl Component for IssuesView {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
         if self.on_triage() {
-            let banner = self.triage.banner(ctx);
+            // Its own too: what `u` did, or that the cache read failed.
+            let rows = self.triage.has_rows();
+            let mut banner = (self.blocked.as_ref())
+                .map(|b| b.lines(rows, area.width, t))
+                .unwrap_or_default();
+            banner.extend(form::banner_lines(
+                self.triage.banner(ctx),
+                rows,
+                area.width,
+            ));
             let [title, banner_area, body] = Layout::vertical([
                 Constraint::Length(1),
-                Constraint::Length(u16::from(banner.is_some())),
+                Constraint::Length(u16::try_from(banner.len()).unwrap_or(u16::MAX)),
                 Constraint::Fill(1),
             ])
             .areas(area);
@@ -2305,19 +2326,21 @@ impl Component for IssuesView {
                 crate::components::text::Row(self.title_line(ctx, usize::from(title.width))),
                 title,
             );
-            if let Some(line) = banner {
-                frame.render_widget(crate::components::text::Row(line), banner_area);
+            for (line, row) in banner.into_iter().zip(banner_area.rows()) {
+                frame.render_widget(crate::components::text::Row(line), row);
             }
-            self.triage.render(frame, body, ctx, self.preview_on());
+            let blocked = self.blocked.as_ref();
+            self.triage
+                .render(frame, body, ctx, self.preview_on(), blocked);
             return;
         }
-        let banner = self.banner(ctx);
+        let banner = self.banner(ctx, area.width);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
         let has_status = super::text::line_width(&status_line) > 0;
         let [title, banner_area, body, status, filter_row] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(u16::from(banner.is_some())),
+            Constraint::Length(u16::try_from(banner.len()).unwrap_or(u16::MAX)),
             Constraint::Fill(1),
             Constraint::Length(u16::from(has_status)),
             Constraint::Length(u16::from(filter.is_some())),
@@ -2327,8 +2350,8 @@ impl Component for IssuesView {
             crate::components::text::Row(self.title_line(ctx, usize::from(title.width))),
             title,
         );
-        if let Some(line) = banner {
-            frame.render_widget(crate::components::text::Row(line), banner_area);
+        for (line, row) in banner.into_iter().zip(banner_area.rows()) {
+            frame.render_widget(crate::components::text::Row(line), row);
         }
         frame.render_widget(crate::components::text::Row(status_line), status);
         // `/` at the bottom, as in every view (doc 73, rule 9).

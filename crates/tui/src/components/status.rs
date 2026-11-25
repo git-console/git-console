@@ -17,6 +17,9 @@ use crate::format::{age, ago, duration};
 /// view says the same (NEX-231). The view says why.
 /// A read from the host failed: a sync, a PR's detail, a diff, files.
 pub const SYNC_FAILED: &str = "sync failed";
+/// The session cannot reach the account: no token, the host refused it,
+/// or the network is down. The view's banner says which (NEX-224).
+pub const NOT_CONNECTED: &str = "not connected";
 /// A read of the cache failed.
 pub const READ_FAILED: &str = "read failed";
 

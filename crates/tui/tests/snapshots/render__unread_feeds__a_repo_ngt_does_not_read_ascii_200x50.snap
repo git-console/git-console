@@ -13,7 +13,7 @@ expression: "activity(IconSet::Ascii, Some(\"astral-sh/uv\"), not_read).screen(2
 " Activity · repo astral-sh/uv · last 7 days · 0 events                                                                                                                                                  "
 " [1 Events 0]  2 By PR 0   ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- "
 "   ngt does not read astral-sh/uv.                                                                                                                                                                      "
-"   To read it, add it to [changes] repos in the config.                                                                                                                                                 "
+"   To read it, add it to [changes] repos in the config (:doctor shows where), then start ngt again.                                                                                                     "
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "

@@ -622,6 +622,8 @@ pub struct App {
     account: Option<String>,
     /// Accounts of its host on this machine (`Update::AccountsOnHost`).
     accounts: usize,
+    /// Why the session cannot reach the account, while it cannot.
+    blocked: Option<crate::components::form::Blocked>,
     /// The last session's account, when this session shows another one.
     previous_account: Option<String>,
     commands: mpsc::Sender<Command>,
@@ -931,6 +933,7 @@ impl App {
             suspend: false,
             account: None,
             accounts: 1,
+            blocked: None,
             previous_account: None,
             commands,
             preview_read: None,
@@ -2946,6 +2949,7 @@ impl App {
             view.update(&Update::Prefs(prefs.clone()));
         }
         view.update(&Update::Scope(self.scope.clone()));
+        view.share_blocked(self.blocked.as_ref());
         if let Some(followed) = &self.followed {
             view.update(&Update::Followed(followed.clone()));
         }
@@ -3683,6 +3687,7 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.update(&Update::Scope(self.scope.clone()));
+                view.share_blocked(self.blocked.as_ref());
                 if let Some(followed) = &self.followed {
                     view.update(&Update::Followed(followed.clone()));
                 }
@@ -4391,6 +4396,17 @@ impl App {
                 }
             }
             Update::AccountsOnHost(n) => self.accounts = *n,
+            // For the views that open while it holds (NEX-224); a new
+            // connect or sync ends it, as in the list. A failed read of
+            // the cache is the list's alone.
+            Update::Blocked { .. } => {
+                let blocked = crate::components::form::Blocked::of(event);
+                if let Some(blocked) = blocked.filter(|b| !b.is_read()) {
+                    self.blocked = Some(blocked);
+                }
+            }
+            Update::Syncing(true) => self.blocked = None,
+            Update::Reading(r) if r.connecting => self.blocked = None,
             Update::Prefs(prefs) => {
                 self.small_header = prefs.small_header;
                 self.pane.set_hidden(prefs.hide_preview);

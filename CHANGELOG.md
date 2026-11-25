@@ -2352,6 +2352,18 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Not logged in, or no network, on a list with no rows: the cause and
+  what helps were on screen three times, and cut at 80 columns. Now the
+  banner says them once, whole, and the text under it says only
+  `Not read yet · r retries` (NEX-224). So in the issues view; its Triage
+  tab said neither and claimed to be reading. `r` there connects again,
+  as in the list. Over rows the banner takes up to three lines, so what
+  helps is on screen at each width. After a rate limit stopped the
+  connect, `r` waits for its end, and no view offers it. A failed read of
+  the cache no longer reads as a lost connection.
+- `:activity --repo` and `:landed --repo` of a repo that ngt does not read
+  say where to add it (`:doctor` shows the config) and that ngt reads the
+  config at its start (NEX-224).
 - A CLI command no longer fails with "database is locked" while the TUI
   stores a big list (#781), nor the TUI while another ngt does. A write
   looks for the lock every 2 ms, not every 100 ms, and waits up to 30 s

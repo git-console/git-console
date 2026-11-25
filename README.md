@@ -165,8 +165,8 @@ you ask for, so an agent waits on one command. See
   the variables that move them.
 - **Uninstall.** Run `ngt skill uninstall` if you installed the skill,
   and `claude mcp remove ngt` if you added the MCP server. Remove the
-  binary as you installed it (`brew uninstall ngt`, `cargo uninstall
-  ngt`), then delete the three folders above (Windows: `%APPDATA%\ngt`
+  binary as you installed it (`cargo uninstall ngt`; an installer puts it
+  in `~/.cargo/bin`), then delete the three folders above (Windows: `%APPDATA%\ngt`
   and `%LOCALAPPDATA%\ngt`). Details:
   [docs/specs/cli.md](docs/specs/cli.md#uninstall-nex-245).
 - **Problems.** `ngt doctor` checks the setup and says what is wrong;

@@ -2636,21 +2636,39 @@ impl TriageTab {
         )
     }
 
-    /// The list, the pane and the dialog.
-    pub fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, pane_on: bool) {
+    /// Rows show: the banner over them takes one line.
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
+    /// The list, the pane and the dialog. `blocked`: nothing can be read
+    /// from the host; the banner says why.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        ctx: &Ctx<'_>,
+        pane_on: bool,
+        blocked: Option<&super::form::Blocked>,
+    ) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
         let Some(q) = self.queue.as_deref() else {
             super::form::draw(
                 frame,
                 area,
-                vec![super::form::loading("the triage queue", t)],
+                vec![match blocked {
+                    // The banner says why (NEX-224).
+                    _ if self.failed.is_some() => super::form::says("Not read", &[], t),
+                    Some(b) => b.not_read(t),
+                    None => super::form::loading("the triage queue", t),
+                }],
             );
             self.render_dialog(frame, ctx);
             return;
         };
         if self.rows.is_empty() {
-            super::form::draw(frame, area, self.empty_text(q, ctx));
+            super::form::draw(frame, area, self.empty_text(q, ctx, blocked));
             self.render_dialog(frame, ctx);
             return;
         }
@@ -2782,7 +2800,12 @@ impl TriageTab {
     }
 
     /// The tab with no row: why, never a blank list.
-    fn empty_text(&self, q: &Queue, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    fn empty_text(
+        &self,
+        q: &Queue,
+        ctx: &Ctx<'_>,
+        blocked: Option<&super::form::Blocked>,
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
@@ -2790,8 +2813,10 @@ impl TriageTab {
         let line = |s: String, style: Style| Line::styled(format!("   {s}"), style);
         let says = |s: &str, hints: &[(&'static str, &str)]| super::form::says(s, hints, t);
         if q.triaged() == 0 {
-            match synced {
-                None if q.unknown_repos > 0 || q.repos.is_empty() => {
+            match (synced, blocked) {
+                // No read runs, so none is claimed (NEX-224).
+                (None, Some(b)) => out.push(b.not_read(t)),
+                (None, None) if q.unknown_repos > 0 || q.repos.is_empty() => {
                     out.push(super::form::loading("which repos you can triage", t));
                 }
                 _ => {

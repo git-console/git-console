@@ -313,7 +313,7 @@ pub struct PrListView {
     /// What the last key did, for the header: the drafts switch names
     /// the key that undoes it (NEX-231).
     note: Option<Message>,
-    blocked: Option<(String, Option<String>)>,
+    blocked: Option<form::Blocked>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
@@ -1121,19 +1121,19 @@ impl PrListView {
     }
 
     /// The header's freshness line (NEX-157). The banner over the rows
-    /// says why a sync failed (NEX-254).
+    /// says why a sync failed (NEX-254), or why none can run (NEX-224).
     fn fresh_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let s = self.sync();
         let failed = match (&self.blocked, s.and_then(|s| s.last_error.as_ref())) {
-            (Some((message, _)), _) => Some(message.clone()),
-            (None, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
+            (Some(b), _) => Some(b.header()),
+            (None, Some(_)) => Some(super::status::SYNC_FAILED),
             (None, None) => None,
         };
         Fresh {
             at_ms: s.and_then(|s| s.last_synced_at_ms),
             reading: self.syncing,
             connecting: self.connecting,
-            failed: failed.as_deref(),
+            failed,
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: s.and_then(|s| s.last_synced_end_ms),
             no_age: None,
@@ -1146,15 +1146,16 @@ impl PrListView {
     /// in red; or, when a sync failed, that the rows are the last good
     /// ones and how old they are, why it failed and when it tries again.
     /// The rows stay (cooldeck's STALE banner).
-    fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
-        let t = ctx.theme;
-        if let Some((message, hint)) = &self.blocked {
-            let mut text = clean(message);
-            if let Some(h) = hint {
-                text.push_str(&format!(" · {}", clean(h)));
-            }
-            return Some(form::banner(&text, t));
+    fn banner(&self, ctx: &Ctx<'_>, cols: u16) -> Vec<Line<'static>> {
+        let rows = !self.shown.is_empty();
+        match &self.blocked {
+            Some(blocked) => blocked.lines(rows, cols, ctx.theme),
+            None => form::banner_lines(self.sync_banner(ctx), rows, cols),
         }
+    }
+
+    fn sync_banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
         // Why first: a narrow banner cuts at the right end, and the
         // header already says how old the data is.
         form::sync_banner(self.sync()?, ctx.now_ms, t)
@@ -1913,11 +1914,7 @@ impl Component for PrListView {
                     self.blocked = None;
                 }
             }
-            Update::Blocked {
-                message,
-                remediation,
-                ..
-            } => self.blocked = Some((message.clone(), remediation.clone())),
+            Update::Blocked { .. } => self.blocked = form::Blocked::of(event),
             Update::Account { label, .. } => self.set_account(label),
             Update::PreviewRefresh { .. }
             | Update::Preview { .. }
@@ -1960,7 +1957,7 @@ impl Component for PrListView {
         self.size.set((screen.width, screen.height));
         // The banner and the row under the list take a line only when
         // they have something to say (NEX-254).
-        let banner = self.banner(ctx);
+        let banner = self.banner(ctx, area.width);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
         let has_status = super::text::line_width(&status_line) > 0
@@ -1985,7 +1982,7 @@ impl Component for PrListView {
         };
         let [title, banner_area, body, status, filter_row] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(u16::from(banner.is_some())),
+            Constraint::Length(u16::try_from(banner.len()).unwrap_or(u16::MAX)),
             Constraint::Fill(1),
             Constraint::Length(u16::from(has_status)),
             Constraint::Length(u16::from(filter.is_some())),
@@ -1995,8 +1992,8 @@ impl Component for PrListView {
             crate::components::text::Row(self.title_line(ctx, title.width)),
             title,
         );
-        if let Some(line) = banner {
-            frame.render_widget(crate::components::text::Row(line), banner_area);
+        for (line, row) in banner.into_iter().zip(banner_area.rows()) {
+            frame.render_widget(crate::components::text::Row(line), row);
         }
         // `/` at the bottom, as in every view (doc 73, rule 9): what it
         // hides is always counted.

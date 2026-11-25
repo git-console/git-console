@@ -262,6 +262,12 @@ impl<P: Provider + Send + Sync> Session<P> {
         // NEX-422: a failed read dropped it).
         if manual {
             self.issue_tabs.queue(index, Ask::Manual);
+            // Not connected: `r` connects again, as the list's does
+            // (NEX-224).
+            if self.provider.is_none() || self.blocked {
+                self.refresh_wanted = true;
+                self.want_slot();
+            }
         }
         if !self.send_issue_tab(index).await {
             return false;

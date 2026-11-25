@@ -699,8 +699,384 @@ fn list_blocked_without_data() {
         code: "auth",
         message: "gh is not logged in to github.com".into(),
         remediation: Some("Run `gh auth login`, or set GH_TOKEN.".into()),
+        cache_read: false,
     });
     insta::assert_snapshot!(h.screen(80, 12));
+}
+
+/// What a real login failure says (`ngt_github::auth`): longer than a
+/// row of 80 cells.
+fn not_logged_in() -> Update {
+    Update::Blocked {
+        code: "auth",
+        message: "gh is not logged in to github.com".into(),
+        remediation: Some(
+            "Run `gh auth login`, or set GH_TOKEN. If gh is logged in, run `gh auth status` in \
+             a terminal: a locked keyring may ask for its password."
+                .into(),
+        ),
+        cache_read: false,
+    }
+}
+
+/// NEX-224: with no rows, the banner says the cause and the whole hint
+/// once, over as many lines as they need; the text under it says only
+/// the key to press next. So in the list, an issues tab and Triage, also
+/// when the tab was synced before and is empty.
+#[test]
+fn a_blocked_view_with_no_rows_says_why_once_and_whole() {
+    use ngt_core::cache::IssueTabView;
+    let list = |sync| SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync,
+        prs: vec![],
+    };
+    let mut views = vec![
+        (
+            "list",
+            Harness::new(IconSet::Unicode),
+            "Not read yet · r retries",
+        ),
+        (
+            "list, never synced",
+            Harness::new(IconSet::Unicode).with(list(None)),
+            "Not read yet · r retries",
+        ),
+        (
+            "list, empty before",
+            Harness::new(IconSet::Unicode).with(list(Some(synced(MIN, None)))),
+            "this may be out of date · r retries",
+        ),
+    ];
+    let mut issues = Harness::new(IconSet::Unicode);
+    issues.press(KeyCode::Char('I'));
+    issues.app.update(&Update::IssueTab {
+        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        view: std::sync::Arc::new(IssueTabView {
+            sync: None,
+            issues: vec![],
+        }),
+    });
+    views.push(("issues", issues, "Not read yet · r retries"));
+    let triage = triage_view::never_read(Harness::new(IconSet::Unicode));
+    views.push(("triage", triage, "Not read yet · r retries"));
+    // Opened after the failure: the view is told of it.
+    for (name, keys) in [("issues after", "I"), ("triage after", "I4")] {
+        let mut h = Harness::new(IconSet::Unicode);
+        h.app.update(&not_logged_in());
+        for k in keys.chars() {
+            h.press(KeyCode::Char(k));
+        }
+        views.push((name, h, "Not read yet · r retries"));
+    }
+    // Back on the stack after it.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('I'));
+    h.press(KeyCode::Esc);
+    h.app.update(&not_logged_in());
+    h.press(KeyCode::Char(']'));
+    views.push(("issues back after", h, "Not read yet · r retries"));
+    for (name, mut h, next) in views {
+        if !name.ends_with("after") {
+            h.app.update(&not_logged_in());
+        }
+        for (w, rows) in [(80, 24), (120, 35), (200, 50)] {
+            let screen = h.screen(w, rows);
+            // The rows as one text: a wrapped line is whole again.
+            let text = screen
+                .lines()
+                .map(|l| l.trim_matches('"').trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for said in [
+                "gh is not logged in to github.com · Run `gh auth login`, or set GH_TOKEN. If gh \
+                 is logged in, run `gh auth status` in a terminal: a locked keyring may ask for \
+                 its password.",
+                // The wide header cuts a long cause, so not its end.
+                "gh is not",
+                next,
+            ] {
+                assert_eq!(
+                    text.matches(said).count(),
+                    1,
+                    "{name} {w}: {said}\n{screen}"
+                );
+            }
+            assert!(!text.contains("Reading"), "{name} {w}\n{screen}");
+        }
+    }
+    // A new connect ends it, also for a view that opens then.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('I'));
+    h.app.update(&Update::IssueTab {
+        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        view: std::sync::Arc::new(IssueTabView {
+            sync: None,
+            issues: vec![],
+        }),
+    });
+    h.app.update(&not_logged_in());
+    let connecting = Update::Reading(ngt_core::session::Reading {
+        connecting: true,
+        ..Default::default()
+    });
+    h.app.update(&connecting);
+    let mut later = Harness::new(IconSet::Unicode);
+    later.app.update(&not_logged_in());
+    later.app.update(&connecting);
+    later.press(KeyCode::Char('I'));
+    for (h, says) in [
+        (&h, "Reading from github.com"),
+        (&later, "Reading the stored"),
+    ] {
+        let screen = h.screen(120, 35);
+        assert!(screen.contains(says), "{screen}");
+        assert!(!screen.contains("gh is not"), "{screen}");
+    }
+    // Over rows: the lines it needs, here three.
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let row = |h: &Harness| {
+        let screen = h.screen(80, 24);
+        screen
+            .lines()
+            .position(|l| l.contains("Fix token refresh race"))
+    };
+    let before = row(&h).expect("a row");
+    h.app.update(&not_logged_in());
+    assert_eq!(row(&h), Some(before + 3), "{}", h.screen(80, 24));
+}
+
+/// Review of #778: over rows the banner takes at most three lines, and
+/// what helps is on screen at each width, also after a long cause.
+#[test]
+fn over_rows_the_banner_always_says_what_helps() {
+    let long = Update::Blocked {
+        code: "auth",
+        message: "gh is not logged in to github.com (GH_ENTERPRISE_TOKEN is set, but it is a \
+                  token for GitHub Enterprise Server, not for github.com)"
+            .into(),
+        remediation: match not_logged_in() {
+            Update::Blocked { remediation, .. } => remediation,
+            _ => unreachable!(),
+        },
+        cache_read: false,
+    };
+    let mut issues = issues_view::open(IconSet::Unicode);
+    issues.app.update(&long);
+    let mut triage = triage_view::open(IconSet::Unicode);
+    triage.app.update(&long);
+    let mut list = Harness::new(IconSet::Unicode).with(normal());
+    list.app.update(&long);
+    let mut short = Harness::new(IconSet::Unicode).with(normal());
+    short.app.update(&not_logged_in());
+    for (name, h) in [
+        ("issues", &issues),
+        ("triage", &triage),
+        ("list", &list),
+        ("short", &short),
+    ] {
+        for w in [40, 80, 120, 200] {
+            let screen = h.screen(w, 30);
+            let lines: Vec<&str> = (screen.lines()).map(|l| l.trim_matches('"')).collect();
+            let first = (lines.iter())
+                .position(|l| l.contains("gh is not logged in to"))
+                .unwrap_or_else(|| panic!("{name} {w}: no cause\n{screen}"));
+            let text = |n: usize| {
+                let some = lines[first..first + n].iter().map(|l| l.trim());
+                some.collect::<Vec<_>>().join(" ")
+            };
+            let three = text(3);
+            assert!(
+                three.contains("Run `gh auth login`, or set GH_TOKEN."),
+                "{name} {w}\n{screen}"
+            );
+            let whole = three.contains("a locked keyring may ask for its password.");
+            assert_eq!(whole, w >= 80, "{name} {w}\n{screen}");
+            // Cut text says so, and the rows follow at once.
+            assert_eq!(
+                three.ends_with('⋯'),
+                !whole && w == 40,
+                "{name} {w}\n{screen}"
+            );
+        }
+    }
+    // Nothing helps: the cause is cut at three lines.
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&Update::Blocked {
+        code: "host",
+        message: "word ".repeat(80),
+        remediation: None,
+        cache_read: false,
+    });
+    let screen = h.screen(80, 24);
+    let words: Vec<&str> = screen.lines().filter(|l| l.contains("word")).collect();
+    assert_eq!(words.len(), 3, "{screen}");
+    assert!(
+        words[2].trim_end_matches('"').trim_end().ends_with('⋯'),
+        "{screen}"
+    );
+}
+
+/// Review of #778: a failed read of the cache is the list's alone. The
+/// session can be connected: no view says that it is not.
+#[test]
+fn a_failed_cache_read_is_not_a_lost_connection() {
+    let failed = Update::Blocked {
+        code: "cache",
+        message: "cache: read the section: disk I/O error".into(),
+        remediation: Some("Check that the disk has room.".into()),
+        cache_read: true,
+    };
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&failed);
+    let screen = h.screen(200, 24);
+    let header = screen.lines().next().unwrap_or_default();
+    assert!(header.contains("read failed"), "{screen}");
+    assert!(screen.contains("disk I/O error"), "{screen}");
+    assert!(!screen.contains("not connected"), "{screen}");
+    // Opened after it, and open while it came.
+    h.press(KeyCode::Char('I'));
+    let after = h.screen(200, 24);
+    h.app.update(&failed);
+    for screen in [after, h.screen(200, 24)] {
+        assert!(!screen.contains("disk I/O error"), "{screen}");
+        assert!(!screen.contains("not connected"), "{screen}");
+        assert!(!screen.contains("r retries"), "{screen}");
+    }
+}
+
+/// Review of #778: a connect that cannot open the cache (locked, the disk
+/// full, rebuilt by another ngt) has code `cache` too. It is no failed
+/// read: it stays for the views that open later, and it is not connected.
+#[test]
+fn a_connect_that_cannot_open_the_cache_is_not_connected() {
+    let locked = Update::Blocked {
+        code: "cache",
+        message: "cache error: open: database is locked".into(),
+        remediation: Some("Check that the disk has room.".into()),
+        cache_read: false,
+    };
+    let mut list = Harness::new(IconSet::Unicode);
+    list.app.update(&locked);
+    let mut issues = Harness::new(IconSet::Unicode);
+    issues.press(KeyCode::Char('I'));
+    issues.app.update(&locked);
+    let mut later = Harness::new(IconSet::Unicode);
+    later.app.update(&locked);
+    later.press(KeyCode::Char('I'));
+    for (name, h) in [("list", &list), ("issues", &issues), ("later", &later)] {
+        let screen = h.screen(200, 24);
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.contains("not connected"), "{name}\n{screen}");
+        for said in [
+            "database is locked · Check that the disk has room.",
+            "Not read yet · r retries",
+        ] {
+            assert_eq!(screen.matches(said).count(), 1, "{name}: {said}\n{screen}");
+        }
+    }
+}
+
+/// Review of #778: the session connects by itself when a rate limit ends
+/// and `r` waits for it, so no view offers `r`.
+#[test]
+fn after_a_rate_limit_no_key_is_offered() {
+    let limited = Update::Blocked {
+        code: "rate_limited",
+        message: "github.com is rate limited; try again in 5 minutes".into(),
+        remediation: None,
+        cache_read: false,
+    };
+    let empty = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs: vec![],
+    };
+    for (name, mut h) in [
+        ("list", Harness::new(IconSet::Unicode)),
+        ("empty list", Harness::new(IconSet::Unicode).with(empty)),
+        ("issues", {
+            let mut h = Harness::new(IconSet::Unicode);
+            h.press(KeyCode::Char('I'));
+            h
+        }),
+        (
+            "triage",
+            triage_view::never_read(Harness::new(IconSet::Unicode)),
+        ),
+    ] {
+        h.app.update(&limited);
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("is rate limited"), "{name}\n{screen}");
+        for key in ["r retries", "r syncs now"] {
+            assert!(!screen.contains(key), "{name}\n{screen}");
+        }
+        assert!(
+            screen.contains("Not read yet") || screen.contains("may be out of date"),
+            "{name}\n{screen}"
+        );
+    }
+}
+
+/// Review of #778: what a view says of its own while nothing can be read.
+#[test]
+fn a_blocked_view_still_says_its_own_failures() {
+    // The last sync's failure and its wait do not hold the next connect.
+    let held = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(SyncStatus {
+            last_synced_at_ms: None,
+            next_allowed_at_ms: Some(NOW + 5 * MIN),
+            ..synced(MIN, Some("boom"))
+        }),
+        prs: vec![],
+    };
+    let mut h = Harness::new(IconSet::Unicode).with(held);
+    h.app.update(&not_logged_in());
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("Not read yet · r retries"), "{screen}");
+    assert!(!screen.contains("the last sync failed"), "{screen}");
+    // An issues tab whose cache read failed: the banner has the other
+    // cause.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('I'));
+    h.app.update(&Update::IssueTabFailed {
+        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        message: "disk I/O error".into(),
+    });
+    let screen = h.screen(120, 30);
+    assert_eq!(screen.matches("disk I/O error").count(), 1, "{screen}");
+    h.app.update(&not_logged_in());
+    let screen = h.screen(120, 30);
+    assert_eq!(screen.matches("disk I/O error").count(), 1, "{screen}");
+    assert_eq!(screen.matches("gh is not logged").count(), 1, "{screen}");
+    // Triage: both banners, and no read that does not run.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('I'));
+    h.press(KeyCode::Char('4'));
+    h.app.update(&Update::TriageFailed("disk I/O error".into()));
+    let alone = h.screen(120, 30);
+    h.app.update(&not_logged_in());
+    for screen in [alone, h.screen(120, 30)] {
+        assert!(
+            screen.contains("cannot read the cache: disk I/O error"),
+            "{screen}"
+        );
+        assert!(screen.contains("   Not read"), "{screen}");
+        assert!(!screen.contains("Reading"), "{screen}");
+    }
+    assert!(h.screen(120, 30).contains("gh is not logged"));
+    // A view that comes back after the block ended.
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('I'));
+    h.app.update(&not_logged_in());
+    h.press(KeyCode::Esc);
+    h.app.update(&Update::Syncing(true));
+    h.app.update(&Update::Syncing(false));
+    h.press(KeyCode::Char(']'));
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("issues"), "{screen}");
+    assert!(!screen.contains("gh is not logged"), "{screen}");
 }
 
 /// NEX-52: error text can hold host text; bidi and invisible marks never
@@ -711,6 +1087,7 @@ fn error_text_is_cleaned_on_the_list() {
         code: "host",
         message: "HTTP 403: evil\u{202E}txt.exe\u{200B}".into(),
         remediation: Some("see\u{2066}here".into()),
+        cache_read: false,
     };
     let mut empty = Harness::new(IconSet::Unicode);
     empty.app.update(&blocked);
@@ -982,6 +1359,7 @@ fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
         code: "network",
         message: "cannot reach github.com".into(),
         remediation: None,
+        cache_read: false,
     });
     let blocked = blocked.screen(80, 12);
     assert!(!blocked.contains("are waiting"), "{blocked}");
@@ -21352,6 +21730,7 @@ fn the_list_says_connecting_while_the_session_connects() {
         code: "auth",
         message: "gh did not give a token for github.com in time".into(),
         remediation: None,
+        cache_read: false,
     });
     assert!(h.screen(200, 24).contains("in time"));
     h.app.update(&connecting(true));
@@ -45559,7 +45938,10 @@ mod unread_feeds {
             "{screen}"
         );
         assert!(
-            screen.contains("To read it, add it to [changes] repos in the config."),
+            screen.contains(
+                "To read it, add it to [changes] repos in the config (:doctor shows where), \
+                 then start ngt again."
+            ),
             "{screen}"
         );
         assert!(!screen.contains("reading history"), "{screen}");
@@ -45595,7 +45977,7 @@ mod unread_feeds {
             "{screen}"
         );
         assert!(
-            screen.contains("Check its name in [changes] repos in the config."),
+            screen.contains("Check its name in [changes] repos in the config (:doctor shows"),
             "{screen}"
         );
     }
@@ -48140,6 +48522,18 @@ mod triage_view {
             alert_ms: 7 * DAY,
             window_ms: 30 * DAY,
         }
+    }
+
+    /// The issues view on its Triage tab, with repos not read yet.
+    pub(super) fn never_read(h: Harness) -> Harness {
+        let mut q = queue(&[]);
+        q.lanes.clear();
+        q.on_reporter.clear();
+        q.snoozed.clear();
+        q.repos.clear();
+        q.synced_at_ms = None;
+        q.sync = None;
+        open_with(h, q)
     }
 
     /// The issues view on its Triage tab with `q`.

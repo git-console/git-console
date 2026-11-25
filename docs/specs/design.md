@@ -597,6 +597,17 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   in alert. The rows move down a line while it shows. The row under the
   list shows only what makes the list incomplete (and the account when
   narrow); the count is in the tab.
+- No connection (not logged in, refused, no network; NEX-224): the
+  banner is the one place that says the cause and what helps. With no
+  rows under it, it shows whole, on as many lines as it needs; the text
+  under it says only the key (`Not read yet · r retries`; no key after a
+  rate limit: ngt connects by itself when it ends, and `r` waits for it
+  too). Over rows it takes at most three lines; if it needs more, the
+  cause is cut to the first line and what helps has the others. A wide
+  header says `not connected`, a narrow one `failed`. The same in the
+  issues view, Triage too. A failed read of the cache while ngt is
+  connected has the banner in the list alone, and the header says `read
+  failed`; a connect that cannot open the cache is not connected.
 - An empty list says why and names the keys that help.
 - Where the preview is (founder, 2026-11-24, #642): one rule for every
   view with a pane (`preview::place`), by the terminal's width. From 150
@@ -2123,12 +2134,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (never `reading history: 0 of 0 repos`):
   ```
      ngt does not read astral-sh/uv.
-     To read it, add it to [changes] repos in the config.
+     To read it, add it to [changes] repos in the config (:doctor shows where), then start ngt again.
 
      astral-sh/uv is in [changes] repos: the next sync reads it.
 
      GitHub did not find org/gone, or this account cannot see it.
-     Check its name in [changes] repos in the config.
+     Check its name in [changes] repos in the config (:doctor shows where), then start ngt again.
   ```
   The summary counts the repos that wait: `Activity · 3 repos`, not
   `0 repos`. A scope that hides repos keeps its own line (NEX-321).

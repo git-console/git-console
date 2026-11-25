@@ -1657,8 +1657,8 @@ Remove the agent skill first (`ngt skill uninstall`, and with `--scope
 project` in each repo where you installed it), and the MCP server from
 each client you added it to (`claude mcp remove ngt`, `codex mcp remove
 ngt`; VS Code and Cursor: their MCP settings). Then remove the binary
-the way you installed it (`brew uninstall ngt`, `cargo uninstall ngt`,
-or delete the file the installer put on your PATH). Last, delete the
+the way you installed it (`cargo uninstall ngt`, or delete the file the
+installer put on your PATH, in `~/.cargo/bin`). Last, delete the
 folders ngt keeps; `ngt doctor` prints them, and the `NGT_*_DIR`
 variables move them:
 

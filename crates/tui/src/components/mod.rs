@@ -630,6 +630,10 @@ pub trait Component {
     /// size: one for every view that has a pane (founder, 2026-11-05).
     fn share_preview(&mut self, _pane: &preview::Shared) {}
 
+    /// Why the session cannot reach the account, or that it can again: a
+    /// view that opens or comes back missed the update (NEX-224).
+    fn share_blocked(&mut self, _blocked: Option<&form::Blocked>) {}
+
     /// The app's memory of this kind of view's `f` picker (NEX-270): a
     /// view opened again reopens the picker on the value chosen before.
     fn share_facet_memory(&mut self, _memory: &facets::Shared) {}

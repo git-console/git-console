@@ -3,7 +3,9 @@
 //! stale. A view gives the words; the indent, the tone, the key hints and
 //! the order are here.
 
+use ngt_core::ErrorCode;
 use ngt_core::cache::SyncStatus;
+use ngt_core::session::Update;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -19,6 +21,9 @@ pub type Hint = (&'static str, &'static str);
 
 /// Between the text and its keys.
 const SEP: &str = " · ";
+
+/// The key after a failure.
+pub const RETRY: Hint = ("r", "retries");
 
 /// The scope's key, where the scope hides rows.
 pub const SCOPE: Hint = ("S", "changes the scope");
@@ -82,6 +87,131 @@ pub fn sync_banner(s: &SyncStatus, now_ms: i64, t: &Theme) -> Option<Line<'stati
     Some(Line::from(spans).style(t.surface))
 }
 
+/// Why the session sent `Update::Blocked`, and what helps (NEX-224).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    code: &'static str,
+    why: String,
+    hint: Option<String>,
+    cache_read: bool,
+}
+
+impl Blocked {
+    pub fn of(event: &Update) -> Option<Self> {
+        let Update::Blocked {
+            code,
+            message,
+            remediation,
+            cache_read,
+        } = event
+        else {
+            return None;
+        };
+        Some(Self {
+            code,
+            why: message.clone(),
+            hint: remediation.clone(),
+            cache_read: *cache_read,
+        })
+    }
+
+    /// The list's read of the cache failed, not the connection: another
+    /// view's read can work.
+    pub fn is_read(&self) -> bool {
+        self.cache_read
+    }
+
+    /// The header's words.
+    pub fn header(&self) -> &'static str {
+        if self.is_read() {
+            super::status::READ_FAILED
+        } else {
+            super::status::NOT_CONNECTED
+        }
+    }
+
+    /// The key that tries again. The session connects by itself after a
+    /// rate limit, and `r` waits for it too.
+    pub fn keys(&self) -> &'static [Hint] {
+        if self.code == ErrorCode::RateLimited.as_str() {
+            &[]
+        } else {
+            &[RETRY]
+        }
+    }
+
+    /// Nothing was read, and nothing can be now; the banner says why.
+    pub fn not_read(&self, t: &Theme) -> Line<'static> {
+        says("Not read yet", self.keys(), t)
+    }
+
+    /// The banner: the one place that says the cause and what helps. With
+    /// no rows under it, it shows whole. Over rows it takes at most
+    /// `OVER_ROWS` lines: the cause then has the first one, so what helps
+    /// is always on screen.
+    pub fn lines(&self, over_rows: bool, cols: u16, t: &Theme) -> Vec<Line<'static>> {
+        let cols = usize::from(cols.max(1));
+        let why = clean(&self.why);
+        let text = |why: &str| match &self.hint {
+            Some(h) => format!("{why} · {}", clean(h)),
+            None => why.to_owned(),
+        };
+        let rows = wrapped(&banner(&text(&why), t), cols);
+        if !over_rows || rows.len() <= OVER_ROWS {
+            return rows;
+        }
+        let Some(hint) = &self.hint else {
+            return cut(rows, OVER_ROWS, cols, t);
+        };
+        // The mark and a space at each end.
+        let room = cols.saturating_sub(3 + super::text::width(t.icons.bad));
+        let why = super::text::fit(&why, room, t.icons.ellipsis);
+        let mut out = wrapped(&banner(why.trim_end(), t), cols);
+        let hint = Line::styled(format!("   {}", clean(hint)), t.surface.patch(t.alert));
+        out.extend(wrapped(&hint.style(t.surface), cols));
+        cut(out, OVER_ROWS, cols, t)
+    }
+}
+
+/// The most lines a banner takes over rows.
+const OVER_ROWS: usize = 3;
+
+/// `line` in rows of `cols`, each in its line's style.
+fn wrapped(line: &Line<'static>, cols: usize) -> Vec<Line<'static>> {
+    (super::text::wrap_indented(line, cols).into_iter())
+        .map(|row| row.style(line.style))
+        .collect()
+}
+
+/// The first `most` of `rows`; the last one says that more follows.
+fn cut(mut rows: Vec<Line<'static>>, most: usize, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+    let more = rows.len() > most;
+    rows.truncate(most);
+    if more && let Some(last) = rows.last_mut() {
+        let style = last.style;
+        let mark = format!(" {}", t.icons.ellipsis);
+        let room = cols.saturating_sub(super::text::width(&mark));
+        let text: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
+        let text = super::text::fit(&text, room.min(super::text::width(&text)), "");
+        *last = Line::styled(format!("{text}{mark}"), t.surface.patch(t.alert)).style(style);
+    }
+    rows
+}
+
+/// A banner's rows. Over rows it takes one line; with none under it, it
+/// shows whole, in as many lines as it needs (NEX-224).
+pub fn banner_lines(
+    banner: Option<Line<'static>>,
+    over_rows: bool,
+    cols: u16,
+) -> Vec<Line<'static>> {
+    match banner {
+        None => Vec::new(),
+        Some(line) if over_rows => vec![line],
+        Some(line) => wrapped(&line, usize::from(cols.max(1))),
+    }
+}
+
 /// The view cannot be read at all.
 pub fn banner(text: &str, t: &Theme) -> Line<'static> {
     Line::styled(
@@ -105,8 +235,8 @@ pub struct NoRows<'a> {
     pub what: &'a str,
     pub name: &'a str,
     pub sync: Option<&'a SyncStatus>,
-    /// Why nothing can be read, and what helps.
-    pub blocked: Option<&'a (String, Option<String>)>,
+    /// Nothing can be read: the banner says why, and what helps.
+    pub blocked: Option<&'a Blocked>,
     /// A read runs.
     pub reading: bool,
     pub stale: bool,
@@ -114,9 +244,9 @@ pub struct NoRows<'a> {
 }
 
 impl NoRows<'_> {
-    /// Never "none" without a good sync. A failed sync's reason is in the
-    /// banner over it, so it is not said again; a key that a rate limit
-    /// holds is not offered.
+    /// Never "none" without a good sync. Why a sync failed, or why nothing
+    /// can be read, is in the banner over it, so it is not said again; a
+    /// key that a rate limit holds is not offered.
     pub fn lines(&self, now_ms: i64, t: &Theme) -> Vec<Line<'static>> {
         let Self { what, name, .. } = self;
         let read_at = self.sync.and_then(|s| s.last_synced_at_ms);
@@ -132,14 +262,14 @@ impl NoRows<'_> {
             Some(None) => says(&text, &[], t),
             None => says(&text, &[key], t),
         };
-        let retry = ("r", "retries");
+        let retry = RETRY;
         let now = ("r", "syncs now");
-        if self.sync.is_none()
-            && let Some((why, hint)) = self.blocked
+        // First: no read runs, and the last sync's wait is not what holds
+        // the next one.
+        if let Some(blocked) = self.blocked
+            && read_at.is_none()
         {
-            let mut out = vec![says(&format!("Could not read “{name}”: {why}"), &[], t)];
-            out.extend(hint.as_ref().map(|h| says(h, &[], t)));
-            return out;
+            return vec![blocked.not_read(t)];
         }
         let Some(at) = read_at else {
             return vec![match (failed, self.reading) {
@@ -149,6 +279,10 @@ impl NoRows<'_> {
             }];
         };
         let as_of = format!("No {what} in “{name}” as of {}", ago(now_ms, at));
+        if let Some(blocked) = self.blocked {
+            let text = format!("{as_of} · this may be out of date");
+            return vec![says(&text, blocked.keys(), t)];
+        }
         if failed {
             return vec![line(format!("{as_of} · the last sync failed"), retry)];
         }
@@ -165,7 +299,7 @@ impl NoRows<'_> {
                 says(&h.hint, &[], t),
             ];
         }
-        vec![if self.blocked.is_some() || self.stale {
+        vec![if self.stale {
             line(format!("{as_of} · this may be out of date"), now)
         } else {
             line(as_of, now)
