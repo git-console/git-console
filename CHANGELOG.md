@@ -1509,6 +1509,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A frame that changes nothing on screen is not written to the terminal.
+  An idle session wrote about 29 frames a minute, and now writes about 5.
 - The columns of every list fit the rows (#643): a column takes its
   longest value, and the title the rest. The org drops from the repo
   names only when every row has the same one; else each row shows

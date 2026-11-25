@@ -2634,3 +2634,108 @@ fn a_letter_means_one_thing_in_every_view_with_rows() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Bytes that reach the terminal.
+#[derive(Clone, Default)]
+struct Sent(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for Sent {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A frame that changes a cell reaches the terminal, in every view and
+/// after each kind of update; one that changes none does not (doc 56).
+#[test]
+fn every_change_reaches_the_terminal_and_nothing_else_does() {
+    use ngt_core::session::Update;
+    use ratatui::backend::CrosstermBackend;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::{Terminal, TerminalOptions, Viewport};
+    type Step = (&'static str, fn(&View, &mut Harness));
+    let steps: [Step; 14] = [
+        ("the first frame", |_, _| {}),
+        ("rows", |v, h| (v.fill)(h, &items())),
+        ("the same rows", |v, h| (v.fill)(h, &items())),
+        ("other rows", |v, h| (v.fill)(h, &items()[..40])),
+        ("a key", |_, h| h.press(KeyCode::Char('j'))),
+        ("a sync starts", |_, h| {
+            h.app.update(&Update::Syncing(true));
+        }),
+        ("a sync ends", |_, h| {
+            h.app.update(&Update::Syncing(false));
+        }),
+        ("events", |_, h| h.app.update(&Update::EventsChanged)),
+        ("a preview refresh", |_, h| {
+            let id = with_detail(MIN).summary.id;
+            h.app.update(&Update::PreviewRefresh {
+                want: ngt_core::cache::PrefetchWant::Id(id),
+                error: None,
+            });
+        }),
+        ("a failed read", |v, h| fail_read(v, h)),
+        ("a hold", |v, h| {
+            hold(v, h);
+        }),
+        ("a minute", |_, h| h.app.set_now(NOW + MIN)),
+        ("a day", |_, h| h.app.set_now(NOW + DAY)),
+        ("light", |_, h| {
+            let light = ngt_tui::theme::Background::Light;
+            h.app.set_background(Some(light), None);
+        }),
+    ];
+    let (mut sent_frames, mut kept_back) = (0, 0);
+    for v in VIEWS {
+        for size in [(80, 24), (120, 35)] {
+            let mut h = (v.open)();
+            let sent = Sent::default();
+            let viewport = Viewport::Fixed(Rect::new(0, 0, size.0, size.1));
+            let mut term = Terminal::with_options(
+                CrosstermBackend::new(ngt_tui::terminal::Out::new(sent.clone())),
+                TerminalOptions { viewport },
+            )
+            .unwrap();
+            // What the terminal shows.
+            let mut screen = Buffer::empty(Rect::new(0, 0, size.0, size.1));
+            for (what, step) in &steps {
+                step(v, &mut h);
+                let _ = commands_of(&mut h);
+                // The second frame of a step changes nothing.
+                for again in [false, true] {
+                    sent.0.borrow_mut().clear();
+                    let mut drawn = Buffer::default();
+                    ngt_tui::terminal::draw_synced(&mut term, |f| {
+                        h.app.render_linked(f);
+                        drawn = f.buffer_mut().clone();
+                    })
+                    .unwrap();
+                    let changed = !screen.diff(&drawn).is_empty();
+                    let wrote = !sent.0.borrow().is_empty();
+                    let at = format!("{} at {size:?}, {what}, again: {again}", v.name);
+                    assert!(wrote || !changed, "{at}: a change was kept back");
+                    // The first frame hides the cursor, and a key can move it.
+                    if !matches!(*what, "the first frame" | "a key") || again {
+                        assert!(changed || !wrote, "{at}: nothing changed");
+                    }
+                    if wrote {
+                        sent_frames += 1;
+                    } else {
+                        kept_back += 1;
+                    }
+                    screen = drawn;
+                }
+            }
+        }
+    }
+    assert!(
+        sent_frames > 100 && kept_back > 100,
+        "{sent_frames} {kept_back}"
+    );
+}

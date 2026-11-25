@@ -645,7 +645,8 @@ pub fn restore_if_active() {
 ///
 /// With `Out` the whole frame, end marker included, reaches the terminal
 /// in one write (NEX-218): ratatui flushes after its cursor commands,
-/// inside the frame, and `Out` holds those flushes.
+/// inside the frame, and `Out` holds those flushes. A frame with no
+/// change is not written (doc 56).
 pub fn draw_synced<W: Write>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
     render: impl FnOnce(&mut Frame),
@@ -790,9 +791,50 @@ pub fn take_written() -> Written {
 /// `draw_synced`). A write that waits for the terminal waits in `flush`,
 /// and the time shows it. A frame's render time is its total minus this
 /// time.
+///
+/// A frame that changes nothing on screen does not reach the terminal at
+/// all (doc 56): most updates of an idle session draw one.
 pub struct Out<W = Stdout> {
     inner: W,
     kept: Vec<u8>,
+    marks: Marks,
+    /// What the last frame that was sent said of the cursor. `None`: not
+    /// a frame, so the next frame is sent whatever it holds.
+    cursor: Option<Vec<u8>>,
+}
+
+/// The bytes around the parts of a frame, as the backend writes them.
+struct Marks {
+    begin: Vec<u8>,
+    end: Vec<u8>,
+    /// After the last changed cell; alone when no cell changed.
+    resets: Vec<u8>,
+}
+
+impl Marks {
+    fn new() -> Self {
+        use ratatui::backend::Backend;
+        let (mut begin, mut end, mut resets) = (Vec::new(), Vec::new(), Vec::new());
+        // A `Vec` takes every write.
+        let _ = queue!(begin, BeginSynchronizedUpdate);
+        let _ = queue!(end, EndSynchronizedUpdate);
+        let _ = CrosstermBackend::new(&mut resets).draw(std::iter::empty());
+        Self { begin, end, resets }
+    }
+
+    /// Of a whole frame: whether a cell changed, and what it says of the
+    /// cursor. `None`: these bytes are something else.
+    fn frame<'a>(&self, bytes: &'a [u8]) -> Option<(bool, &'a [u8])> {
+        let inner = bytes.strip_prefix(&self.begin[..])?;
+        let inner = inner.strip_suffix(&self.end[..])?;
+        let n = self.resets.len();
+        if n == 0 {
+            return None;
+        }
+        // Near the end: only the cursor comes after it.
+        let at = inner.windows(n).rposition(|w| w == self.resets)?;
+        Some((at > 0, &inner[at + n..]))
+    }
 }
 
 /// A 200x50 frame of the full list is about 9 KB; one that repaints every
@@ -804,7 +846,26 @@ impl<W: Write> Out<W> {
         Self {
             inner,
             kept: Vec::with_capacity(OUT_CAPACITY),
+            marks: Marks::new(),
+            cursor: None,
         }
+    }
+
+    /// The kept bytes are a frame like the one before it: no cell changed,
+    /// and the cursor is where it was.
+    fn changes_nothing(&mut self) -> bool {
+        if self.kept.is_empty() {
+            return false;
+        }
+        let Some((drew, cursor)) = self.marks.frame(&self.kept) else {
+            self.cursor = None;
+            return false;
+        };
+        if !drew && self.cursor.as_deref() == Some(cursor) {
+            return true;
+        }
+        self.cursor = Some(cursor.to_vec());
+        false
     }
 
     fn count(start: Instant, bytes: usize) {
@@ -832,6 +893,10 @@ impl<W: Write> Write for Out<W> {
             self.kept.clear();
             return Ok(());
         }
+        if self.changes_nothing() {
+            self.kept.clear();
+            return Ok(());
+        }
         let start = Instant::now();
         let written = if self.kept.is_empty() {
             Ok(())
@@ -839,6 +904,10 @@ impl<W: Write> Write for Out<W> {
             self.inner.write_all(&self.kept)
         };
         let done = written.and_then(|()| self.inner.flush());
+        if done.is_err() {
+            // The terminal may not have it.
+            self.cursor = None;
+        }
         Self::count(start, self.kept.len());
         // After a failed write the bytes are not sent again: the next
         // frame draws on its own.
@@ -969,6 +1038,107 @@ mod tests {
             );
             assert_eq!(find(frame, END), Some(frame.len() - END.len()), "frame {c}");
         }
+    }
+
+    /// A frame that changes nothing is not written and not flushed (doc
+    /// 56); one that changes a cell, its colours or the cursor alone is,
+    /// and so is the first after other bytes.
+    #[test]
+    fn a_frame_that_changes_nothing_is_not_written() {
+        let _one_at_a_time = counted();
+        #[derive(Clone, Default)]
+        struct Both(Writes, std::rc::Rc<std::cell::Cell<usize>>);
+        impl Write for Both {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.1.set(self.1.get() + 1);
+                Ok(())
+            }
+        }
+        let both = Both::default();
+        let mut term = fixed(Out::new(both.clone()));
+        type Cursor = Option<(u16, u16)>;
+        let mut draw = |text: &str, red: bool, cursor: Cursor| -> (usize, usize, u64) {
+            let before = (both.0.0.borrow().len(), both.1.get());
+            take_written();
+            draw_synced(&mut term, |frame| {
+                let area = frame.area();
+                let mut style = ratatui::style::Style::new();
+                if red {
+                    style = style.fg(ratatui::style::Color::Red);
+                }
+                frame.buffer_mut().set_string(area.x, area.y, text, style);
+                if let Some(at) = cursor {
+                    frame.set_cursor_position(at);
+                }
+            })
+            .unwrap();
+            let after = (both.0.0.borrow().len(), both.1.get());
+            let bytes = take_written().bytes;
+            (after.0 - before.0, after.1 - before.1, bytes)
+        };
+        let none = (0, 0, 0);
+        let one = |got: (usize, usize, u64)| assert!(got.0 == 1 && got.2 > 0, "{got:?}");
+        one(draw("", false, None));
+        assert_eq!(draw("", false, None), none, "an empty first frame");
+        one(draw("a", false, None));
+        assert_eq!(draw("a", false, None), none);
+        assert_eq!(draw("a", false, None), none, "and again");
+        one(draw("b", false, None));
+        one(draw("b", true, None));
+        assert_eq!(draw("b", true, None), none);
+        // The cursor alone: shown, moved, and hidden again.
+        for cursor in [Some((1, 0)), Some((2, 0)), None] {
+            one(draw("b", true, cursor));
+            assert_eq!(draw("b", true, cursor), none, "{cursor:?}");
+        }
+        // Back to what it was two frames ago.
+        one(draw("a", true, None));
+        one(draw("b", true, None));
+        assert_eq!(draw("b", true, None), none);
+        // After other bytes (the clipboard) the next frame is sent.
+        send_to_clipboard(&mut term, "text").unwrap();
+        let mut draw = |text: &str| -> usize {
+            let before = both.0.0.borrow().len();
+            let style = ratatui::style::Style::new().fg(ratatui::style::Color::Red);
+            draw_synced(&mut term, |frame| {
+                frame.buffer_mut().set_string(0, 0, text, style);
+            })
+            .unwrap();
+            both.0.0.borrow().len() - before
+        };
+        assert_eq!(draw("b"), 1);
+        assert_eq!(draw("b"), 0);
+    }
+
+    /// A frame whose write failed is not taken as sent.
+    #[test]
+    fn a_frame_after_a_failed_write_is_written() {
+        let _one_at_a_time = counted();
+        #[derive(Clone, Default)]
+        struct Fails(Writes, std::rc::Rc<std::cell::Cell<bool>>);
+        impl Write for Fails {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.1.get() {
+                    return Err(io::Error::other("gone"));
+                }
+                self.0.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let fails = Fails::default();
+        let mut term = fixed(Out::new(fails.clone()));
+        draw_synced(&mut term, |frame| fill(frame, 'a')).unwrap();
+        fails.1.set(true);
+        assert!(draw_synced(&mut term, |frame| fill(frame, 'b')).is_err());
+        fails.1.set(false);
+        let before = fails.0.0.borrow().len();
+        draw_synced(&mut term, |frame| fill(frame, 'b')).unwrap();
+        assert_eq!(fails.0.0.borrow().len() - before, 1);
     }
 
     fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

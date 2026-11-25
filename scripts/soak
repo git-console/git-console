@@ -12,7 +12,8 @@
 # minute it writes a row to soak.csv: RSS, the memory footprint (macOS),
 # CPU time, context switches in 10 idle seconds, the size of the cache and
 # of its WAL, the largest WAL seen in that minute (sampled each second),
-# and the frames drawn in the part of the minute with no keys. A frame is counted by its
+# and the frames written in the part of the minute with no keys (a frame
+# that changes nothing is drawn and not written). A frame is counted by its
 # synchronized-output marker in the pane's output, which goes to a
 # counter and nowhere else. At the end it copies last-run.json and writes
 # the slow frames' numbers. It records numbers only, never the screen:

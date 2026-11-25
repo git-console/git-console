@@ -185,6 +185,40 @@ feeds 2.8, `PreviewRefresh` 2.0. `frame_after_update` asks for a frame
 for every update, so an update that changes nothing draws too. The cost
 is 0.28 CPU s a minute with the sync itself in it.
 
+**Since then (2026-11-25): an unchanged frame is not written.** `Out`
+holds a whole frame before its one write. A frame with no changed cell
+and the same cursor is dropped there: no markers, no write, no flush.
+
+| 10 minutes with no key, side by side, live account | Before | After |
+|---|---|---|
+| Frames written | 288 (28.8 a minute) | 46 (4.6) |
+| Frames of 41 bytes in the whole run | 329 of 457 | 0 of 127 |
+| CPU, 9 of the minutes | 2.22 s | 2.16 s |
+| Context switches in 10 s, median (mean) | 239 (376) | 244 (324) |
+
+So the terminal gets 84 % fewer frames, and ngt's own CPU and context
+switches stay within the noise. What tmux or the terminal saves was not
+measured. Samples: `idle-write-before.csv` and `idle-write-after.csv`.
+
+A scratch build that logs each update and each frame, 10 quiet minutes
+(380 updates, 20 age ticks, 301 frames drawn, 237 of them unchanged):
+
+| Updates | | Unchanged frames after | |
+|---|---|---|---|
+| `Section` | 142 | `Section` alone | 85 |
+| `Preview` | 60 | `Preview` alone | 40 |
+| `EventsChanged` | 42 | `EventsChanged` | 40 |
+| `SectionSizes` | 42 | the age tick | 20 |
+| `Syncing` | 40 | `PreviewRefresh` | 20 |
+| `Values` | 23 | `Preview`, `Section` and `SectionSizes` | 18 |
+| `PreviewRefresh` | 20 | others | 14 |
+
+The draws took 278 ms of 2.48 s CPU, the unchanged ones 219 ms: 22 ms a
+minute. They stay. The step that draws also asks for the preview reads
+(`ask_prefetch`; `PreviewRefresh` needs the frame after it), sends a
+command again and sets the next timers, so an update that skips it can
+lose one of them.
+
 The fault test checks the same against the fake host: 0 frames in 4 s
 once the marks of the last change have faded (at most 3 seen, when a
 timer ran).

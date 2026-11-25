@@ -645,6 +645,10 @@ actionable.
   `text::wrap_line_to` (`preview::padded_to`): it reads no further than
   the rows it gives. `wrap_line` reads the whole text, and 65,536
   characters in one line took 3 ms (#735).
+- `terminal::Out` drops a frame that changes nothing (doc 56): it knows
+  it by the bytes. A test or a script that counts frames by the
+  synchronized-output marker counts the written ones. The draw itself
+  stays: `main_loop` asks for previews and sets timers after it.
 - The other column grids (the x-ray, the runs; NEX-288) use
   `text::cell` and landed's `AUTHOR_W` and `TITLE_MIN`. Measure a
   column's widest value when the
