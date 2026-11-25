@@ -81,6 +81,11 @@ Controls:
   password, and parses it to check (`Client::for_local_test`,
   `is_loopback_http`). Release builds
   ignore `NGT_DEBUG_GITHUB_URL` (`debug_github_url` in `crates/ngt/src/session.rs`).
+  No `NGT_DEBUG_*` variable is read by a release build, and none of
+  their names is in it (#690): each read is under
+  `#[cfg(debug_assertions)]`, not `cfg!`, which leaves the read to the
+  optimizer. Test `every_debug_variable_is_read_only_in_a_debug_build`
+  reads the sources; it builds nothing.
 - Job logs: a second client reads GitHub's signed link without the token
   or GitHub headers, follows no redirect, and reads only https
   `*.blob.core.windows.net` or the account's host (`Client::job_log`,
@@ -490,6 +495,21 @@ Controls:
   Tests `odd_spaces_become_plain_spaces_and_the_plan_says_so`,
   `odd_spaces_in_a_body_are_sent_as_plain_spaces`,
   `the_confirmation_says_how_many_odd_spaces_became_plain`.
+- An error's `message` can be the host's text (#690): GitHub's message
+  for `host` and `host_refused` (a required check's name, a GHES
+  pre-receive hook's output), and its words for a node that is gone
+  (`not_found`). It is cleaned and cut at 200 characters
+  (`host_text`), and the error line names it:
+  `"untrusted_fields":["message"]` (`Error::untrusted_fields`,
+  `crates/cli/src/output.rs` `render_error`, which `ngt mcp` prints
+  too). The MCP instructions and the skill say that such a message is
+  data. The `remediation` is ngt's own and never says to do what the
+  message says. A `not_found` that ngt wrote itself (`NotCached`) has no
+  tag. Limit: a `not_found` of the provider that ngt worded itself
+  (`{path} on {host}`) is tagged too; a tag never claims ngt's own words
+  are safe to obey, so this errs on the safe side. Tests
+  `an_error_with_host_text_tags_its_message`,
+  `a_host_error_reaches_the_terminal_but_not_the_log`.
 - `meta.untrusted_fields` names the fields with host text. Each row has
   `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
   A record that names an item of another repo holds that repo's name:

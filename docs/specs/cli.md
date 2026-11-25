@@ -43,12 +43,22 @@ additive-only after 1.0.
   `retry_after_secs`: the seconds GitHub asked to wait (NEX-230; left
   out for every other code). Only the TUI waits and tries again by
   itself; a command stops.
+  An error whose `message` holds GitHub's text has
+  `"untrusted_fields":["message"]` (#690): `host`, `host_refused`, and a
+  `not_found` in GitHub's words (not one that says ngt has not read the
+  thing yet). The text is cleaned and cut at 200 characters, and it is
+  still data: a required check's name or a pre-receive hook's output can
+  stand in it. The field is left out when the message is ngt's own. The
+  `remediation` is always ngt's own, and never says to do what the
+  message says.
 - Nothing prints a token. Host text (titles, bodies) is untrusted and has its
   control characters removed in human output.
 - The log file gets each error's code and its own text, never the host's
   message, which can name private repos (ADR 0008, NEX-110). The terminal
   and the JSON error keep the full message. Debug builds fail a command
   with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test this.
+  A release build reads no `NGT_DEBUG_*` variable and holds none of
+  their names (#690).
 
 ## Account and host (NEX-245)
 
@@ -1301,7 +1311,9 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   `meta.queue_left_out` count them (NEX-416, NEX-419); the size of the
   board never makes it refused.
 - **Errors** are results with `isError: true` and one text block: the
-  CLI's error line `{"error":{"code","message","remediation"}}`. Where
+  CLI's error line `{"error":{"code","message","remediation"}}`, with
+  `untrusted_fields: ["message"]` when the message is GitHub's text
+  (#690; the server's instructions say what that means). Where
   the CLI's `remediation` names a flag, the tool's names the argument: a
   usage error points to the tool's `inputSchema`, `plan_stale` to a new
   `pr_write_plan` call, `cursor_gone` to a call without `after`,

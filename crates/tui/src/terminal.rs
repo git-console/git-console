@@ -261,11 +261,14 @@ pub const PROBE_EXTRA: Duration = Duration::from_millis(100);
 /// `PROBE_EXTRA`; debug builds take `NGT_DEBUG_PROBE_EXTRA_MS`, so a test
 /// has room to send the rest of an answer.
 fn probe_extra() -> Duration {
-    std::env::var("NGT_DEBUG_PROBE_EXTRA_MS")
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("NGT_DEBUG_PROBE_EXTRA_MS")
         .ok()
-        .filter(|_| cfg!(debug_assertions))
         .and_then(|v| v.trim().parse().ok())
-        .map_or(PROBE_EXTRA, Duration::from_millis)
+    {
+        return Duration::from_millis(ms);
+    }
+    PROBE_EXTRA
 }
 
 /// `background`: the probe asked for the background.

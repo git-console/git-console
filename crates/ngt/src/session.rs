@@ -620,11 +620,11 @@ fn preload(dirs: &Dirs, last: &Owner) -> Option<(Cache, String)> {
 /// (NEX-174). `Client::for_local_test` refuses any other address; a
 /// release build ignores the variable.
 fn debug_github_url() -> Option<String> {
-    if cfg!(debug_assertions) {
-        std::env::var("NGT_DEBUG_GITHUB_URL").ok()
-    } else {
-        None
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("NGT_DEBUG_GITHUB_URL") {
+        return Some(url);
     }
+    None
 }
 
 /// No waits between requests and no retries, so tests stay fast and
@@ -638,17 +638,18 @@ fn debug_pacing() -> ngt_github::Pacing {
         retries: 0,
         ..ngt_github::Pacing::default()
     };
-    match std::env::var("NGT_DEBUG_READ_TIMEOUT_MS")
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("NGT_DEBUG_READ_TIMEOUT_MS")
         .ok()
         .and_then(|v| v.parse().ok())
     {
-        Some(ms) => ngt_github::Pacing {
+        return ngt_github::Pacing {
             read_timeout: std::time::Duration::from_millis(ms),
             request_timeout: std::time::Duration::from_millis(ms),
             ..pacing
-        },
-        None => pacing,
+        };
     }
+    pacing
 }
 
 /// Token, provider, account and cache. The account is the token's owner as
@@ -798,9 +799,9 @@ pub async fn check_for_update(
 /// (NEX-191). `latest_release_tag` refuses any other address; a release
 /// build ignores the variable.
 fn debug_releases_url() -> Option<String> {
-    if cfg!(debug_assertions) {
-        std::env::var("NGT_DEBUG_RELEASES_URL").ok()
-    } else {
-        None
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("NGT_DEBUG_RELEASES_URL") {
+        return Some(url);
     }
+    None
 }

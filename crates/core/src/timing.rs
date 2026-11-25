@@ -64,11 +64,14 @@ pub fn phase(name: &'static str) {
 pub fn frame_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        std::env::var("NGT_DEBUG_FRAME_BUDGET_MS")
+        #[cfg(debug_assertions)]
+        if let Some(ms) = std::env::var("NGT_DEBUG_FRAME_BUDGET_MS")
             .ok()
-            .filter(|_| cfg!(debug_assertions))
             .and_then(|v| v.trim().parse().ok())
-            .map_or(FRAME_BUDGET, Duration::from_millis)
+        {
+            return Duration::from_millis(ms);
+        }
+        FRAME_BUDGET
     })
 }
 

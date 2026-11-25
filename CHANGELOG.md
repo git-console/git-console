@@ -3511,6 +3511,15 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- An error that holds GitHub's text says so (#690). The JSON error of
+  the CLI and of `ngt mcp` has `"untrusted_fields": ["message"]` for
+  `host`, `host_refused` and a `not_found` in GitHub's words: a
+  required check's name or a pre-receive hook's output can stand in
+  that message, and an agent must read it as data. The MCP
+  instructions and the skill say so. The hints of `host_refused` and
+  `not_found` no longer say to do what the message names. A release
+  build no longer reads any `NGT_DEBUG_*` variable, and holds none of
+  their names.
 - A diff line or a file path can no longer hide its end behind
   halfwidth Japanese sound marks (#688). ngt counted 0 cells for U+FF9E
   and U+FF9F and 1 cell for an Arabic lam-alef pair; the screen draws 1

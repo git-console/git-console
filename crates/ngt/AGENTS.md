@@ -31,6 +31,11 @@ actionable.
   Any test that needs an `NGT_DEBUG_*` override gets the same
   `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
   `terminal.rs` in release (NEX-191).
+- A read of an `NGT_DEBUG_*` variable, in any crate, goes under
+  `#[cfg(debug_assertions)]`, never `cfg!(debug_assertions)` (#690): a
+  release build must not hold the name.
+  `every_debug_variable_is_read_only_in_a_debug_build` in `cli.rs`
+  reads the sources of every crate.
 - A TUI test against a fake GitHub (`gone_head_github` in
   `terminal.rs`, NEX-314) must wait until the session holds its
   provider: the list draws from the cache before the viewer's answer,

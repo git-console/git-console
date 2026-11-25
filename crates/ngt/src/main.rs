@@ -647,9 +647,7 @@ fn log_run(run: &ngt_core::timing::LastRun) {
 /// with a literal message; any other value panics with a message that
 /// quotes it, as a string-slice panic quotes a title (NEX-190).
 fn debug_panic_switch() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
+    #[cfg(debug_assertions)]
     match std::env::var("NGT_DEBUG_PANIC").ok().as_deref() {
         None => {}
         Some("1") => panic!("NGT_DEBUG_PANIC is set"),
@@ -661,13 +659,14 @@ fn debug_panic_switch() {
 /// the host's text never reaches the log (NEX-110). The value is the
 /// host's message, for example `HTTP 404: Not Found`.
 fn debug_host_error() -> Result<()> {
-    match std::env::var("NGT_DEBUG_HOST_ERROR") {
-        Ok(message) if cfg!(debug_assertions) => Err(Error::Host {
+    #[cfg(debug_assertions)]
+    if let Ok(message) = std::env::var("NGT_DEBUG_HOST_ERROR") {
+        return Err(Error::Host {
             host: "github.com".into(),
             message,
-        }),
-        _ => Ok(()),
+        });
     }
+    Ok(())
 }
 
 /// Log the error, make sure it reaches the file, then report it. The log
