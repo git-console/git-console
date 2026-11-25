@@ -1447,6 +1447,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   gives no re-review and no thread reason (a thread comment makes a
   review, so such PRs are already in `reviewed-by:`); only `asked` can
   show it.
+  The cursor starts on the first row of the first read, as `g`, also when
+  that is an issue: the lanes are in the order of priority (founder,
+  2026-11-25). Rows that come later move no cursor. On an issue the view
+  prefetches the PR rows below it.
   YOUR ISSUES (NEX-426) holds issues, after WAITING ON ME (the issues
   mockup's lane frame). Its rows start with the issue's S and FIX
   glyphs, as the issues view's Flow row, in place of CI and review;

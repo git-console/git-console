@@ -22803,6 +22803,121 @@ mod next_view {
         insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
     }
 
+    /// Founder, 2026-11-25: `:next` starts on the first row shown, also an
+    /// issue: at the first open, after a full read of an empty view, and as
+    /// `g` goes. A user who moved keeps the place.
+    #[test]
+    fn the_cursor_starts_on_the_first_row_shown() {
+        // The ref under the cursor, and the line above it.
+        let chosen = |h: &Harness| -> (String, String) {
+            let screen = h.screen(160, 50);
+            let lines: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
+            let at = lines.iter().position(|l| l.starts_with('›'));
+            let at = at.unwrap_or_else(|| panic!("no cursor\n{screen}"));
+            let of = lines[at].split_whitespace().find(|w| w.contains('#'));
+            (lines[at - 1].to_owned(), of.expect("a ref").to_owned())
+        };
+        // No PR waits on me: YOUR ISSUES is the first lane.
+        let mut issues_first = issues_shown();
+        issues_first.queue.rows.drain(..2);
+        let opened_on = |first: Shown| {
+            let mut h = opened(IconSet::Unicode).no_preview();
+            h.screen(160, 50);
+            answered(&mut h, first, false, None);
+            h
+        };
+        let mut h = opened_on(issues_first.clone());
+        let start = chosen(&h);
+        assert!(start.0.contains("YOUR ISSUES"), "{start:?}");
+        h.press(KeyCode::Char('G'));
+        assert_ne!(chosen(&h).1, start.1);
+        h.press(KeyCode::Char('g'));
+        assert_eq!(chosen(&h), start, "as g");
+        // An empty view, then its first full read.
+        let mut empty = issues_first.clone();
+        empty.queue.rows.clear();
+        empty.queue.issues.clear();
+        let mut h = opened_on(empty);
+        h.screen(160, 50);
+        answered(&mut h, issues_first.clone(), false, None);
+        assert_eq!(chosen(&h), start, "after a full read");
+        // The same read again, and a user who moved: the place stays.
+        answered(&mut h, issues_first.clone(), false, None);
+        assert_eq!(chosen(&h), start);
+        h.press(KeyCode::Char('j'));
+        let moved = chosen(&h).1;
+        assert_ne!(moved, start.1);
+        answered(&mut h, issues_first.clone(), false, None);
+        assert_eq!(chosen(&h).1, moved);
+        answered(&mut h, issues_shown(), false, None);
+        assert_eq!(chosen(&h).1, moved, "rows above it");
+        // The first read has no issues: the cursor stays on its first
+        // row when they come above it, and `g` goes to them.
+        let mut prs_first = issues_first.clone();
+        prs_first.queue.issues.clear();
+        let mut h = opened_on(prs_first);
+        let pr = chosen(&h).1;
+        assert_ne!(pr, start.1);
+        answered(&mut h, issues_first, false, None);
+        assert_eq!(chosen(&h).1, pr, "issues that came after");
+        h.press(KeyCode::Char('g'));
+        assert_eq!(chosen(&h), start);
+        // A PR waits on me: it is the first row.
+        let h = opened_on(issues_shown());
+        assert!(chosen(&h).0.contains("WAITING ON ME"), "{:?}", chosen(&h));
+        assert!(chosen(&h).1.contains("#4812"), "{:?}", chosen(&h));
+    }
+
+    /// Review of #736: on an issue, `:next` prefetches the PR rows below
+    /// it, and below the last PR the first ones; the way the cursor moves
+    /// among the PRs stays as it was.
+    #[test]
+    fn on_an_issue_the_pr_rows_below_are_prefetched() {
+        let opened_on = |first: Shown| {
+            let mut h = opened(IconSet::Unicode).no_preview();
+            h.screen(160, 50);
+            answered(&mut h, first, false, None);
+            let _ = commands_of(&mut h);
+            h
+        };
+        let ask = |h: &mut Harness| {
+            h.screen(160, 50);
+            h.app.ask_prefetch();
+            prefetched_numbers(h)
+        };
+        // No PR waits on me: the start is an issue.
+        let mut issues_first = issues_shown();
+        issues_first.queue.rows.drain(..2);
+        let mut h = opened_on(issues_first);
+        assert_eq!(ask(&mut h), [vec![9921, 4807, 311, 2210]]);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(ask(&mut h).is_empty(), "the first PR: the same rows");
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![4807, 311, 2210]]);
+        // Up to the issues: the same PR rows are below again.
+        h.press(KeyCode::Char('g'));
+        assert_eq!(ask(&mut h), [vec![9921, 4807, 311, 2210]]);
+        // PRs above and below: those below.
+        let mut h = opened_on(issues_shown());
+        assert_eq!(ask(&mut h), [vec![4812, 1204, 9921, 4807, 311, 2210]]);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![9921, 4807, 311, 2210]]);
+        // No PR below the issues.
+        let mut issues_last = issues_shown();
+        issues_last.queue.rows.truncate(2);
+        let mut h = opened_on(issues_last);
+        assert_eq!(ask(&mut h), [vec![4812, 1204]]);
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![1204]]);
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![4812, 1204]], "the first PR");
+        h.press(KeyCode::Char('k'));
+        assert_eq!(ask(&mut h), [vec![1204]], "not a move up");
+    }
+
     /// NEX-426: the cursor goes from WAITING ON ME into YOUR ISSUES, in
     /// the order on screen; on an issue row Enter opens the issue view,
     /// `o` the issue on GitHub, `z` snoozes the issue by its ID with its

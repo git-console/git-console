@@ -11,6 +11,11 @@ use ngt_core::session::Command;
 /// after a move up.
 pub(crate) const AHEAD: usize = 5;
 
+/// The rows to read from row `at` down.
+pub(crate) fn below(at: usize, len: usize) -> std::ops::Range<usize> {
+    at..len.min(at + 1 + AHEAD)
+}
+
 /// One view's prefetch: where the cursor was, which way it moved, and
 /// what the session was last asked for.
 #[derive(Debug, Default)]
@@ -36,7 +41,7 @@ impl Prefetch {
         match selected {
             None => Vec::new(),
             Some(at) if self.up => (0..=AHEAD).map_while(|i| at.checked_sub(i)).collect(),
-            Some(at) => (at..len.min(at + 1 + AHEAD)).collect(),
+            Some(at) => below(at, len).collect(),
         }
     }
 

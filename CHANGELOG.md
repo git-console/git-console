@@ -1478,6 +1478,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next` starts on the first row of the first read, also when that is an
+  issue (NEX-441). It started on the first PR, below YOUR ISSUES.
 - From 120 to 149 columns the preview is below the rows, with one rule
   line between, and takes a third of them (#642): titles keep the whole
   width. Its facts take two columns, then the description. From 150

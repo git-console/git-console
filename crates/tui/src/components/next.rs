@@ -873,6 +873,16 @@ impl NextView {
         }
     }
 
+    /// The next PR row below the cursor, or the first PR.
+    fn row_below(&self) -> Option<usize> {
+        let row = |p: &Place| match *p {
+            Place::Row(k) => Some(k),
+            _ => None,
+        };
+        let below = self.layout.iter().skip(self.list.at());
+        below.chain(&self.layout).find_map(row)
+    }
+
     /// The group line the cursor is on.
     fn group(&self) -> Option<usize> {
         match self.here()? {
@@ -1208,12 +1218,8 @@ impl NextView {
         let at = self
             .list
             .placed(gone, self.layout.len(), kind, |pick| self.find(pick));
-        // The cursor starts on the first PR row, YOUR ISSUES or not.
-        let first = self.layout.iter().position(|p| *p == Place::Row(0));
-        let at = match (self.list.key(), gone) {
-            (None, Gone::Place) if row == 0 => first.or(at),
-            _ => at,
-        };
+        // With nothing chosen yet that is the first row shown, as `g`: the
+        // lanes are in the order of priority (founder, 2026-11-25).
         self.go(at);
     }
 
@@ -2207,10 +2213,16 @@ impl Component for NextView {
     }
 
     /// The chosen row and the rows ahead of it (NEX-94, #460): `:next`
-    /// is where the user picks the PR they open next.
+    /// is where the user picks the PR they open next. On an issue, the
+    /// PR rows below it; the way the cursor moves stays as it was among
+    /// the PRs (review of #736).
     fn wants_prefetch(&mut self) -> Option<Command> {
         use ngt_core::cache::PrefetchWant;
-        let ahead = self.prefetch.rows(self.here_row(), self.passing.len());
+        let len = self.passing.len();
+        let ahead = match (self.here_row(), self.row_below()) {
+            (None, Some(k)) => super::prefetch::below(k, len).collect(),
+            (here, _) => self.prefetch.rows(here, len),
+        };
         let rows = self.tab_rows();
         let want: Vec<PrefetchWant> = ahead
             .into_iter()
