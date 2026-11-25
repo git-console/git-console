@@ -500,6 +500,13 @@ does not know is in neither a term nor its negation.
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready\|replies` (`replies`: review threads wait on my reply, NEX-343) |
 | `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
 
+A scope (`S`, `[[scopes]]` in [config.md](config.md)) takes `repo:`,
+`org:`, `@`, `author:`, `actor:` and `author-kind:` of this grammar
+(NEX-320), with the fields of the view it applies in. It differs in one
+point: a hide in a scope keeps a row whose value ngt does not know, so
+`-author-kind:bot` never hides an author whose type GitHub did not give;
+in `/` such a row is in neither the term nor its negation.
+
 On the `:ci` board a part whose items the filter hides all says how
 many (`3 items hidden by the filter`).
 

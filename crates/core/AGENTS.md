@@ -1213,3 +1213,15 @@ actionable.
   show it proves nothing. A new write goes into `provider::Guarded`, the session's
   `write_pending` slot, and the two places that clear prepared writes on
   an account change.
+
+- A scope's people terms (NEX-320) are decided in two places that must
+  agree: `Scope::holds_who` for rows in memory and `read::people_sql`
+  where counts are SQL (feeds, search). `Window::people` carries the
+  scope; the CLI leaves it `None`, and looks then read every row.
+  `feed_people` and `landed_people` number their parameters after the
+  statement's own (?10, ?5). `LANDED_AUTHOR` is `LandedRow::author` in
+  SQL: change both together. In `landed_feed` the people narrow the
+  rows and their counts (`scope`), never the branches, releases or
+  Health. A row they hide stops its repo's mark (`Feed::hid`, in the window):
+  the CLI's `--since last` reads the same marks. Whether a saved mark is
+  older than the last look is `Feed::held`: no window and no `--type`.

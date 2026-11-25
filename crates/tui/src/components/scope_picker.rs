@@ -1,6 +1,6 @@
 //! The scope picker (`S`, NEX-321): the config's named scopes, no
-//! scope, and a scope the user types, with the repos and orgs of the
-//! cache completed as they type. Counts are for the view under it, and
+//! scope, and a scope the user types, with the repos, orgs and people of
+//! the cache completed as they type. Counts are for the view under it, and
 //! follow the typed line at once.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -16,7 +16,7 @@ use crate::theme::Theme;
 const TITLE: &str = "scope";
 /// The keys on its bottom border (NEX-259).
 const KEYS: &[(&str, &str)] = &[
-    ("type", "owner/name, an org, -hides"),
+    ("type", "owner/name, an org, @login, -hides"),
     ("tab", "complete"),
     ("enter", "use"),
     ("esc", "close"),
@@ -89,6 +89,8 @@ pub struct ScopePicker {
     tally: Option<Tally>,
     /// The repos the cache and the view know, by name: completion.
     known: Vec<String>,
+    /// The people the cache knows, the newest first: completion.
+    logins: Vec<String>,
     /// The repo of the PR under the cursor.
     here: Option<String>,
     /// Why the typed line is no scope, after Enter.
@@ -98,13 +100,14 @@ pub struct ScopePicker {
 impl ScopePicker {
     /// Open on the scope in use. `recent` are the scopes typed before,
     /// newest first; `known` the repos the cache and the view know, by
-    /// name; `here` the repo of the PR under the cursor.
+    /// name; `logins` the people; `here` the repo of the PR under the cursor.
     pub fn open(
         named: &[Scope],
         recent: &[String],
         active: &Active,
         tally: Option<Tally>,
         known: &[String],
+        logins: &[String],
         here: Option<&str>,
     ) -> Self {
         let recent = recent
@@ -124,6 +127,7 @@ impl ScopePicker {
             active: active.clone(),
             tally,
             known: known.to_vec(),
+            logins: logins.to_vec(),
             here: here.map(str::to_owned),
             error: None,
         };
@@ -220,7 +224,7 @@ impl ScopePicker {
             .map(|word| {
                 let head = &query[..query.len() - word.len()];
                 let before = Scope::parse(None, head).ok();
-                scope::suggest(word, &self.known)
+                scope::suggest(word, &self.known, &self.logins)
                     .into_iter()
                     .filter_map(|s| {
                         let line = format!("{}{}", head.trim_start(), s.word);
@@ -513,9 +517,12 @@ mod tests {
             "cli/cli",
             "org/api",
         ] {
-            tally.add(repo);
+            tally.add(
+                repo,
+                scope::Who::author(None, ngt_proto::AuthorKind::Unknown),
+            );
         }
-        ScopePicker::open(&named(), &[], active, Some(tally), &known(), here)
+        ScopePicker::open(&named(), &[], active, Some(tally), &known(), &[], here)
     }
 
     fn typed(p: &mut ScopePicker, text: &str) {
@@ -568,7 +575,7 @@ mod tests {
         assert!(
             p.error
                 .as_deref()
-                .is_some_and(|e| e.contains("picks PRs, not repos"))
+                .is_some_and(|e| e.contains("`author:me` is you"))
         );
     }
 
@@ -688,7 +695,7 @@ mod tests {
             "awlab-io/app -awlab-io/web".to_owned(),
             "org:org".to_owned(),
         ];
-        let mut p = ScopePicker::open(&named(), &recent, &Active::Off, None, &known(), None);
+        let mut p = ScopePicker::open(&named(), &recent, &Active::Off, None, &known(), &[], None);
         let rows = p.rows("");
         // `org:org` is the scope `work`: listed once, by its name.
         let listed: Vec<&str> = rows

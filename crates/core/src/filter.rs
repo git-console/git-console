@@ -1040,7 +1040,7 @@ const LANDED_FIELDS: &[Field] = &[
 impl crate::landed::LandedRow {
     /// Who wrote it: its PR's author when known (NEX-162), else the
     /// commit's.
-    fn author(&self) -> Option<&str> {
+    pub(crate) fn author(&self) -> Option<&str> {
         self.pr_facts
             .as_ref()
             .map_or(self.author_login.as_deref(), |f| f.author_login.as_deref())
@@ -1048,7 +1048,7 @@ impl crate::landed::LandedRow {
 
     /// Its PR author's kind (NEX-262); a commit without PR facts is not
     /// known.
-    fn author_kind(&self) -> AuthorKind {
+    pub(crate) fn author_kind(&self) -> AuthorKind {
         self.pr_facts
             .as_ref()
             .map_or(AuthorKind::Unknown, |f| f.author_kind)

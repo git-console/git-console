@@ -367,7 +367,7 @@ filter = "cli/cli rust-lang/rust"
 | Key | Meaning |
 |---|---|
 | `name` | One word, for `:scope <name>` and the top line |
-| `filter` | The repos and orgs to show, and with `-` to hide |
+| `filter` | The repos, orgs and people to show, and with `-` to hide |
 
 - Each word names a repo or an org, as you would write it on GitHub:
   `owner/name` is one repo; `acme` (also `acme/*`) is every repo of
@@ -384,26 +384,61 @@ filter = "cli/cli rust-lang/rust"
   not hide `acme/api-gateway` (NEX-269). `repo:api`, with no `/`,
   matches every repo whose name holds `api`. `|` lists choices in one
   word: `repo:cli/cli|rust-lang/rust`.
+- People and bots (NEX-320): `@login`, `author:login`, `actor:login` and
+  `author-kind:bot|user`. They mean what they mean in a view's `/`
+  filter: `author:` wrote the PR, the issue or the landed commit (the
+  PR's author when ngt knows it, else the commit's), `actor:` acted (an
+  event of Activity, the landing in Landed), `author-kind:` is the
+  account's type as GitHub gives it, never read from the login, and
+  `@login` is the view's own person: who acted in Activity, the author
+  elsewhere. A login matches a part, in any case unless you type an
+  upper-case letter: `-@dependabot` hides `dependabot[bot]` too.
+  `@owner/name` is a repo. `@me`, and `me` whole in `author:` or
+  `actor:`, is refused: write your login.
+- Words of one field add up (`@lena @sam`). Each field, and the repos,
+  must hold: `acme @lena -author-kind:bot` shows Lena's rows in acme.
+  A hide always wins.
+- What ngt does not know is not hidden by a hide, and not shown by a
+  show: `-author-kind:bot` keeps a row whose author's kind GitHub did
+  not give (in Landed: a commit with no PR), `author-kind:user` leaves
+  it out and counts it, and so do `-@lena` and `@lena` with a row whose
+  author is not known. A deleted account is GitHub's user `ghost`.
+- A term a view has no field for does not apply there, hides nothing,
+  and the view says so (`actor:lena does not apply here`): `actor:` in
+  the PR lists, `:next`, issues, `:search` and my PRs on `:ci`;
+  `author:` in Activity; every people term in the overlap map, in
+  Landed's Health and on the default branches of `:ci`.
+- A people term never hides a red main (founder, 2026-11-24): the
+  red-main badge, its alerts, the branches of `:ci`, and Landed's main,
+  releases and Health follow the repos and orgs alone.
 - A scope only hides rows. It never changes what ngt syncs, so a scope
   you change shows its rows at once, from the cache.
 - An explicit ask wins: a `/` filter with a full `repo:owner/name` (or
   `@owner/name`) the scope does not hold shows that repo, and so does a
   PR opened by number. A `:search` with a full `repo:owner/name` (not
   `-repo:`) searches that repo whatever the scope. The top line then
-  says `outside scope <name>`.
+  says `outside scope <name>`. `:activity --actor LOGIN` shows that
+  person whatever the people terms say, and is marked when they leave
+  the person out. For a repo outside the scope no term applies; a repo
+  in it keeps the people terms. A person in `/` is a part of a name, so
+  it is no explicit ask: the scope applies, and the view counts what it
+  hides.
 - Each view counts what the scope hides (`12 PRs outside scope work`;
   activity, landed and `:ci`: `3 repos outside scope work`; search: `1
-  PR, 2 landed commits outside scope work`), so a hidden
+  PR, 2 landed commits outside scope work`; under people terms also
+  `12 events` and `5 commits`), so a hidden
   PR that waits on you is never lost in silence. Activity's heatmap and
   landed's counts, release lines and red line count only the repos in
-  the scope. `--repo` names one repo, read whatever the scope, and
+  the scope; the heatmap and the counts of events and landings follow
+  the people too. `--repo` names one repo, read whatever the scope, and
   marked `outside scope`.
 - The red-main badge counts only the default branches in the scope,
-  and alerts come only for PRs and branches in it. One outside it never
-  alerts, also when the scope later grows to hold it.
+  and alerts come only for PRs (by repo and author) and branches (by
+  repo) in it. One outside it never alerts, also when the scope later
+  grows to hold it.
 - You can also type a scope that has no name: `:scope acme/api`, or
-  the same in the `S` picker. Both complete the repos and orgs ngt
-  knows, and offer the nearest names for a typo. The last five typed
+  the same in the `S` picker. Both complete the repos, orgs and people
+  ngt knows, and offer the nearest names for a typo. The last five typed
   scopes are kept per account, and `S` lists them.
 - The scope in use is kept per account in the prefs file (above), by
   name for a named scope. If its name leaves the config, or a typed
@@ -488,15 +523,21 @@ with `:landed` to narrow the read. `f` and `/` filter the loaded rows
 only; `--repo`, `--actor` and `--type` filter Activity before its row cap.
 "New since you looked" has one mark per repo (NEX-336). Leaving Activity
 moves the mark only for the repos it showed, up to the newest event
-stored when it was read, and never past an event it hid (`--actor`,
-`--type`, `/`).
+stored when it was read, and never past an event of its window that it
+hid (`--actor`, `--type`, `/`, or the scope's people). Events older than
+the window, or past the row cap, count as seen, hidden or not. While the
+scope's people stop a mark, rows after it stay marked new also when you
+saw them, and `ngt activity --since last` reads the same marks: the view
+then says `10 new, or not seen without the scope` in place of `10 new
+since you looked 2h ago`. A look without the scope moves the marks on.
 A filter or a scope does not clear new events in other repos.
 A feed that comes back after you left it reads the saved marks again
 (NEX-354).
 Landed marks new landings the same way (NEX-380), with its own marks:
 a landing is new when ngt mapped it after you last looked, also when it
 landed long before. Leaving Landed moves its marks only for the repos it
-showed, and never past a landing that `/`, a tab or Health hid.
+showed, and never past a landing that `/`, a tab, Health or the scope's
+people hid.
 `:landed --since last` shows the landings mapped since you looked, and
 `/is:new` keeps the new ones.
 

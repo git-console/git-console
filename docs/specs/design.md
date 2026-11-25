@@ -430,6 +430,24 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   repos outside scope work`; `:ci`: `· 3 repos, 2 PRs outside scope
   work`), and an empty feed says why: `No repo of yours is in scope oss
   (3 repos outside it) · S changes the scope`, never "nothing yet".
+  People terms (NEX-320) hide rows in the same places: the feeds say
+  `· 1 repo, 12 events outside scope work` (Landed: `commits`), the
+  heatmap's title names the scope, and the heatmap and every count
+  follow them in SQL. A red main, its badge, Landed's releases and
+  Health follow the repos alone; beside a release's own count, the
+  rows listed say `· 4 in this window and scope` while people are hidden.
+  Landed whose people hide every landing keeps its tabs, and Health its
+  checks. While the people stop a mark, the look says `◉ 10 new, or not
+  seen without the scope` (`nothing new in the scope`), with no time,
+  and `--since last` names its window by the mark (`since the last mark,
+  3h ago`) in the header, on the By PR tab and in the fact. A term the view has no field for is
+  said, muted, two by name and more as a count (`author:kim and 19 more
+  do not apply here`): on the line under the rows (`actor:lena does not
+  apply here · S changes the scope`, after the count of what is outside,
+  if any; shorter, `actor:lena not here`, where the key would not fit),
+  last in Activity's notes, under Health's rows, under the overlap
+  map's title, and on the head of the part of `:ci` (`DEFAULT BRANCHES ·
+  -author-kind:bot does not apply here`).
   Search reads the cache under the scope in the session too (NEX-325).
   The matches it hides go on a muted line under the hits, as the
   list's (`1 PR, 2 landed commits outside scope work · S changes the
@@ -440,11 +458,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   The `S` picker shows each scope in words a person reads at a glance,
   not in filter syntax: `only acme/*, cli/cli · hide acme/dotfiles`,
   `all · hide noisy/*` (`acme/*` is the whole org, `*api*` a part of a
-  name). Each row counts what it would show and hide in the view under
+  name). Words that add up share one `only`, and each part must hold:
+  `only acme/* · only @lena · hide author-kind:bot`. Each row counts what it would show and hide in the view under
   it, and the counts never give way: the words are cut first. While the
   user types, the line itself is a row with its own counts, and the
-  word being typed lists up to six repos and orgs ngt knows (`org · 12
-  repos`, `repo`, `hide repo`); when no name holds the word, the names
+  word being typed lists up to six repos, orgs and people ngt knows
+  (`org · 12 repos`, `repo`, `hide repo`, `person`, or `hide 2 people`
+  when the login is a part of another); when no name holds the word, the names
   an edit or two from it (`org · did you mean it?`). With nothing typed,
   `none` is the first row, then the named scopes, the last typed ones
   and the hide and only rows of the PR under the cursor; the picker
@@ -461,7 +481,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   │› -acme/dotfiles     hide repo               41 in, 160 outside   │
   │  acme -acme/dot     only acme/* · hide acm⋯ 43 in, 158 outside   │
   │  no repo you know matches acme/dot · tab completes               │
-  └ type owner/name, an org, -hides · tab complete · enter use · esc ┘
+  └ type owner/name, an org, @login, -hides · tab complete · enter use ┘
   ```
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on

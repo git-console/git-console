@@ -3926,6 +3926,19 @@ impl<P: Provider + Send + Sync> Session<P> {
         Self::world_in_scope(cache, self.scope.shared().filter(|_| !asked), now).await
     }
 
+    /// The scope whose people terms a feed follows (NEX-320). An explicit
+    /// ask wins: for a repo outside the scope (`--repo`) the scope does
+    /// not apply, and `--actor` names the person.
+    fn scope_people(
+        &self,
+        repo: Option<&str>,
+        actor: Option<&str>,
+    ) -> Option<Arc<crate::scope::Scope>> {
+        self.scope
+            .shared()
+            .filter(|s| actor.is_none() && repo.is_none_or(|r| s.holds(r)))
+    }
+
     async fn world_in_scope(
         cache: &Cache,
         scope: Option<Arc<crate::scope::Scope>>,
@@ -3994,7 +4007,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
                 if alert {
                     let new = self.alert_seen.new_red(states);
-                    self.alert(new).await;
+                    self.alert(new, None).await;
                 }
                 true
             }
@@ -4775,7 +4788,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             lost: look_lost,
             marks,
         };
-        let window = looks.window(filter.since, DEFAULT_SINCE, now);
+        let mut window = looks.window(filter.since, DEFAULT_SINCE, now);
+        window.people = self.scope_people(filter.repo.as_deref(), filter.actor.as_deref());
         let looked_at_ms = looks.looked_at_ms();
         let (last, look_lost) = (looks.last, looks.lost);
         // Syncs read older events only back to `HISTORY` (NEX-162).
@@ -4890,7 +4904,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         // "Since I last looked" with a mark reads all of `landed::REACH`
         // (`since_ms` `None`), by when each landing was mapped.
-        let window = looks.window(filter.since, crate::landed::DEFAULT_SINCE, now);
+        let mut window = looks.window(filter.since, crate::landed::DEFAULT_SINCE, now);
+        window.people = self.scope_people(filter.repo.as_deref(), None);
         let reading = window
             .since_ms
             .is_some_and(|s| s >= now - ms(crate::events::HISTORY));
@@ -5648,7 +5663,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             let complete = crate::alert::complete_kinds(&shown, &self.alerts);
             let now_set = crate::alert::of_queue(&shown, &self.alerts);
             let new = self.alert_seen.new_prs(now_set, &complete);
-            self.alert(new).await;
+            self.alert(new, Some(&shown)).await;
         }
         let shown = std::sync::Arc::new(shown);
         // This session's own sync problem first; a stored search failure
@@ -5748,14 +5763,19 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Ring the terminal for what is new, when the user is away
     /// (NEX-132). The reads alerts compare with move on either way.
-    async fn alert(&mut self, mut items: Vec<(crate::alert::Kind, String)>) {
+    /// `shown`: the read of `:next` the PRs among them come from.
+    async fn alert(
+        &mut self,
+        mut items: Vec<(crate::alert::Kind, String)>,
+        shown: Option<&crate::next::Shown>,
+    ) {
         if self.presence() == Presence::Here {
             return;
         }
         // Only what the scope holds (NEX-321): `:next` still counts the
         // rest. Each is seen all the same, so it does not alert later.
         if let Some(scope) = self.scope.scope() {
-            items.retain(|(_, name)| scope.holds(crate::alert::repo_of(name)));
+            items = crate::alert::held(items, scope, shown);
         }
         if let Some(text) = crate::alert::text(&items) {
             tracing::info!(count = items.len(), "alert");

@@ -153,8 +153,8 @@ fn tab_counts_at_the_section_limit_repaint_within_budget() {
         .map(|s| SectionSize {
             key: s.key.clone(),
             sync: view.sync.clone(),
-            repos: (0..LIST_LIMIT)
-                .map(|r| (format!("example-org/service-{r:04}"), 1))
+            rows_of: (0..LIST_LIMIT)
+                .map(|r| ngt_core::scope::RowsOf::of_repo(format!("example-org/service-{r:04}"), 1))
                 .collect(),
         })
         .collect();
@@ -3322,6 +3322,137 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
     );
 }
 
+/// NEX-320: a full list, every tab counted by author at the section
+/// limit, and full activity and landed feeds, under a scope of people:
+/// each key, arrival and change of scope fits the frame budget. With
+/// `--actor` the top line asks each row whether it is outside.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_views_under_a_people_scope_repaint_within_budget() {
+    use ngt_core::cache::SectionSize;
+    use ngt_core::scope::{Active, RowsOf, Scope};
+    use ngt_core::session::{LIST_LIMIT, Section, Update};
+    let _serial = serial();
+    let scope = |line: &str| {
+        Active::On(std::sync::Arc::new(
+            Scope::parse(Some("team".into()), line).unwrap(),
+        ))
+    };
+    let team = scope("org/* -author-kind:bot -@renovate|dependabot -actor:ci -@User16");
+    let other = scope("@user|author author-kind:user|bot -actor:user16 -@user15");
+    let screen = |app: &ngt_tui::app::App| {
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        check.backend().to_string()
+    };
+    let moves = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+        let keys = [
+            KeyCode::Char('j'),
+            KeyCode::PageDown,
+            KeyCode::Char('G'),
+            KeyCode::Char('g'),
+        ];
+        (0..400)
+            .map(|i| {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+                draw_synced(term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect()
+    };
+    let rescoped = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+        (0..40)
+            .map(|i| {
+                let start = Instant::now();
+                let next = if i % 2 == 0 { &other } else { &team };
+                app.update(&Update::Scope(next.clone()));
+                draw_synced(term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect()
+    };
+
+    // The list, and nine tabs at the section limit with an author per row.
+    let mut sections = Section::defaults();
+    for i in sections.len()..9 {
+        sections.push(Section::new(&format!("Label {i}"), &format!("is:open label:l{i}")).unwrap());
+    }
+    let Update::Section(view) = queue::review_queue(Vec::new()) else {
+        unreachable!("a section")
+    };
+    let sizes = Update::SectionSizes(
+        sections
+            .iter()
+            .map(|s| SectionSize {
+                key: s.key.clone(),
+                sync: view.sync.clone(),
+                rows_of: (0..LIST_LIMIT)
+                    .map(|r| RowsOf {
+                        author: Some(format!("Author-{r}")),
+                        kind: ngt_proto::AuthorKind::User,
+                        ..RowsOf::of_repo(format!("example-org/service-{r:04}"), 1)
+                    })
+                    .collect(),
+            })
+            .collect(),
+    );
+    let (mut app, mut term) = queue::app_with_sections(sections);
+    app.update(&Update::Scope(other.clone()));
+    app.update(&sizes);
+    let mut times = typed_filter(&mut app, &mut term, "refresh path retries 12");
+    times.extend(rescoped(&mut app, &mut term));
+    within_budget("list and tabs under a people scope", times);
+
+    // Activity, all its rows in the scope: the dearest read.
+    app.update(&Update::Scope(other.clone()));
+    let pr = |i: usize| i.is_multiple_of(2).then_some((i % 100) as u64 + 1);
+    open_full_activity(&mut app, pr);
+    let mut feed = full_activity_feed(pr);
+    feed.events_outside = 1_234;
+    let arrived = timed_arrivals(&mut app, &mut term, &Update::Activity(Box::new(feed)));
+    let shown = screen(&app);
+    assert!(
+        shown.contains("· 1234 events outside scope team"),
+        "{shown}"
+    );
+    within_budget("activity under a people scope: arrival", arrived);
+    within_budget(
+        "activity under a people scope key to frame",
+        moves(&mut app, &mut term),
+    );
+    within_budget(
+        "activity people scope change to frame",
+        rescoped(&mut app, &mut term),
+    );
+
+    // Landed.
+    let arrival = open_full_landed_with(&mut app, 2);
+    let Update::Landed(mut feed) = arrival else {
+        unreachable!("landed")
+    };
+    feed.commits_outside = 567;
+    let arrival = Update::Landed(feed);
+    within_budget(
+        "landed under a people scope: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
+    let shown = screen(&app);
+    assert!(
+        shown.contains("· 2 repos, 567 commits outside scope team"),
+        "{shown}"
+    );
+    within_budget(
+        "landed under a people scope key to frame",
+        moves(&mut app, &mut term),
+    );
+    within_budget(
+        "landed people scope change to frame",
+        rescoped(&mut app, &mut term),
+    );
+}
+
 /// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the
 /// landed list's own limit, far above any real commit. Names differ in
 /// length, one in every eleven is not ASCII, and states and times vary.
@@ -6162,8 +6293,10 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
             .map(|t| ngt_core::cache::IssueTabSize {
                 key: t.key.clone(),
                 sync: Some(sync.clone()),
-                repos: (1..=23)
-                    .map(|r| (format!("org/repo-{r}"), ISSUES_LIMIT / 23))
+                rows_of: (1..=23)
+                    .map(|r| {
+                        ngt_core::scope::RowsOf::of_repo(format!("org/repo-{r}"), ISSUES_LIMIT / 23)
+                    })
                     .collect(),
             })
             .collect(),

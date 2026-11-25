@@ -1400,19 +1400,19 @@ fn tab_with(
 }
 
 /// One issue tab's size as stored (NEX-422, the NEX-405 rules): its sync
-/// and its members per repo, so a tab counts under any scope.
+/// and its members per repo and author, so a tab counts under any scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueTabSize {
     pub key: String,
     pub sync: Option<SyncStatus>,
-    /// `owner/name` and how many of the tab's issues it holds.
-    pub repos: Vec<(String, usize)>,
+    /// Its issues per repo and author.
+    pub rows_of: Vec<crate::scope::RowsOf>,
 }
 
 impl IssueTabSize {
     /// Every member as of the last whole read.
     pub fn rows(&self) -> usize {
-        self.repos.iter().map(|(_, n)| n).sum()
+        self.rows_of.iter().map(|r| r.n).sum()
     }
 }
 
@@ -1427,31 +1427,28 @@ impl IssueTabSize {
 pub(super) fn tab_sizes(conn: &Connection, keys: &[String]) -> Result<Vec<IssueTabSize>> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT r.full_name, count(*) FROM issue_members m
+            "SELECT r.full_name, i.author_login, i.author_kind, count(*)
+             FROM issue_members m
              JOIN issues i ON i.pk = m.issue_pk
              JOIN repos r ON r.repo_db_id = i.repo_db_id
              WHERE m.tab_key = ?1
                AND m.first_seen_ms <= ?2
-             GROUP BY r.full_name ORDER BY r.full_name",
+             GROUP BY r.full_name, i.author_login, i.author_kind
+             ORDER BY r.full_name, i.author_login, i.author_kind",
         )
         .map_err(|e| Error::cache("count issue tabs", e))?;
     let mut out = Vec::with_capacity(keys.len());
     for key in keys {
         let sync = super::read::sync_status_of(conn, &tab_scope(key))?;
         // No whole read yet: no member counts.
-        let repos = match sync.as_ref().and_then(|s| s.last_synced_at_ms) {
-            Some(synced) => stmt
-                .query_map(params![key, synced], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
-                })
-                .and_then(Iterator::collect)
-                .map_err(|e| Error::cache("count issue tabs", e))?,
+        let rows_of = match sync.as_ref().and_then(|s| s.last_synced_at_ms) {
+            Some(synced) => super::read::rows_of(&mut stmt, params![key, synced])?,
             None => Vec::new(),
         };
         out.push(IssueTabSize {
             key: key.clone(),
             sync,
-            repos,
+            rows_of,
         });
     }
     Ok(out)

@@ -84,8 +84,8 @@ pub(crate) struct Unread<'a> {
     /// their first read.
     pub repos: u64,
     pub unsynced: u64,
-    /// The scope hides this many repos (NEX-321).
-    pub outside: u64,
+    /// What the scope hides: repos (NEX-321), then rows (NEX-320).
+    pub hidden: [super::Hidden<'a>; 2],
     /// The feed's first line when it covers no repo (`No events yet.`),
     /// and what the first reads bring after each repo's newest events.
     pub nothing: &'static str,
@@ -109,7 +109,7 @@ pub(crate) fn empty(
         (None, Some(why)) => (vec![why.to_owned()], &[][..]),
         (None, None) => (vec![quiet], hints),
     };
-    if let Some(text) = super::empty_in_scope(&lines[0], scope, u.outside, all) {
+    if let Some(text) = super::empty_in_scope(&lines[0], scope, &u.hidden, all) {
         let mut keys = hints.to_vec();
         keys.push(form::SCOPE);
         return vec![form::says(&text, &keys, t)];

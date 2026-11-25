@@ -12,6 +12,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{IssuePreview, IssueTabSize, IssueTabView, StoredIssue, SyncStatus};
 use ngt_core::filter::Facets;
 use ngt_core::issues::{ClosedBy, Fix, FixPr, FixState, Reply, Ship, ShipUnknown, Standing, Tab};
+use ngt_core::scope::{People, Who};
 use ngt_core::session::{Command, ISSUES_LIMIT, Update, schedule};
 use ngt_core::web::Page;
 use ngt_proto::{AuthorKind, CiState, IssueId, PrState, ReviewDecision};
@@ -259,12 +260,8 @@ fn counts(
             let Some(size) = sizes.iter().find(|z| z.key == tab.key) else {
                 return Size::Unknown;
             };
-            let held = size
-                .repos
-                .iter()
-                .filter(|(repo, _)| scope.is_none_or(|s| s.holds(repo)))
-                .map(|(_, n)| n)
-                .sum();
+            let rows = size.rows_of.iter().filter(|r| r.held(scope));
+            let held = rows.map(|r| r.n).sum();
             Size::of(size.sync.as_ref(), size.rows(), held, scope.is_some())
         })
         .collect()
@@ -587,11 +584,7 @@ impl IssuesView {
         let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
         let scope = self.tab_scope().cloned();
-        let held = |i: &StoredIssue| {
-            scope
-                .as_ref()
-                .is_none_or(|s| s.holds(&i.record.repo.full_name))
-        };
+        let held = |i: &StoredIssue| scope.as_ref().is_none_or(|s| s.holds_issue(i));
         let mut outside = 0;
         self.shown = self
             .issues()
@@ -1046,24 +1039,10 @@ impl IssuesView {
     }
 
     /// `2 issues outside scope work · S changes the scope`.
-    fn outside_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
-        let label = self
-            .scope
-            .scope()
-            .filter(|_| self.outside > 0)
-            .map(|s| clean(s.label()))?;
-        let t = ctx.theme;
-        Some(Line::from(vec![
-            Span::styled(
-                format!(
-                    " {} outside scope {label} · ",
-                    count(self.outside as u64, "issue", "issues")
-                ),
-                t.muted,
-            ),
-            Span::styled("S", t.key),
-            Span::styled(" changes the scope", t.muted),
-        ]))
+    fn outside_line(&self, cols: usize, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let hidden = (self.outside as u64, "issue", "issues");
+        let hidden = super::outside_scope(&self.scope, &[hidden]);
+        super::scope_line(" ", hidden, self.tab_scope(), People::PRS, cols, ctx.theme)
     }
 
     /// A tab with no rows.
@@ -1906,7 +1885,7 @@ impl Component for IssuesView {
             if filter.is_some_and(|f| !f.matches(i, now)) {
                 continue;
             }
-            tally.add(&i.record.repo.full_name);
+            tally.add(&i.record.repo.full_name, Who::of_issue(i));
         }
         Some(tally)
     }
@@ -2366,7 +2345,7 @@ impl Component for IssuesView {
                 }
                 None => form::says(&format!("No issue{within}"), &[], t),
             }];
-            if let Some(line) = self.outside_line(ctx) {
+            if let Some(line) = self.outside_line(usize::MAX, ctx) {
                 let mut spans = vec![Span::raw("  ")];
                 spans.extend(line.spans);
                 lines.push(Line::from(spans));
@@ -2391,7 +2370,7 @@ impl Component for IssuesView {
         if let Some((pane, issue)) = pane {
             self.render_pane(frame, pane, issue, ctx);
         }
-        let outside = self.outside_line(ctx);
+        let outside = self.outside_line(usize::from(body.width), ctx);
         let [head, rows, below] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),

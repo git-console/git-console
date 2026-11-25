@@ -16,6 +16,7 @@ use ngt_core::links::Issue;
 use ngt_core::merge::Blocker;
 use ngt_core::next::{IssueRow, Lane, NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
+use ngt_core::scope::{People, Who};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -1117,20 +1118,22 @@ impl NextView {
 
     /// `2 more wait on you outside scope work · S changes the scope`:
     /// what the scope hides is never silent (NEX-321).
-    fn outside_line(&self, t: &crate::theme::Theme) -> Option<Line<'static>> {
-        let label = clean(self.scope.scope().filter(|_| self.outside > 0)?.label());
+    fn outside_line(&self, cols: usize, t: &crate::theme::Theme) -> Option<Line<'static>> {
         let n = self.outside;
-        let what = if self.snoozed {
-            format!("   {n} more snoozed outside scope {label} · ")
-        } else {
-            let wait = if n == 1 { "waits" } else { "wait" };
-            format!("   {n} more {wait} on you outside scope {label} · ")
+        let hidden = self.scope.scope().filter(|_| n > 0).map(|s| {
+            let label = clean(s.label());
+            if self.snoozed {
+                format!("{n} more snoozed outside scope {label}")
+            } else {
+                let wait = if n == 1 { "waits" } else { "wait" };
+                format!("{n} more {wait} on you outside scope {label}")
+            }
+        });
+        let scope = match self.query.as_ref().map(FilterLine::applied) {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
         };
-        Some(Line::from(vec![
-            Span::styled(what, t.muted),
-            Span::styled("S", t.key),
-            Span::styled(" changes the scope", t.muted),
-        ]))
+        super::scope_line("   ", hidden, scope, People::PRS, cols, t)
     }
 
     /// The tab's rows that pass the filter.
@@ -1154,7 +1157,7 @@ impl NextView {
             Some(f) => self.scope.under(f),
             None => self.scope.scope(),
         };
-        let held = |r: &NextRow| scope.is_none_or(|s| s.holds(&r.pr.pr_ref.full_name));
+        let held = |r: &NextRow| scope.is_none_or(|s| s.holds_pr(&r.pr));
         let mut outside = 0;
         self.passing = self
             .tab_rows()
@@ -1171,8 +1174,7 @@ impl NextView {
         // YOUR ISSUES (NEX-426): the same filter, read as the issues
         // view reads an issue, and the same scope.
         let issue_filter = filter.map(|f| f.cast::<IssueRow>());
-        let held_issue =
-            |r: &IssueRow| scope.is_none_or(|s| s.holds(&r.issue.record.repo.full_name));
+        let held_issue = |r: &IssueRow| scope.is_none_or(|s| s.holds_issue(&r.issue));
         self.issue_passing = self
             .tab_issues()
             .iter()
@@ -2237,14 +2239,14 @@ impl Component for NextView {
             if filter.is_some_and(|f| !f.matches(r, now)) {
                 continue;
             }
-            tally.add(&r.pr.pr_ref.full_name);
+            tally.add(&r.pr.pr_ref.full_name, Who::of_pr(&r.pr));
         }
         let issue_filter = filter.map(|f| f.cast::<IssueRow>());
         for r in self.tab_issues() {
             if issue_filter.as_ref().is_some_and(|f| !f.matches(r, now)) {
                 continue;
             }
-            tally.add(&r.issue.record.repo.full_name);
+            tally.add(&r.issue.record.repo.full_name, Who::of_issue(&r.issue));
         }
         Some(tally)
     }
@@ -2769,7 +2771,7 @@ impl Component for NextView {
             };
             let query = self.query.as_ref().map_or("", FilterLine::text);
             let mut lines = vec![form::no_match(what, query, &within, &[], t)];
-            lines.extend(self.outside_line(t));
+            lines.extend(self.outside_line(usize::MAX, t));
             form::draw(frame, body, lines);
             return;
         }
@@ -2811,12 +2813,12 @@ impl Component for NextView {
                 form::says(&format!("Nothing waits on you{within}"), &[], t)
             };
             let mut lines = vec![line];
-            lines.extend(self.outside_line(t));
+            lines.extend(self.outside_line(usize::MAX, t));
             form::draw(frame, body, lines);
             return;
         }
         // What the scope hides, under the rows (NEX-321).
-        let outside = self.outside_line(t);
+        let outside = self.outside_line(usize::from(body.width), t);
         let [body, below] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(u16::from(outside.is_some())),

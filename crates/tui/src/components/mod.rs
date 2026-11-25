@@ -162,43 +162,135 @@ pub fn merge_note(
     })
 }
 
+/// What the scope hides, by kind: how many, one, many.
+pub(crate) type Hidden<'a> = (u64, &'a str, &'a str);
+
+/// `3 repos, 12 events`; `None` when nothing is hidden.
+fn hidden_words(hidden: &[Hidden<'_>]) -> Option<String> {
+    let words: Vec<String> = hidden
+        .iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| status::count(*n, one, many))
+        .collect();
+    (!words.is_empty()).then(|| words.join(", "))
+}
+
 /// What the scope hides of what a view reads in the session (NEX-321):
-/// `3 repos outside scope work`. `None` without a scope, or when it hides
-/// nothing.
+/// `3 repos, 12 events outside scope work`. `None` without a scope, or
+/// when it hides nothing.
 pub(crate) fn outside_scope(
     scope: &ngt_core::scope::Active,
-    n: u64,
-    one: &str,
-    many: &str,
+    hidden: &[Hidden<'_>],
 ) -> Option<String> {
-    let s = scope.scope().filter(|_| n > 0)?;
-    let what = if n == 1 { one } else { many };
+    let s = scope.scope()?;
     Some(format!(
-        "{n} {what} outside scope {}",
+        "{} outside scope {}",
+        hidden_words(hidden)?,
         ngt_core::text::clean(s.label())
     ))
 }
 
-/// An empty feed's words when the scope hides `n` repos (NEX-321): what
-/// the view would say, then that; its key is `form::SCOPE`. `all`: the
-/// scope hides every repo. `None` when it hides none.
+/// An empty feed's words when the scope hides repos (NEX-321) or rows
+/// (NEX-320): what the view would say, then that; its key is
+/// `form::SCOPE`. `all`: the scope hides every repo. `None` when it hides
+/// nothing.
 pub(crate) fn empty_in_scope(
     text: &str,
     scope: &ngt_core::scope::Active,
-    n: u64,
+    hidden: &[Hidden<'_>],
     all: bool,
 ) -> Option<String> {
-    let s = scope.scope().filter(|_| n > 0)?;
+    let s = scope.scope()?;
     let label = ngt_core::text::clean(s.label());
-    let repos = status::count(n, "repo", "repos");
+    let words = hidden_words(hidden)?;
     Some(if all {
-        format!("No repo of yours is in scope {label} ({repos} outside it)")
+        format!("No repo of yours is in scope {label} ({words} outside it)")
     } else {
         format!(
-            "{} · {repos} outside scope {label}",
+            "{} · {words} outside scope {label}",
             text.trim_end_matches('.')
         )
     })
+}
+
+/// The scope's people terms that do not apply in a view (NEX-320):
+/// `actor:lena does not apply here`. `None` when each applies.
+pub(crate) fn not_here(
+    scope: Option<&ngt_core::scope::Scope>,
+    people: ngt_core::scope::People,
+) -> Option<String> {
+    let terms = not_here_terms(scope, people)?;
+    let does = if terms.1 == 1 { "does" } else { "do" };
+    Some(format!("{} {does} not apply here", terms.0))
+}
+
+/// The terms that do not apply, at most two by name, and how many.
+fn not_here_terms(
+    scope: Option<&ngt_core::scope::Scope>,
+    people: ngt_core::scope::People,
+) -> Option<(String, usize)> {
+    let terms = scope?.not_here(people);
+    let n = terms.len();
+    let said = match n {
+        0 => return None,
+        1 | 2 => terms.join(", "),
+        n => format!("{} and {} more", terms[0], n - 1),
+    };
+    Some((ngt_core::text::clean(&said), n))
+}
+
+/// The window of `--since last` while the marks are held (`Feed::held`):
+/// since the oldest mark, which is not the last look.
+pub(crate) fn held_window(at_ms: i64, now_ms: i64) -> String {
+    format!("since the last mark, {}", crate::format::ago(now_ms, at_ms))
+}
+
+/// The look's words, first after a feed's title (NEX-340), and whether
+/// they say that something is new. `held`: the scope's people stop the
+/// marks, so ngt does not know what the user saw nor when.
+pub(crate) fn look_words(new: u64, held: bool, when: &str, icon: &str) -> (String, bool) {
+    // No "new" mark beside 0 (NEX-278).
+    let words = match (new, held) {
+        (0, true) => "nothing new in the scope".to_owned(),
+        (0, false) => format!("nothing new since you looked {when}"),
+        (n, true) => format!("{icon} {n} new, or not seen without the scope"),
+        (n, false) => format!("{icon} {n} new since you looked {when}"),
+    };
+    (words, new > 0)
+}
+
+/// The muted line under a view's rows: what the scope hides there, and
+/// which of its terms do not apply there. `None` when there is neither.
+/// The key stays whole in `cols`: the note gives way first, then the
+/// text's end.
+pub(crate) fn scope_line(
+    pad: &str,
+    hidden: Option<String>,
+    scope: Option<&ngt_core::scope::Scope>,
+    people: ngt_core::scope::People,
+    cols: usize,
+    t: &crate::theme::Theme,
+) -> Option<ratatui::text::Line<'static>> {
+    use ratatui::text::Span;
+    let (key, does) = form::SCOPE;
+    let keys = text::width(" · ") + text::width(key) + 1 + text::width(does);
+    let room = cols.saturating_sub(keys);
+    let says = |note: Option<String>| -> Option<String> {
+        let parts: Vec<String> = hidden.iter().cloned().chain(note).collect();
+        (!parts.is_empty()).then(|| format!("{pad}{}", parts.join(" · ")))
+    };
+    let mut said = says(not_here(scope, people))?;
+    if text::width(&said) > room {
+        let short = not_here_terms(scope, people).map(|(terms, _)| format!("{terms} not here"));
+        said = text::fit(&says(short)?, room, t.icons.ellipsis)
+            .trim_end()
+            .to_owned();
+    }
+    Some(ratatui::text::Line::from(vec![
+        Span::styled(format!("{said} · "), t.muted),
+        Span::styled(key, t.key),
+        Span::styled(format!(" {does}"), t.muted),
+    ]))
 }
 
 /// A fact for the large header's context block (NEX-253, NEX-291): a

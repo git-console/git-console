@@ -3057,10 +3057,7 @@ impl App {
         for (i, view) in self.stack.iter().enumerate().rev() {
             let base = i == 0 || view.top_level();
             if view.outside_scope(scope)
-                || (!base
-                    && view
-                        .chosen_pr()
-                        .is_some_and(|p| !scope.holds(&p.pr_ref.full_name)))
+                || (!base && view.chosen_pr().is_some_and(|p| !scope.holds_pr(p)))
             {
                 return true;
             }
@@ -3125,6 +3122,7 @@ impl App {
             &self.scope,
             top.scope_tally(),
             &self.known_repos(),
+            &self.values.logins,
             here.as_deref(),
         ));
     }

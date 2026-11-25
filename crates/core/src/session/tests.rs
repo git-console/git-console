@@ -10634,6 +10634,7 @@ mod events {
             after: None,
             marks: Default::default(),
             now_ms: clock(),
+            people: None,
         };
         let feed = cache.event_feed(all, window, vec![7, 8, 9]).await.unwrap();
         assert_eq!((feed.total, feed.unsynced, feed.failing), (4, 0, 0));
@@ -11291,6 +11292,7 @@ mod events {
                         after: None,
                         marks: Default::default(),
                         now_ms: 0,
+                        people: None,
                     },
                     vec![7, 8],
                 )
@@ -11829,6 +11831,35 @@ mod activity {
 
         run.send(Command::Scope(None)).await;
         assert_eq!(read(&mut run, ask(None)).await.1, 0);
+
+        // NEX-320: people, over the same repos. `--actor` asks for a
+        // person, `--repo` for a repo outside the scope: both win; a repo
+        // in the scope is under its people too.
+        store_by(&cache, 7, 3, MIN, "kim", "push").await;
+        store_by(&cache, 8, 4, MIN, "kim", "push").await;
+        let by = |repo: Option<&str>, actor: Option<&str>| Command::Activity {
+            filter: Filter {
+                repo: repo.map(Into::into),
+                actor: actor.map(Into::into),
+                ..filter(Since::Ago(crate::events::DEFAULT_SINCE))
+            },
+            pinned: None,
+        };
+        let people = async |run: &mut Run, cmd| {
+            run.send(cmd).await;
+            let u = run.until(|u| feed(u).is_some()).await;
+            let f = feed(&u).unwrap();
+            (f.total, f.outside, f.events_outside)
+        };
+        run.send(Command::Scope(Some(Saved::Typed("org -@kim".into()))))
+            .await;
+        assert_eq!(people(&mut run, by(None, None)).await, (1, 1, 1));
+        assert_eq!(people(&mut run, by(Some("org/app"), None)).await, (1, 0, 1));
+        assert_eq!(
+            people(&mut run, by(Some("acme/web"), None)).await,
+            (2, 0, 0)
+        );
+        assert_eq!(people(&mut run, by(None, Some("kim"))).await, (1, 1, 0));
     }
 }
 
@@ -13400,6 +13431,29 @@ mod landed {
         s.send(Command::Scope(None)).await;
         s.until(|u| matches!(u, Update::RedMains(r) if r.len() == 1))
             .await;
+        // NEX-320: a people term hides its landings and never a red main:
+        // the badge stays as it is, and the summary names the branch.
+        s.send(Command::Scope(Some(Saved::Typed("@nobody".into()))))
+            .await;
+        s.send(Command::Landed {
+            filter: Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::events::Since::Ago(Duration::from_secs(24 * 3600)),
+            },
+            pinned: None,
+        })
+        .await;
+        let Update::Landed(hidden) = s.until(|u| matches!(u, Update::Landed(_))).await else {
+            unreachable!()
+        };
+        assert!(hidden.rows.is_empty() && hidden.commits_outside > 0);
+        assert_eq!((hidden.outside, hidden.failed), (0, 0));
+        assert_eq!(hidden.facts.as_ref().unwrap().main.red.len(), 1);
+        // [first red, hidden by the repo term, red again]: nothing after.
+        let said: Vec<usize> = red_said(&s).iter().map(Vec::len).collect();
+        assert_eq!(said, [1, 0, 1], "the badge still names it");
+        s.send(Command::Scope(None)).await;
         // NEX-268: a scope is no news about the branch.
         s.send(Command::Active).await;
         s.world_synced().await;

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::tz::TimeZone;
+use ngt_core::scope::People;
 use ngt_core::search::{CommitHit, Field, Found, Hit, Snippet};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -719,14 +720,13 @@ impl SearchView {
     /// `1 PR, 2 landed commits outside scope work · S changes the scope`:
     /// under the hits while the scope hides matches (NEX-325), as the
     /// list's, so a hidden match is never silent.
-    fn outside_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
-        let (what, label) = self.hidden(self.found.as_deref()?)?;
-        let t = ctx.theme;
-        Some(Line::from(vec![
-            Span::styled(format!(" {what} outside scope {label} · "), t.muted),
-            Span::styled("S", t.key),
-            Span::styled(" changes the scope", t.muted),
-        ]))
+    fn outside_line(&self, cols: usize, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let hidden = self
+            .hidden(self.found.as_deref()?)
+            .map(|(what, label)| format!("{what} outside scope {label}"));
+        let asked = || self.asked.iter().map(String::as_str);
+        let scope = self.scope.scope().filter(|s| !s.asks_outside(asked()));
+        super::scope_line(" ", hidden, scope, People::SEARCH, cols, ctx.theme)
     }
 
     fn pr_state(hit: &Hit) -> &'static str {
@@ -1178,7 +1178,7 @@ impl Component for SearchView {
             ),
             _ => body,
         };
-        let outside = self.outside_line(ctx);
+        let outside = self.outside_line(usize::from(body.width), ctx);
         let [body, below] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(u16::from(outside.is_some())),

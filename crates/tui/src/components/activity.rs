@@ -10,6 +10,7 @@ use jiff::tz::TimeZone;
 use ngt_core::events::by_pr::{self, Group as PrGroup};
 use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 use ngt_core::grammar::PrTarget;
+use ngt_core::scope::{People, Who};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::AuthorKind;
@@ -457,6 +458,23 @@ impl HeatGrid {
     }
 }
 
+/// What the scope hides of a feed: repos, then events.
+fn hidden(f: &Feed) -> [super::Hidden<'static>; 2] {
+    [
+        (f.outside, "repo", "repos"),
+        (f.events_outside, "event", "events"),
+    ]
+}
+
+/// Who an event is about, for the scope's people terms (NEX-320).
+fn who(r: &FeedRow) -> Who<'_> {
+    Who {
+        author: None,
+        actor: r.event.actor_login.as_deref(),
+        kind: r.event.actor_kind,
+    }
+}
+
 /// What a feed covers (NEX-158): one repo, or all repos of my world (the
 /// repos of the sections and of `:next`).
 pub(crate) fn scope(repo: Option<&str>, repos: u64) -> String {
@@ -490,6 +508,14 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
 }
 
 impl ActivityView {
+    /// The scope whose people terms the feed follows (NEX-320): none for
+    /// a repo asked outside it, or for a person asked for (`--actor`).
+    fn people_scope(&self) -> Option<&ngt_core::scope::Scope> {
+        let f = &self.filter;
+        self.scope
+            .scope()
+            .filter(|s| f.actor.is_none() && f.repo.as_deref().is_none_or(|r| s.holds(r)))
+    }
     pub fn new(filter: Filter, tz: TimeZone) -> Self {
         Self {
             opened: filter.clone(),
@@ -927,28 +953,21 @@ impl ActivityView {
             };
             return (line, None);
         };
-        let window = window(&f.filter.since, "since you last looked");
+        let window = feed_window(f, "since you last looked", ctx.now_ms);
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(at_ms) = f.looked_at_ms {
             let when = ago(ctx.now_ms, at_ms);
-            // No "new" mark beside 0 (NEX-278).
-            spans.push(if f.new_count > 0 {
-                Span::styled(
-                    format!(
-                        "· {} {} new since you looked {when} ",
-                        t.icons.pending, f.new_count
-                    ),
-                    t.new,
-                )
-            } else {
-                Span::styled(format!("· nothing new since you looked {when} "), t.muted)
-            });
+            let (words, new) = super::look_words(f.new_count, f.held, &when, t.icons.pending);
+            spans.push(Span::styled(
+                format!("· {words} "),
+                if new { t.new } else { t.muted },
+            ));
         }
         // What the feed covers (NEX-158): my world, or one repo. The
         // look above says the window `--since last` reads (NEX-340).
         let window = match (&f.filter.since, f.looked_at_ms) {
-            (Since::LastLooked, Some(_)) => String::new(),
+            (Since::LastLooked, Some(_)) if !f.held => String::new(),
             _ => format!(" · {window}"),
         };
         spans.push(Span::raw(format!(
@@ -956,7 +975,7 @@ impl ActivityView {
             scope(self.filter.repo.as_deref(), f.repos + f.unsynced),
             count(f.total, "event", "events")
         )));
-        if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
+        if let Some(hidden) = super::outside_scope(&self.scope, &hidden(f)) {
             spans.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         if let Some(a) = &self.filter.actor {
@@ -1035,6 +1054,12 @@ impl ActivityView {
                 t.muted,
             ));
         }
+        // A term this feed has no field for hides nothing (NEX-320): last,
+        // so it never pushes out what went wrong.
+        notes.extend(
+            super::not_here(self.people_scope(), People::EVENTS)
+                .map(|text| Span::styled(text, t.muted)),
+        );
         let notes = (!notes.is_empty()).then(|| {
             let mut line = vec![Span::raw(" ")];
             for (i, n) in notes.into_iter().enumerate() {
@@ -1118,7 +1143,7 @@ impl ActivityView {
         let mut more = Vec::new();
         if let (BY_PR, Some(f)) = (self.tab, &self.feed) {
             let window = match f.filter.since {
-                Since::LastLooked => "since you looked".to_owned(),
+                Since::LastLooked => feed_window(f, "since you looked", ctx.now_ms),
                 since => format!("in the {}", window(&since, "")),
             };
             more.push(Span::styled(format!(" · counts {window}"), t.muted));
@@ -2041,6 +2066,14 @@ fn window(since: &Since, looked: &str) -> String {
     }
 }
 
+/// `window` of a feed: while its marks are held, since the last mark.
+fn feed_window(f: &Feed, looked: &str, now_ms: i64) -> String {
+    match (&f.filter.since, f.looked_at_ms) {
+        (Since::LastLooked, Some(at)) if f.held => super::held_window(at, now_ms),
+        (since, _) => window(since, looked),
+    }
+}
+
 impl Component for ActivityView {
     fn name(&self) -> &'static str {
         "Activity"
@@ -2255,7 +2288,7 @@ impl Component for ActivityView {
     /// NEX-291, as landed: the events shown, the window and the filter.
     /// The window is the feed's: a wider read on its way keeps the old
     /// one until it comes.
-    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+    fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
         let events = |n: u64| if n == 1 { "event" } else { "events" };
         let prs = |n: usize| if n == 1 { "PR" } else { "PRs" };
         let showing = match &self.feed {
@@ -2291,10 +2324,10 @@ impl Component for ActivityView {
             Some(f) if self.passing as u64 == f.total => format!("{} {}", f.total, events(f.total)),
             Some(f) => format!("{} of {} {}", self.passing, f.total, events(f.total)),
         };
-        let since = self
-            .feed
-            .as_ref()
-            .map_or(&self.filter.since, |f| &f.filter.since);
+        let in_words = match &self.feed {
+            Some(f) => feed_window(f, "since you looked", ctx.now_ms),
+            None => window(&self.filter.since, "since you looked"),
+        };
         let query = self.query.as_ref().map(|q| q.text());
         // The tab, as landed names its tab (NEX-314).
         let filter = match (self.tab, query) {
@@ -2304,7 +2337,7 @@ impl Component for ActivityView {
         };
         vec![
             Fact::new("showing", showing),
-            Fact::new("window", window(since, "since you looked")),
+            Fact::new("window", in_words),
             Fact::new("filter", filter),
         ]
     }
@@ -2322,7 +2355,9 @@ impl Component for ActivityView {
 
     fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
         let f = (self.feed.as_ref())
-            .filter(|f| f.looked_at_ms.is_some() && self.read_under == *scope)?;
+            .filter(|f| f.looked_at_ms.is_some() && self.read_under == *scope)
+            // Then what is new is not known.
+            .filter(|f| !f.held)?;
         let at = f.synced_at_ms?;
         Some(format!("{} new, {}", f.new_count, ago(now_ms, at)))
     }
@@ -2349,8 +2384,19 @@ impl Component for ActivityView {
     }
 
     /// `--repo` names one repo, read whatever the scope (NEX-321).
+    /// `--actor` names a person, shown whatever the scope's people terms
+    /// say (NEX-320).
     fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
-        self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r))
+        let repo = self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r));
+        let rows = (self.feed.as_ref()).filter(|_| self.filter.actor.is_some());
+        // One person's rows, so most ask the same again.
+        let mut last = None;
+        repo || rows.is_some_and(|f| {
+            (f.rows.iter()).any(|r| {
+                let who = who(r);
+                last.replace(who) != Some(who) && !scope.holds_who(People::EVENTS, who)
+            })
+        })
     }
 
     fn on_events_changed(&self) -> Option<Command> {
@@ -2638,13 +2684,19 @@ impl Component for ActivityView {
                 // not the `/` filter, which works on the rows read.
                 let f = &feed.filter;
                 // NEX-321: under a scope that hides repos, its repos.
-                let mut scope = match (f.repo.as_deref(), self.scope.scope()) {
-                    (Some(r), _) => clean(r),
-                    (None, Some(s)) if feed.outside > 0 => {
-                        format!("your repos in scope {}", clean(s.label()))
-                    }
-                    (None, _) => "your repos".to_owned(),
+                let mut scope = match f.repo.as_deref() {
+                    Some(r) => clean(r),
+                    None => "your repos".to_owned(),
                 };
+                // Or one that hides people's events (NEX-320).
+                let of_scope = match self.people_scope() {
+                    Some(s) if f.actor.is_none() && !s.people(People::EVENTS).is_empty() => Some(s),
+                    Some(s) if f.repo.is_none() && feed.outside > 0 => Some(s),
+                    _ => None,
+                };
+                if let Some(s) = of_scope {
+                    scope.push_str(&format!(" in scope {}", clean(s.label())));
+                }
                 if let Some(a) = &f.actor {
                     scope.push_str(&format!(" · by {}", clean(a)));
                 }
@@ -2667,7 +2719,7 @@ impl Component for ActivityView {
                 asked: feed.asked,
                 repos: feed.repos,
                 unsynced: feed.unsynced,
-                outside: feed.outside,
+                hidden: hidden(feed),
                 nothing: "No events yet.",
                 then: "then their history",
             };
@@ -2679,7 +2731,11 @@ impl Component for ActivityView {
             let quiet = if feed.filter.since == Since::LastLooked {
                 // The next step from `--since last` (NEX-340).
                 hints.push((":activity", "shows the last 7 days"));
-                "Nothing new since you looked"
+                if feed.held {
+                    "Nothing new in the scope"
+                } else {
+                    "Nothing new since you looked"
+                }
             } else {
                 if self.available(OLDER) {
                     hints.push(("m", "reads older events"));

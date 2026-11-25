@@ -98,7 +98,10 @@ No usable Reddit threads were found.
    `:next` and the picker (#475, #481), then activity, landed, `:ci`,
    `:overlap`, the red badge and the alerts, read in the session under
    its copy of the scope (2026-11-09).
-3. People and bots (`@`, `author:`, `actor:`, `author-kind:`).
+3. People and bots (`@`, `author:`, `actor:`, `author-kind:`): done
+   2026-11-25. The feeds filter by SQL beside the world's repo list, so
+   counts and the heatmap follow; a red main follows the repos alone
+   (founder, 2026-11-24).
 4. Labels, where a view has them.
 
 ## The picker (2026-11-09)

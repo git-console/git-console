@@ -1305,6 +1305,7 @@ impl Cache {
             after: None,
             marks: Default::default(),
             now_ms,
+            people: None,
         };
         self.landed_feed_in(filter, window, world, facts).await
     }

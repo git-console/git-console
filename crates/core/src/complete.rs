@@ -369,7 +369,7 @@ fn scope_words(word: &str, first: bool, ctx: Context<'_>) -> Vec<Candidate> {
         out.extend(names.into_iter().map(|(_, c)| c));
     }
     out.extend(
-        crate::scope::suggest(word, &ctx.values.repos)
+        crate::scope::suggest(word, &ctx.values.repos, &ctx.values.logins)
             .into_iter()
             .map(|s| candidate(&s.word, s.what)),
     );

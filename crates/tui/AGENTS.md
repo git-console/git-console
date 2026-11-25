@@ -767,7 +767,7 @@ actionable.
   `Update::Prefs`. A view that applies it keeps the `Active` and
   refilters; `revive` and `Action::Push` replay it, as they replay the
   prefs, or a view opened later shows everything. A view counts its rows
-  per repo through `Component::scope_tally`, so the `S` picker can count
+  per repo and author through `Component::scope_tally`, so the `S` picker can count
   any scope as the user types it, and says it shows a repo
   asked outside the scope through `Component::outside_scope`. The feeds,
   `:ci` and `:overlap` read under the session's copy of the scope
@@ -783,6 +783,13 @@ actionable.
   next goes into the query, not the bar. `S` has
   priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
   grid.
+
+- People terms of a scope (NEX-320): a view asks `Scope::holds_pr` or
+  `holds_issue` for a row, never `holds`, which is the repo alone (right
+  for a branch, the red badge and its alerts). Say a term that does not
+  apply with `components::not_here` or `scope_line`, with the `People`
+  of the view's rows. `outside_scope` takes what is hidden by kind
+  (`Hidden`): repos, then rows.
 
 - The x-ray (NEX-348) places its cursor once, when the first versions
   come (`XrayView::placed`): on my reviewed version, else the newest.

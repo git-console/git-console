@@ -18,6 +18,7 @@ use ngt_core::changes::Change;
 use ngt_core::checks::Outcome;
 use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
 use ngt_core::filter::{BoardItem, Query};
+use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::CiState;
@@ -1071,24 +1072,32 @@ impl CiBoardView {
                     Part::Queue => ("  MERGE QUEUE", READ, !b.queue.is_empty()),
                 };
                 let mut spans = vec![Span::styled(name, t.faint)];
+                // A branch has no author: a people term never hides a red
+                // one (founder, 2026-11-24).
+                let people = match part {
+                    Part::Branches => People::NONE,
+                    Part::Mine | Part::Queue => People::PRS,
+                };
+                let not_here = super::not_here(self.scope.scope(), people);
                 // Bare ages: the head says what the time is (founder,
                 // 2026-11-04), muted, as `:next`'s lane heads.
                 if c.bare && c.when > 0 && any {
                     spans.push(Span::styled(format!(" · {verb}"), t.muted));
+                }
+                if let Some(text) = not_here {
+                    spans.push(Span::styled(format!(" · {text}"), t.muted));
                 }
                 vec![Line::from(spans)]
             }
             Row::Empty(part) => {
                 // What the scope hides of this part (NEX-321).
                 let hidden = match part {
-                    Part::Mine => {
-                        super::outside_scope(&self.scope, b.mine_outside as u64, "PR", "PRs")
-                    }
-                    Part::Branches => {
-                        super::outside_scope(&self.scope, b.outside as u64, "repo", "repos")
-                    }
+                    Part::Mine => Some((b.mine_outside as u64, "PR", "PRs")),
+                    Part::Branches => Some((b.outside as u64, "repo", "repos")),
+                    // Not known which of my hidden PRs are in a queue.
                     Part::Queue => None,
                 };
+                let hidden = hidden.and_then(|h| super::outside_scope(&self.scope, &[h]));
                 let text = match part {
                     Part::Mine if !mine_read(b) => (
                         "not read yet",
@@ -1410,24 +1419,12 @@ impl CiBoardView {
             spans.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
         }
         // What the scope leaves off the board (NEX-321).
-        if let Some(s) = self.scope.scope() {
-            let mut hidden = Vec::new();
-            if b.outside > 0 {
-                hidden.push(plural(b.outside as u64, "repo", "repos"));
-            }
-            if b.mine_outside > 0 {
-                hidden.push(plural(b.mine_outside as u64, "PR", "PRs"));
-            }
-            if !hidden.is_empty() {
-                spans.push(Span::styled(
-                    format!(
-                        " · {} outside scope {}",
-                        hidden.join(", "),
-                        clean(s.label())
-                    ),
-                    t.muted,
-                ));
-            }
+        let hidden = [
+            (b.outside as u64, "repo", "repos"),
+            (b.mine_outside as u64, "PR", "PRs"),
+        ];
+        if let Some(hidden) = super::outside_scope(&self.scope, &hidden) {
+            spans.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         // NEX-255: a read changed too many items to tint them.
         if self.burst && !self.marks.is_empty() {

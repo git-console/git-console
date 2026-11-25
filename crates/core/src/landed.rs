@@ -1484,6 +1484,12 @@ pub struct WindowFacts {
     /// Each check in the window, with its red streaks (NEX-316). Shared:
     /// a view clones the feed when it arrives, on the UI loop.
     pub health: std::sync::Arc<health::Health>,
+    /// Of the newest landings in the window, whoever wrote them, those
+    /// whose CI is not settled (running, not known, cancelled): they end
+    /// no streak in `health`. `unsettled_cut`: the window holds more
+    /// landings than were looked at, so it is a floor.
+    pub unsettled: u64,
+    pub unsettled_cut: bool,
 }
 
 /// One hour of the window: its landed commits, whether one of them
@@ -1638,6 +1644,17 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+    /// Landings in the window that the people terms of the TUI's scope
+    /// hide (NEX-320): in no other number here.
+    pub commits_outside: u64,
+    /// Per repo, the first landing mapped after its mark that they hid:
+    /// leaving the feed moves the mark only up to the one before it, as
+    /// activity's.
+    pub hid: std::collections::BTreeMap<u64, i64>,
+    /// They hide a landing mapped after its repo's mark, whenever it
+    /// landed (NEX-320, as activity's `held`): the mark can be older than
+    /// the last look.
+    pub held: bool,
     /// Why the repo asked for by name is not read, if it is not
     /// (NEX-337). Set by the session.
     pub asked: crate::events::RepoAsked,
@@ -1666,11 +1683,11 @@ impl Feed {
     /// The marks that leaving this feed moves (NEX-380), by activity's
     /// rule (`events::Feed::looked`): each repo it showed, up to the
     /// store's mapping cursor at the read, never past a new landing the
-    /// view hid (`shown` is false for its row).
+    /// scope (`hid`) or the view hid (`shown` is false for its row).
     pub fn looked(&self, shown: impl Fn(&LandedRow) -> bool) -> Vec<(u64, i64)> {
         crate::events::moved_marks(
             self.cursor,
-            &Default::default(),
+            &self.hid,
             self.rows
                 .iter()
                 .map(|r| (r.repo_db_id, r.mapped_seq, r.new, shown(r))),

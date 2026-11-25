@@ -7,6 +7,20 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A scope takes people and bots (NEX-320): `@login`, `author:`, `actor:`
+  and `author-kind:bot|user`, with `-` to hide and `|` for OR, as in the
+  `/` filter. `acme -author-kind:bot` is acme without its bots. They hide
+  rows in the lists, `:next`, issues, Activity, Landed, `:search` and my
+  PRs on `:ci`; the tab counts, Activity's heatmap and Landed's counts,
+  hours and CI times follow them, and each view counts what they hide
+  (`1 repo, 12 events outside scope work`). What ngt does not know is
+  not hidden by a hide and not shown by a show. A view with no such
+  field says that the term does not apply there. A people term never
+  hides a red main: the badge, its alerts and the branches of `:ci`
+  follow the repos. `S` and `:scope` complete the people ngt knows.
+  `@acme` is now a person; write `acme` for the org. Alerts about PRs
+  under a scope also work on GitHub Enterprise Server: their refs start
+  with the host, so a scope of repos dropped all of them.
 - `p` in a PR's diff says why a line is there (NEX-234): a card under the
   line with the merged PR it came with, that PR's threads on the file,
   the commit, its release, and the commit the blame is of (the PR's merge

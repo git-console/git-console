@@ -14,6 +14,7 @@ use ngt_core::ci::RedSince;
 use ngt_core::events::Since;
 use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, Placement, PrLink, Release, RevertLink};
+use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -776,6 +777,15 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
 }
 
 impl LandedView {
+    /// The scope whose people terms the feed follows (NEX-320): none for
+    /// a repo asked outside it.
+    fn people_scope(&self) -> Option<&ngt_core::scope::Scope> {
+        let repo = self.filter.repo.as_deref();
+        self.scope
+            .scope()
+            .filter(|s| repo.is_none_or(|r| s.holds(r)))
+    }
+
     pub fn new(filter: Filter, tz: TimeZone) -> Self {
         Self {
             opened: filter.clone(),
@@ -1233,7 +1243,10 @@ impl LandedView {
         let window = match (s % 86_400, s % 3_600) {
             // The look says the window `--since last` reads (NEX-380, as
             // activity's NEX-340).
-            _ if by_mapping(f) => String::new(),
+            _ if by_mapping(f) => match f.looked_at_ms.filter(|_| f.held) {
+                Some(at) => format!("{} · ", super::held_window(at, ctx.now_ms)),
+                None => String::new(),
+            },
             (0, _) if s == 86_400 => "last 24 hours · ".to_owned(),
             (0, _) => format!("last {} days · ", s / 86_400),
             (_, 0) => format!("last {} hours · ", s / 3_600),
@@ -1250,18 +1263,8 @@ impl LandedView {
         if let Some(at_ms) = f.looked_at_ms {
             let when = ago(ctx.now_ms, at_ms);
             spans.push(Span::styled(" · ", t.faint));
-            // No "new" mark beside 0 (NEX-278).
-            spans.push(if f.new_count > 0 {
-                Span::styled(
-                    format!(
-                        "{} {} new since you looked {when}",
-                        t.icons.pending, f.new_count
-                    ),
-                    t.new,
-                )
-            } else {
-                Span::styled(format!("nothing new since you looked {when}"), t.muted)
-            });
+            let (words, new) = super::look_words(f.new_count, f.held, &when, t.icons.pending);
+            spans.push(Span::styled(words, if new { t.new } else { t.muted }));
         }
         spans.extend([
             Span::styled(" · ", t.faint),
@@ -1273,7 +1276,7 @@ impl LandedView {
                     .trim_start_matches("repo "),
             )),
         ]);
-        if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
+        if let Some(hidden) = super::outside_scope(&self.scope, &hidden(f)) {
             spans.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         // Over the whole window, not the rows loaded (NEX-266, NEX-262).
@@ -1664,8 +1667,14 @@ impl LandedView {
             let listed = self.listed.get(repo).copied().unwrap_or(0);
             if listed != w.commits && !(cut && listed == 0) {
                 let floor = if cut { "at least " } else { "" };
+                // The scope's people choose the rows; a release's count is
+                // the branch's (NEX-320).
+                let of = match f.commits_outside {
+                    0 => "this window",
+                    _ => "this window and scope",
+                };
                 spans.push(Span::styled(
-                    format!("{sep}{floor}{listed} in this window"),
+                    format!("{sep}{floor}{listed} in {of}"),
                     t.muted,
                 ));
             }
@@ -2632,6 +2641,14 @@ pub(crate) fn view_key(filter: &Filter) -> String {
     format!("landed {filter:?}")
 }
 
+/// What the scope hides of a feed: repos, then landed commits.
+fn hidden(f: &Feed) -> [super::Hidden<'static>; 2] {
+    [
+        (f.outside, "repo", "repos"),
+        (f.commits_outside, "commit", "commits"),
+    ]
+}
+
 impl LandedView {
     /// The Health tab's rows (NEX-316): the column heads, one row per
     /// check, then what the marks mean when there is room.
@@ -2649,10 +2666,21 @@ impl LandedView {
         }
         let cols = usize::from(area.width);
         let c = health::columns(cols, &self.health_widest, self.one_repo());
-        let [head, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+        // A check of a branch has no author: what a people term would
+        // hide is said, under the rows (NEX-320).
+        let pad = " ".repeat(LEAD);
+        let not_here = super::scope_line(&pad, None, self.people_scope(), People::NONE, cols, t);
+        let [head, body, below] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(not_here.is_some())),
+        ])
+        .areas(area);
         frame.render_widget(health::heads(&c, t), head);
-        let outside = super::outside_scope(&self.scope, feed.outside, "repo", "repos");
+        if let Some(line) = not_here {
+            frame.render_widget(line, below);
+        }
+        let outside = super::outside_scope(&self.scope, &[(feed.outside, "repo", "repos")]);
         let legend = health::legend(checks, feed.since_ms, self.unsettled, outside, t);
         let height = usize::from(body.height);
         // The rows first; then as much of the legend as fits.
@@ -3254,13 +3282,8 @@ impl Component for LandedView {
                 );
                 self.health_widest = widest;
                 self.go_check(at);
-                let now = self.now_ms.get();
-                let unsettled = feed
-                    .rows
-                    .iter()
-                    .filter(|r| matches!(r.ci_at(now), Ci::Running | Ci::Unknown | Ci::Cancelled))
-                    .count() as u64;
-                self.unsettled = (unsettled, (feed.rows.len() as u64) < feed.total);
+                self.unsettled =
+                    (feed.facts.as_ref()).map_or((0, false), |w| (w.unsettled, w.unsettled_cut));
                 self.listed.clear();
                 for r in feed.rows.iter().filter(|r| r.release == Release::NotYet) {
                     *self.listed.entry(r.repo.clone()).or_default() += 1;
@@ -3395,6 +3418,20 @@ impl Component for LandedView {
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
         }
+        // The people hid every landing (NEX-320): the checks of the
+        // branches still have their tab.
+        let tabs = !feed.rows.is_empty() || feed.commits_outside > 0;
+        // The quick filters over the rows (NEX-262).
+        let [tab_row, body] =
+            Layout::vertical([Constraint::Length(u16::from(tabs)), Constraint::Fill(1)])
+                .areas(body);
+        if tabs {
+            frame.render_widget(self.tab_line(ctx, cols), tab_row);
+        }
+        if tabs && self.on_health() {
+            self.render_health(frame, body, feed, ctx);
+            return;
+        }
         if feed.rows.is_empty() {
             // Repos not read yet, or a repo ngt does not read (NEX-337).
             let unread = super::feed::Unread {
@@ -3402,7 +3439,7 @@ impl Component for LandedView {
                 asked: feed.asked,
                 repos: feed.repos,
                 unsynced: feed.unsynced,
-                outside: feed.outside,
+                hidden: hidden(feed),
                 nothing: "Nothing read yet.",
                 then: "then what landed",
             };
@@ -3415,7 +3452,11 @@ impl Component for LandedView {
             let mut quiet = "Nothing landed in this window".to_owned();
             if feed.filter.since == Since::LastLooked {
                 // The next step from `--since last` (NEX-380, as activity).
-                quiet = "Nothing new since you looked".into();
+                quiet = if feed.held {
+                    "Nothing new in the scope".into()
+                } else {
+                    "Nothing new since you looked".into()
+                };
                 hints.push((":landed", "shows the last 24 hours"));
             } else if let Some(at) = feed.last_landed_ms {
                 quiet.push_str(&format!(" · last landing {}", ago(ctx.now_ms, at)));
@@ -3425,14 +3466,6 @@ impl Component for LandedView {
             }
             let lines = super::feed::empty(&unread, partial, quiet, &hints, &self.scope, ctx.theme);
             form::draw(frame, body, lines);
-            return;
-        }
-        // The quick filters over the rows (NEX-262).
-        let [tab_row, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(self.tab_line(ctx, cols), tab_row);
-        if self.on_health() {
-            self.render_health(frame, body, feed, ctx);
             return;
         }
         if self.rows.is_empty() {

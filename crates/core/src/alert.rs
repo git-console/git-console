@@ -108,9 +108,25 @@ pub fn complete_kinds(shown: &crate::next::Shown, on: &[Kind]) -> Vec<Kind> {
         .collect()
 }
 
-/// The repo an alert item names: a branch's repo, or a PR ref's.
-pub fn repo_of(name: &str) -> &str {
-    name.split_once('#').map_or(name, |(repo, _)| repo)
+/// The alert items a scope holds (NEX-320, NEX-321): a branch by its
+/// repo, a PR by its repo and its author, from the read of `:next` it came
+/// from. A people term never hides a red branch.
+pub fn held(
+    mut items: Vec<(Kind, String)>,
+    scope: &crate::scope::Scope,
+    shown: Option<&crate::next::Shown>,
+) -> Vec<(Kind, String)> {
+    let hidden: BTreeSet<String> = shown
+        .into_iter()
+        .flat_map(|s| s.queue.rows.iter().chain(&s.snoozed))
+        .filter(|row| !scope.holds_pr(&row.pr))
+        .map(|row| row.pr.pr_ref.to_string())
+        .collect();
+    items.retain(|(kind, name)| match kind {
+        Kind::MainRed => scope.holds(name),
+        Kind::ReviewRequested | Kind::CiFailedOnMine => !hidden.contains(name),
+    });
+    items
 }
 
 /// What the last complete reads showed, per account: PRs by reason and
@@ -246,11 +262,49 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// NEX-321: the scope judges an alert by its repo.
+    /// NEX-321: the scope judges an alert by its repo. NEX-320: a PR alerts only when its author is in the scope too; a
+    /// red branch alerts whoever the people are.
     #[test]
-    fn an_alert_names_its_repo() {
-        assert_eq!(repo_of("org/app#7"), "org/app");
-        assert_eq!(repo_of("org/app"), "org/app");
+    fn a_people_term_hides_a_pr_and_never_a_red_main() {
+        let mut pr = crate::overlap::tests::summary(1, 7, 1);
+        pr.author_login = Some("kim".into());
+        let mut shown = crate::next::Shown::default();
+        shown.snoozed.push(crate::next::NextRow {
+            pr,
+            reasons: vec![crate::next::Reason::ReviewRequested],
+            facts_at_ms: None,
+            not_seen_since_ms: None,
+            gates: vec![],
+            looked: None,
+            stale: false,
+            reply_mark: None,
+            ask_mark: None,
+        });
+        let items = || {
+            vec![
+                (Kind::ReviewRequested, "o/r1#7".to_owned()),
+                (Kind::MainRed, "o/r1".to_owned()),
+            ]
+        };
+        let held = |line: &str| {
+            let scope = crate::scope::Scope::parse(None, line).unwrap();
+            let kinds = held(items(), &scope, Some(&shown));
+            kinds.into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+        };
+        assert_eq!(held("@kim"), [Kind::ReviewRequested, Kind::MainRed]);
+        assert_eq!(held("-@kim"), [Kind::MainRed]);
+        assert_eq!(held("@lena"), [Kind::MainRed]);
+        assert!(held("acme").is_empty(), "a repo term hides both");
+        // On GitHub Enterprise Server the ref starts with the host.
+        let mut ghe = shown.clone();
+        ghe.snoozed[0].pr.pr_ref.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+        let name = ghe.snoozed[0].pr.pr_ref.to_string();
+        assert_eq!(name, "ghe.example.com/o/r1#7");
+        for (line, n) in [("o/r1", 1), ("-o/r1", 0)] {
+            let scope = crate::scope::Scope::parse(None, line).unwrap();
+            let items = vec![(Kind::ReviewRequested, name.clone())];
+            assert_eq!(super::held(items, &scope, Some(&ghe)).len(), n, "{line}");
+        }
     }
 
     /// A read whose stable IDs are the refs.

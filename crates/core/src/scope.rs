@@ -1,8 +1,8 @@
 //! The scope (NEX-320, NEX-321): one filter that every TUI view applies,
 //! kept per account. It hides rows; it never changes what ngt syncs.
 //!
-//! A scope is a list of repos and orgs to show and to hide. A word names
-//! a repo (`owner/name`, `repo:owner/name`, a GitHub URL) or an org
+//! A scope is a list of repos, orgs and people to show and to hide. A word
+//! names a repo (`owner/name`, `repo:owner/name`, a GitHub URL) or an org
 //! (`acme`, `acme/*`, `org:acme`); `-` before it hides it. A repo shows
 //! when any word without `-` names it (or no word does: then all show)
 //! and no word with `-` does: a hide always wins (the research's lesson
@@ -10,6 +10,18 @@
 //! any case, as GitHub's do; a `repo:` value without `/` matches a part
 //! (NEX-269). Named scopes come from `[[scopes]]` in the config; the user
 //! can also type one. The view's own `/` filter applies on top of it.
+//!
+//! People and bots (NEX-320, part 3): `@login`, `author:`, `actor:` and
+//! `author-kind:` are the `/` filter's fields and match as they do there
+//! (a part of the login, smart case; the kind only as GitHub typed the
+//! account). Words of one field add up, as repos do; each field written,
+//! and the repos, must hold: `acme @lena` is Lena's rows in acme. What is not
+//! known (no author, a kind not read) is not hidden by a hide and not
+//! shown by a show. A term a view has no field for does not apply there
+//! ([`Scope::not_here`]); repos and orgs apply in every view. A people
+//! term never decides about a default branch: the red-main badge, its
+//! alerts and the branches of `:ci` ask [`Scope::holds`], the repo alone
+//! (founder, 2026-11-24).
 //!
 //! An explicit ask for a repo outside the scope wins (founder,
 //! 2026-11-08): a `/` filter that names a full `repo:owner/name` the
@@ -19,13 +31,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use ngt_proto::AuthorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::filter::{self, Query};
 
 /// How to write a scope: the end of each error, so a wrong word always
 /// says what a right one looks like.
-const HOW: &str = "type owner/name, an org, or -owner/name to hide one";
+const HOW: &str = "type owner/name, an org, @login, or - before one to hide it";
 
 /// What a word names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,14 +48,174 @@ enum Kind {
     /// One repo when the value is `owner/name`, else repos whose name
     /// holds the value.
     Repo,
+    /// `@login`: the view's own person, as in its `/` filter.
+    At,
+    /// `author:`.
+    Author,
+    /// `actor:`.
+    Actor,
+    /// `author-kind:`.
+    Account,
 }
 
-/// One repo or org to show or hide.
+impl Kind {
+    /// A person or a kind of account, not a repo.
+    fn person(self) -> bool {
+        !matches!(self, Self::Org | Self::Repo)
+    }
+}
+
+/// Who a row is about, as the `/` filter's fields name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Person {
+    Author,
+    Actor,
+    /// `author-kind:`, the kind of the view's own person.
+    Kind,
+}
+
+/// The people fields a view's rows have (NEX-320): a term on another
+/// field does not apply there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct People {
+    author: bool,
+    actor: bool,
+    kind: bool,
+    /// What `@login` stands for, as the `/` filter's `Fields::AT`.
+    at: Option<Person>,
+}
+
+impl People {
+    /// PRs and issues: the list, `:next`, issues, search's PRs and my
+    /// PRs on the `:ci` board.
+    pub const PRS: Self = Self {
+        author: true,
+        actor: false,
+        kind: true,
+        at: Some(Person::Author),
+    };
+    /// Activity: who acted. Its `/` filter has no `author:`.
+    pub const EVENTS: Self = Self {
+        author: false,
+        actor: true,
+        kind: true,
+        at: Some(Person::Actor),
+    };
+    /// Landed commits.
+    pub const LANDED: Self = Self {
+        author: true,
+        actor: true,
+        kind: true,
+        at: Some(Person::Author),
+    };
+    /// Checks of a branch, and the overlap map: no person.
+    pub const NONE: Self = Self {
+        author: false,
+        actor: false,
+        kind: false,
+        at: None,
+    };
+    /// Search: PRs and landed commits, by their author.
+    pub const SEARCH: Self = Self::PRS;
+
+    fn of(self, kind: Kind) -> Option<Person> {
+        match kind {
+            Kind::At => self.at,
+            Kind::Author => self.author.then_some(Person::Author),
+            Kind::Actor => self.actor.then_some(Person::Actor),
+            Kind::Account => self.kind.then_some(Person::Kind),
+            Kind::Org | Kind::Repo => None,
+        }
+    }
+}
+
+/// Who one row is about. `None` and [`AuthorKind::Unknown`] are not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Who<'a> {
+    pub author: Option<&'a str>,
+    pub actor: Option<&'a str>,
+    /// Of the view's own person.
+    pub kind: AuthorKind,
+}
+
+impl<'a> Who<'a> {
+    /// A PR's or an issue's author.
+    pub fn author(login: Option<&'a str>, kind: AuthorKind) -> Self {
+        Self {
+            author: login,
+            actor: None,
+            kind,
+        }
+    }
+
+    pub fn of_pr(pr: &'a crate::cache::PrSummary) -> Self {
+        Self::author(pr.author_login.as_deref(), pr.author_kind)
+    }
+
+    pub fn of_issue(issue: &'a crate::cache::StoredIssue) -> Self {
+        let r = &issue.record;
+        Self::author(r.author_login.as_deref(), r.author_kind)
+    }
+}
+
+/// How many rows one author has in one repo: what a size or a tally
+/// counts a scope from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowsOf {
+    /// `owner/name`.
+    pub repo: String,
+    pub author: Option<String>,
+    pub kind: AuthorKind,
+    pub n: usize,
+}
+
+impl RowsOf {
+    /// Rows whose author is not known.
+    pub fn of_repo(repo: impl Into<String>, n: usize) -> Self {
+        Self {
+            repo: repo.into(),
+            author: None,
+            kind: AuthorKind::Unknown,
+            n,
+        }
+    }
+
+    /// Of a PR list, under `scope` (`None`: no scope).
+    pub fn held(&self, scope: Option<&Scope>) -> bool {
+        scope.is_none_or(|s| {
+            let who = Who::author(self.author.as_deref(), self.kind);
+            s.holds(&self.repo) && s.holds_who(People::PRS, who)
+        })
+    }
+}
+
+/// One choice of a people term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Match<'a> {
+    /// Lower-cased unless `case_sensitive`; for [`Person::Kind`], `bot` or
+    /// `user`, whole.
+    pub text: &'a str,
+    pub case_sensitive: bool,
+}
+
+/// The people terms of one field in a view: a row passes when a show
+/// matches it (or there is none) and no hide does. A value that is not
+/// known matches nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group<'a> {
+    pub person: Person,
+    pub shows: Vec<Match<'a>>,
+    pub hides: Vec<Match<'a>>,
+}
+
+/// One repo, org or person to show or hide.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Term {
     hide: bool,
     kind: Kind,
-    /// In lower case: GitHub's names do not care about case.
+    /// A repo or an org in lower case: GitHub's names do not care about
+    /// case. A login in lower case too, unless it was typed with an
+    /// upper-case letter: then case matters, as in the `/` filter.
     value: String,
 }
 
@@ -56,17 +229,72 @@ impl Term {
                 full_name.eq_ignore_ascii_case(&self.value)
             }
             Kind::Repo => full_name.to_lowercase().contains(&self.value),
+            Kind::At | Kind::Author | Kind::Actor | Kind::Account => false,
         }
     }
 
-    /// How the picker and the help show it: `acme/*`, `cli/cli`, `*api*`.
+    /// How the picker and the help show it: `acme/*`, `cli/cli`, `*api*`,
+    /// `@lena`, `author-kind:bot`.
     fn shown(&self) -> String {
         match self.kind {
             Kind::Org => format!("{}/*", self.value),
             Kind::Repo if filter::full_repo_name(&self.value) => self.value.clone(),
             Kind::Repo => format!("*{}*", self.value),
+            Kind::At => format!("@{}", self.value),
+            Kind::Author => format!("author:{}", self.value),
+            Kind::Actor => format!("actor:{}", self.value),
+            Kind::Account => format!("author-kind:{}", self.value),
         }
     }
+}
+
+/// What a login holds: GitHub's letters, digits and `-`, `_` in a managed
+/// account, and `[bot]` as REST writes an app's.
+fn login_text(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_[]".contains(c))
+}
+
+/// The terms of a people word: `@a|b`, `author:a`, `author-kind:bot`.
+fn people_of(word: &str, hide: bool, kind: Kind, value: &str) -> Result<Vec<Term>, String> {
+    let terms = value
+        .split('|')
+        .filter(|choice| !choice.trim_start_matches('@').is_empty())
+        .map(|written| {
+            let choice = written.trim_start_matches('@');
+            if kind == Kind::Account {
+                if !filter::AUTHOR_KIND.contains(&choice) {
+                    let known = filter::AUTHOR_KIND.join("|");
+                    return Err(format!(
+                        "unknown `author-kind:{choice}`; use author-kind:{known}"
+                    ));
+                }
+            } else if choice.eq_ignore_ascii_case("me") {
+                // `@me` is the viewer on GitHub; a scope would read it as
+                // every login that holds "me".
+                let term = Term {
+                    hide: false,
+                    kind,
+                    value: choice.to_owned(),
+                };
+                let said = term.shown();
+                return Err(format!("`{said}` is you: type your login, as `@login`"));
+            } else if !login_text(choice) {
+                return Err(format!("`{choice}` is no login: {HOW}"));
+            }
+            let value = if filter::case_matters(choice) {
+                choice.to_owned()
+            } else {
+                choice.to_lowercase()
+            };
+            Ok(Term { hide, kind, value })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if terms.is_empty() {
+        return Err(format!("`{word}` needs a login after it: {HOW}"));
+    }
+    Ok(terms)
 }
 
 /// The terms of one word: `-a/b|c` hides `a/b` and the org `c`.
@@ -82,13 +310,22 @@ fn terms_of(word: &str) -> Result<Vec<Term>, String> {
     if let Some(term) = from_url(body) {
         return Ok(vec![Term { hide, ..term? }]);
     }
+    // `@login`; `@owner/name` is a repo, as GitHub's own links are.
+    if let Some(logins) = body.strip_prefix('@')
+        && !logins.contains('/')
+    {
+        return people_of(word, hide, Kind::At, body);
+    }
     let (field, value) = match body.split_once(':') {
         Some(("repo", v)) => (Some(Kind::Repo), v),
         Some(("org", v)) => (Some(Kind::Org), v),
+        Some(("author", v)) => return people_of(word, hide, Kind::Author, v),
+        Some(("actor", v)) => return people_of(word, hide, Kind::Actor, v),
+        Some(("author-kind", v)) => return people_of(word, hide, Kind::Account, v),
         Some((name, _))
             if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-') =>
         {
-            return Err(format!("`{word}` picks PRs, not repos: {HOW}"));
+            return Err(format!("a scope takes no `{name}:`: {HOW}"));
         }
         _ => (None, body),
     };
@@ -101,7 +338,7 @@ fn terms_of(word: &str) -> Result<Vec<Term>, String> {
         .map(|choice| {
             let (kind, value) = match field {
                 Some(Kind::Org) => (Kind::Org, choice.trim_start_matches('@').to_owned()),
-                Some(Kind::Repo) => (Kind::Repo, choice.to_owned()),
+                Some(kind) => (kind, choice.to_owned()),
                 None => bare(choice)?,
             };
             if kind == Kind::Org && value.contains('/') {
@@ -127,8 +364,10 @@ fn terms_of(word: &str) -> Result<Vec<Term>, String> {
 /// `owner/*` an org.
 fn bare(choice: &str) -> Result<(Kind, String), String> {
     let name = choice.strip_prefix('@').unwrap_or(choice);
-    if choice.starts_with('@') && name.eq_ignore_ascii_case("me") {
-        return Err(format!("`{choice}` is you, not a repo: {HOW}"));
+    if choice.starts_with('@') && !name.contains('/') {
+        return Err(format!(
+            "`{choice}` is a person: write it apart from a repo or an org"
+        ));
     }
     let name = name.split('#').next().unwrap_or(name);
     let name = name.strip_suffix(".git").unwrap_or(name);
@@ -149,6 +388,12 @@ fn bare(choice: &str) -> Result<(Kind, String), String> {
 /// `acme/api#7` or `acme/api.git` as `acme/api`, so the top line never
 /// shows a URL; any other word as written.
 fn tidy(word: &str, terms: &[Term]) -> String {
+    // A people word, as the terms read it: `!@Lena` as `-@Lena`.
+    if let Some(first) = terms.first().filter(|t| t.kind.person()) {
+        let sign = if first.hide { "-" } else { "" };
+        let rest = terms[1..].iter().map(|t| format!("|{}", t.value));
+        return format!("{sign}{}{}", first.shown(), rest.collect::<String>());
+    }
     let body = word.trim_start_matches(['-', '!', '+']);
     let path = !body.contains(':') && body.matches('/').count() > 1;
     let pasted = word.starts_with('!')
@@ -215,7 +460,7 @@ impl Scope {
     pub fn parse(name: Option<String>, filter: &str) -> Result<Self, String> {
         let words = filter::words(filter);
         if words.is_empty() {
-            return Err(format!("a scope needs a repo or an org: {HOW}"));
+            return Err(format!("a scope needs a repo, an org or a person: {HOW}"));
         }
         let mut terms: Vec<Term> = Vec::new();
         let mut written = Vec::new();
@@ -249,10 +494,15 @@ impl Scope {
     }
 
     /// Whether the repo `owner/name` is in the scope: a word names it
-    /// (or only hides are written), and no hide does.
+    /// (or no word without `-` names a repo or an org), and no hide does.
+    /// The people terms do not ask here: a default branch, its badge and
+    /// its alerts follow this alone.
     pub fn holds(&self, full_name: &str) -> bool {
         let mut shows = None;
         for t in &self.terms {
+            if t.kind.person() {
+                continue;
+            }
             if t.hide {
                 if t.names(full_name) {
                     return false;
@@ -264,32 +514,144 @@ impl Scope {
         shows.unwrap_or(true)
     }
 
+    /// Whether the people terms that apply in a view keep a row.
+    /// The rule of [`Scope::people`], with no list of its groups: a tab
+    /// count asks it for thousands of rows.
+    pub fn holds_who(&self, people: People, who: Who<'_>) -> bool {
+        [Kind::At, Kind::Author, Kind::Actor, Kind::Account]
+            .into_iter()
+            .all(|kind| {
+                let Some(person) = people.of(kind) else {
+                    return true;
+                };
+                let mut terms = self.terms.iter().filter(|t| t.kind == kind).peekable();
+                if terms.peek().is_none() {
+                    return true;
+                }
+                let text = match person {
+                    Person::Author => who.author,
+                    Person::Actor => who.actor,
+                    Person::Kind if who.kind == AuthorKind::Unknown => None,
+                    Person::Kind => Some(who.kind.as_str()),
+                };
+                let lower = text.map(str::to_lowercase);
+                let hit = |t: &Term| match (text, &lower) {
+                    (Some(text), _) if person == Person::Kind => text == t.value,
+                    (Some(text), _) if filter::case_matters(&t.value) => text.contains(&t.value),
+                    (_, Some(lower)) => lower.contains(&t.value),
+                    _ => false,
+                };
+                let mut shows = None;
+                for t in terms {
+                    let hit = hit(t);
+                    if t.hide && hit {
+                        return false;
+                    }
+                    if !t.hide {
+                        shows = Some(shows.unwrap_or(false) || hit);
+                    }
+                }
+                shows.unwrap_or(true)
+            })
+    }
+
+    /// Whether a PR is in the scope: its repo and its author.
+    pub fn holds_pr(&self, pr: &crate::cache::PrSummary) -> bool {
+        self.holds(&pr.pr_ref.full_name) && self.holds_who(People::PRS, Who::of_pr(pr))
+    }
+
+    /// Whether an issue is in the scope: its repo and its author.
+    pub fn holds_issue(&self, issue: &crate::cache::StoredIssue) -> bool {
+        self.holds(&issue.record.repo.full_name)
+            && self.holds_who(People::PRS, Who::of_issue(issue))
+    }
+
+    /// The people terms that apply in a view, by the field as written:
+    /// every group must pass. Empty: no people term decides there.
+    pub fn people(&self, people: People) -> Vec<Group<'_>> {
+        let mut out: Vec<(Kind, Group<'_>)> = Vec::new();
+        for t in &self.terms {
+            let Some(person) = people.of(t.kind) else {
+                continue;
+            };
+            let at = out.iter().position(|(kind, _)| *kind == t.kind);
+            let at = at.unwrap_or_else(|| {
+                let group = Group {
+                    person,
+                    shows: Vec::new(),
+                    hides: Vec::new(),
+                };
+                out.push((t.kind, group));
+                out.len() - 1
+            });
+            let m = Match {
+                text: &t.value,
+                case_sensitive: filter::case_matters(&t.value),
+            };
+            let side = if t.hide {
+                &mut out[at].1.hides
+            } else {
+                &mut out[at].1.shows
+            };
+            side.push(m);
+        }
+        out.into_iter().map(|(_, group)| group).collect()
+    }
+
+    /// The people terms that do not apply in a view, as they are written
+    /// (`-author-kind:bot`): the view says so, and they hide nothing
+    /// there.
+    pub fn not_here(&self, people: People) -> Vec<String> {
+        self.terms
+            .iter()
+            .filter(|t| t.kind.person() && people.of(t.kind).is_none())
+            .map(|t| format!("{}{}", if t.hide { "-" } else { "" }, t.shown()))
+            .collect()
+    }
+
     /// What it shows and hides, in words a person reads at a glance:
     /// `only acme/*, cli/cli · hide acme/dotfiles`; `all · hide noisy/*`.
+    /// What shows adds up in one part, and each part must hold: `only
+    /// acme/* · only @lena`.
     pub fn describe(&self) -> String {
-        let list = |hide: bool| {
-            self.terms
-                .iter()
-                .filter(|t| t.hide == hide)
-                .map(Term::shown)
-                .collect::<Vec<_>>()
-                .join(", ")
+        let list = |terms: &mut dyn Iterator<Item = &Term>| {
+            terms.map(Term::shown).collect::<Vec<_>>().join(", ")
         };
-        match (list(false), list(true)) {
-            (show, hide) if hide.is_empty() => format!("only {show}"),
-            (show, hide) if show.is_empty() => format!("all · hide {hide}"),
-            (show, hide) => format!("only {show} · hide {hide}"),
+        let field = |k: Kind| if k.person() { Some(k) } else { None };
+        let mut fields: Vec<Option<Kind>> = Vec::new();
+        for t in self.terms.iter().filter(|t| !t.hide) {
+            if !fields.contains(&field(t.kind)) {
+                fields.push(field(t.kind));
+            }
         }
+        fields.sort();
+        let mut parts: Vec<String> = fields
+            .iter()
+            .map(|f| {
+                let mut of = (self.terms.iter()).filter(|t| !t.hide && field(t.kind) == *f);
+                format!("only {}", list(&mut of))
+            })
+            .collect();
+        if parts.is_empty() {
+            parts.push("all".to_owned());
+        }
+        let hide = list(&mut self.terms.iter().filter(|t| t.hide));
+        if !hide.is_empty() {
+            parts.push(format!("hide {hide}"));
+        }
+        parts.join(" · ")
     }
 
     /// The words that name no repo in `known`, as [`Scope::describe`]
-    /// shows them: most likely a typo. None while nothing is known.
+    /// shows them: most likely a typo. None while nothing is known. A
+    /// person is never one: the cache does not know every login.
     pub fn unknown(&self, known: &[String]) -> Vec<String> {
         if known.is_empty() {
             return Vec::new();
         }
         self.terms
             .iter()
+            .filter(|t| !t.kind.person())
             .filter(|t| !known.iter().any(|r| t.names(r)))
             .map(Term::shown)
             .collect()
@@ -336,12 +698,12 @@ impl Scope {
     }
 }
 
-/// How many rows a view shows per repo before the scope, so the picker
-/// can count any scope at once, as the user types it.
+/// How many rows a view shows per repo and author before the scope, so
+/// the picker can count any scope at once, as the user types it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tally {
-    /// Rows under the view's `/` filter, per `owner/name`.
-    repos: BTreeMap<String, usize>,
+    /// Rows under the view's `/` filter: repo, author, kind.
+    rows: BTreeMap<(String, Option<String>, &'static str), usize>,
     /// The full repos the `/` filter asks for: a scope that leaves one
     /// out does not apply ([`Scope::asked_outside`]).
     asked: Vec<String>,
@@ -350,37 +712,45 @@ pub struct Tally {
 impl Tally {
     pub fn new(asked: impl IntoIterator<Item = String>) -> Self {
         Self {
-            repos: BTreeMap::new(),
+            rows: BTreeMap::new(),
             asked: asked.into_iter().collect(),
         }
     }
 
     /// One row of `full_name`.
-    pub fn add(&mut self, full_name: &str) {
-        match self.repos.get_mut(full_name) {
-            Some(n) => *n += 1,
-            None => {
-                self.repos.insert(full_name.to_owned(), 1);
-            }
-        }
+    pub fn add(&mut self, full_name: &str, who: Who<'_>) {
+        let key = (
+            full_name.to_owned(),
+            who.author.map(str::to_owned),
+            who.kind.as_str(),
+        );
+        *self.rows.entry(key).or_default() += 1;
     }
 
     /// The repos it counted rows of, by name.
     pub fn repos(&self) -> impl Iterator<Item = &str> {
-        self.repos.keys().map(String::as_str)
+        let mut last = None;
+        self.rows
+            .keys()
+            .map(|(repo, ..)| repo.as_str())
+            .filter(move |repo| last.replace(*repo) != Some(*repo))
     }
 
     /// The rows the view shows with `scope` (`None`: no scope), and the
     /// rows the scope leaves out.
     pub fn counts(&self, scope: Option<&Scope>) -> (usize, usize) {
         let scope = scope.filter(|s| self.asked.iter().all(|r| s.holds(r)));
-        self.repos.iter().fold((0, 0), |(held, out), (repo, n)| {
-            if scope.is_none_or(|s| s.holds(repo)) {
-                (held + n, out)
-            } else {
-                (held, out + n)
-            }
-        })
+        self.rows
+            .iter()
+            .fold((0, 0), |(held, out), ((repo, author, kind), n)| {
+                let kind = AuthorKind::parse(kind).unwrap_or(AuthorKind::Unknown);
+                let who = Who::author(author.as_deref(), kind);
+                if scope.is_none_or(|s| s.holds(repo) && s.holds_who(People::PRS, who)) {
+                    (held + n, out)
+                } else {
+                    (held, out + n)
+                }
+            })
     }
 }
 
@@ -399,11 +769,17 @@ pub struct Suggestion {
 /// before its repos at the same rank; ranked whole, start (of the full or
 /// the short name), then part. A word with `/` names only repos. A bare
 /// org goes in as `owner/*`, so it reads as "all of it".
-pub fn suggest(word: &str, known: &[String]) -> Vec<Suggestion> {
+///
+/// `logins` complete `@`, `author:` and `actor:`, in their own order at
+/// the same rank.
+pub fn suggest(word: &str, known: &[String], logins: &[String]) -> Vec<Suggestion> {
     let (sign, body) = match word.strip_prefix(['-', '!']) {
         Some(body) => ("-", body),
         None => ("", word),
     };
+    if let Some(people) = suggest_people(sign, body, logins) {
+        return people;
+    }
     let (field, rest) = match body.split_once(':') {
         Some(("repo", v)) => (Some(Kind::Repo), v),
         Some(("org", v)) => (Some(Kind::Org), v),
@@ -416,7 +792,7 @@ pub fn suggest(word: &str, known: &[String]) -> Vec<Suggestion> {
         match field {
             Some(Kind::Repo) => "repo:",
             Some(Kind::Org) => "org:",
-            None => "",
+            _ => "",
         },
         if before.is_empty() { "" } else { "|" }
     );
@@ -545,6 +921,83 @@ pub fn suggest(word: &str, known: &[String]) -> Vec<Suggestion> {
     // Stable: each kind stays in the order of `known`.
     out.sort_by_key(|(tier, kind, _)| (*tier, *kind));
     out.into_iter().map(|(_, _, s)| s).collect()
+}
+
+/// The people for a word that asks for one; `None` for any other word.
+fn suggest_people(sign: &str, body: &str, logins: &[String]) -> Option<Vec<Suggestion>> {
+    let (field, rest) = match body.split_once(':') {
+        Some((field @ ("author" | "actor" | "author-kind"), rest)) => (format!("{field}:"), rest),
+        Some(_) => return None,
+        None => match body.strip_prefix('@') {
+            Some(rest) if !rest.contains('/') => ("@".to_owned(), rest),
+            _ => return None,
+        },
+    };
+    let (before, typed) = rest.rsplit_once('|').map_or(("", rest), |(b, t)| (b, t));
+    let bar = if before.is_empty() { "" } else { "|" };
+    let hide = if sign.is_empty() { "" } else { "hide " };
+    let mut needle = typed.trim_start_matches('@').to_lowercase();
+    // REST's suffix, whole or half typed: the names below have none.
+    if let Some(at) = needle.rfind('[')
+        && "[bot]".starts_with(&needle[at..])
+    {
+        needle.truncate(at);
+    }
+    let made = |value: &str, what: &str| Suggestion {
+        word: format!("{sign}{field}{before}{bar}{value}"),
+        what: format!("{hide}{what}"),
+    };
+    if field == "author-kind:" {
+        let kinds = filter::AUTHOR_KIND.iter();
+        return Some(
+            kinds
+                .filter(|k| k.starts_with(&needle))
+                .map(|k| made(k, "kind of account"))
+                .collect(),
+        );
+    }
+    if needle.is_empty() {
+        return Some(Vec::new());
+    }
+    // In lower case: case matters in a login with an upper-case letter,
+    // and GitHub's logins do not care. Without REST's `[bot]`: GraphQL
+    // gives the same app with no suffix, and the part matches both.
+    let mut names: Vec<String> = Vec::new();
+    for l in logins.iter().filter(|l| login_text(l)) {
+        let low = l.to_lowercase();
+        let name = low.strip_suffix("[bot]").unwrap_or(&low);
+        if !name.is_empty() && !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    }
+    let mut out: Vec<(u8, &String)> = names
+        .iter()
+        .filter_map(|name| {
+            let tier = if *name == needle {
+                0
+            } else if name.starts_with(&needle) {
+                1
+            } else if name.contains(&needle) {
+                2
+            } else {
+                return None;
+            };
+            Some((tier, name))
+        })
+        .collect();
+    out.sort_by_key(|(tier, _)| *tier);
+    Some(
+        out.into_iter()
+            .map(|(_, name)| {
+                // A login is a part: `@lena` is `lena-s` too.
+                let n = names.iter().filter(|m| m.contains(name.as_str())).count();
+                match n {
+                    1 => made(name, "person"),
+                    n => made(name, &format!("{n} people")),
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Whether `name` can name a scope: one word that `:scope` cannot read as
@@ -766,7 +1219,7 @@ mod tests {
             "awlab-io/*",
             "awlab-io/",
             "org:awlab-io",
-            "@awlab-io",
+            "org:@awlab-io",
         ] {
             let s = scope(org);
             assert!(s.holds("awlab-io/web") && !s.holds("other/web"), "{org}");
@@ -836,21 +1289,207 @@ mod tests {
             "  ",
             "-",
             "repo:",
-            "author:me",
+            "author:",
+            "@",
+            "-@|",
+            "@lena!",
+            "author:a/b",
+            "actor:[x y]",
             "-label:x",
-            "@me",
             "is:open",
             "a b/c!",
         ] {
             let err = Scope::parse(None, bad).unwrap_err();
             assert!(err.contains("owner/name"), "{bad:?}: {err}");
         }
-        let err = Scope::parse(None, "org:org author:me").unwrap_err();
+        let err = |line: &str| Scope::parse(None, line).unwrap_err();
         assert_eq!(
-            err,
-            "`author:me` picks PRs, not repos: type owner/name, an org, or -owner/name to hide one"
+            err("org:org is:open"),
+            "a scope takes no `is:`: type owner/name, an org, @login, or - before one to hide it"
         );
+        assert_eq!(
+            err("author-kind:app"),
+            "unknown `author-kind:app`; use author-kind:bot|user"
+        );
+        for (me, said) in [
+            ("@me", "@me"),
+            ("author:me", "author:me"),
+            ("-actor:@Me", "actor:Me"),
+            ("author:lena|me", "author:me"),
+        ] {
+            assert_eq!(
+                err(&format!("org:org {me}")),
+                format!("`{said}` is you: type your login, as `@login`")
+            );
+        }
+        assert!(
+            Scope::parse(None, "author:mena").is_ok(),
+            "a part of a name"
+        );
+        // One word names repos or people, never both.
+        for mixed in ["acme|@lena", "@acme/api|@lena", "repo:api|@lena"] {
+            assert!(Scope::parse(None, mixed).is_err(), "{mixed}");
+        }
         assert!(Scope::parse(None, "org:a/b").unwrap_err().contains("a/b"));
+    }
+
+    fn pr_by<'a>(login: Option<&'a str>, kind: AuthorKind) -> Who<'a> {
+        Who::author(login, kind)
+    }
+
+    /// NEX-320: people words are the `/` filter's, in a scope: a part of
+    /// the login, smart case, `|` is OR, `-` hides. They never decide
+    /// about a repo.
+    #[test]
+    fn people_words_match_as_the_filter_does() {
+        use AuthorKind::{Bot, Unknown, User};
+        let holds = |line: &str, login: &str, kind| {
+            scope(line).holds_who(People::PRS, pr_by(Some(login), kind))
+        };
+        assert!(holds("@lena", "Lena-S", User) && !holds("@lena", "sam", User));
+        assert!(!holds("-@lena", "lena-s", User) && holds("-@lena", "sam", User));
+        assert!(!holds("@Lena", "lena-s", User), "smart case");
+        assert!(holds("@Lena", "Lena-S", User));
+        assert!(holds("author:lena|sam", "sam", User));
+        // Words of one field add up; a hide always wins.
+        assert!(holds("@lena @sam", "sam", User));
+        assert!(!holds("@sam -@sam", "sam", User));
+        assert!(!holds("@dependa -author-kind:bot", "dependabot", Bot));
+        // Each field must hold.
+        assert!(!holds("@lena author-kind:bot", "lena", User));
+        assert!(!holds("@lena author:sam", "lena", User));
+        // The kind is what GitHub said, never the login's shape.
+        assert!(holds("author-kind:user", "renovate-bot", User));
+        assert!(!holds("-author-kind:bot", "copilot", Bot));
+        // `@owner/name` is a repo; a person decides about no repo.
+        assert!(scope("@acme/api").holds("acme/api"));
+        for people in ["@lena", "-@lena", "-author-kind:bot", "actor:x"] {
+            assert!(scope(people).holds("acme/api"), "{people}");
+        }
+        let both = scope("acme -author-kind:bot");
+        assert!(both.holds("acme/api") && !both.holds("cli/cli"));
+        assert!(!both.holds_who(People::PRS, pr_by(Some("x"), Bot)));
+        // A deleted account is GitHub's `ghost` user.
+        assert!(holds("@ghost author-kind:user", "ghost", User));
+        assert!(holds("-author-kind:bot", "ghost", Unknown));
+    }
+
+    /// NEX-320: what is not known is not hidden by a hide, and not shown
+    /// by a show: a hide of bots keeps a row whose kind ngt did not read.
+    #[test]
+    fn an_unknown_author_or_kind_is_never_claimed() {
+        use AuthorKind::Unknown;
+        let unknown = Who {
+            author: None,
+            actor: None,
+            kind: Unknown,
+        };
+        for people in [People::PRS, People::EVENTS, People::LANDED] {
+            for hide in ["-@lena", "-author:lena", "-actor:lena"] {
+                assert!(scope(hide).holds_who(people, unknown), "{hide}");
+            }
+            for kind in ["bot", "user"] {
+                assert!(scope(&format!("-author-kind:{kind}")).holds_who(people, unknown));
+                assert!(!scope(&format!("author-kind:{kind}")).holds_who(people, unknown));
+            }
+            assert!(!scope("@lena").holds_who(people, unknown));
+        }
+        // With a known login and an unknown kind, each term asks its own.
+        let typed = pr_by(Some("lena"), Unknown);
+        assert!(scope("@lena -author-kind:bot").holds_who(People::PRS, typed));
+        assert!(!scope("@lena author-kind:user").holds_who(People::PRS, typed));
+    }
+
+    /// NEX-320: a term a view has no field for does not apply there, and
+    /// is named; `@login` is the view's own person.
+    #[test]
+    fn a_term_applies_only_where_the_view_has_its_field() {
+        let s = scope("acme author:lena -actor:sam @kim -author-kind:bot|user");
+        assert_eq!(s.not_here(People::PRS), ["-actor:sam"]);
+        assert_eq!(s.not_here(People::EVENTS), ["author:lena"]);
+        assert!(s.not_here(People::LANDED).is_empty());
+        assert_eq!(
+            s.not_here(People::NONE),
+            [
+                "author:lena",
+                "-actor:sam",
+                "@kim",
+                "-author-kind:bot",
+                "-author-kind:user"
+            ]
+        );
+        let sam = Who {
+            author: Some("lena"),
+            actor: Some("sam"),
+            kind: AuthorKind::Unknown,
+        };
+        assert!(scope("@lena").holds_who(People::LANDED, sam));
+        assert!(scope("@sam").holds_who(People::EVENTS, sam));
+        assert!(!scope("-actor:sam").holds_who(People::LANDED, sam));
+        assert!(scope("-actor:sam").holds_who(People::PRS, sam), "no actor");
+        assert!(scope("author:kim").holds_who(People::EVENTS, sam));
+        assert!(scope("-@lena -author-kind:bot").holds_who(People::NONE, sam));
+    }
+
+    /// NEX-320: a people word is kept and said as it reads back: `@lena`
+    /// never turns into the org `lena`.
+    #[test]
+    fn a_people_word_is_kept_as_it_reads_back() {
+        for (typed, kept) in [
+            ("@lena", "@lena"),
+            ("!@lena|@sam", "-@lena|sam"),
+            ("author:@Lena", "author:Lena"),
+            ("+actor:sam", "actor:sam"),
+            ("-author-kind:bot", "-author-kind:bot"),
+            ("@dependabot[bot]", "@dependabot[bot]"),
+        ] {
+            let s = scope(typed);
+            assert_eq!(s.filter(), kept, "{typed}");
+            assert!(scope(s.filter()).same_as(&s), "{typed}");
+        }
+        assert_eq!(
+            scope("acme @lena @sam cli/cli author-kind:user -@kim -acme/x").describe(),
+            "only acme/*, cli/cli · only @lena, @sam · only author-kind:user \
+             · hide @kim, acme/x"
+        );
+        assert_eq!(scope("-@kim").describe(), "all · hide @kim");
+        assert!(scope("@nobody acme").unknown(&known()).is_empty());
+        assert!(matches!(
+            choose("@nobody", &[], &known()),
+            Ok(Choice::On(_))
+        ));
+    }
+
+    /// NEX-320: people complete from the logins the cache knows.
+    #[test]
+    fn suggest_completes_people() {
+        let logins = ["Lena-S", "sam", "dependabot[bot]", "bad login"].map(String::from);
+        let words = |w: &str| -> Vec<String> {
+            let found = suggest(w, &known(), &logins);
+            found.into_iter().map(|s| s.word).collect()
+        };
+        assert_eq!(words("@le"), ["@lena-s"]);
+        // REST's suffix goes: the part matches both forms.
+        assert_eq!(words("-author:sam|depen"), ["-author:sam|dependabot"]);
+        for typed in ["depen[", "depen[b", "dependabot[bot", "dependabot[bot]"] {
+            assert_eq!(words(&format!("@{typed}")), ["@dependabot"], "{typed}");
+        }
+        assert!(words("@[bot]").is_empty() && words("@[b").is_empty());
+        assert!(words("@depen[x").is_empty(), "no suffix");
+        assert_eq!(words("actor:sa"), ["actor:sam"]);
+        assert_eq!(
+            words("author-kind:"),
+            ["author-kind:bot", "author-kind:user"]
+        );
+        assert!(words("@").is_empty() && words("@bad").is_empty());
+        assert_eq!(words("@acme/d"), ["acme/dotfiles"], "a repo, as before");
+        assert_eq!(suggest("-@sam", &known(), &logins)[0].what, "hide person");
+        // A login is a part: the word takes every one that holds it.
+        let more = ["lena", "Lena-S", "dependabot", "dependabot[bot]"].map(String::from);
+        let what = |w: &str| suggest(w, &known(), &more)[0].what.clone();
+        assert_eq!(what("-@lena"), "hide 2 people");
+        assert_eq!(what("@lena-s"), "person");
+        assert_eq!(what("@dependabot"), "person", "one app, two forms");
     }
 
     #[test]
@@ -886,7 +1525,7 @@ mod tests {
     fn suggest_completes_orgs_then_repos() {
         let known = known();
         let words = |w: &str| {
-            suggest(w, &known)
+            suggest(w, &known, &[])
                 .into_iter()
                 .map(|s| s.word)
                 .collect::<Vec<_>>()
@@ -905,33 +1544,36 @@ mod tests {
         assert_eq!(words("org:aw"), ["org:awlab-io"]);
         assert_eq!(words("repo:cli/cli|aw"), ["repo:cli/cli|awlab-io/app"]);
         assert!(words("").is_empty() && words("-").is_empty() && words("author:x").is_empty());
-        let org = &suggest("acme", &known)[0];
+        let org = &suggest("acme", &known, &[])[0];
         assert_eq!(
             (org.word.as_str(), org.what.as_str()),
             ("acme/*", "org · 3 repos")
         );
-        assert_eq!(suggest("-cli/", &known)[0].what, "hide repo");
+        assert_eq!(suggest("-cli/", &known, &[])[0].what, "hide repo");
         assert_eq!(words("!dot"), ["-acme/dotfiles"]);
         // A typo: the names an edit or two away.
         assert_eq!(words("awalb-io"), ["awlab-io/*"]);
         assert_eq!(words("awlab-io/apq"), ["awlab-io/app"]);
         assert_eq!(words("dotfils"), ["acme/dotfiles"]);
         assert!(words("zzzzzz").is_empty());
-        assert_eq!(suggest("acmr", &known)[0].what, "org · did you mean it?");
+        assert_eq!(
+            suggest("acmr", &known, &[])[0].what,
+            "org · did you mean it?"
+        );
     }
 
     #[test]
     fn a_tally_counts_any_scope() {
         let mut tally = Tally::new([]);
         for repo in ["acme/api", "acme/api", "acme/dotfiles", "cli/cli"] {
-            tally.add(repo);
+            tally.add(repo, Who::author(None, AuthorKind::Unknown));
         }
         assert_eq!(tally.counts(None), (4, 0));
         assert_eq!(tally.counts(Some(&scope("acme"))), (3, 1));
         assert_eq!(tally.counts(Some(&scope("-acme/api"))), (2, 2));
         // The `/` filter asks for a repo outside: the scope does not apply.
         let mut asked = Tally::new(["cli/cli".to_owned()]);
-        asked.add("cli/cli");
+        asked.add("cli/cli", Who::author(None, AuthorKind::Unknown));
         assert_eq!(asked.counts(Some(&scope("acme"))), (1, 0));
     }
 
@@ -964,7 +1606,7 @@ mod tests {
         let typed = Active::of(Some(&Saved::Typed("repo:a/b".into())), &named);
         assert!(typed.holds("a/b") && !typed.holds("a/c"));
         assert!(matches!(
-            Active::of(Some(&Saved::Typed("author:x".into())), &named),
+            Active::of(Some(&Saved::Typed("is:x".into())), &named),
             Active::Broken { .. }
         ));
         assert_eq!(on.scope().unwrap().saved(), Saved::Named("work".into()));
@@ -988,7 +1630,7 @@ mod tests {
             choose("wrok").unwrap_err(),
             "no scope or org `wrok`; scopes: work"
         );
-        assert!(choose("org:acme author:x").is_err());
+        assert!(choose("org:acme is:x").is_err());
         // The words of a named scope choose it, by its name.
         assert!(matches!(choose("org/*"), Ok(Choice::On(s)) if s.name() == Some("work")));
         // Nothing known yet: the word is taken as an org.

@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::filter::Facets;
 use ngt_core::prefs::Prefs;
+use ngt_core::scope::{People, Who};
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
 use ngt_core::sort::{By, Order};
 use ngt_core::web::Page;
@@ -478,7 +479,7 @@ impl PrListView {
             Some(f) => self.scope.under(f),
             None => self.scope.scope(),
         };
-        let held = |p: &PrSummary| scope.is_none_or(|s| s.holds(&p.pr_ref.full_name));
+        let held = |p: &PrSummary| scope.is_none_or(|s| s.holds_pr(p));
         let mut drafts = 0;
         let mut outside = 0;
         self.shown = self
@@ -1053,17 +1054,11 @@ impl PrListView {
     /// `2 PRs outside scope work · S changes the scope`: under the rows
     /// while the scope hides some (NEX-321), so a hidden PR is never
     /// silent.
-    fn outside_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
-        let label = self.scope_label()?;
-        let t = ctx.theme;
-        Some(Line::from(vec![
-            Span::styled(
-                format!(" {} outside scope {label} · ", count(self.outside, "PR")),
-                t.muted,
-            ),
-            Span::styled("S", t.key),
-            Span::styled(" changes the scope", t.muted),
-        ]))
+    fn outside_line(&self, cols: usize, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let hidden = self
+            .scope_label()
+            .map(|label| format!("{} outside scope {label}", count(self.outside, "PR")));
+        super::scope_line(" ", hidden, self.tab_scope(), People::PRS, cols, ctx.theme)
     }
 
     /// What section `i`'s tab says of its size (NEX-405). The one on
@@ -1315,7 +1310,7 @@ impl Size {
 }
 
 /// Each section's tab size from its stored size, under `scope`: the PRs
-/// of the repos it holds (NEX-321). A section the session has not sized
+/// it holds (NEX-321). A section the session has not sized
 /// is not known.
 fn counts(
     sections: &[Section],
@@ -1328,12 +1323,8 @@ fn counts(
             let Some(size) = sizes.iter().find(|z| z.key == s.key) else {
                 return Size::Unknown;
             };
-            let held = size
-                .repos
-                .iter()
-                .filter(|(repo, _)| scope.is_none_or(|s| s.holds(repo)))
-                .map(|(_, n)| n)
-                .sum();
+            let rows = size.rows_of.iter().filter(|r| r.held(scope));
+            let held = rows.map(|r| r.n).sum();
             Size::of(size.sync.as_ref(), size.rows(), held, scope.is_some())
         })
         .collect()
@@ -1569,7 +1560,7 @@ impl Component for PrListView {
             if filter.is_some_and(|f| !f.matches(p, now)) || (self.hide_drafts && p.is_draft) {
                 continue;
             }
-            tally.add(&p.pr_ref.full_name);
+            tally.add(&p.pr_ref.full_name, Who::of_pr(p));
         }
         Some(tally)
     }
@@ -2036,7 +2027,7 @@ impl Component for PrListView {
                 None if within.is_empty() => form::says("No PR to show", &[], t),
                 None => form::says(&format!("No PR{within}"), &[], t),
             }];
-            if let Some(line) = self.outside_line(ctx) {
+            if let Some(line) = self.outside_line(usize::MAX, ctx) {
                 let mut spans = vec![Span::raw("  ")];
                 spans.extend(line.spans);
                 lines.push(Line::from(spans));
@@ -2069,7 +2060,7 @@ impl Component for PrListView {
         if let Some((pane, pr)) = pane {
             self.preview.render(frame, pane, pr, ctx);
         }
-        let outside = self.outside_line(ctx);
+        let outside = self.outside_line(usize::from(body.width), ctx);
         let [head, rows, below] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),

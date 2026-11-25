@@ -1455,9 +1455,13 @@ async fn section_sizes_count_the_rows_the_list_reads_per_repo() {
     let sizes = cache.section_sizes(keys.clone(), 100).await.unwrap();
     let got: Vec<_> = sizes
         .iter()
-        .map(|z| (z.key.as_str(), z.repos.clone(), z.rows()))
+        .map(|z| (z.key.as_str(), z.rows_of.clone(), z.rows()))
         .collect();
-    let repo = |n: u64, rows: usize| (format!("org/repo{n}"), rows);
+    let repo = |n: u64, rows: usize| crate::scope::RowsOf {
+        author: Some("octocat".into()),
+        kind: ngt_proto::AuthorKind::User,
+        ..crate::scope::RowsOf::of_repo(format!("org/repo{n}"), rows)
+    };
     assert_eq!(
         got,
         [
@@ -1474,7 +1478,7 @@ async fn section_sizes_count_the_rows_the_list_reads_per_repo() {
     );
     // At the list's limit, only the rows the list reads: the newest two.
     let sizes = cache.section_sizes(vec!["a".into()], 2).await.unwrap();
-    assert_eq!(sizes[0].repos, [repo(1, 1), repo(2, 1)]);
+    assert_eq!(sizes[0].rows_of, [repo(1, 1), repo(2, 1)]);
 }
 
 #[tokio::test]
@@ -6107,6 +6111,211 @@ mod events {
         }
     }
 
+    /// NEX-320: the rows, the counts, the heatmap and the new ones of a
+    /// feed follow the scope's people in SQL, as `Scope::holds_who` and
+    /// the `/` filter decide about its rows. What they hide is counted,
+    /// and a hidden new event stops its repo's mark.
+    #[tokio::test]
+    async fn the_feed_follows_the_scopes_people() {
+        use crate::scope::{People, Scope, Who};
+        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        let dir = Dir::new("activity-people");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let who = [
+            (Some("lena"), User),
+            (Some("Lena-S"), Unknown),
+            (Some("dependabot[bot]"), Bot),
+            (None, Unknown),
+            (Some("ghost"), User),
+            (Some("renovate-bot"), User),
+        ];
+        let events = (1..=12)
+            .map(|i| {
+                let (login, kind) = who[i as usize % who.len()];
+                let mut e = ev(i, NOW - 100 + i as i64);
+                e.actor_login = login.map(Into::into);
+                e.actor_db_id = login.map(|_| i);
+                e.actor_kind = kind;
+                if i == 7 {
+                    e.kind = "branch_creation".into();
+                }
+                e
+            })
+            .rev()
+            .collect();
+        cache
+            .record_repo_events(run(events, "E", Some(0)), NOW, NOW)
+            .await
+            .unwrap();
+        let read = async |people: Option<&str>| {
+            let window = Window {
+                since_ms: Some(NOW - 1_000),
+                after: None,
+                marks: [(1, 6)].into(),
+                now_ms: NOW,
+                people: people.map(|f| std::sync::Arc::new(Scope::parse(None, f).unwrap())),
+            };
+            let f = crate::events::Filter::default();
+            cache.event_feed(f, window, vec![1]).await.unwrap()
+        };
+        let all = read(None).await;
+        assert_eq!((all.total, all.hidden, all.events_outside), (11, 1, 0));
+        assert!(all.hid.is_empty());
+        let who_of = |r: &crate::events::FeedRow| -> (Option<String>, ngt_proto::AuthorKind) {
+            (r.event.actor_login.clone(), r.event.actor_kind)
+        };
+        for filter in [
+            "@lena",
+            "-@lena",
+            "@Lena",
+            "-@Lena",
+            "actor:lena|ghost",
+            "@lena @ghost",
+            "@lena -@lena-s",
+            "author-kind:bot",
+            "-author-kind:bot",
+            "author-kind:user",
+            "-author-kind:bot|user",
+            "@bot -author-kind:bot",
+            "@nobody",
+            // The repo terms are the world's, `author:` is no field here.
+            "other/repo author:lena",
+        ] {
+            let scope = Scope::parse(None, filter).unwrap();
+            let held = |r: &crate::events::FeedRow| {
+                let (login, kind) = who_of(r);
+                let who = Who {
+                    author: None,
+                    actor: login.as_deref(),
+                    kind,
+                };
+                scope.holds_who(People::EVENTS, who)
+            };
+            let feed = read(Some(filter)).await;
+            let want: Vec<_> = all.rows.iter().filter(|r| held(r)).cloned().collect();
+            assert_eq!(feed.rows, want, "{filter}");
+            assert_eq!(feed.total, want.len() as u64, "{filter}");
+            assert_eq!(feed.total + feed.events_outside, all.total, "{filter}");
+            let new = want.iter().filter(|r| r.new).count() as u64;
+            assert_eq!(feed.new_count, new, "{filter}");
+            let heat: u32 = feed.heat.hours.iter().flatten().sum();
+            assert_eq!(u64::from(heat), feed.total, "{filter}: the heatmap");
+            let first_hidden = all.rows.iter().filter(|r| r.new && !held(r));
+            assert_eq!(
+                feed.hid.get(&1).copied(),
+                first_hidden.map(|r| r.seq).min(),
+                "{filter}: the mark stops there"
+            );
+            // The same rows as `/` with the same terms, but a hide keeps
+            // what is not known: `/` leaves it out of both sides.
+            let query = crate::filter::Query::<crate::events::FeedRow>::parse(filter);
+            if filter != "@lena @ghost"
+                && let Ok(q) = query
+            {
+                let found = all.rows.iter().filter(|r| q.matches(r, NOW));
+                let unknown = all.rows.iter().filter(|r| {
+                    filter.contains("-author-kind") && r.event.actor_kind == Unknown && held(r)
+                });
+                let mut both: Vec<_> = found.chain(unknown).map(|r| r.seq).collect();
+                both.sort_unstable();
+                both.dedup();
+                let mut rows: Vec<_> = feed.rows.iter().map(|r| r.seq).collect();
+                rows.sort_unstable();
+                assert_eq!(rows, both, "{filter}: as the filter");
+            }
+        }
+    }
+
+    /// Second review of #752: a saved mark has no window and no `--type`.
+    /// The people hold it while they hide an event after it, also one
+    /// older than the window; `--type` alone, a kind hidden by default and
+    /// an event before the mark do not.
+    #[tokio::test]
+    async fn the_people_hold_a_mark_past_the_window() {
+        use crate::events::Filter;
+        let dir = Dir::new("activity-held");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let by = |id: u64, at: i64, who: &str, kind: &str| {
+            let mut e = ev(id, at);
+            e.actor_login = Some(who.into());
+            e.kind = kind.into();
+            e
+        };
+        // Insertion order is time's: seq 1 to 4.
+        for e in [
+            by(1, NOW - 600, "lena", "push"),
+            by(2, NOW - 500, "lena", "force_push"),
+            by(3, NOW - 20, "kim", "branch_creation"),
+            by(4, NOW - 10, "sam", "push"),
+        ] {
+            cache
+                .record_repo_events(run(vec![e], "E", Some(0)), NOW, NOW)
+                .await
+                .unwrap();
+        }
+        let read = async |people: Option<&str>, mark: i64, kinds: &[&str]| {
+            let window = Window {
+                // Lena's events are older.
+                since_ms: Some(NOW - 100),
+                marks: [(1, mark)].into(),
+                now_ms: NOW,
+                people: people
+                    .map(|f| std::sync::Arc::new(crate::scope::Scope::parse(None, f).unwrap())),
+                ..Window::default()
+            };
+            let filter = Filter {
+                kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),
+                ..Filter::default()
+            };
+            let f = cache.event_feed(filter, window, vec![1]).await.unwrap();
+            (f.held, f.hid.len(), f.events_outside, f.new_count)
+        };
+        assert_eq!(read(Some("-@lena"), 0, &[]).await, (true, 0, 0, 1));
+        assert_eq!(read(Some("-@lena"), 1, &[]).await, (true, 0, 0, 1));
+        assert_eq!(
+            read(Some("-@lena"), 1, &["push"]).await,
+            (true, 0, 0, 1),
+            "whatever the type"
+        );
+        assert_eq!(
+            read(Some("-@lena"), 2, &[]).await,
+            (false, 0, 0, 1),
+            "both before the mark"
+        );
+        assert_eq!(
+            read(Some("-@kim"), 0, &[]).await,
+            (false, 0, 0, 1),
+            "a kind hidden by default"
+        );
+        assert!(read(Some("-@sam"), 0, &[]).await.0);
+        assert_eq!(
+            read(Some("-@nobody"), 0, &["force_push"]).await,
+            (false, 1, 0, 0),
+            "the type alone hid sam's push"
+        );
+        assert!(!read(None, 0, &[]).await.0);
+        // Another repo's world: not its marks.
+        let window = Window {
+            since_ms: Some(NOW - 100),
+            marks: [(1, 0)].into(),
+            now_ms: NOW,
+            people: Some(std::sync::Arc::new(
+                crate::scope::Scope::parse(None, "-@lena").unwrap(),
+            )),
+            ..Window::default()
+        };
+        let f = cache.event_feed(Filter::default(), window, vec![2]).await;
+        assert!(!f.unwrap().held);
+    }
+
     /// NEX-376: the actor's kind round-trips in the feed and the agent's
     /// page: a bot, a person, and not known (a type ngt does not know, or
     /// no actor: a kind with no actor is stored as not known). The schema
@@ -6149,6 +6358,7 @@ mod events {
             after: None,
             marks: [(1, 0)].into(),
             now_ms: NOW,
+            people: None,
         };
         let feed = cache
             .event_feed(crate::events::Filter::default(), window, vec![1])
@@ -6223,6 +6433,7 @@ mod events {
             after: None,
             marks: [(1, 0), (2, 0)].into(),
             now_ms: NOW,
+            people: None,
         };
         let keys = |f: &crate::events::Feed| -> Vec<String> {
             f.rows.iter().map(|r| r.event.key.clone()).collect()
@@ -6294,6 +6505,7 @@ mod events {
             after: None,
             marks: Default::default(),
             now_ms: NOW,
+            people: None,
         };
         let feed = cache
             .event_feed(Filter::default(), window.clone(), vec![1])
@@ -6349,6 +6561,7 @@ mod events {
             after: None,
             marks: [(1, 0), (2, 0)].into(),
             now_ms: 0,
+            people: None,
         };
         let first = cache
             .event_feed(Filter::default(), window.clone(), vec![1])
@@ -6415,8 +6628,12 @@ mod events {
             )
             .await
             .unwrap();
+        let scope = crate::scope::Scope::parse(None, "@lena -author-kind:bot").unwrap();
+        let (people, args) = read::feed_people(Some(&scope));
+        assert_eq!(args, ["lena", "bot"]);
+        let n = 9 + args.len();
         let plans = cache
-            .read(|conn| {
+            .read(move |conn| {
                 let plan = |sql: &str, n: usize| -> Vec<String> {
                     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
                     let values: Vec<Option<i64>> = vec![None; n];
@@ -6428,13 +6645,32 @@ mod events {
                     .collect()
                 };
                 Ok(vec![
-                    ("rows", plan(&read::feed_rows_sql(), 9)),
-                    ("counts", plan(&read::feed_counts_sql(), 9)),
+                    ("rows", plan(&read::feed_rows_sql("1"), 9)),
+                    ("counts", plan(&read::feed_counts_sql("1"), 9)),
+                    // NEX-320: the scope's people keep the plans.
+                    ("people's rows", plan(&read::feed_rows_sql(&people), n)),
+                    ("people's counts", plan(&read::feed_counts_sql(&people), n)),
+                    ("held", plan(&read::feed_held_sql(&people), n)),
                 ])
             })
             .await
             .unwrap();
         for (name, plan) in plans {
+            // No window: from the lowest mark on, by `seq`.
+            if name == "held" {
+                assert!(
+                    plan.iter().any(|l| l.contains("events_seq (seq>?)")),
+                    "{plan:?}"
+                );
+                continue;
+            }
+            // The people are asked in a subquery SQLite keeps apart, so
+            // once per row.
+            assert_eq!(
+                plan.iter().any(|l| l.starts_with("CO-ROUTINE")),
+                name == "people's counts",
+                "{name}: {plan:?}"
+            );
             assert!(
                 plan.iter()
                     .any(|l| l.starts_with("SEARCH e ") && l.contains("occurred_at_ms>?")),
@@ -7212,6 +7448,7 @@ mod events {
                 after: None,
                 marks: Default::default(),
                 now_ms: 0,
+                people: None,
             };
             async move { cache.event_feed(f, window, vec![1, 2]).await.unwrap() }
         };
@@ -7285,6 +7522,7 @@ mod events {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let three = cache.event_feed(all, window, vec![1, 2, 3]).await.unwrap();
         assert_eq!(
@@ -7343,6 +7581,7 @@ mod events {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let all = Filter {
             limit: crate::events::FEED_LIMIT,
@@ -9785,6 +10024,14 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         .unwrap();
     assert!(scoped.mine.is_empty(), "{:?}", scoped.mine);
     assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 6));
+    // NEX-320: by their author too; the branches stay.
+    let scope = crate::scope::Scope::parse(None, "-@octocat").unwrap();
+    let scoped = cache
+        .ci_board(vec![1, 2], Some(std::sync::Arc::new(scope)), 100, at + 20)
+        .await
+        .unwrap();
+    assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 6));
+    assert_eq!((scoped.red, scoped.branches), (board.red, 1));
 }
 
 /// NEX-32: local search over titles and bodies.
@@ -10680,6 +10927,18 @@ mod search_more {
         // A hidden repo is no ask: the scope applies.
         let not = found("token -repo:org/repo2", scope("org/repo2")).await;
         assert_eq!((not.total, not.outside, not.commits_outside), (0, 2, 1));
+        // NEX-320: people too, PRs by their author.
+        let mine = found("token", scope("@octocat")).await;
+        assert_eq!((mine.total, mine.outside), (3, 0));
+        let none = found("token", scope("-@octocat org/repo1")).await;
+        assert_eq!((none.total, none.outside, none.commits_total), (0, 3, 1));
+        let bots = found("token", scope("author-kind:bot")).await;
+        assert_eq!((bots.total, bots.outside), (0, 3));
+        // The commit's author has no kind: not hidden, and not claimed.
+        let people = found("token", scope("-author-kind:bot")).await;
+        assert_eq!((people.commits_total, people.commits_outside), (1, 0));
+        let people = found("token", scope("author-kind:user")).await;
+        assert_eq!((people.commits_total, people.commits_outside), (0, 1));
         // The limit cuts the rows, never the counts.
         let one = cache
             .search_at("token".into(), 1, now, scope("org/repo1"))
@@ -12066,6 +12325,7 @@ async fn an_old_busy_cache_reads_fast() {
         marks: Default::default(),
         // The heat's four weeks are read with each feed (NEX-263).
         now_ms: NOW,
+        people: None,
     };
     time!(
         "activity, 1 day",
@@ -14541,7 +14801,11 @@ mod flow_rows {
             .issue_tab_sizes(vec!["is:issue mine".into(), "is:issue other".into()])
             .await
             .unwrap();
-        assert_eq!(sizes[0].repos, [("org/repo1".to_owned(), 5)]);
+        let of = &sizes[0].rows_of;
+        assert_eq!(
+            (of.len(), of[0].repo.as_str(), of[0].n),
+            (1, "org/repo1", 5)
+        );
         assert!(sizes[0].sync.as_ref().unwrap().last_synced_at_ms.is_some());
         assert_eq!((sizes[1].rows(), sizes[1].sync.clone()), (0, None));
         // The PR view's Fixes line: the issues whose closing PRs name the
@@ -17100,6 +17364,336 @@ mod flow_rows {
         );
     }
 
+    /// NEX-320: landed's rows, counts, hours, failed and reverted ones and
+    /// CI times follow the scope's people in SQL, by the author the row
+    /// names (its PR's, read with the landing or stored, else the
+    /// commit's) and who landed it. A red main, its releases and Health
+    /// follow the repos alone, whoever the people are.
+    #[tokio::test]
+    async fn landed_follows_the_scopes_people() {
+        use crate::landed::Filter;
+        use crate::scope::{People, Scope, Who};
+        use ngt_proto::AuthorKind::{Bot, User};
+        let main = "refs/heads/main";
+        let event = |id: u64, actor: &str, c: char| {
+            let mut e = ev(id, "pr_merge", main, c);
+            e.actor_login = Some(actor.into());
+            e
+        };
+        let (_dir, cache) = setup(
+            "landed-people",
+            vec![
+                event(10, "lena", 'b'),
+                event(11, "merge-queue[bot]", 'c'),
+                event(12, "lena", 'd'),
+                event(13, "sam", 'e'),
+                event(14, "lena", 'f'),
+            ],
+        )
+        .await;
+        let facts = |login: Option<&str>, kind| {
+            Some(PrFacts {
+                title: "T".into(),
+                author_login: login.map(Into::into),
+                author_kind: kind,
+            })
+        };
+        let mut commits = vec![
+            commit(10, 'b', 0, PrLink::Pr(90), None),
+            commit(11, 'c', 0, PrLink::Pr(91), None),
+            // PR 43 is stored by `octocat`; the landing read no facts.
+            commit(12, 'd', 0, PrLink::Pr(43), None),
+            // A direct push: the commit's author, no kind.
+            commit(13, 'e', 0, PrLink::None, None),
+            commit(14, 'f', 0, PrLink::Unknown, None),
+        ];
+        commits[0].pr_facts = facts(Some("dependabot"), Bot);
+        commits[1].pr_facts = facts(Some("Lena-S"), User);
+        commits[3].author_login = Some("renovate-bot".into());
+        commits[4].author_login = None;
+        // The bot's landing failed: main is red. It reverts Lena's.
+        commits[0].reverts = Some(oid('c'));
+        let runs = vec![
+            run(1, 1, "CI", 'b', "failure", 1),
+            run(2, 1, "CI", 'c', "success", 1),
+            run(3, 1, "CI", 'e', "failure", 1),
+        ];
+        cache
+            .record_landed(landed(commits, &[10, 11, 12, 13, 14], runs), T, T)
+            .await
+            .unwrap();
+        let read = async |people: Option<&str>| {
+            let window = read::Window {
+                since_ms: Some(T - 86_400_000),
+                after: None,
+                marks: [(1, 1)].into(),
+                now_ms: T,
+                people: people.map(|f| std::sync::Arc::new(Scope::parse(None, f).unwrap())),
+            };
+            cache
+                .landed_feed_in(Filter::default(), window, vec![1], true)
+                .await
+                .unwrap()
+        };
+        let all = read(None).await;
+        let by: Vec<_> = all.rows.iter().map(|r| r.author()).collect();
+        assert_eq!(
+            by,
+            [
+                Some("dependabot"),
+                Some("Lena-S"),
+                Some("octocat"),
+                Some("renovate-bot"),
+                None
+            ]
+        );
+        assert_eq!((all.total, all.failed, all.commits_outside), (5, 2, 0));
+        let facts = all.facts.clone().unwrap();
+        assert_eq!(
+            (facts.reverted, facts.took.n, facts.main.red.len()),
+            (1, 3, 1)
+        );
+        for filter in [
+            "@lena",
+            "-@lena",
+            "-@Lena",
+            "author:lena|octo",
+            "actor:lena",
+            "-actor:lena",
+            "-actor:[bot]",
+            "actor:lena -author:dependabot",
+            "author-kind:bot",
+            "-author-kind:bot",
+            "author-kind:user",
+            "@renovate",
+            "@nobody",
+        ] {
+            let scope = Scope::parse(None, filter).unwrap();
+            let held = |r: &crate::landed::LandedRow| {
+                let who = Who {
+                    author: r.author(),
+                    actor: r.actor_login.as_deref(),
+                    kind: r.author_kind(),
+                };
+                scope.holds_who(People::LANDED, who)
+            };
+            let feed = read(Some(filter)).await;
+            let want: Vec<_> = all.rows.iter().filter(|r| held(r)).cloned().collect();
+            assert_eq!(feed.rows, want, "{filter}");
+            assert_eq!(feed.total, want.len() as u64, "{filter}");
+            assert_eq!(feed.total + feed.commits_outside, all.total, "{filter}");
+            let count = |f: &dyn Fn(&crate::landed::LandedRow) -> bool| {
+                want.iter().filter(|r| f(r)).count() as u64
+            };
+            let failed = count(&|r| r.ci == crate::landed::Ci::Fail);
+            assert_eq!(feed.failed, failed, "{filter}");
+            assert_eq!(feed.new_count, count(&|r| r.new), "{filter}");
+            assert_eq!(
+                feed.hid.get(&1).copied(),
+                (all.rows.iter().filter(|r| r.new && !held(r)))
+                    .map(|r| r.mapped_seq)
+                    .min(),
+                "{filter}: the mark stops there"
+            );
+            assert!(
+                feed.looked(|_| true)
+                    .iter()
+                    .all(|(_, upto)| feed.hid.get(&1).is_none_or(|h| upto < h)),
+                "{filter}"
+            );
+            let f = feed.facts.unwrap();
+            let reverted =
+                count(&|r| matches!(r.reverted_by, crate::landed::RevertLink::Commit { .. }));
+            assert_eq!(f.reverted, reverted, "{filter}");
+            let took = count(&|r| r.ci_on.is_none() && r.timing.took_ms.is_some());
+            assert_eq!(f.took.n as u64, took, "{filter}");
+            let hours = f.hours.hours.iter().filter(|h| h.read);
+            let landed: u32 = hours.map(|h| h.landed).sum();
+            assert!(u64::from(landed) <= feed.total, "{filter}");
+            // Never a red main hidden by a person.
+            assert_eq!(
+                (f.main, f.health),
+                (facts.main.clone(), facts.health.clone())
+            );
+            assert_eq!(f.releases, facts.releases, "{filter}");
+            assert_eq!(
+                (f.unsettled, f.unsettled_cut),
+                (facts.unsettled, false),
+                "{filter}: Health's count"
+            );
+        }
+        let empty = read(Some("@nobody")).await;
+        assert_eq!(
+            (empty.total, empty.last_landed_ms),
+            (0, None),
+            "none of theirs"
+        );
+        // Search and `:ci` ask the same of the same rows.
+        let found = |f: &str| {
+            let scope = std::sync::Arc::new(Scope::parse(None, f).unwrap());
+            let cache = cache.clone();
+            async move {
+                cache
+                    .search_at("merge".into(), 50, T, Some(scope))
+                    .await
+                    .unwrap()
+            }
+        };
+        let hits = found("-author-kind:bot").await;
+        assert_eq!((hits.commits_total, hits.commits_outside), (4, 1));
+        let hits = found("@lena").await;
+        assert_eq!((hits.commits_total, hits.commits_outside), (1, 4));
+        assert_eq!(hits.commits[0].oid, oid('c'));
+        let scope = std::sync::Arc::new(Scope::parse(None, "-@dependabot").unwrap());
+        let board = cache.ci_board(vec![1], Some(scope), 50, T).await.unwrap();
+        assert_eq!(board.red, facts.main.red, "the board keeps the red main");
+        // #662: a landing whose revert link was not read could revert any
+        // other: those are not known to be reverted, and not known not to
+        // be. The count holds the known one alone, under people too.
+        cache
+            .call(|conn| {
+                conn.execute(
+                    "UPDATE landed_commits SET reverts_known = 0, reverts_oid = NULL WHERE oid = ?1",
+                    [oid('e')],
+                )
+                .map_err(|e| crate::Error::cache("unread revert", e))
+            })
+            .await
+            .unwrap();
+        use crate::landed::RevertLink;
+        for (filter, reverted, not_known) in [
+            (None, 1, 4),
+            (Some("@lena"), 1, 0),
+            (Some("-@lena"), 0, 4),
+            (Some("-author-kind:bot"), 1, 3),
+            (Some("author-kind:bot"), 0, 1),
+        ] {
+            let feed = read(filter).await;
+            let said = |f: &dyn Fn(&RevertLink) -> bool| {
+                feed.rows.iter().filter(|r| f(&r.reverted_by)).count()
+            };
+            assert_eq!(
+                (
+                    feed.facts.as_ref().unwrap().reverted as usize,
+                    said(&|l| matches!(l, RevertLink::Commit { .. })),
+                    said(&|l| matches!(l, RevertLink::Unknown)),
+                    said(&|l| matches!(l, RevertLink::None)),
+                ),
+                (reverted, reverted, not_known, 0),
+                "{filter:?}"
+            );
+        }
+    }
+
+    /// Second review of #752 (Landed, as activity's): Lena's landing is
+    /// older than the window, and mapped after the mark: Sam's later one
+    /// can be one the user saw.
+    #[tokio::test]
+    async fn the_people_hold_a_landed_mark_past_the_window() {
+        use crate::landed::Filter;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-held",
+            vec![ev(10, "pr_merge", main, 'b'), ev(11, "push", main, 'c')],
+        )
+        .await;
+        // Event 11 is older (T - 11 min) and mapped first.
+        let mut lena = commit(11, 'c', 0, PrLink::Pr(91), Some("U"));
+        lena.pr_facts.as_mut().unwrap().author_login = Some("lena".into());
+        let sam = commit(10, 'b', 0, PrLink::Pr(90), Some("T"));
+        for (c, id) in [(lena, 11), (sam, 10)] {
+            cache
+                .record_landed(landed(vec![c], &[id], vec![]), T, T)
+                .await
+                .unwrap();
+        }
+        let read = async |people: Option<&str>, mark: i64, world: u64| {
+            let window = read::Window {
+                since_ms: Some(T - 10 * 60_000 - 1),
+                marks: [(1, mark)].into(),
+                now_ms: T,
+                people: people
+                    .map(|f| std::sync::Arc::new(crate::scope::Scope::parse(None, f).unwrap())),
+                ..read::Window::default()
+            };
+            let f = cache
+                .landed_feed_in(Filter::default(), window, vec![world], false)
+                .await
+                .unwrap();
+            (f.held, f.hid.len(), f.commits_outside, f.new_count)
+        };
+        assert_eq!(read(Some("-@lena"), 0, 1).await, (true, 0, 0, 1));
+        assert_eq!(read(Some("-@lena"), 1, 1).await, (false, 0, 0, 1));
+        assert_eq!(read(Some("-@nobody"), 0, 1).await, (false, 0, 0, 1));
+        assert!(!read(None, 0, 1).await.0);
+        assert!(!read(Some("-@lena"), 0, 2).await.0);
+    }
+
+    /// NEX-320: the landings whose CI is not settled end no streak in
+    /// Health, whoever wrote them: the count and its "at least" follow the
+    /// repos, not the people.
+    #[tokio::test]
+    async fn healths_unsettled_landings_follow_the_repos_alone() {
+        use crate::landed::{FEED_LIMIT, Filter};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-unsettled",
+            vec![ev(10, "pr_merge", main, 'b'), ev(11, "push", main, 'c')],
+        )
+        .await;
+        let mut bot = commit(10, 'b', 0, PrLink::Pr(90), Some("T"));
+        let facts = bot.pr_facts.as_mut().unwrap();
+        facts.author_login = Some("dependabot".into());
+        facts.author_kind = ngt_proto::AuthorKind::Bot;
+        let mine = commit(11, 'c', 0, PrLink::Pr(91), Some("U"));
+        let mut running = run(1, 1, "CI", 'b', "success", 1);
+        running.status = "in_progress".into();
+        running.conclusion = None;
+        let runs = vec![running, run(2, 1, "CI", 'c', "success", 1)];
+        let commits = vec![bot.clone(), mine];
+        cache
+            .record_landed(landed(commits, &[10, 11], runs), T, T)
+            .await
+            .unwrap();
+        let read = async |people: Option<&str>| {
+            let window = read::Window {
+                since_ms: Some(T - 86_400_000),
+                now_ms: T,
+                people: people
+                    .map(|f| std::sync::Arc::new(crate::scope::Scope::parse(None, f).unwrap())),
+                ..read::Window::default()
+            };
+            let feed = cache
+                .landed_feed_in(Filter::default(), window, vec![1], true)
+                .await
+                .unwrap();
+            let f = feed.facts.unwrap();
+            (feed.rows.len(), f.unsettled, f.unsettled_cut)
+        };
+        assert_eq!(read(None).await, (2, 1, false));
+        assert_eq!(read(Some("-author-kind:bot")).await, (1, 1, false));
+        assert_eq!(read(Some("@nobody")).await, (0, 1, false));
+        // More of the bot's than a read looks at: at least.
+        let more = (0..=FEED_LIMIT)
+            .map(|i| {
+                let mut c = bot.clone();
+                c.oid = format!("{:040x}", i + 1);
+                c.position = i as u32 + 1;
+                c
+            })
+            .collect();
+        cache
+            .record_landed(landed(more, &[10], vec![]), T, T)
+            .await
+            .unwrap();
+        let (rows, _, cut) = read(Some("-author-kind:bot")).await;
+        assert_eq!(
+            (rows, cut),
+            (1, true),
+            "the one row is whole; the rest is not"
+        );
+    }
+
     /// NEX-378: the window's count of failed landings looks up only the
     /// failed runs (`runs_failed`), and its count of landing events not
     /// mapped reads only the branch's landing events (`events_landings`),
@@ -17126,18 +17720,40 @@ mod flow_rows {
         async fn plans(cache: &Cache) -> (Vec<String>, Vec<String>) {
             cache
                 .call(|conn| {
-                    let plan = |sql: &str| -> Vec<String> {
+                    let scope = "@lena -author-kind:bot -actor:sam";
+                    let scope = crate::scope::Scope::parse(None, scope).unwrap();
+                    let (people, args) = read::landed_people(Some(&scope));
+                    assert_eq!(args.len(), 3);
+                    let plan = |sql: &str, n: usize| -> Vec<String> {
                         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-                        stmt.query_map(rusqlite::params_from_iter(vec![None::<i64>; 4]), |r| {
+                        stmt.query_map(rusqlite::params_from_iter(vec![None::<i64>; n]), |r| {
                             r.get::<_, String>(3)
                         })
                         .unwrap()
                         .map(Result::unwrap)
                         .collect()
                     };
+                    let base = read::landed_scope(None);
+                    let of_people = plan(&read::landed_counts_sql(&base, &people), 7);
+                    // NEX-320: the stored PR of a landing is looked up by
+                    // its number, never by a scan.
+                    assert!(
+                        of_people.iter().any(|l| l.starts_with("SEARCH q USING"))
+                            && of_people.iter().any(|l| l.contains("runs_failed"))
+                            && !of_people.iter().any(|l| l.starts_with("SCAN q"))
+                            // Apart, so each row asks the people once.
+                            && of_people.iter().any(|l| l.starts_with("CO-ROUTINE")),
+                        "{of_people:?}"
+                    );
+                    let held = plan(&read::landed_held_sql(&people), 7);
+                    assert!(
+                        held.iter()
+                            .any(|l| l.contains("landed_mapped_seq (mapped_seq>?)")),
+                        "{held:?}"
+                    );
                     Ok((
-                        plan(&read::landed_counts_sql(&read::landed_scope(None))),
-                        plan(&read::landing_events_sql()),
+                        plan(&read::landed_counts_sql(&base, "1"), 4),
+                        plan(&read::landing_events_sql(), 4),
                     ))
                 })
                 .await
@@ -18191,6 +18807,7 @@ mod flow_rows {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let feed = cache
             .event_feed(filter.clone(), window, vec![1])
@@ -18378,6 +18995,7 @@ mod flow_rows {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let feed = cache
             .event_feed(filter.clone(), window, vec![1])
@@ -18445,6 +19063,7 @@ mod flow_rows {
                     after: None,
                     marks: Default::default(),
                     now_ms: 0,
+                    people: None,
                 },
                 vec![1],
             )
@@ -18611,6 +19230,7 @@ mod flow_rows {
                 after: None,
                 marks: Default::default(),
                 now_ms: 0,
+                people: None,
             };
             let feed = cache
                 .event_feed(filter.clone(), window, vec![1])
@@ -19103,6 +19723,7 @@ mod flow_rows {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let feed = cache
             .event_feed(crate::events::Filter::default(), window, vec![1])
@@ -19174,6 +19795,7 @@ mod flow_rows {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let feed = cache
             .event_feed(crate::events::Filter::default(), window, vec![1])
@@ -19248,6 +19870,7 @@ mod flow_rows {
             after: None,
             marks: Default::default(),
             now_ms: 0,
+            people: None,
         };
         let feed = cache
             .event_feed(filter.clone(), window, vec![1])
@@ -22016,6 +22639,7 @@ mod landed_new {
                 after: Some(2),
                 marks,
                 now_ms: NOW,
+                people: None,
             },
         )
         .await;

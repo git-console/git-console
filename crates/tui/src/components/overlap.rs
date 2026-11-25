@@ -11,6 +11,7 @@ use crossterm::event::KeyCode;
 use ngt_core::cache::PrSummary;
 use ngt_core::filter::{OverlapPr, Query};
 use ngt_core::overlap::{Map, Why};
+use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::Mergeable;
@@ -670,11 +671,22 @@ impl OverlapView {
             Span::raw(format!(" in {scope} · ")),
             Span::raw(counts),
         ];
-        let hidden = super::outside_scope(&self.scope, map.outside as u64, "open PR", "open PRs");
-        if let Some(hidden) = hidden {
+        let hidden = (map.outside as u64, "open PR", "open PRs");
+        if let Some(hidden) = super::outside_scope(&self.scope, &[hidden]) {
             head.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         let mut out = vec![Line::from(head)];
+        // The map is of files that meet, whoever wrote the PRs: a people
+        // term would hide one half of an overlap (NEX-320).
+        let scope = self.scope.scope().filter(|s| !self.outside_scope(s));
+        out.extend(super::scope_line(
+            " ",
+            None,
+            scope,
+            People::NONE,
+            usize::MAX,
+            t,
+        ));
         // The rows stay: warn, as the list's banner (design.md); only a
         // map that cannot be read at all is in alert.
         for p in &map.problems {

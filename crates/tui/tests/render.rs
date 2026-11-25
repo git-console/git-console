@@ -12861,6 +12861,7 @@ mod activity_view {
     pub(super) fn feed() -> Feed {
         let mut f = Feed {
             outside: 0,
+            events_outside: 0,
             asked: ngt_core::events::RepoAsked::Read,
             filter: Default::default(),
             rows: vec![
@@ -12946,6 +12947,7 @@ mod activity_view {
             looked_at_ms: Some(NOW - 3 * HOUR),
             new_count: 4,
             hid: Default::default(),
+            held: false,
             cursor: 9,
             cache_id: "c1".into(),
             look_lost: false,
@@ -16962,6 +16964,8 @@ mod landed_view {
         let cli = check("cli/cli", "CI", true, Now::Green);
         let mut f = feed();
         f.rows[0].checks = vec!["CI".into(), "Lint".into()];
+        // The rows of `feed` whose CI runs or is not known.
+        f.facts.as_mut().unwrap().unsettled = 2;
         f.facts.as_mut().unwrap().health = Health {
             checks: vec![bun, codspeed, uv, uv_speed, deploy, ruff, cli],
         }
@@ -43678,6 +43682,659 @@ mod scope {
         insta::assert_snapshot!(landed_scoped(IconSet::Ascii).screen(80, 24));
     }
 
+    fn people(line: &str) -> Scope {
+        Scope::parse(Some("people".into()), line).unwrap()
+    }
+
+    /// NEX-320: `-author-kind:bot` hides the bot's PR and keeps the one
+    /// whose author is not known; `@` shows one person's. Both count what
+    /// they hide, in the rows, the tab and the fact.
+    #[test]
+    fn the_list_follows_the_scopes_people() {
+        let mut quiet = normal();
+        // No author, so no kind (#57).
+        quiet.prs[5].author_kind = ngt_proto::AuthorKind::Unknown;
+        let mut h = Harness::new(IconSet::Unicode).with(quiet);
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-author-kind:bot",
+        )))));
+        let screen = h.screen(200, 24);
+        assert_eq!(
+            numbers_on(&screen),
+            [4812, 9921, 4807, 1204, 57, 2210],
+            "{screen}"
+        );
+        assert!(
+            screen.contains(" 1 PR outside scope people · S changes the scope"),
+            "{screen}"
+        );
+        let scope = people("org/* author:lena @nobody|lena -@mkoenig");
+        h.app.update(&Update::Scope(Active::On(Arc::new(scope))));
+        let screen = h.screen(160, 40);
+        assert_eq!(numbers_on(&screen), [9921], "{screen}");
+        assert!(screen.contains("1 PRs, 6 outside"), "{screen}");
+        // Each size counts its authors: the two bots' PRs are outside.
+        let scope = people("-author-kind:bot");
+        h.app.update(&Update::Scope(Active::On(Arc::new(scope))));
+        let of = |author: &str, kind, n| ngt_core::scope::RowsOf {
+            author: Some(author.into()),
+            kind,
+            ..ngt_core::scope::RowsOf::of_repo("org/api-gateway", n)
+        };
+        h.app
+            .update(&Update::SectionSizes(vec![ngt_core::cache::SectionSize {
+                key: ngt_core::session::Section::defaults()[1].key.clone(),
+                sync: Some(synced(MIN, None)),
+                rows_of: vec![
+                    of("renovate", ngt_proto::AuthorKind::Bot, 2),
+                    of("lena-s", ngt_proto::AuthorKind::User, 3),
+                    of("kim", ngt_proto::AuthorKind::Unknown, 1),
+                ],
+            }]));
+        let screen = h.screen(200, 24);
+        assert!(screen.contains("2 My PRs 4 "), "{screen}");
+    }
+
+    /// NEX-320: a term the view has no field for hides nothing, and the
+    /// view says so, also when nothing is outside the scope.
+    #[test]
+    fn a_term_that_does_not_apply_says_so() {
+        let mut h = scoped(people("actor:lena"));
+        let screen = h.screen(80, 24);
+        let says = " actor:lena does not apply here · S changes the scope";
+        assert!(screen.contains(says), "{screen}");
+        assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
+        bar(&mut h, "next");
+        next_view::answered(&mut h, next_view::shown(), false, None);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains(says), "{screen}");
+        assert!(!screen.contains("outside scope"), "{screen}");
+        // An explicit ask for a repo outside: the scope does not apply.
+        let mut h = scoped(people("cli/cli actor:lena"));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:org/web-app");
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("does not apply"), "{screen}");
+        // Both, in one line.
+        let h = scoped(people("actor:lena -actor:kim -@mkoenig"));
+        let screen = h.screen(200, 24);
+        assert!(
+            screen.contains(
+                " 1 PR outside scope people · actor:lena, -actor:kim do not apply here \
+                 · S changes the scope"
+            ),
+            "{screen}"
+        );
+    }
+
+    /// NEX-320: `:next`, its issues and the issues view hide and count by
+    /// the author.
+    #[test]
+    fn next_and_issues_follow_the_scopes_people() {
+        let mut h = scoped(people("-@mkoenig"));
+        bar(&mut h, "next");
+        next_view::answered(&mut h, next_view::shown(), false, None);
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("#4812"), "{screen}");
+        assert!(
+            screen.contains("1 more waits on you outside scope people"),
+            "{screen}"
+        );
+        let mut h = issues_view::open(IconSet::Unicode);
+        h.app.set_scopes(vec![work(), oss()]);
+        let before = h.screen(200, 50);
+        assert!(!before.contains("outside scope"), "{before}");
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people("@nobody")))));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("No issue in scope people"), "{screen}");
+        assert!(
+            screen.contains("issues outside scope people · S changes the scope"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-320: a PR whose author the scope hides says so on top.
+    #[test]
+    fn a_pr_of_a_person_outside_the_scope_says_so_on_top() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        for (scope, outside) in [("@mkoenig", false), ("-@mkoenig", true)] {
+            h.app
+                .update(&Update::Scope(Active::On(Arc::new(people(scope)))));
+            let screen = h.screen(200, 24);
+            let says = top(&screen).starts_with(" ngt · outside scope people ");
+            assert_eq!(says, outside, "{scope}: {screen}");
+        }
+    }
+
+    /// Activity under a people scope, as the session reads it: the events
+    /// it holds, and how many it hides.
+    fn activity_people(icons: IconSet, line: &str) -> Harness {
+        let scope = people(line);
+        let mut h = activity_view::opened(icons);
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(scope.clone()))));
+        let mut f = activity_view::feed();
+        let all = f.rows.len() as u64;
+        f.rows.retain(|r| {
+            scope.holds_who(
+                ngt_core::scope::People::EVENTS,
+                ngt_core::scope::Who {
+                    author: None,
+                    actor: r.event.actor_login.as_deref(),
+                    kind: r.event.actor_kind,
+                },
+            )
+        });
+        f.total = f.rows.len() as u64;
+        f.events_outside = all - f.total;
+        // A repo is outside only under a repo term.
+        f.outside = u64::from(line.contains('/'));
+        f.heat = ngt_core::events::Heat {
+            first_ms: (NOW / HOUR - 28 * 24 + 1) * HOUR,
+            hours: vec![Some(1); 28 * 24],
+        };
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    /// NEX-320: Activity counts the events the scope's people hide, names
+    /// what the heatmap counts, and says which term is not its own.
+    #[test]
+    fn activity_counts_what_people_hide() {
+        let h = activity_people(IconSet::Unicode, "org/* -@lena author:kim");
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("· 1 repo, 2 events outside scope people"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("author:kim does not apply here"),
+            "{screen}"
+        );
+        assert!(screen.contains("your repos in scope people"), "{screen}");
+        // The heatmap too, when only people are hidden.
+        let h = activity_people(IconSet::Unicode, "-@lena");
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("· 2 events outside scope people"),
+            "{screen}"
+        );
+        assert!(screen.contains("your repos in scope people"), "{screen}");
+        // All hidden: never only "nothing".
+        let h = activity_people(IconSet::Unicode, "@nobody");
+        let screen = h.screen(200, 24);
+        assert!(
+            screen
+                .contains("some repos failed to sync · 7 events outside scope people · S changes"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-320: `--actor` asks for a person: shown whatever the scope,
+    /// and marked outside it. One the scope holds is not.
+    #[test]
+    fn activity_of_a_person_outside_the_scope_says_so() {
+        for (scope, outside) in [("-@lena", true), ("@lena", false)] {
+            let mut h = scoped(people(scope));
+            bar(&mut h, "activity --actor lena-s");
+            let asked = commands_of(&mut h).into_iter();
+            let filter = asked
+                .filter_map(|c| match c {
+                    Command::Activity { filter, .. } => Some(filter),
+                    _ => None,
+                })
+                .next()
+                .expect("asked");
+            let mut f = activity_view::feed();
+            f.rows
+                .retain(|r| r.event.actor_login.as_deref() == Some("lena-s"));
+            f.total = f.rows.len() as u64;
+            f.filter = filter;
+            h.app.update(&Update::Activity(Box::new(f)));
+            let screen = h.screen(200, 30);
+            let says = top(&screen).starts_with(" ngt · outside scope people ");
+            assert_eq!(says, outside, "{scope}: {screen}");
+            assert!(screen.contains("fix-race"), "{scope}: {screen}");
+        }
+    }
+
+    /// Landed under a people scope, as the session reads it.
+    fn landed_people(mut h: Harness, f: ngt_core::landed::Feed, line: &str) -> Harness {
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people(line)))));
+        let mut f = f;
+        let all = f.rows.len() as u64;
+        f.rows.truncate(2);
+        f.total = f.rows.len() as u64;
+        f.commits_outside = all - f.total;
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    /// NEX-320: Landed counts the commits the scope's people hide. A red
+    /// main shows whoever landed, and Health, whose checks have no
+    /// person, says which terms do not apply, under its rows.
+    #[test]
+    fn landed_counts_what_people_hide_and_health_says_what_does_not_apply() {
+        let h = landed_view::opened(IconSet::Unicode);
+        let line = "@lena -author-kind:bot";
+        let h = landed_people(h, landed_view::feed(), line);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("commits outside scope people"), "{screen}");
+        assert!(!screen.contains("not apply here"), "{screen}");
+        let mut h = landed_view::on_health(IconSet::Unicode);
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people(line)))));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("@lena, -author-kind:bot do not apply here · S changes the scope"),
+            "{screen}"
+        );
+        // A release's own count is the branch's; beside it, the rows listed
+        // are those in the scope, never "in this window".
+        let mut h = landed_view::releases_opened(IconSet::Unicode).no_preview();
+        let mut f = landed_view::released();
+        f.rows.remove(0);
+        f.total = f.rows.len() as u64;
+        f.commits_outside = 1;
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people("-@nobody")))));
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains(
+                "Unreleased 4 commits since v2.103.3 (1d ago) · 3 in this window and scope · "
+            ),
+            "{screen}"
+        );
+        // The people hide nothing: the window's own count.
+        let mut f = landed_view::released();
+        f.rows.remove(0);
+        f.total = f.rows.len() as u64;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains("(1d ago) · 3 in this window · "),
+            "{screen}"
+        );
+        // An empty window says what it hides, never only "nothing".
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people("@nobody")))));
+        let mut f = landed_view::feed();
+        f.commits_outside = f.rows.len() as u64;
+        f.rows.clear();
+        (f.total, f.last_landed_ms) = (0, None);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains("commits outside scope people · S changes the scope"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #752: a scope whose people landed nothing never hides
+    /// Health: its tab stays, with every check; the other tabs say why
+    /// they are empty.
+    #[test]
+    fn health_stays_when_people_hide_every_landing() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people("@lena")))));
+        let mut f = landed_view::health_feed();
+        f.commits_outside = f.rows.len() as u64;
+        f.rows.clear();
+        (f.total, f.last_landed_ms) = (0, None);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(screen.contains("[1 All 0]"), "{screen}");
+        assert!(
+            screen.contains("commits outside scope people · S changes the scope"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('7'));
+        let screen = h.screen(200, 40);
+        assert!(screen.contains("[7 Health 7]"), "{screen}");
+        assert!(
+            row_has(&screen, &["red", "oven-sh/bun", "buildkite/bun"]),
+            "{screen}"
+        );
+        assert!(!screen.contains("Nothing landed"), "{screen}");
+        assert!(
+            screen.contains("@lena does not apply here · S changes the scope"),
+            "{screen}"
+        );
+        // Nothing hidden and nothing landed: as before.
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let mut f = landed_view::health_feed();
+        f.rows.clear();
+        f.total = 0;
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('7'));
+        assert!(!h.screen(200, 40).contains("7 Health"));
+    }
+
+    /// Review of #752: while the scope's people stop a mark, a row shown as
+    /// new may be one the user saw, and the mark's time is not the last
+    /// look's: the view says neither, nor does the palette.
+    #[test]
+    fn a_held_mark_claims_no_look() {
+        use ngt_core::events::Looks;
+        let says = "new, or not seen without the scope";
+        let mut h = activity_people(IconSet::Unicode, "-@lena");
+        let screen = h.screen(200, 30);
+        assert!(screen.contains("4 new since you looked 3h ago"), "{screen}");
+        let mut f = activity_view::feed();
+        // The hidden event can be older than the window: none outside.
+        f.held = true;
+        h.app.update(&Update::Activity(Box::new(f.clone())));
+        let screen = h.screen(200, 30);
+        assert!(screen.contains(&format!("4 {says}")), "{screen}");
+        assert!(!screen.contains("since you looked"), "{screen}");
+        // Nor does the palette count them.
+        for (held, counts) in [(false, true), (true, false)] {
+            let mut h = activity_people(IconSet::Unicode, "-@lena");
+            let mut read = f.clone();
+            read.synced_at_ms = Some(NOW - MIN);
+            read.held = held;
+            h.app.update(&Update::Activity(Box::new(read)));
+            // Under a view it opened, it is still there.
+            super::places::over(&mut h);
+            h.press(KeyCode::Char(':'));
+            let screen = h.screen(200, 50);
+            assert_eq!(screen.contains("4 new, "), counts, "{screen}");
+        }
+        // `--type` hid the events that stop the marks, not the people.
+        (f.held, f.events_outside, f.hid) = (false, 2, [(1, 5)].into());
+        h.app.update(&Update::Activity(Box::new(f.clone())));
+        assert!(h.screen(200, 30).contains("new since you looked 3h ago"));
+        (f.held, f.new_count) = (true, 0);
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(screen.contains("nothing new in the scope"), "{screen}");
+        assert!(!screen.contains("since you looked"), "{screen}");
+        // Landed, by the same rule.
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(people("-@lena")))));
+        let mut f = landed_view::feed();
+        f.looked_at_ms = Some(NOW - 2 * DAY);
+        f.last_looked = Some(Looks::default());
+        f.new_count = 10;
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        assert!(h.screen(200, 30).contains("10 new since you looked 2d ago"));
+        (f.commits_outside, f.hid) = (2, [(1, 5)].into());
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        assert!(h.screen(200, 30).contains("10 new since you looked 2d ago"));
+        f.held = true;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(screen.contains(&format!("10 {says}")), "{screen}");
+        assert!(!screen.contains("since you looked"), "{screen}");
+    }
+
+    /// Second review of #752: `--since last` reads from the marks. While
+    /// the people hold them, that window is named by the mark, in the
+    /// header, on the By PR tab and in the fact; without, as before.
+    #[test]
+    fn a_held_mark_names_its_window() {
+        use ngt_core::events::Since;
+        let window = "since the last mark, 3h ago";
+        for held in [true, false] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            bar(&mut h, "activity --since last");
+            let asked = commands_of(&mut h).into_iter();
+            let filter = asked
+                .filter_map(|c| match c {
+                    Command::Activity { filter, .. } => Some(filter),
+                    _ => None,
+                })
+                .next()
+                .expect("asked");
+            let mut f = activity_view::feed();
+            (f.filter, f.since_ms, f.held) = (filter, None, held);
+            h.app.update(&Update::Activity(Box::new(f)));
+            let screen = h.screen(200, 50);
+            let times = |s: &str, what: &str| s.matches(what).count();
+            assert_eq!(times(&screen, window), 2 * usize::from(held), "{screen}");
+            assert!(screen.contains("window   since "), "{screen}");
+            assert_eq!(screen.contains("since you looked"), !held, "{screen}");
+            h.press(KeyCode::Char('2'));
+            let screen = h.screen(200, 50);
+            assert_eq!(
+                screen.contains(&format!("counts {window}")),
+                held,
+                "{screen}"
+            );
+            assert_eq!(screen.contains("since you looked"), !held, "{screen}");
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            bar(&mut h, "landed --since last");
+            let mut f = landed_view::feed();
+            f.filter.since = Since::LastLooked;
+            (f.looked_at_ms, f.held) = (Some(NOW - 3 * HOUR), held);
+            h.app.update(&Update::Landed(Box::new(f)));
+            let screen = h.screen(200, 50);
+            assert_eq!(screen.contains(&format!("{window} · ")), held, "{screen}");
+            assert_eq!(screen.contains("since you looked"), !held, "{screen}");
+        }
+    }
+
+    /// Review of #752: many terms that do not apply are counted, and their
+    /// note comes after what went wrong, also at 80x24.
+    #[test]
+    fn a_long_note_hides_no_failure() {
+        let many: Vec<String> = (0..20).map(|i| format!("author:person-{i:02}")).collect();
+        let mut h = activity_people(IconSet::Unicode, &many.join(" "));
+        let mut f = activity_view::feed();
+        f.look_lost = true;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(80, 24);
+        let flat = screen.replace(['"', '\n'], " ");
+        let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+        let failed = flat.find("1 repo failed to sync").expect(&screen);
+        let rebuilt = flat.find("the cache was rebuilt").expect(&screen);
+        let note = flat
+            .find("author:person-00 and 19 more do not apply here")
+            .expect(&screen);
+        assert!(failed < note && rebuilt < note, "{screen}");
+        // The line under the list's rows, and the board's head, by the
+        // same words.
+        let scope: Vec<String> = (0..20).map(|i| format!("actor:person-{i:02}")).collect();
+        let h = scoped(people(&scope.join(" ")));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains(" actor:person-00 and 19 more do not apply here · S changes the scope"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #752: at 80 columns the note gives way to the key.
+    #[test]
+    fn the_scopes_key_stays_whole_at_80_columns() {
+        let mut h = scoped(people("actor:lena -@mkoenig -@jdoe"));
+        let key = " · S changes the scope";
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains(&format!(
+                " 2 PRs outside scope people · actor:lena not here{key}"
+            )),
+            "{screen}"
+        );
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("actor:lena does not apply here"),
+            "{screen}"
+        );
+        let long = Scope::parse(
+            None,
+            "actor:a-very-long-login-of-39-characters-ab -@mkoenig -@jdoe",
+        );
+        h.app
+            .update(&Update::Scope(Active::On(Arc::new(long.unwrap()))));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains(&format!("⋯{key}")), "{screen}");
+        assert!(screen.contains(" 2 PRs outside scope actor:a"), "{screen}");
+    }
+
+    /// NEX-320: the `:ci` board's branches have no author: the head says
+    /// which terms do not apply, and a red branch stays.
+    #[test]
+    fn the_ci_board_keeps_red_branches_under_a_people_scope() {
+        let mut h = ci_board::shown(IconSet::Unicode);
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-@kim actor:lena",
+        )))));
+        let mut b = ci_board::board();
+        assert!(!b.red.is_empty());
+        (b.mine_outside, b.queue) = (2, Vec::new());
+        b.mine.clear();
+        h.app.update(&Update::CiBoard(Arc::new(b)));
+        let screen = h.screen(80, 24);
+        assert!(
+            row_has(
+                &screen,
+                &["DEFAULT BRANCHES", "-@kim, actor:lena do not apply here"]
+            ),
+            "{screen}"
+        );
+        assert!(
+            row_has(&screen, &["MY PRS", "actor:lena does not apply here"]),
+            "{screen}"
+        );
+        assert!(
+            row_has(&screen, &["none failing", "2 PRs outside scope people"]),
+            "{screen}"
+        );
+        // Which of them are in a queue is not known: said once.
+        let queue = screen.lines().find(|l| l.contains("merge queue")).unwrap();
+        assert!(!queue.contains("outside scope"), "{screen}");
+        let red = ci_board::board().red[0].tip.repo.clone();
+        assert!(screen.contains(&red), "{screen}");
+    }
+
+    fn overlap_people(icons: IconSet) -> Harness {
+        let mut h = change_areas::shown(icons);
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-author-kind:bot",
+        )))));
+        h
+    }
+
+    fn list_people(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-author-kind:bot actor:lena",
+        )))));
+        h
+    }
+
+    fn board_people(icons: IconSet) -> Harness {
+        let mut h = ci_board::shown(icons);
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-author-kind:bot",
+        )))));
+        h
+    }
+
+    fn health_people(icons: IconSet) -> Harness {
+        let mut h = landed_view::on_health(icons);
+        h.app.update(&Update::Scope(Active::On(Arc::new(people(
+            "-author-kind:bot",
+        )))));
+        h
+    }
+
+    fn landed_of_people(icons: IconSet) -> Harness {
+        landed_people(
+            landed_view::opened(icons),
+            landed_view::feed(),
+            "-author-kind:bot",
+        )
+    }
+
+    fn picker_people(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app
+            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+                repos: vec!["org/api-gateway".into()],
+                logins: vec!["lena-s".into(), "lenny".into(), "kim".into()],
+                ..Default::default()
+            })));
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "org -@len");
+        h
+    }
+
+    /// NEX-320: every screen a people scope changes, at 80x24, 200x50 and
+    /// with the ascii icons.
+    #[test]
+    fn people_scope_screens() {
+        type Open = fn(IconSet) -> Harness;
+        let screens: [(&str, Open); 7] = [
+            ("list", list_people),
+            ("activity", |i| {
+                activity_people(i, "org/* -@lena author:kim")
+            }),
+            ("landed", landed_of_people),
+            ("health", health_people),
+            ("ci", board_people),
+            ("overlap", overlap_people),
+            ("picker", picker_people),
+        ];
+        for (name, open) in screens {
+            let unicode = open(IconSet::Unicode);
+            insta::assert_snapshot!(format!("people_scope_{name}_80x24"), unicode.screen(80, 24));
+            insta::assert_snapshot!(
+                format!("people_scope_{name}_200x50"),
+                unicode.screen(200, 50)
+            );
+            insta::assert_snapshot!(
+                format!("people_scope_{name}_ascii_80x24"),
+                open(IconSet::Ascii).screen(80, 24)
+            );
+        }
+    }
+
+    /// NEX-320: a wrong people word keeps the picker and says why.
+    #[test]
+    fn a_wrong_people_word_keeps_the_picker_and_says_why() {
+        for (line, why) in [
+            (
+                "author-kind:app",
+                "unknown `author-kind:app`; use author-kind:bot|user",
+            ),
+            ("@me", "`@me` is you: type your login, as `@login`"),
+            ("label:bug", "a scope takes no `label:`"),
+            ("@a/b|@c", "`@c` is a person"),
+        ] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('S'));
+            type_text(&mut h, line);
+            h.press(KeyCode::Enter);
+            let screen = h.screen(100, 24);
+            assert!(screen.contains(why), "{line}: {screen}");
+            type_text(&mut h, "q");
+            let screen = h.screen(100, 24);
+            assert!(
+                screen.contains(&format!("{line}q")),
+                "the keys stay: {screen}"
+            );
+        }
+        // A login the cache does not know is a scope all the same.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "-@someone-new");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 24);
+        assert!(
+            top(&screen).starts_with(" ngt · scope -@someone-new "),
+            "{screen}"
+        );
+    }
+
     /// The case from the field: a repo's path is a scope, not an error.
     #[test]
     fn a_repo_path_is_a_scope() {
@@ -44070,7 +44727,9 @@ mod tab_counts {
         SectionSize {
             key: Section::defaults()[i].key.clone(),
             sync,
-            repos: repos.iter().map(|(r, n)| ((*r).to_owned(), *n)).collect(),
+            rows_of: (repos.iter())
+                .map(|(r, n)| ngt_core::scope::RowsOf::of_repo(*r, *n))
+                .collect(),
         }
     }
 
@@ -44239,7 +44898,7 @@ mod tab_counts {
             .map(|s| SectionSize {
                 key: s.key.clone(),
                 sync: Some(synced(MIN, None)),
-                repos: vec![("org/api-gateway".to_owned(), 123)],
+                rows_of: vec![ngt_core::scope::RowsOf::of_repo("org/api-gateway", 123)],
             })
             .collect();
         h.app.update(&Update::SectionSizes(sizes));
@@ -45056,7 +45715,7 @@ mod places {
     }
 
     /// A view on top of the one on screen: its author's PRs.
-    fn over(h: &mut Harness) {
+    pub(super) fn over(h: &mut Harness) {
         let depth = h.app.depth();
         h.screen(160, 60);
         h.press(KeyCode::Char('.'));
@@ -45477,17 +46136,20 @@ mod issues_view {
             IssueTabSize {
                 key: tabs[0].key.clone(),
                 sync: Some(sync(MIN, None)),
-                repos: vec![("ochre-labs/api-gateway".into(), n)],
+                rows_of: vec![ngt_core::scope::RowsOf::of_repo(
+                    "ochre-labs/api-gateway",
+                    n,
+                )],
             },
             IssueTabSize {
                 key: tabs[1].key.clone(),
                 sync: Some(sync(MIN, None)),
-                repos: vec![("ochre-labs/billing".into(), 6)],
+                rows_of: vec![ngt_core::scope::RowsOf::of_repo("ochre-labs/billing", 6)],
             },
             IssueTabSize {
                 key: tabs[2].key.clone(),
                 sync: None,
-                repos: Vec::new(),
+                rows_of: Vec::new(),
             },
         ]
     }

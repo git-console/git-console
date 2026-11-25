@@ -154,7 +154,7 @@ pub struct CiBoard {
     /// Repos of my world the TUI's scope hides (NEX-321), whose branches
     /// are not on the board. Set by the session.
     pub outside: usize,
-    /// My open PRs the scope hides, not on the board nor in its counts.
+    /// My open PRs the scope hides, by their repo or their author, not on the board nor in its counts.
     pub mine_outside: usize,
 }
 

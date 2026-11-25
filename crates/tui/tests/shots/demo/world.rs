@@ -2308,6 +2308,7 @@ pub(super) fn activity() -> ngt_core::events::Feed {
     rows.reverse();
     Feed {
         outside: 0,
+        events_outside: 0,
         asked: ngt_core::events::RepoAsked::Read,
         filter: Default::default(),
         total: rows.len() as u64,
@@ -2339,6 +2340,7 @@ pub(super) fn activity() -> ngt_core::events::Feed {
         }),
         looked_at_ms: Some(looked),
         hid: Default::default(),
+        held: false,
         cursor: all.len() as i64,
         cache_id: "c1".into(),
         look_lost: false,

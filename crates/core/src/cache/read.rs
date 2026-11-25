@@ -258,15 +258,15 @@ pub struct SectionView {
 pub struct SectionSize {
     pub key: String,
     pub sync: Option<SyncStatus>,
-    /// Its rows among the first `limit` the list reads, per repo
-    /// (`owner/name`): a front-end counts the repos its scope holds.
-    pub repos: Vec<(String, usize)>,
+    /// Its rows among the first `limit` the list reads, per repo and
+    /// author: a front-end counts those its scope holds.
+    pub rows_of: Vec<crate::scope::RowsOf>,
 }
 
 impl SectionSize {
     /// The rows the list would read: all repos together.
     pub fn rows(&self) -> usize {
-        self.repos.iter().map(|(_, n)| n).sum()
+        self.rows_of.iter().map(|r| r.n).sum()
     }
 }
 
@@ -671,8 +671,8 @@ pub(super) fn section(
 }
 
 /// Each section's size (NEX-405), in the order of `keys`: its status and
-/// its first `limit` rows per repo, in the list's order, so a tab counts
-/// what the list shows when it opens. One read transaction.
+/// its first `limit` rows per repo and author, in the list's order, so a
+/// tab counts what the list shows when it opens. One read transaction.
 pub(super) fn section_sizes(
     conn: &Connection,
     keys: &[String],
@@ -686,41 +686,142 @@ pub(super) fn section_sizes(
     {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT r.full_name, count(*) FROM (
-                   SELECT p.repo_db_id AS repo FROM section_members m
+                "SELECT r.full_name, s.author, s.kind, count(*) FROM (
+                   SELECT p.repo_db_id AS repo, p.author_login AS author,
+                          p.author_kind AS kind
+                   FROM section_members m
                    JOIN pull_requests p ON p.pk = m.pr_pk
                    WHERE m.section_key = ?1
                    ORDER BY p.updated_at_ms DESC, p.pk DESC
                    LIMIT ?2
                  ) s
                  JOIN repos r ON r.repo_db_id = s.repo
-                 GROUP BY s.repo
-                 ORDER BY r.full_name",
+                 GROUP BY s.repo, s.author, s.kind
+                 ORDER BY r.full_name, s.author, s.kind",
             )
             .map_err(|e| Error::cache("prepare section sizes", e))?;
         for key in keys {
             let sync = sync_status(&tx, key)?;
-            let repos = stmt
-                .query_map(params![key, limit], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                })
-                .map_err(|e| Error::cache("read section sizes", e))?
-                .map(|row| {
-                    let (name, n) = row.map_err(|e| Error::cache("read section size", e))?;
-                    let n =
-                        usize::try_from(n).map_err(|_| corrupt("section size", &n.to_string()))?;
-                    Ok((name, n))
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let rows_of = rows_of(&mut stmt, params![key, limit])?;
             out.push(SectionSize {
                 key: key.clone(),
                 sync,
-                repos,
+                rows_of,
             });
         }
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(out)
+}
+
+/// A size's rows from a statement of repo, author, kind and count.
+pub(super) fn rows_of<P: rusqlite::Params>(
+    stmt: &mut rusqlite::Statement<'_>,
+    values: P,
+) -> Result<Vec<crate::scope::RowsOf>> {
+    stmt.query_map(values, |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })
+    .map_err(|e| Error::cache("read sizes", e))?
+    .map(|row| {
+        let (repo, author, kind, n) = row.map_err(|e| Error::cache("read a size", e))?;
+        Ok(crate::scope::RowsOf {
+            repo,
+            author,
+            kind: stored_kind(kind.as_deref())?,
+            n: usize::try_from(n).map_err(|_| corrupt("a size", &n.to_string()))?,
+        })
+    })
+    .collect()
+}
+
+/// What a people term asks of a landed commit `c` (NEX-320): the author
+/// as `LandedRow::author` reads it (its PR's when the landed sync read
+/// the PR or the PR is stored, else the commit's) and its kind (only a
+/// PR's author has one), and who landed it.
+const LANDED_AUTHOR: &str = "(CASE
+    WHEN c.pr_number IS NULL THEN c.author_login
+    WHEN c.pr_title IS NOT NULL THEN c.pr_author
+    ELSE coalesce((SELECT coalesce(q.author_login, '') FROM pull_requests q
+                   WHERE q.repo_db_id = c.repo_db_id AND q.number = c.pr_number),
+                  c.author_login) END)";
+const LANDED_KIND: &str = "(CASE
+    WHEN c.pr_number IS NULL THEN NULL
+    WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind
+    ELSE (SELECT q.author_kind FROM pull_requests q
+          WHERE q.repo_db_id = c.repo_db_id AND q.number = c.pr_number) END)";
+
+/// Where a statement's rows hold each person a scope can ask for.
+struct PeopleColumns<'a> {
+    author: &'a str,
+    actor: &'a str,
+    kind: &'a str,
+}
+
+const EVENT_PEOPLE: PeopleColumns<'static> = PeopleColumns {
+    author: "NULL",
+    actor: "e.actor_login",
+    kind: "e.actor_kind",
+};
+const LANDED_PEOPLE: PeopleColumns<'static> = PeopleColumns {
+    author: LANDED_AUTHOR,
+    actor: "e.actor_login",
+    kind: LANDED_KIND,
+};
+const PR_PEOPLE: PeopleColumns<'static> = PeopleColumns {
+    author: "p.author_login",
+    actor: "NULL",
+    kind: "p.author_kind",
+};
+
+/// The people terms of the TUI's scope that apply in a view (NEX-320), as
+/// one SQL condition that is never NULL: `Scope::holds_who`, where the
+/// counts are. Each value goes into `args`, as parameter `base` and on.
+/// `None`: no term decides there.
+fn people_sql(
+    scope: Option<&crate::scope::Scope>,
+    people: crate::scope::People,
+    columns: &PeopleColumns<'_>,
+    base: usize,
+    args: &mut Vec<String>,
+) -> Option<String> {
+    use crate::scope::{Match, Person};
+    let mut all = Vec::new();
+    for group in scope?.people(people) {
+        let column = match group.person {
+            Person::Author => columns.author,
+            Person::Actor => columns.actor,
+            Person::Kind => columns.kind,
+        };
+        let mut any = |list: &[Match<'_>]| {
+            let each: Vec<String> = list
+                .iter()
+                .map(|m| {
+                    let i = base + args.len();
+                    args.push(m.text.to_owned());
+                    // SQLite's lower() folds ASCII only, as logins are.
+                    match (group.person, m.case_sensitive) {
+                        (Person::Kind, _) => format!("{column} = ?{i}"),
+                        (_, true) => format!("instr({column}, ?{i}) > 0"),
+                        (_, false) => format!("instr(lower({column}), ?{i}) > 0"),
+                    }
+                })
+                .collect();
+            each.join(" OR ")
+        };
+        if !group.shows.is_empty() {
+            all.push(format!("coalesce({}, 0)", any(&group.shows)));
+        }
+        if !group.hides.is_empty() {
+            all.push(format!("NOT coalesce({}, 0)", any(&group.hides)));
+        }
+    }
+    (!all.is_empty()).then(|| format!("({})", all.join(" AND ")))
 }
 
 /// The synced repos of a world, for `ci::branches`.
@@ -843,7 +944,7 @@ pub(super) fn ci_board(
     let (mine_sync, mut prs) = section_rows(&tx, host, &key, limit)?;
     let all = prs.len();
     if let Some(scope) = scope {
-        prs.retain(|p| scope.holds(&p.pr_ref.full_name));
+        prs.retain(|p| scope.holds_pr(p));
     }
     let mine_total = prs.len();
     let mut details = std::collections::HashMap::new();
@@ -1140,9 +1241,9 @@ fn list_section(
 /// does; best first, at most `limit` of each, with the totals. One read
 /// transaction. See `crate::search` for how terms match.
 ///
-/// Under `scope` (NEX-325), only rows of the repos it holds, and how
-/// many matches it hides; a search that names a full repo outside it
-/// asks for that repo, and the scope does not apply.
+/// Under `scope` (NEX-325), only rows of the repos and people it holds,
+/// and how many matches it hides; a search that names a full repo
+/// outside it asks for that repo, and the scope does not apply.
 pub(super) fn search(
     conn: &Connection,
     host: &Host,
@@ -1161,7 +1262,7 @@ pub(super) fn search(
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let held = scope.map(|s| held_repos(&tx, s)).transpose()?;
-    let held = held.as_deref();
+    let held = held.as_deref().zip(scope);
     let (hits, total, outside) = search_prs(&tx, host, &query, limit, held)?;
     let (commits, commits_total, commits_outside) = search_commits(&tx, &query, limit, held)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
@@ -1222,19 +1323,26 @@ fn held_repos(tx: &Connection, scope: &crate::scope::Scope) -> Result<String> {
     Ok(format!("[{}]", held.join(",")))
 }
 
-/// Whether a matched row's repo `r` is in the scope: an SQL condition
-/// over the held repos' JSON list, pushed to `args`; always without a
-/// scope.
-fn inside_sql(held: Option<&str>, args: &mut Vec<String>) -> String {
-    match held {
-        Some(held) => {
-            args.push(held.to_owned());
-            format!(
-                "(r.repo_db_id IN (SELECT value FROM json_each(?{})))",
-                args.len()
-            )
-        }
-        None => "1".to_owned(),
+/// Whether a matched row is in the scope: its repo `r`, an SQL condition
+/// over the held repos' JSON list, and its people (NEX-320). The values
+/// go into `args`; always without a scope.
+fn inside_sql(
+    held: Option<(&str, &crate::scope::Scope)>,
+    columns: &PeopleColumns<'_>,
+    args: &mut Vec<String>,
+) -> String {
+    let Some((held, scope)) = held else {
+        return "1".to_owned();
+    };
+    args.push(held.to_owned());
+    let repo = format!(
+        "(r.repo_db_id IN (SELECT value FROM json_each(?{})))",
+        args.len()
+    );
+    let people = crate::scope::People::SEARCH;
+    match people_sql(Some(scope), people, columns, 1, args) {
+        Some(people) => format!("({repo} AND {people})"),
+        None => repo,
     }
 }
 
@@ -1386,7 +1494,7 @@ fn search_prs(
     host: &Host,
     query: &crate::search::Query,
     limit: usize,
-    held: Option<&str>,
+    held: Option<(&str, &crate::scope::Scope)>,
 ) -> Result<(Vec<crate::search::Hit>, usize, usize)> {
     use crate::search::{self, Field, Hit};
     let terms = query.terms.as_slice();
@@ -1418,7 +1526,7 @@ fn search_prs(
         hits
     };
     let quals = qualifiers_sql(query, false, &mut args);
-    let inside = inside_sql(held, &mut args);
+    let inside = inside_sql(held, &PR_PEOPLE, &mut args);
     // Every term as a word or prefix in the title or body: these rank by
     // bm25, title first.
     let all_words = terms
@@ -1620,7 +1728,7 @@ fn search_commits(
     tx: &Connection,
     query: &crate::search::Query,
     limit: usize,
-    held: Option<&str>,
+    held: Option<(&str, &crate::scope::Scope)>,
 ) -> Result<(Vec<crate::search::CommitHit>, usize, usize)> {
     use crate::search::{self, CommitHit};
     use crate::text::clean;
@@ -1639,7 +1747,7 @@ fn search_commits(
         hits
     };
     let quals = qualifiers_sql(query, true, &mut args);
-    let inside = inside_sql(held, &mut args);
+    let inside = inside_sql(held, &LANDED_PEOPLE, &mut args);
     let no_terms = u8::from(terms.is_empty());
     let all_words = terms
         .iter()
@@ -2872,6 +2980,9 @@ pub struct Window {
     pub marks: std::collections::BTreeMap<u64, i64>,
     /// The time of the read: the heatmap's four weeks end here (NEX-263).
     pub now_ms: i64,
+    /// The TUI's scope, whose people terms the rows and every count
+    /// follow (NEX-320); its repos are the world's. Never the CLI's.
+    pub people: Option<std::sync::Arc<crate::scope::Scope>>,
 }
 
 /// The activity feed's window and filters (NEX-49), for its rows and its
@@ -2892,14 +3003,23 @@ const FEED_WANTED: &str = "(CASE WHEN json_array_length(?5) = 0
       THEN e.kind NOT IN (SELECT value FROM json_each(?6))
       ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
 
-/// The feed's rows, newest first, at most ?4.
-pub(super) fn feed_rows_sql() -> String {
+/// The people of the TUI's scope in a statement of the feed (NEX-320): a
+/// condition from parameter 10 on, "1" without one, and its values.
+pub(super) fn feed_people(scope: Option<&crate::scope::Scope>) -> (String, Vec<String>) {
+    let mut args = Vec::new();
+    let people = crate::scope::People::EVENTS;
+    let sql = people_sql(scope, people, &EVENT_PEOPLE, 10, &mut args);
+    (sql.unwrap_or_else(|| "1".to_owned()), args)
+}
+
+/// The feed's rows, newest first, at most ?4. `people`: `feed_people`.
+pub(super) fn feed_rows_sql(people: &str) -> String {
     format!(
         "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
                 e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
                 e.seq, e.actor_kind
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-         WHERE {FEED_FILTER} AND {FEED_WANTED} AND ?4 >= 0
+         WHERE {FEED_FILTER} AND {FEED_WANTED} AND {people} AND ?4 >= 0
          ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
          LIMIT ?4"
     )
@@ -2911,25 +3031,44 @@ pub(super) fn feed_rows_sql() -> String {
 const AFTER_MARK: &str = "e.seq > (SELECT min(value) FROM json_each(?8))
     AND e.seq > json_extract(?8, '$.\"' || e.repo_db_id || '\"')";
 
-/// Every row in the window, the feed's total and its rows stored after
-/// their repo's mark, in one pass (NEX-219). The cheap test of `seq`
-/// comes first: the kinds test is most of the time of a 90-day count.
-pub(super) fn feed_counts_sql() -> String {
-    format!(
-        "SELECT count(*),
-                count(*) FILTER (WHERE {FEED_WANTED}),
-                count(*) FILTER (WHERE {AFTER_MARK} AND {FEED_WANTED})
-         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+/// Every row in the window, the feed's total, its rows stored after
+/// their repo's mark, and the rows the scope's people hide, in one pass
+/// (NEX-219). The cheap test of `seq` comes first: the kinds test is
+/// most of the time of a 90-day count.
+///
+/// With people, each row asks them once, in a subquery that its LIMIT
+/// keeps apart: SQLite would put the condition back into each count.
+pub(super) fn feed_counts_sql(people: &str) -> String {
+    let rows = format!(
+        "FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {FEED_FILTER}"
+    );
+    if people == "1" {
+        return format!(
+            "SELECT count(*),
+                    count(*) FILTER (WHERE {FEED_WANTED}),
+                    count(*) FILTER (WHERE {AFTER_MARK} AND {FEED_WANTED}),
+                    0
+             {rows}"
+        );
+    }
+    format!(
+        "SELECT count(*) FILTER (WHERE inside),
+                count(*) FILTER (WHERE inside AND wanted),
+                count(*) FILTER (WHERE inside AND wanted AND new),
+                count(*) FILTER (WHERE NOT inside AND wanted)
+         FROM (SELECT {people} AS inside, {FEED_WANTED} AS wanted, {AFTER_MARK} AS new
+               {rows} LIMIT -1)"
     )
 }
 
 /// Per repo, the first row stored after its mark (?8) that `--actor`
-/// (?3) or `--type` (?5) hid, in the feed's window, repo and world
-/// (NEX-336): leaving the feed must not move the mark past it. A row
-/// with no actor is hidden by `--actor` too. The kinds hidden by default
-/// (?6) never stop a mark: no feed without `--type` shows them.
-pub(super) fn feed_hid_sql() -> String {
+/// (?3), `--type` (?5) or the scope's people (NEX-320) hid, in the
+/// feed's window, repo and world (NEX-336): leaving the feed must not
+/// move the mark past it. A row with no actor is hidden by `--actor` too.
+/// The kinds hidden by default (?6) never stop a mark: no feed without
+/// `--type` shows them.
+pub(super) fn feed_hid_sql(people: &str) -> String {
     format!(
         "SELECT e.repo_db_id, min(e.seq)
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
@@ -2940,8 +3079,26 @@ pub(super) fn feed_hid_sql() -> String {
            AND {AFTER_MARK}
            AND e.kind NOT IN (SELECT value FROM json_each(?6))
            AND NOT coalesce(
-             (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE) AND {FEED_WANTED}, 0)
+             (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE) AND {FEED_WANTED}
+             AND {people}, 0)
          GROUP BY e.repo_db_id"
+    )
+}
+
+/// Whether the scope's people hide an event after its repo's mark (?8),
+/// in the feed's repo and world (NEX-320): no window and no `--type`, as a
+/// saved mark has none. The kinds hidden by default (?6) stop no mark.
+/// By `seq` from the lowest mark.
+pub(super) fn feed_held_sql(people: &str) -> String {
+    format!(
+        "SELECT EXISTS (
+           SELECT 1 FROM events e INDEXED BY events_seq
+           JOIN repos r ON r.repo_db_id = e.repo_db_id
+           WHERE {AFTER_MARK}
+             AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+             AND e.repo_db_id IN (SELECT value FROM json_each(?9))
+             AND e.kind NOT IN (SELECT value FROM json_each(?6))
+             AND NOT {people})"
     )
 }
 
@@ -2968,44 +3125,51 @@ pub(super) fn event_feed(
         .collect::<Result<_>>()?;
     let world_json = json(&world_ids)?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    let (people, people_args) = feed_people(w.people.as_deref());
+    // The statements share their numbers: ?1 to ?9, then the people's.
+    let values = |since: Option<i64>, limit: i64, after: Option<i64>, marks: &Option<String>| {
+        use rusqlite::types::Value;
+        let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
+        let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
+        let mut out = vec![
+            int(since),
+            text(&f.repo),
+            text(&f.actor),
+            Value::Integer(limit),
+            Value::Text(kinds.clone()),
+            Value::Text(hidden.clone()),
+            int(after),
+            text(marks),
+            Value::Text(world_json.clone()),
+        ];
+        out.extend(people_args.iter().cloned().map(Value::Text));
+        rusqlite::params_from_iter(out)
+    };
     let mut stmt = tx
-        .prepare(&feed_rows_sql())
+        .prepare(&feed_rows_sql(&people))
         .map_err(|e| Error::cache("prepare feed", e))?;
     let rows = stmt
-        .query_map(
-            params![
-                w.since_ms,
-                f.repo,
-                f.actor,
-                limit_i,
-                kinds,
-                hidden,
-                w.after,
-                Option::<i64>::None,
-                world_json
-            ],
-            |r| {
-                Ok((
-                    (
-                        r.get::<_, String>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                    ),
-                    (
-                        r.get::<_, Option<String>>(6)?,
-                        r.get::<_, Option<i64>>(7)?,
-                        r.get::<_, String>(8)?,
-                        r.get::<_, i64>(9)?,
-                        r.get::<_, String>(10)?,
-                        r.get::<_, i64>(11)?,
-                        r.get::<_, Option<String>>(12)?,
-                    ),
-                ))
-            },
-        )
+        .query_map(values(w.since_ms, limit_i, w.after, &None), |r| {
+            Ok((
+                (
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ),
+                (
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<i64>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, i64>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ),
+            ))
+        })
         .map_err(|e| Error::cache("read feed", e))?;
     let mut out = Vec::new();
     for row in rows {
@@ -3047,14 +3211,12 @@ pub(super) fn event_feed(
     event_titles_and_merges(&tx, &mut out)?;
     event_default_branch(&tx, &mut out)?;
     let marks = (!w.marks.is_empty()).then(|| json(&w.marks)).transpose()?;
-    let (all, total, new_count): (i64, i64, i64) = tx
+    let (all, total, new_count, out_of_scope): (i64, i64, i64, i64) = tx
         .query_row(
-            &feed_counts_sql(),
+            &feed_counts_sql(&people),
             // The same numbers as the rows; the counts leave out ?4.
-            params![
-                w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after, marks, world_json
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            values(w.since_ms, limit_i, w.after, &marks),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(|e| Error::cache("count feed", e))?;
     // With no kinds asked, a row is either wanted or of a hidden kind:
@@ -3066,21 +3228,17 @@ pub(super) fn event_feed(
     };
     let total = total.max(0) as u64;
     let new_count = new_count.max(0) as u64;
-    // Only a feed narrowed by `--actor` or `--type` hides rows that can
-    // stop a mark.
+    // Only a feed narrowed by `--actor`, `--type` or the scope's people
+    // hides rows that can stop a mark.
     let hid = match &marks {
-        Some(marks) if f.actor.is_some() || !f.kinds.is_empty() => {
+        Some(_) if f.actor.is_some() || !f.kinds.is_empty() || !people_args.is_empty() => {
             let mut stmt = tx
-                .prepare(&feed_hid_sql())
+                .prepare(&feed_hid_sql(&people))
                 .map_err(|e| Error::cache("prepare hidden events", e))?;
             let rows = stmt
-                .query_map(
-                    params![
-                        w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after, marks,
-                        world_json
-                    ],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-                )
+                .query_map(values(w.since_ms, limit_i, w.after, &marks), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })
                 .map_err(|e| Error::cache("read hidden events", e))?;
             rows.map(|r| {
                 let (repo, seq) = r.map_err(|e| Error::cache("read hidden event", e))?;
@@ -3089,6 +3247,16 @@ pub(super) fn event_feed(
             .collect::<Result<_>>()?
         }
         _ => std::collections::BTreeMap::new(),
+    };
+    let held = match &marks {
+        Some(_) if !people_args.is_empty() => tx
+            .query_row(
+                &feed_held_sql(&people),
+                values(None, limit_i, None, &marks),
+                |r| r.get(0),
+            )
+            .map_err(|e| Error::cache("read held marks", e))?,
+        _ => false,
     };
     // The last sequence number given out, and which cache gave it (NEX-66).
     let (cursor, cache_id): (i64, String) = tx
@@ -3104,10 +3272,18 @@ pub(super) fn event_feed(
         Some(since) => history(&tx, &world_json, f.repo.as_deref(), since)?,
         None => crate::events::History::default(),
     };
-    let heat = event_heat(&tx, f, &kinds, &hidden, &world_json, w.now_ms, &state)?;
+    let heat = event_heat(
+        &tx,
+        &people,
+        |since| values(Some(since), 0, None, &None),
+        w.now_ms,
+        &state,
+    )?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
         outside: 0,
+        events_outside: out_of_scope.max(0) as u64,
+        held,
         asked: crate::events::RepoAsked::Read,
         filter: f.clone(),
         rows: out,
@@ -3142,12 +3318,11 @@ pub(super) fn event_feed(
 /// the rows agree. An hour is read as landed's are (`window_hours`):
 /// every repo synced after its end (the newest hour: after its start),
 /// and the history complete from its start.
-fn event_heat(
+/// `people`: `feed_people`; `values`: the statement's, from a time on.
+fn event_heat<P: rusqlite::Params>(
     conn: &Connection,
-    f: &crate::events::Filter,
-    kinds: &str,
-    hidden: &str,
-    world_json: &str,
+    people: &str,
+    values: impl Fn(i64) -> P,
     now_ms: i64,
     state: &SyncState,
 ) -> Result<crate::events::Heat> {
@@ -3160,25 +3335,14 @@ fn event_heat(
         .prepare_cached(&format!(
             "SELECT e.occurred_at_ms / {HOUR_MS}, count(*)
              FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-             WHERE {FEED_FILTER} AND {FEED_WANTED}
+             WHERE {FEED_FILTER} AND {FEED_WANTED} AND {people}
              GROUP BY 1"
         ))
         .map_err(|e| Error::cache("prepare event heat", e))?;
     let found = stmt
-        .query_map(
-            params![
-                since_ms,
-                f.repo,
-                f.actor,
-                0i64,
-                kinds,
-                hidden,
-                Option::<i64>::None,
-                Option::<i64>::None,
-                world_json
-            ],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )
+        .query_map(values(since_ms), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })
         .map_err(|e| Error::cache("count event heat", e))?;
     for row in found {
         let (h, n) = row.map_err(|e| Error::cache("count event heat", e))?;
@@ -7421,6 +7585,22 @@ pub(super) fn landing_runs(
 const AFTER_LANDED_MARK: &str = "c.mapped_seq > (SELECT min(value) FROM json_each(?4))
     AND c.mapped_seq > json_extract(?4, '$.\"' || c.repo_db_id || '\"')";
 
+/// Whether the scope's people hide a landing mapped after its repo's mark
+/// (?4), of the repos in ?1, the one ?2 names if any, whenever it landed
+/// (NEX-320, as `feed_held_sql`).
+pub(super) fn landed_held_sql(people: &str) -> String {
+    format!(
+        "SELECT EXISTS (
+           SELECT 1 FROM landed_commits c INDEXED BY landed_mapped_seq
+           JOIN events e ON e.event_key = c.event_key
+           JOIN repos r ON r.repo_db_id = c.repo_db_id
+           WHERE {AFTER_LANDED_MARK}
+             AND c.repo_db_id IN (SELECT value FROM json_each(?1))
+             AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+             AND NOT {people})"
+    )
+}
+
 /// The landings of a landed read: of the repos in ?1, the one ?2 names
 /// if any, from ?3 on; with `after`, only those mapped after it.
 pub(super) fn landed_scope(after: Option<i64>) -> String {
@@ -7435,19 +7615,45 @@ pub(super) fn landed_scope(after: Option<i64>) -> String {
     )
 }
 
+/// The people of the TUI's scope in a landed read (NEX-320): a condition
+/// from parameter 5 on, "1" without one, and its values.
+pub(super) fn landed_people(scope: Option<&crate::scope::Scope>) -> (String, Vec<String>) {
+    let mut args = Vec::new();
+    let people = crate::scope::People::LANDED;
+    let sql = people_sql(scope, people, &LANDED_PEOPLE, 5, &mut args);
+    (sql.unwrap_or_else(|| "1".to_owned()), args)
+}
+
 /// Landed commits and the failed ones (`failed_ci`, NEX-266) by hour,
-/// in `scope` (`landed_scope`), and the new ones by the marks in ?4.
-pub(super) fn landed_counts_sql(scope: &str) -> String {
+/// in `scope` (`landed_scope`) and by its `people` (`landed_people`), the
+/// new ones by the marks in ?4, and those the people hide.
+pub(super) fn landed_counts_sql(scope: &str, people: &str) -> String {
     use crate::landed::HOUR_MS;
     let failed_ci = failed_ci();
-    format!(
-        "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
-                count(*) FILTER (WHERE {failed_ci}),
-                count(*) FILTER (WHERE {AFTER_LANDED_MARK})
-         FROM landed_commits c
+    let rows = format!(
+        "FROM landed_commits c
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
-         WHERE {scope}
+         WHERE {scope}"
+    );
+    if people == "1" {
+        return format!(
+            "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
+                    count(*) FILTER (WHERE {failed_ci}),
+                    count(*) FILTER (WHERE {AFTER_LANDED_MARK}), 0
+             {rows}
+             GROUP BY 1"
+        );
+    }
+    // Each row asks the people once, as in `feed_counts_sql`.
+    format!(
+        "SELECT hour, count(*) FILTER (WHERE inside),
+                count(*) FILTER (WHERE inside AND failed),
+                count(*) FILTER (WHERE inside AND new),
+                count(*) FILTER (WHERE NOT inside)
+         FROM (SELECT e.occurred_at_ms / {HOUR_MS} AS hour, {people} AS inside,
+                      {failed_ci} AS failed, {AFTER_LANDED_MARK} AS new
+               {rows} LIMIT -1)
          GROUP BY 1"
     )
 }
@@ -7507,8 +7713,30 @@ pub(super) fn landed_feed(
     let world_json =
         serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let scope = landed_scope(w.after);
+    let base = landed_scope(w.after);
+    // The scope's people (NEX-320) choose the rows and every count of
+    // them; a branch, its releases and its checks follow the repos alone.
+    let (people, people_args) = landed_people(w.people.as_deref());
+    let scope = format!("{base} AND {people}");
     let scope = scope.as_str();
+    // The numbers are shared: ?1 to ?3, ?4 as each statement says, then
+    // the people's. A statement that names `first` of them and no people
+    // takes no more.
+    let values = |first: usize, fourth: rusqlite::types::Value| {
+        use rusqlite::types::Value;
+        let mut out = vec![
+            Value::Text(world_json.clone()),
+            f.repo.clone().map_or(Value::Null, Value::Text),
+            Value::Integer(since_ms),
+            fourth,
+        ];
+        if people_args.is_empty() {
+            out.truncate(first);
+        }
+        out.extend(people_args.iter().cloned().map(Value::Text));
+        out
+    };
+    let null = rusqlite::types::Value::Null;
     // The window's facts read every run of the chains in scope, and the
     // rows' red streaks read them too: read them once (NEX-378).
     let in_scope = facts
@@ -7523,7 +7751,7 @@ pub(super) fn landed_feed(
         &tx,
         &format!("WHERE {scope}"),
         "LIMIT ?4",
-        params![world_json, f.repo, since_ms, limit_i],
+        rusqlite::params_from_iter(values(4, limit_i.into())),
         &mut row_facts,
         Streaks::All,
     )?;
@@ -7542,21 +7770,74 @@ pub(super) fn landed_feed(
     // hours (NEX-262).
     let mut by_hour: Vec<(i64, i64, i64)> = Vec::new();
     let mut new_count = 0i64;
+    let mut out_of_scope = 0i64;
+    let marks_value = marks.map_or(null.clone(), rusqlite::types::Value::Text);
     {
         let mut stmt = tx
-            .prepare(&landed_counts_sql(scope))
+            .prepare(&landed_counts_sql(&base, &people))
             .map_err(|e| Error::cache("prepare landed counts", e))?;
         let found = stmt
-            .query_map(params![world_json, f.repo, since_ms, marks], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)?))
-            })
+            .query_map(
+                rusqlite::params_from_iter(values(4, marks_value.clone())),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )
             .map_err(|e| Error::cache("count landed", e))?;
         for row in found {
-            let (hour, n, failed, new) = row.map_err(|e| Error::cache("count landed", e))?;
-            by_hour.push((hour, n, failed));
+            let (hour, n, failed, new, out) = row.map_err(|e| Error::cache("count landed", e))?;
+            // An hour whose landings the people all hide has none.
+            if n > 0 {
+                by_hour.push((hour, n, failed));
+            }
             new_count += new;
+            out_of_scope += out;
         }
     }
+    // Per repo, the first new landing the people hide: leaving the feed
+    // must not move the mark past it (NEX-336, NEX-320).
+    let hid = if people_args.is_empty() || w.marks.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        let mut stmt = tx
+            .prepare(&format!(
+                "SELECT c.repo_db_id, min(c.mapped_seq)
+                 FROM landed_commits c
+                 JOIN events e ON e.event_key = c.event_key
+                 JOIN repos r ON r.repo_db_id = c.repo_db_id
+                 WHERE {base} AND {AFTER_LANDED_MARK} AND NOT {people}
+                 GROUP BY c.repo_db_id"
+            ))
+            .map_err(|e| Error::cache("prepare hidden landings", e))?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params_from_iter(values(4, marks_value.clone())),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| Error::cache("read hidden landings", e))?;
+        rows.map(|r| {
+            let (repo, seq) = r.map_err(|e| Error::cache("read hidden landing", e))?;
+            Ok((positive(repo, "repo ID")?, seq))
+        })
+        .collect::<Result<_>>()?
+    };
+    // As activity's: whenever it landed, since a saved mark has no window.
+    let held: bool = if people_args.is_empty() || w.marks.is_empty() {
+        false
+    } else {
+        tx.query_row(
+            &landed_held_sql(&people),
+            rusqlite::params_from_iter(values(4, marks_value)),
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read held landed marks", e))?
+    };
     let total: i64 = by_hour.iter().map(|(_, n, _)| n).sum();
     let failed: i64 = by_hour.iter().map(|(_, _, n)| n).sum();
     // Landing events on known default branches in the window, by state.
@@ -7660,12 +7941,32 @@ pub(super) fn landed_feed(
         synced
     };
     let complete_since_ms = if complete_never > 0 { None } else { complete };
+    // Health's landings whose CI is not settled, whoever wrote them: the
+    // rows above, and the newest the people hide (NEX-320).
+    let unsettled = |rows: &[crate::landed::LandedRow]| {
+        use crate::landed::Ci;
+        rows.iter()
+            .filter(|r| matches!(r.ci_at(now_ms), Ci::Running | Ci::Unknown | Ci::Cancelled))
+            .count() as u64
+    };
+    let mut not_settled = (unsettled(&rows), (rows.len() as i64) < total);
+    if in_scope.is_some() && out_of_scope > 0 {
+        let hidden = landed_rows(
+            &tx,
+            &format!("WHERE {base} AND NOT {people}"),
+            "LIMIT ?4",
+            rusqlite::params_from_iter(values(4, limit_i.into())),
+            &mut row_facts,
+            Streaks::Branch { now_ms },
+        )?;
+        not_settled.0 += unsettled(&hidden);
+        not_settled.1 |= (hidden.len() as i64) < out_of_scope;
+    }
     let facts = if let (Some(in_scope), Some(chain)) = (&in_scope, &chain) {
         let mut w = window_facts(
             &tx,
             scope,
-            f,
-            &world_json,
+            &values(3, null.clone()),
             (since_ms, now_ms),
             in_scope,
             chain,
@@ -7674,6 +7975,7 @@ pub(super) fn landed_feed(
         // An hour is read when both the events and the landings of every
         // repo were read after it (review of #318: the landed sync can
         // end after the event read it maps).
+        (w.unsettled, w.unsettled_cut) = not_settled;
         let read_to_ms = both_synced.filter(|_| synced_at_ms.is_some() && events_never == 0);
         w.hours = window_hours(
             &by_hour,
@@ -7690,12 +7992,15 @@ pub(super) fn landed_feed(
     // An empty window says when the last landing was (NEX-340).
     let last_landed_ms: Option<i64> = if total == 0 {
         tx.query_row(
-            "SELECT max(e.occurred_at_ms) FROM landed_commits c
-             JOIN events e ON e.event_key = c.event_key
-             JOIN repos r ON r.repo_db_id = c.repo_db_id
-             WHERE c.repo_db_id IN (SELECT value FROM json_each(?1))
-               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
-            params![world_json, f.repo],
+            &format!(
+                "SELECT max(e.occurred_at_ms) FROM landed_commits c
+                 JOIN events e ON e.event_key = c.event_key
+                 JOIN repos r ON r.repo_db_id = c.repo_db_id
+                 WHERE c.repo_db_id IN (SELECT value FROM json_each(?1))
+                   AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+                   AND {people}"
+            ),
+            rusqlite::params_from_iter(values(2, null)),
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read the last landing", e))?
@@ -7714,6 +8019,9 @@ pub(super) fn landed_feed(
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         outside: 0,
+        commits_outside: n(out_of_scope),
+        hid,
+        held,
         asked: crate::events::RepoAsked::Read,
         last_landed_ms,
         last_looked: None,
@@ -7769,13 +8077,12 @@ fn scope_repos(tx: &Connection, world_json: &str, repo: Option<&str>) -> Result<
 /// The window's facts beyond its rows (NEX-262): reverted landings, how
 /// long CI took, and each branch in scope now. `in_scope`: the repos in
 /// scope; `chain`: their chains' runs; `row_facts`: what the read
-/// transaction read for its rows (NEX-378).
+/// transaction read for its rows (NEX-378). `values`: of `scope`.
 #[allow(clippy::too_many_arguments)]
 fn window_facts(
     tx: &Connection,
     scope: &str,
-    f: &crate::landed::Filter,
-    world_json: &str,
+    values: &[rusqlite::types::Value],
     (since_ms, now_ms): (i64, i64),
     in_scope: &[u64],
     chain: &ChainRuns,
@@ -7799,11 +8106,11 @@ fn window_facts(
                  JOIN repos r ON r.repo_db_id = c.repo_db_id
                  WHERE {scope}"
             ),
-            params![world_json, f.repo, since_ms],
+            rusqlite::params_from_iter(values),
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("count reverted landings", e))?;
-    let took = window_took(tx, scope, params![world_json, f.repo, since_ms])?;
+    let took = window_took(tx, scope, rusqlite::params_from_iter(values))?;
     // Each branch in scope now, by the `:ci` board's rule (NEX-262).
     // Every landing in reach, for each branch's newest rows and Health
     // (NEX-378).
@@ -7842,6 +8149,8 @@ fn window_facts(
         hours: Default::default(),
         releases,
         health,
+        unsettled: 0,
+        unsettled_cut: false,
     })
 }
 

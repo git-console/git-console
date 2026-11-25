@@ -1837,6 +1837,7 @@ impl FeedLooks {
             after,
             marks: self.marks.iter().map(|(id, m)| (*id, m.cursor)).collect(),
             now_ms,
+            people: None,
         }
     }
 
@@ -1913,8 +1914,8 @@ pub struct Feed {
     pub looked_at_ms: Option<i64>,
     /// Rows stored after their repo's mark.
     pub new_count: u64,
-    /// Per repo, the first event stored after its mark that `--actor` or
-    /// `--type` hid (NEX-336): leaving the feed moves the mark only up to
+    /// Per repo, the first event stored after its mark that `--actor`,
+    /// `--type` or the scope's people hid (NEX-336, NEX-320): leaving the feed moves the mark only up to
     /// the event before it.
     pub hid: std::collections::BTreeMap<u64, i64>,
     /// The store's insertion cursor at this read, and the cache it belongs
@@ -1938,6 +1939,16 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+    /// Events the people terms of the TUI's scope hide (NEX-320): in no
+    /// other number here.
+    pub events_outside: u64,
+    /// The scope's people hide an event after its repo's mark (NEX-320),
+    /// of any age and kind the feed shows without `--type`: the mark can
+    /// be older than the last look. A row shown as new can then be one the
+    /// user saw, and the mark's time is not the look's: a view says
+    /// neither. `hid` follows the window and `--type`; a saved mark does
+    /// not.
+    pub held: bool,
     /// Why the repo asked for by name is not read, if it is not
     /// (NEX-337). Set by the session.
     pub asked: RepoAsked,
@@ -1948,9 +1959,9 @@ impl Feed {
     /// showed, up to the store's cursor at the read. Its events outside
     /// the window or past the row cap count as seen, as before NEX-336.
     /// Never past an event of that repo, stored after its mark, that the
-    /// feed hid: by `--actor` or `--type` (`hid`), or by the view's own
-    /// filter (`shown` is false for its row). A mark never moves back
-    /// (`looked::save`).
+    /// feed hid: by `--actor`, `--type` or the scope's people (`hid`), or
+    /// by the view's own filter (`shown` is false for its row). A mark
+    /// never moves back (`looked::save`).
     pub fn looked(&self, shown: impl Fn(&FeedRow) -> bool) -> Vec<(u64, i64)> {
         moved_marks(
             self.cursor,
