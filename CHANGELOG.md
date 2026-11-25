@@ -2276,6 +2276,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Long text wraps faster in every view (#744). ngt measured the row it
+  built again for each word; it now adds each word's cells. A paragraph
+  of 70 KB with non-ASCII text wrapped in 15 ms at 80 columns and in
+  33 ms at 190; it now takes 2 ms at both. ASCII text is two to three
+  times faster, and it no longer goes through the walk over letters and
+  marks that #688 made every text take.
 - The diff's `b` (the text of every thread) and a new width no longer
   stop the screen on a PR with thousands of long comments. The text of
   the threads near the screen wraps at once; the rest wraps in the

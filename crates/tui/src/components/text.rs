@@ -39,7 +39,28 @@ pub fn line_width(line: &Line<'_>) -> usize {
 /// not drawn. A control character is in no piece: ratatui drops it. The
 /// pieces and their cells are ratatui's own (`styled_graphemes`,
 /// `CellWidth`), so code that counts by them counts what ratatui draws.
+///
+/// ASCII needs no walk over letters and marks: each byte is one piece of
+/// one cell, and a control byte is none. Most text is ASCII, and a
+/// description at its limit wrapped a third slower through the walk
+/// (9.3 ms against 6.9 ms for its first frame).
 pub fn pieces<'a>(span: &'a Span<'a>) -> impl Iterator<Item = (usize, &'a str, usize)> {
+    let text: &'a str = span.content.as_ref();
+    let ascii = text.is_ascii().then(|| {
+        text.bytes()
+            .enumerate()
+            .filter(|(_, b)| !b.is_ascii_control())
+            .map(move |(at, _)| (at, &text[at..=at], 1))
+    });
+    let drawn = ascii.is_none().then(|| drawn_pieces(span));
+    ascii
+        .into_iter()
+        .flatten()
+        .chain(drawn.into_iter().flatten())
+}
+
+/// `pieces` as ratatui itself cuts and measures them, for any text.
+fn drawn_pieces<'a>(span: &'a Span<'a>) -> impl Iterator<Item = (usize, &'a str, usize)> {
     let start = span.content.as_ptr() as usize;
     span.styled_graphemes(Style::new()).map(move |g| {
         let at = g.symbol.as_ptr() as usize - start;
@@ -304,6 +325,43 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
     }
     let mut lines = Vec::new();
     let mut line = String::new();
+    // The cells of `line`, kept as a sum of its words' cells (#744): to
+    // measure the growing row again for each word made a long paragraph
+    // many times the work. A row's cells are the sum of its words'
+    // cells: a word ends in its space, and what can join a space into
+    // one piece (a mark after it) takes the same cells with it and
+    // alone. `wrap_as_measured` is the same walk with each row measured,
+    // and a test holds the two together.
+    let mut used = 0;
+    for word in text.split_inclusive(' ') {
+        if used + width(word.trim_end()) > room && !line.trim().is_empty() {
+            lines.push(line.trim_end().to_owned());
+            line.clear();
+            used = 0;
+        }
+        line.push_str(word);
+        used += width(word);
+        while used > room {
+            // One word longer than the row: cut it between pieces.
+            let rest = line.split_off(row_end(&line, room));
+            lines.push(std::mem::replace(&mut line, rest));
+            used = width(&line);
+        }
+    }
+    lines.push(line.trim_end().to_owned());
+    lines
+}
+
+/// `wrap` with each row measured as a whole for each word: the rule that
+/// `wrap` must keep, and too slow to run on host text.
+#[cfg(test)]
+fn wrap_as_measured(text: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    if width(text) <= room {
+        return vec![text.trim_end().to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
     for word in text.split_inclusive(' ') {
         if width(&line) + width(word.trim_end()) > room && !line.trim().is_empty() {
             lines.push(line.trim_end().to_owned());
@@ -311,7 +369,6 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
         }
         line.push_str(word);
         while width(&line) > room {
-            // One word longer than the row: cut it between pieces.
             let rest = line.split_off(row_end(&line, room));
             lines.push(std::mem::replace(&mut line, rest));
         }
@@ -608,6 +665,62 @@ mod tests {
             .iter()
             .flat_map(|s| [(*s).to_owned(), clean(s), ngt_core::text::shown_code(s)])
             .collect()
+    }
+
+    /// #744: `wrap` keeps a row's cells as a sum of its words' cells. It
+    /// gives the rows that measuring each row as a whole gives, for every
+    /// hostile text joined by spaces in every way that could let a mark
+    /// join the space before it, at narrow and wide rooms.
+    #[test]
+    fn a_wrap_by_sums_gives_the_rows_of_a_wrap_by_measure() {
+        let texts = hostile();
+        let mut checked = 0;
+        for (i, s) in texts.iter().enumerate() {
+            let other = &texts[(i * 7 + 3) % texts.len()];
+            // A space at each char boundary of the text too: a mark then
+            // starts a word.
+            let spaced: String = s.chars().flat_map(|c| [c, ' ']).collect();
+            for text in [
+                format!("{s} {other} {s}{s} and {other}"),
+                format!("  {s}  {other}   word {s}"),
+                format!("{spaced}{other} {spaced}"),
+                format!("plain words before {s} and after it, to fill more than one row"),
+            ] {
+                for room in [1, 2, 3, 5, 8, 13, 20, 40, 80, 190] {
+                    assert_eq!(
+                        wrap(&text, room),
+                        wrap_as_measured(&text, room),
+                        "{text:?} at {room}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 4_000, "{checked}");
+    }
+
+    /// The pieces of ASCII text are its bytes, one cell each, with no
+    /// control byte: what ratatui's own walk gives for it.
+    #[test]
+    fn ascii_pieces_are_the_pieces_ratatui_draws() {
+        let ascii: String = (0u8..128).map(char::from).collect();
+        let texts = [
+            ascii.clone(),
+            format!("a\r\nb\tc\u{7f}d\u{1b}[2J {ascii}"),
+            "plain words, with (punctuation) and `code`".to_owned(),
+            String::new(),
+        ];
+        for text in texts
+            .iter()
+            .chain(hostile().iter().filter(|s| s.is_ascii()))
+        {
+            let span = Span::raw(text.as_str());
+            assert_eq!(
+                pieces(&span).collect::<Vec<_>>(),
+                drawn_pieces(&span).collect::<Vec<_>>(),
+                "{text:?}"
+            );
+        }
     }
 
     /// #688: `width` is the cells ratatui draws, for every hostile text,
