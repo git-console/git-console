@@ -2281,6 +2281,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The check before Viewed marks go out reads an expired token again, as
+  the other writes do (NEX-441). It said only that the token was refused.
 - `ngt issue triage --repo R` says `not_found` when the last sync found no
   such repo for the account, not `queued` (#645). The log no longer names
   the repo of an issue of another host, or of a bad duplicate.

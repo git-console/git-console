@@ -3038,6 +3038,86 @@ mod expiring_token {
         assert_eq!(connects.load(Ordering::SeqCst), 2);
     }
 
+    /// Viewed marks whose check finds a refused token (NEX-441): nothing
+    /// is sent, the message says that ngt reads the token again, and the
+    /// next check works with the new one. No mark goes out by itself.
+    #[tokio::test(start_paused = true)]
+    async fn marks_prepared_with_a_refused_token_read_it_again() {
+        fresh_clock();
+        let dir = Dir::new("expired-marks");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        let plan = Box::new(crate::viewed::Plan {
+            pr: target().pr,
+            pr_ref: target().pr_ref,
+            node_id: target().node_id,
+            head_oid: context(false).head_oid,
+            marks: vec![crate::viewed::Mark {
+                path: "a.rs".into(),
+                viewed: true,
+            }],
+        });
+        let is_answer =
+            |u: &Update| matches!(u, Update::ViewedPrepared(_) | Update::ViewedRefused { .. });
+        old.contexts.lock().unwrap().push_back(refused());
+        run.send(Command::PrepareViewed(plan.clone())).await;
+        let u = run.until(is_answer).await;
+        assert!(
+            matches!(&u, Update::ViewedRefused { message, .. } if message
+                == "github.com rejected the token (ngt reads the token again: try again)"),
+            "{u:?}"
+        );
+        run.sync_done().await;
+        tokio::time::sleep(MIN).await;
+        run.drain();
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "one reconnect");
+
+        new.contexts.lock().unwrap().push_back(Ok(context(false)));
+        run.send(Command::PrepareViewed(plan.clone())).await;
+        let u = run.until(is_answer).await;
+        assert!(
+            matches!(&u, Update::ViewedPrepared(p) if *p == plan),
+            "{u:?}"
+        );
+
+        assert!(new.marked.lock().unwrap().is_empty(), "sent by itself");
+        assert!(old.marked.lock().unwrap().is_empty());
+
+        // The token read again is refused too: no second promise, no loop.
+        let dir = Dir::new("expired-marks-twice");
+        let mut renewed = None;
+        let (mut run, old, connects) = synced(&dir, |cache| {
+            let (new, make) = token(cache, "me@github.com");
+            renewed = Some(new);
+            vec![make]
+        })
+        .await;
+        let new = renewed.unwrap();
+        for state in [&old, &new] {
+            state.contexts.lock().unwrap().push_back(refused());
+        }
+        new.answers.lock().unwrap().push_back(refused());
+        run.send(Command::PrepareViewed(plan.clone())).await;
+        run.until(is_answer).await;
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+        run.send(Command::PrepareViewed(plan)).await;
+        let u = run.until(is_answer).await;
+        assert!(
+            matches!(&u, Update::ViewedRefused { message, .. }
+                if message == "github.com rejected the token"),
+            "{u:?}"
+        );
+        tokio::time::sleep(MIN).await;
+        assert_eq!(connects.load(Ordering::SeqCst), 2, "never a loop");
+    }
+
     /// 401 twice: the token read again is refused too (the sync blocks).
     /// A write then says that nothing was sent, and nothing connects.
     /// Another account's token: the write prepared for the old account

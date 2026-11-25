@@ -4334,7 +4334,14 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> bool {
         let refused = match result {
             Ok(why) => why,
-            Err(e) => Some(logged("cannot prepare the Viewed marks", &e)),
+            Err(e) => {
+                let said = logged("cannot prepare the Viewed marks", &e);
+                Some(if token_refused(&e) && self.reread_token() {
+                    format!("{said} ({TOKEN_READ_AGAIN}: try again)")
+                } else {
+                    said
+                })
+            }
         };
         if let Some(message) = refused {
             return self
