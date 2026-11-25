@@ -14399,6 +14399,13 @@
                 "null"
               ]
             },
+            "not_found_config_repos": {
+              "description": "Those of them that GitHub did not find, or that this account cannot\nsee (#775). The lookup of the others failed.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "repos": {
               "format": "uint",
               "minimum": 0,
@@ -14411,6 +14418,7 @@
               "$ref": "#/$defs/Trust"
             },
             "unknown_config_repos": {
+              "description": "The `[changes] repos` that could not be looked up, for any reason.",
               "items": {
                 "type": "string"
               },
@@ -14423,6 +14431,7 @@
             "landed",
             "failed_repos",
             "unknown_config_repos",
+            "not_found_config_repos",
             "error",
             "trust"
           ],

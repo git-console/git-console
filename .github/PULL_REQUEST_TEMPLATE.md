@@ -1,5 +1,6 @@
-## Linear issue
-NEX-
+## Issue
+<!-- The GitHub issue that a maintainer accepted. Maintainers: NEX-n. -->
+Fixes #
 
 ## What changed and why
 

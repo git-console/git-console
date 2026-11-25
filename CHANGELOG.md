@@ -2352,6 +2352,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A `[changes] repos` name whose lookup failed (a 502, no network) was
+  called "not found or not visible" (#775). ngt now says that it was not
+  read and why, and that the next sync tries again. `ngt sync` says it too:
+  in its human output, and in `not_found_config_repos` (the names GitHub
+  did not find), a subset of `unknown_config_repos`.
+  An organization that denies one such repo no longer stops the sync of
+  the others. A repo listed under a name it had before is read, and ngt
+  says its name now; before, it failed at each sync.
+- `ngt landed` and `ngt activity` before the first sync say once that the
+  repos are not synced, and to run again with `--sync` (#776). `ngt next`
+  says how old its oldest search is.
 - Not logged in, or no network: every view says why and what helps, once,
   in one banner over it (#774). `:next` said "Reading the queue" for ever,
   and Activity, Landed, the CI board, overlap and search said `no account

@@ -549,6 +549,30 @@ impl RepoAsked {
     }
 }
 
+/// A name of `[changes] repos` whose lookup failed (#775).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigFailed {
+    pub name: String,
+    pub fault: ConfigFault,
+    /// The error, with what helps where ngt knows it. For `Renamed` the
+    /// repo's name now.
+    pub why: String,
+}
+
+/// What a lookup says of the repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigFault {
+    /// GitHub did not find it, or this account cannot see it.
+    NotFound,
+    /// GitHub has it under another name. ngt reads it, and looks the old
+    /// name up again at each sync.
+    Renamed,
+    /// Nothing: the network or the host failed, and can work next time.
+    Passing,
+    /// Nothing: the host refuses the read, and the next one likely too.
+    Refused,
+}
+
 /// What one sync of my world did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorldSync {
@@ -558,11 +582,53 @@ pub struct WorldSync {
     pub landed: usize,
     /// Repos whose sync failed, with the error; their stored events stay.
     pub failed: Vec<(u64, String)>,
-    /// `[changes] repos` that could not be looked up, with the error
-    /// (NEX-52). Nothing of them is read.
-    pub unknown_config: Vec<(String, String)>,
+    /// `[changes] repos` that could not be looked up (NEX-52): nothing of
+    /// them is read, and the next sync looks them up again. And the renamed
+    /// ones, which are read.
+    pub unknown_config: Vec<ConfigFailed>,
     /// Repos whose older events a later sync goes on reading (NEX-162).
     pub history_left: usize,
+}
+
+impl WorldSync {
+    /// What the config's names need, each cause once with its names (#775).
+    /// `None`: every name was found.
+    pub fn config_problem(&self) -> Option<String> {
+        let mut said: Vec<((ConfigFault, &str), Vec<&str>)> = Vec::new();
+        for c in &self.unknown_config {
+            // GitHub's answer for a name not found names it again.
+            let why = match c.fault {
+                ConfigFault::NotFound => "",
+                _ => c.why.as_str(),
+            };
+            match said.iter_mut().find(|(k, _)| *k == (c.fault, why)) {
+                Some((_, names)) => names.push(&c.name),
+                None => said.push(((c.fault, why), vec![&c.name])),
+            }
+        }
+        let words = said.iter().map(|((fault, why), names)| {
+            let names = names.join(", ");
+            match fault {
+                ConfigFault::NotFound => {
+                    format!("[changes] repos not found or not visible: {names}")
+                }
+                ConfigFault::Renamed => {
+                    format!("[changes] repos renamed: {names} is now {why}; write its new name")
+                }
+                ConfigFault::Passing => {
+                    format!("[changes] repos not read, the next sync tries again: {names} ({why})")
+                }
+                ConfigFault::Refused => format!("[changes] repos not read: {names} ({why})"),
+            }
+        });
+        let words: Vec<String> = words.collect();
+        (!words.is_empty()).then(|| words.join(" · "))
+    }
+
+    /// The config's names that nothing is read of.
+    pub fn config_unread(&self) -> impl Iterator<Item = &ConfigFailed> {
+        (self.unknown_config.iter()).filter(|c| c.fault != ConfigFault::Renamed)
+    }
 }
 
 /// Read new events for every repo of my world: the repos of my sections
@@ -685,16 +751,38 @@ async fn world<P: crate::provider::Provider>(
                         let id = repo.db_id;
                         // With its world mark: a prune between the two
                         // would take the repo (NEX-353).
+                        let now_named = repo.full_name.clone();
                         cache.record_config_repo(repo, started, now).await?;
+                        if !now_named.eq_ignore_ascii_case(name) {
+                            unknown_config.push(ConfigFailed {
+                                name: name.clone(),
+                                fault: ConfigFault::Renamed,
+                                why: now_named,
+                            });
+                        }
                         id
                     }
-                    Err(e) if e.stops_all() => return Err(e),
+                    // One organization's denial says nothing of the others.
+                    Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
                     Err(e) => {
                         tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
-                        if e.code() == crate::ErrorCode::NotFound {
+                        let fault = if e.code() == crate::ErrorCode::NotFound {
                             not_found.push((name.clone(), started));
-                        }
-                        unknown_config.push((name.clone(), e.to_string()));
+                            ConfigFault::NotFound
+                        } else if e.is_transient() {
+                            ConfigFault::Passing
+                        } else {
+                            ConfigFault::Refused
+                        };
+                        let why = match e.remediation().filter(|_| e.is_org_denial()) {
+                            Some(hint) => format!("{e} · {hint}"),
+                            None => e.to_string(),
+                        };
+                        unknown_config.push(ConfigFailed {
+                            name: name.clone(),
+                            fault,
+                            why,
+                        });
                         continue;
                     }
                 }

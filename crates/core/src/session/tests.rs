@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::Ready;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -54,6 +54,9 @@ type ActivityCall = (u64, Option<String>, Option<String>);
 
 #[derive(Default)]
 struct State {
+    /// Lookups of a repo by name, and whether `down/` answers (#775).
+    lookups: AtomicU32,
+    up: AtomicBool,
     answers: Mutex<VecDeque<Result<SearchResult>>>,
     /// `job_log` answers (NEX-31).
     job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
@@ -485,6 +488,12 @@ impl Provider for Fake {
     }
 
     async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
+        self.0.lookups.fetch_add(1, Ordering::SeqCst);
+        // Review of #795: `renamed/<id>` is `found/<id>` now.
+        let now = full_name
+            .strip_prefix("renamed/")
+            .map(|id| format!("found/{id}"));
+        let full_name = now.as_deref().unwrap_or(full_name);
         // `found/<id>` is a repo GitHub knows (NEX-337).
         if let Some(id) = full_name
             .strip_prefix("found/")
@@ -497,8 +506,30 @@ impl Provider for Fake {
                 is_private: false,
             });
         }
-        // A repo under `down/` cannot be looked up: the network failed.
+        // Review of #795: an organization that denies it, and a refusal.
+        if full_name.starts_with("denied/") {
+            return Err(Error::org_denial(
+                "enforces single sign-on (SAML)",
+                "Authorize the token.".into(),
+            ));
+        }
+        if full_name.starts_with("refused/") {
+            return Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 451: blocked".into(),
+            });
+        }
+        // A repo under `down/` cannot be looked up: the network failed,
+        // until it is up.
         if full_name.starts_with("down/") {
+            if self.0.up.load(Ordering::SeqCst) {
+                return Ok(RepoRecord {
+                    db_id: 900 + full_name.len() as u64,
+                    node_id: format!("R_{full_name}"),
+                    full_name: full_name.into(),
+                    is_private: false,
+                });
+            }
             return Err(Error::Network {
                 host: "github.com".into(),
                 message: "connection reset".into(),
@@ -10987,8 +11018,10 @@ mod events {
         )
         .await
         .unwrap();
-        let names: Vec<&str> = w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["org/unknown"]);
+        assert_eq!(
+            w.config_problem().as_deref(),
+            Some("[changes] repos not found or not visible: org/unknown")
+        );
         assert_eq!(w.repos, 1, "repo 7 still synced");
     }
 
@@ -11077,11 +11110,30 @@ mod events {
         let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
             .await
             .unwrap();
-        assert_eq!(w.unknown_config.len(), 2, "both reported for this run");
+        // #775: the host did not say that they are not there.
+        assert_eq!(
+            w.config_problem().as_deref(),
+            Some(
+                "[changes] repos not read, the next sync tries again: \
+                 down/stored, down/new (cannot reach github.com: connection reset)"
+            )
+        );
         assert_eq!(
             cache.config_not_found().await.unwrap(),
             [("down/stored".to_owned(), at)]
         );
+        // One lookup per name and sync; the next sync tries again and
+        // reads them.
+        assert_eq!(state.lookups.load(Ordering::SeqCst), 2);
+        state.up.store(true, Ordering::SeqCst);
+        let asked = w.repos;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
+            .await
+            .unwrap();
+        assert_eq!(state.lookups.load(Ordering::SeqCst), 4);
+        assert_eq!(w.config_problem(), None);
+        assert_eq!(w.repos, asked + 2);
+        assert_eq!(cache.config_not_found().await.unwrap(), []);
     }
 
     /// The repos one `sync_world` run read, in ID order.
@@ -11361,6 +11413,85 @@ mod events {
         assert_eq!(asked(&mut run, "found/9").await, RepoAsked::Read);
         assert_eq!(asked(&mut run, "org/gone").await, RepoAsked::NotFound);
         assert_eq!(asked(&mut run, "astral-sh/uv").await, RepoAsked::NotRead);
+    }
+
+    /// Review of #795: one organization's denial of a config repo stops
+    /// nothing: the others sync. A refusal promises no other try; a renamed
+    /// repo is read, and its new name said.
+    #[tokio::test(start_paused = true)]
+    async fn a_config_repo_that_is_refused_or_renamed_says_so_and_stops_nothing() {
+        fresh_clock();
+        let dir = Dir::new("events-config-denied");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        answer(&state, 8, vec![page_of(8, 81, MIN, None)]);
+        let config: Vec<String> = ["denied/a", "denied/b", "refused/a", "renamed/9", "found/8"]
+            .map(str::to_owned)
+            .to_vec();
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
+            .await
+            .unwrap();
+        assert_eq!(w.repos, 3, "7 of my sections, 9 and 8");
+        assert_eq!(w.new_events, 3);
+        assert_eq!(
+            w.config_problem().as_deref(),
+            Some(
+                "[changes] repos not read: denied/a, denied/b (an organization enforces single \
+                 sign-on (SAML) · Authorize the token.) · [changes] repos not read: refused/a \
+                 (github.com returned an error: HTTP 451: blocked) · [changes] repos renamed: \
+                 renamed/9 is now found/9; write its new name"
+            )
+        );
+        let unread: Vec<&str> = w.config_unread().map(|c| c.name.as_str()).collect();
+        assert_eq!(unread, ["denied/a", "denied/b", "refused/a"]);
+    }
+
+    /// #775: a feed calls a config repo not found only when GitHub said
+    /// so. A failed lookup is not read, with why; nothing asks again before
+    /// the next world sync, and that one reads it.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_config_lookup_is_not_called_not_found() {
+        fresh_clock();
+        let dir = Dir::new("events-config-down");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        REPOS.with(|r| *r.borrow_mut() = vec!["down/new".into(), "org/gone".into()]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        REPOS.with(|r| r.borrow_mut().clear());
+        run.sync_done().await;
+        run.world_synced().await;
+        let feed = read_feed(&mut run).await;
+        assert_eq!(
+            feed.problem.as_deref(),
+            Some(
+                "[changes] repos not read, the next sync tries again: down/new (cannot reach \
+                 github.com: connection reset) · [changes] repos not found or not visible: org/gone"
+            )
+        );
+        // Each world sync asks once per name; the feed's reads ask nothing.
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            read_feed(&mut run).await;
+        }
+        let syncs = state.activity_calls.lock().unwrap().len();
+        let asked = state.lookups.load(Ordering::SeqCst) as usize;
+        assert!((2..=6).contains(&syncs), "{syncs} syncs in 50 s");
+        assert_eq!(asked, 2 * syncs);
+        state.up.store(true, Ordering::SeqCst);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        let feed = read_feed(&mut run).await;
+        assert_eq!(
+            feed.problem.as_deref(),
+            Some("[changes] repos not found or not visible: org/gone")
+        );
     }
 
     /// NEX-106: a repo stays in my world for 14 days after its last PR

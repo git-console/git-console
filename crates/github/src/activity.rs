@@ -98,10 +98,11 @@ struct Repo {
     private: bool,
 }
 
-/// A repo by `owner/name`, for repos listed in the config.
+/// A repo by `owner/name`, for repos listed in the config. For a name it
+/// had before, the repo under its name now (#775).
 pub async fn repo(client: &Client, full_name: &str) -> Result<RepoRecord> {
     let name = checked_name(full_name)?;
-    let (r, _) = client.rest_get::<Repo>(&format!("/repos/{name}")).await?;
+    let r: Repo = client.rest_get_repo(&format!("/repos/{name}")).await?;
     Ok(RepoRecord {
         db_id: r.id,
         node_id: r.node_id,

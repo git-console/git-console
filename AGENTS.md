@@ -323,7 +323,8 @@ requirements, brief on everything else.
 
 Commit messages and PR titles: `type(scope): imperative description`, subject
 under 72 characters, a short body that says why. Types: feat, fix, docs,
-refactor, test, perf, build, ci, chore. Reference the Linear issue.
+refactor, test, perf, build, ci, chore. Reference the Linear issue; an
+outside author references the GitHub issue, such as `(#775)`.
 
 ## Change workflow (ADR 0009)
 1. Take a Linear issue. Use Linear's branch name (for example

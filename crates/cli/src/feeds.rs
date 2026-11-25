@@ -24,6 +24,8 @@ pub struct Source {
     /// The repos of my world now: their sync state goes into `meta`.
     pub world: Vec<u64>,
     pub now_ms: i64,
+    /// `--sync` read the host in this run: no line says to pass it.
+    pub synced: bool,
     /// What `sync` did (NEX-92); `None` for other commands.
     pub sync: Option<agent::SyncReport>,
     /// What `ci rerun` found and did (NEX-31); `None` for other commands.
@@ -160,6 +162,7 @@ pub async fn activity(
         &src.config_not_found,
         &src.config_file,
         src.now_ms,
+        src.synced,
     );
     let meta = agent::activity_meta(
         &src.account,
@@ -169,7 +172,7 @@ pub async fn activity(
         src.now_ms,
         &vis,
     );
-    let gaps = note.or_else(|| gaps(&meta, since_ms));
+    let gaps = note.or_else(|| gaps(&meta, since_ms, src.synced));
     Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
 
@@ -225,6 +228,7 @@ pub async fn landed(
         &src.config_not_found,
         &src.config_file,
         src.now_ms,
+        src.synced,
     );
     // `meta` and the `branch` records describe the whole window, also
     // with `--filter`; the rows and the release heads above them are those
@@ -249,7 +253,7 @@ pub async fn landed(
         .collect();
     rows.extend(branches);
     rows.extend(agent::releases(&feed, &vis));
-    let gaps = note.or_else(|| gaps(&meta, Some(since)));
+    let gaps = note.or_else(|| gaps(&meta, Some(since), src.synced));
     Ok(render(
         out,
         meta,
@@ -331,8 +335,28 @@ pub async fn search(
     Ok(render(out, meta, rows, end, None))
 }
 
-/// The PRs that wait on me (NEX-64), others first; with `limit`, only
-/// the first rows (NEX-230: an MCP result must stay small).
+/// The last line of `ngt next` for people: what waits, the notes, and how
+/// old the oldest of its searches is (#776). No age when one has no good
+/// sync: the notes say that.
+fn next_footer<'a>(
+    waits: &str,
+    notes: &[String],
+    searches: impl Iterator<Item = Option<&'a ngt_core::cache::SyncStatus>>,
+    now_ms: i64,
+    account: &str,
+) -> String {
+    let all: Option<Vec<i64>> = searches.map(|s| s?.last_synced_at_ms).collect();
+    let synced = all
+        .and_then(|all| all.into_iter().min())
+        .map(|at| format!(" · synced {}", ngt_core::time::ago(now_ms, at)))
+        .unwrap_or_default();
+    let notes = match notes {
+        [] => String::new(),
+        notes => format!(" · {}", notes.join(", ")),
+    };
+    format!("{waits} on you{notes}{synced} · from the cache · {account}")
+}
+
 /// Whether `ngt next --sync` can tell more (NEX-372): a search that never
 /// ran or failed, a merge state, threads (NEX-343) or words not read, or
 /// old facts. CI or reviews GitHub did not give, and a list GitHub cut,
@@ -346,6 +370,8 @@ fn sync_helps(u: &ngt_core::next::Unknown, never: usize, old: usize, failed: usi
         || failed > 0
 }
 
+/// The PRs that wait on me (NEX-64), others first; with `limit`, only
+/// the first rows (NEX-230: an MCP result must stay small).
 pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result<String> {
     use ngt_core::next::snooze;
     use ngt_core::text::clean;
@@ -520,15 +546,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                 count(n as u64, "issue", "issues")
             ),
         };
-        lines.push(format!(
-            "{} on you{} · from the cache · {}",
-            waits,
-            if notes.is_empty() {
-                String::new()
-            } else {
-                format!(" · {}", notes.join(", "))
-            },
-            src.account
+        let searches = q.sources.iter().map(|(_, s)| s.as_ref());
+        lines.push(next_footer(
+            &waits,
+            &notes,
+            searches,
+            src.now_ms,
+            &src.account,
         ));
         return Ok(lines.join("\n"));
     }
@@ -2328,6 +2352,9 @@ pub fn sync(
                         let failed = count(w.failed.len() as u64, "repo", "repos");
                         line.push_str(&format!(" · {failed} failed to sync"));
                     }
+                    if let Some(problem) = w.config_problem() {
+                        line.push_str(&format!(" · {}", ngt_core::text::clean(&problem)));
+                    }
                     line
                 }
                 Err(f) => format!("my world: {}", failed(f)),
@@ -2377,6 +2404,7 @@ fn repo_scope(
     not_found: &[(String, i64)],
     config: &std::path::Path,
     now_ms: i64,
+    synced: bool,
 ) -> (agent::RepoScope, Option<String>) {
     use events::RepoAsked;
     let Some(repo) = repo else {
@@ -2401,6 +2429,11 @@ fn repo_scope(
                     .unwrap_or_default()
             ))
         }
+        // `--sync` looked it up, and that failed.
+        RepoAsked::Queued if synced => Some(format!(
+            "{repo} is in [changes] repos but has not synced yet: its lookup failed, and the log \
+             says why"
+        )),
         RepoAsked::Queued => Some(format!(
             "{repo} is in [changes] repos but has not synced yet: run again with --sync"
         )),
@@ -2421,8 +2454,9 @@ fn repo_scope(
 
 /// What makes a feed less than whole, in the words of the TUI's feeds
 /// (NEX-110): one line, or `None`. The JSON `meta` carries the same facts.
-/// `since_ms`: the start of the window, if the feed has one.
-fn gaps(meta: &Value, since_ms: Option<i64>) -> Option<String> {
+/// `since_ms`: the start of the window, if the feed has one. `synced`:
+/// `--sync` ran, so another one now helps no more.
+fn gaps(meta: &Value, since_ms: Option<i64>, synced: bool) -> Option<String> {
     let n = |k: &str| meta[k].as_u64().unwrap_or(0);
     let mut notes = Vec::new();
     if n("failing_repos") > 0 {
@@ -2435,7 +2469,12 @@ fn gaps(meta: &Value, since_ms: Option<i64>) -> Option<String> {
     }
     if n("unsynced_repos") > 0 {
         let repos = count(n("unsynced_repos"), "repo", "repos");
-        notes.push(format!("{repos} not synced yet"));
+        let next = if synced {
+            ""
+        } else {
+            " (run again with --sync)"
+        };
+        notes.push(format!("{repos} not synced yet{next}"));
     }
     let now = meta["read_at_ms"].as_i64().unwrap_or_default();
     match (meta["complete_since_ms"].as_i64(), since_ms) {
@@ -2443,8 +2482,8 @@ fn gaps(meta: &Value, since_ms: Option<i64>) -> Option<String> {
             "complete only from {}",
             ngt_core::time::ago(now, from)
         )),
-        // Events: a repo never synced is "not all repos synced yet" below.
-        (None, Some(_)) if meta["command"] == "landed" => {
+        // Of a landed feed; while no repo was read, the count above says it.
+        (None, Some(_)) if meta["command"] == "landed" && n("repos") > 0 => {
             notes.push("history not complete yet".into());
         }
         _ => {}
@@ -2490,6 +2529,8 @@ fn render(
                 !meta["repo_in_world"].is_null() && none("repos") && none("unsynced_repos");
             let synced = match meta["synced_at_ms"].as_i64() {
                 _ if uncovered => String::new(),
+                // Said over it, with how to sync them (#776).
+                None if !none("unsynced_repos") => String::new(),
                 Some(at) => format!(" · synced {}", ngt_core::time::ago(now, at)),
                 None => " · not all repos synced yet".to_owned(),
             };
@@ -2706,7 +2747,7 @@ mod tests {
             meta.clone(),
             vec![],
             end,
-            gaps(&meta, since_ms),
+            gaps(&meta, since_ms, false),
         )
     }
 
@@ -3076,7 +3117,15 @@ mod tests {
         // The human text and `repo_in_world` for `--repo cli/cli`, when
         // the feed covers `covered` repos of my world.
         let text = |covered: u64, repos: &[String], not_found: &[(String, i64)]| {
-            let (scope, note) = repo_scope(Some("cli/cli"), covered, repos, not_found, config, NOW);
+            let (scope, note) = repo_scope(
+                Some("cli/cli"),
+                covered,
+                repos,
+                not_found,
+                config,
+                NOW,
+                false,
+            );
             let in_world = scope.in_world;
             let m = serde_json::json!({
                 "command": "landed",
@@ -3089,7 +3138,7 @@ mod tests {
                 "repo_in_world": in_world,
             });
             let end = serde_json::json!({ "type": "end", "count": 0 });
-            let gaps = note.or_else(|| gaps(&m, Some(NOW - 24 * HOUR)));
+            let gaps = note.or_else(|| gaps(&m, Some(NOW - 24 * HOUR), false));
             (in_world, render(OutputMode::Human, m, vec![], end, gaps))
         };
         assert_eq!(
@@ -3128,7 +3177,7 @@ mod tests {
                 )
             )
         );
-        let (scope, note) = repo_scope(Some("cli/cli"), 0, &listed, &gone, config, NOW);
+        let (scope, note) = repo_scope(Some("cli/cli"), 0, &listed, &gone, config, NOW, false);
         assert_eq!(
             scope,
             agent::RepoScope {
@@ -3139,7 +3188,7 @@ mod tests {
             }
         );
         // A stored name the config no longer lists says nothing of it.
-        let (scope, note) = repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW);
+        let (scope, note) = repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW, false);
         assert_eq!(
             scope,
             agent::RepoScope {
@@ -3149,6 +3198,11 @@ mod tests {
                 hint: note,
             }
         );
+        // Review of #795: after a `--sync` another one is not the answer.
+        let (scope, note) = repo_scope(Some("cli/cli"), 0, &listed, &[], config, NOW, true);
+        assert_eq!(scope.status, Some(events::RepoAsked::Queued));
+        assert!(note.is_some_and(|n| n.contains("its lookup failed") && !n.contains("--sync")));
+        let (scope, _) = repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW, false);
         // The JSON hint is the human line (NEX-362).
         assert!(
             scope
@@ -3166,9 +3220,55 @@ mod tests {
             )
         );
         assert_eq!(
-            repo_scope(None, 0, &listed, &gone, config, NOW),
+            repo_scope(None, 0, &listed, &gone, config, NOW, false),
             (agent::RepoScope::default(), None)
         );
+    }
+
+    /// #776: `ngt next` says how old its oldest search is; a search never
+    /// synced has its own words, and no age then.
+    #[test]
+    fn next_says_how_old_its_searches_are() {
+        let sync = |at: i64| {
+            Some(ngt_core::cache::SyncStatus {
+                last_attempt_at_ms: at,
+                last_synced_at_ms: Some(at),
+                last_synced_end_ms: None,
+                complete: Some(true),
+                read_all: None,
+                total: None,
+                last_error: None,
+                next_allowed_at_ms: None,
+                hidden: None,
+                waiting_error: None,
+                asks_error: None,
+                since_error: None,
+                links_error: None,
+            })
+        };
+        let of = |sources: [Option<ngt_core::cache::SyncStatus>; 2], notes: &[String]| {
+            let searches = sources.iter().map(Option::as_ref);
+            next_footer("8 PRs wait", notes, searches, NOW, "me@github.com")
+        };
+        let (cache, me) = ("from the cache", "me@github.com");
+        assert_eq!(
+            of([sync(NOW - 1_000), sync(NOW)], &[]),
+            format!("8 PRs wait on you · synced just now · {cache} · {me}")
+        );
+        assert_eq!(
+            of([sync(NOW), sync(NOW - 2 * HOUR)], &["2 shown".into()]),
+            format!("8 PRs wait on you · 2 shown · synced 2h ago · {cache} · {me}")
+        );
+        let failed = sync(NOW).map(|s| ngt_core::cache::SyncStatus {
+            last_synced_at_ms: None,
+            ..s
+        });
+        for never in [None, failed] {
+            assert_eq!(
+                of([sync(NOW), never], &[]),
+                format!("8 PRs wait on you · {cache} · {me}")
+            );
+        }
     }
 
     /// NEX-110: the human footer says what the JSON `meta` says about a
@@ -3190,10 +3290,36 @@ mod tests {
         });
         assert_eq!(
             human(meta, Some(NOW - 24 * HOUR)),
-            "1 repo failed to sync · releases of 1 repo failed to sync · 1 repo not synced yet · \
-             complete only from 3h ago · 2 landings not read yet · 1 landing too deep in the history\n\
-             0 landed commits · 4 repos · not all repos synced yet · speed@github.com"
+            "1 repo failed to sync · releases of 1 repo failed to sync · 1 repo not synced yet (run \
+             again with --sync) · complete only from 3h ago · 2 landings not read yet · 1 landing \
+             too deep in the history\n\
+             0 landed commits · 4 repos · speed@github.com"
         );
+
+        // #776: before the first sync, once, with what to run.
+        for (command, what) in [("landed", "landed commits"), ("activity", "events")] {
+            let cold = serde_json::json!({
+                "command": command,
+                "account": "speed@github.com",
+                "read_at_ms": NOW,
+                "repos": 0,
+                "unsynced_repos": 1,
+                "synced_at_ms": null,
+                "complete_since_ms": null,
+            });
+            assert_eq!(
+                human(cold.clone(), Some(NOW - 24 * HOUR)),
+                format!(
+                    "1 repo not synced yet (run again with --sync)\n\
+                     0 {what} · 0 repos · speed@github.com"
+                )
+            );
+            // After a `--sync` another one now helps no more.
+            assert_eq!(
+                gaps(&cold, Some(NOW - 24 * HOUR), true).as_deref(),
+                Some("1 repo not synced yet")
+            );
+        }
 
         let landed = serde_json::json!({
             "command": "landed",
@@ -3360,7 +3486,11 @@ mod tests {
                 new_events: 5,
                 landed: 2,
                 failed: vec![(7, "HTTP 502".into())],
-                unknown_config: vec![],
+                unknown_config: vec![events::ConfigFailed {
+                    name: "org/down".into(),
+                    fault: events::ConfigFault::Passing,
+                    why: "HTTP 502".into(),
+                }],
                 history_left: 0,
             }),
             resync: vec![
@@ -3409,7 +3539,8 @@ mod tests {
             ),
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
-             my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync\n\
+             my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync · [changes] repos \
+             not read, the next sync tries again: org/down (HTTP 502)\n\
              resync cli/cli: 1000 events, 249 landed\n\
              resync org/app: failed (network): cannot reach github.com\n\
              synced with failures · me@github.com"

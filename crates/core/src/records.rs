@@ -1614,7 +1614,11 @@ pub struct World {
     /// Landed commits and CI runs this sync wrote.
     pub landed: Option<usize>,
     pub failed_repos: Option<usize>,
+    /// The `[changes] repos` that could not be looked up, for any reason.
     pub unknown_config_repos: Vec<String>,
+    /// Those of them that GitHub did not find, or that this account cannot
+    /// see (#775). The lookup of the others failed.
+    pub not_found_config_repos: Vec<String>,
     pub error: Option<Failure>,
     pub trust: Trust,
 }

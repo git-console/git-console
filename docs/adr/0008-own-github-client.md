@@ -59,6 +59,12 @@ Details: `docs/research/engineering/08-http-client.md`.
 - Switching to aws-lc-rs later is a feature flag change if ever needed
   (done 2026-10-26).
 
+## Amended 2026-11-25 (#775): a renamed repo
+GitHub answers `/repos/{name}` with a 301 when the repo has another name
+now. `Client::rest_get_repo` follows it once, and only to
+`/repositories/{id}` below the host's own REST root: no other host gets
+the token. Every other redirect stays an error.
+
 ## Amended 2026-09-29 (NEX-31): job logs
 GitHub answers a job-log request with a 302 to a signed link on its log
 storage (Azure blobs, valid for 10 minutes). The client still follows no

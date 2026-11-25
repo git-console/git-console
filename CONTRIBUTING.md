@@ -1,10 +1,12 @@
 # Contributing
 
-The project is private for now. These rules apply from day one so they are in
-place when it opens.
+These rules apply to every change, from people and from agents.
 
 ## Before you start
-- Every change is tied to an accepted Linear issue. PRs without one are closed.
+- Every change is tied to an accepted issue. Open a GitHub issue first and
+  wait until a maintainer accepts it. PRs without one are closed. The
+  maintainers track their work in Linear (`NEX-` numbers); you need no
+  access to it.
 - Read `AGENTS.md` and `docs/handoff-brief.md`.
 - Everyone in the project follows `CODE_OF_CONDUCT.md` (Contributor Covenant 3.0).
 - Requests for local git features, deployment control or AI review quality are
@@ -34,7 +36,8 @@ with no other terms. There is no CLA and no sign-off.
 
 ## Commit messages
 `type(scope): imperative description`, under 72 characters, for example
-`fix(sync): honour retry-after on 429 (NEX-20)`. A short body that says why.
+`fix(sync): honour retry-after on 429 (#20)`, with the number of the GitHub
+issue (maintainers: the `NEX-` number). A short body that says why.
 Use plain, simple English. See the change workflow in `AGENTS.md`.
 
 ## Test a checkout

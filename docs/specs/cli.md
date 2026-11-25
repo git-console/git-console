@@ -1184,7 +1184,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (`section`, `title`, `complete`, `total`, `error`, `stopped`: the list
   synced, then a read after it stopped the run, NEX-143), a `world` record
   (`repos`, `new_events`, `landed`: landed commits and CI runs this sync
-  wrote, `failed_repos`, `unknown_config_repos`, `error`) and `end` (`ok`: nothing failed). An
+  wrote, `failed_repos`, `unknown_config_repos`: the `[changes] repos` that
+  could not be looked up, `not_found_config_repos`: those of them that
+  GitHub did not find (#775; human output says why for the others, and
+  names a repo that was renamed, which is read),
+  `error`) and `end` (`ok`: nothing failed). An
   `error` and `stopped` are `{code, message}`. A failed part keeps the others; the exit
   status is 0, or the status of the first failure (for example 5 for a
   rate limit), after all records printed. Without a token it stops before

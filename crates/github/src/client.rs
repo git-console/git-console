@@ -413,11 +413,56 @@ impl Client {
     /// `/`). Retried like a query: a GET changes nothing. A 404 is
     /// `NotFound`. Returns the JSON and whether a next page exists.
     pub async fn rest_get<T: DeserializeOwned>(&self, path: &str) -> Result<(T, bool)> {
+        self.rest_page(path, false).await
+    }
+
+    /// `rest_get` of `/repos/{name}`. GitHub answers a name that a repo had
+    /// before with a 301 to `/repositories/{id}`: that form alone, on the
+    /// same REST root, is followed, once.
+    pub async fn rest_get_repo<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        Ok(self.rest_page(path, true).await?.0)
+    }
+
+    /// Where a renamed repo is: a URL of `/repositories/{id}` below this
+    /// host's REST root.
+    fn renamed(&self, headers: &HeaderMap) -> Option<String> {
+        let to = headers.get("location")?.to_str().ok()?;
+        let id = to
+            .strip_prefix(self.rest_base.as_str())?
+            .strip_prefix("/repositories/")?;
+        let digits = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| to.to_owned())
+    }
+
+    async fn rest_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        mut follow: bool,
+    ) -> Result<(T, bool)> {
         checked_path(path)?;
-        let url = format!("{}{path}", self.rest_base);
+        let mut url = format!("{}{path}", self.rest_base);
         let mut attempt = 0;
         loop {
-            match self.send_get(&url).await {
+            let sent = self
+                .send_raw(
+                    |http| http.get(&url).header("X-GitHub-Api-Version", API_VERSION),
+                    "GET",
+                )
+                .await;
+            let answer = match sent {
+                Ok((StatusCode::MOVED_PERMANENTLY, headers, _))
+                    if follow && self.renamed(&headers).is_some() =>
+                {
+                    follow = false;
+                    url = self.renamed(&headers).unwrap_or(url);
+                    continue;
+                }
+                Ok((status, headers, bytes)) => {
+                    classify(&self.host, status, &headers, &bytes).map(|()| (headers, bytes))
+                }
+                Err(e) => Err(e),
+            };
+            match answer {
                 Err(e) if retryable(&e) && attempt < self.pacing.retries => {
                     let wait = self.pacing.backoff_base * 2u32.pow(attempt);
                     tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
@@ -472,14 +517,6 @@ impl Client {
             }
             other => other.map(|_| ()).map_err(refused_write),
         }
-    }
-
-    async fn send_get(&self, url: &str) -> Result<(HeaderMap, Vec<u8>)> {
-        self.send(
-            |http| http.get(url).header("X-GitHub-Api-Version", API_VERSION),
-            "GET",
-        )
-        .await
     }
 
     /// GET one REST page with `If-None-Match: etag`. A 304 answer means

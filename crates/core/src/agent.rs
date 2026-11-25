@@ -2650,7 +2650,11 @@ pub fn sync_records(
             new_events: Some(w.new_events),
             landed: Some(w.landed),
             failed_repos: Some(w.failed.len()),
-            unknown_config_repos: w.unknown_config.iter().map(|(n, _)| n.clone()).collect(),
+            unknown_config_repos: w.config_unread().map(|c| c.name.clone()).collect(),
+            not_found_config_repos: (w.unknown_config.iter())
+                .filter(|c| c.fault == crate::events::ConfigFault::NotFound)
+                .map(|c| c.name.clone())
+                .collect(),
             error: None,
             trust: spans(&None),
         },
@@ -2660,6 +2664,7 @@ pub fn sync_records(
             landed: None,
             failed_repos: None,
             unknown_config_repos: Vec::new(),
+            not_found_config_repos: Vec::new(),
             error: Some(failed(f)),
             trust: spans(&Some(failed(f))),
         },
@@ -7304,7 +7309,23 @@ mod golden {
                     new_events: 5,
                     landed: 1,
                     failed: vec![(1, "x".into())],
-                    unknown_config: vec![("o/gone".into(), "not found".into())],
+                    unknown_config: vec![
+                        crate::events::ConfigFailed {
+                            name: "o/gone".into(),
+                            fault: crate::events::ConfigFault::NotFound,
+                            why: "not found".into(),
+                        },
+                        crate::events::ConfigFailed {
+                            name: "o/down".into(),
+                            fault: crate::events::ConfigFault::Passing,
+                            why: "HTTP 502".into(),
+                        },
+                        crate::events::ConfigFailed {
+                            name: "o/old".into(),
+                            fault: crate::events::ConfigFault::Renamed,
+                            why: "o/new".into(),
+                        },
+                    ],
                     history_left: 0,
                 }),
                 resync: vec![

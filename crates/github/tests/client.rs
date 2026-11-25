@@ -910,6 +910,60 @@ async fn redirects_are_never_followed() {
     mock.assert_calls_async(0).await;
 }
 
+/// Review of #795: a config repo's old name. GitHub answers 301 with the
+/// repo's `/repositories/{id}` (docs.github.com, "Best practices for using
+/// the REST API"): followed once, on this host alone.
+#[tokio::test]
+async fn a_renamed_repo_is_read_under_its_name_now() {
+    use ngt_core::provider::Provider as _;
+    let (server, gh) = setup().await;
+    let other = MockServer::start_async().await;
+    let moved = |from: &'static str, to: String| {
+        server.mock_async(move |when, then| {
+            when.method("GET").path(from);
+            then.status(301)
+                .header("location", to)
+                .json_body(json!({ "message": "Moved Permanently" }));
+        })
+    };
+    let repo = json!({ "id": 42, "node_id": "R_42", "full_name": "new/name", "private": false });
+    let by_id = server
+        .mock_async(|when, then| {
+            when.method("GET").path("/repositories/42");
+            then.status(200).json_body(repo.clone());
+        })
+        .await;
+    moved("/repos/old/name", server.url("/repositories/42")).await;
+    let r = gh.repo("old/name").await.unwrap();
+    assert_eq!((r.db_id, r.full_name.as_str()), (42, "new/name"));
+    by_id.assert_calls_async(1).await;
+
+    // Another host, another path, and a second redirect are not followed.
+    let elsewhere = other
+        .mock_async(|when, then| {
+            when.method("GET");
+            then.status(200).json_body(repo.clone());
+        })
+        .await;
+    moved("/repos/to/other", other.url("/repositories/42")).await;
+    moved("/repos/to/path", server.url("/repositories/42/hooks")).await;
+    moved("/repos/to/loop", server.url("/repositories/43")).await;
+    let twice = server
+        .mock_async(|when, then| {
+            when.method("GET").path("/repositories/43");
+            then.status(301)
+                .header("location", server.url("/repositories/42"));
+        })
+        .await;
+    for name in ["to/other", "to/path", "to/loop"] {
+        let e = gh.repo(name).await.unwrap_err();
+        assert!(e.to_string().contains("HTTP 301"), "{name}: {e}");
+    }
+    twice.assert_calls_async(1).await;
+    elsewhere.assert_calls_async(0).await;
+    by_id.assert_calls_async(1).await;
+}
+
 #[tokio::test]
 async fn oversized_answers_are_errors_not_truncated() {
     let (server, gh) = setup().await;

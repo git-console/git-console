@@ -75,7 +75,10 @@ Controls:
   (`graphql_endpoint`) and REST paths that `checked_path` accepts (no
   other host, no `.` or `..` segment, no `\`). https only; no
   redirect is followed (`Client::build`, test
-  `redirects_are_never_followed`). A PR URL of another host is refused
+  `redirects_are_never_followed`), but one: a repo looked up by a name it
+  had before, to `/repositories/{id}` below the same REST root, once
+  (`Client::rest_get_repo`, test
+  `a_renamed_repo_is_read_under_its_name_now`). A PR URL of another host is refused
   (`crates/core/src/agent.rs:512`).
 - A test client takes only an http loopback URL with no user or
   password, and parses it to check (`Client::for_local_test`,

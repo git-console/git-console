@@ -5445,14 +5445,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 );
                 self.events_stopped_ms = None;
                 self.events_ended_ms = Some((self.clock)());
-                self.events_problem = (!w.unknown_config.is_empty()).then(|| {
-                    let names: Vec<&str> =
-                        w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
-                    format!(
-                        "[changes] repos not found or not visible: {}",
-                        names.join(", ")
-                    )
-                });
+                self.events_problem = w.config_problem();
                 w.history_left > 0
             }
             Err(e) => {

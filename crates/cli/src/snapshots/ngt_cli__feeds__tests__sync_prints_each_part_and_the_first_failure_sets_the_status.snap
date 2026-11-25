@@ -42,13 +42,16 @@ expression: json
       "failed_repos": 1,
       "landed": 2,
       "new_events": 5,
+      "not_found_config_repos": [],
       "repos": 3,
       "trust": {
         "confidentiality": "unknown",
         "integrity": "trusted"
       },
       "type": "world",
-      "unknown_config_repos": []
+      "unknown_config_repos": [
+        "org/down"
+      ]
     },
     {
       "error": null,

@@ -163,7 +163,8 @@ pub async fn source(
     let mut write = None;
     let mut failures = None;
     let mut issue_write = None;
-    let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
+    let synced = fetch != ngt_cli::Fetch::Nothing;
+    let (cache, account) = if synced {
         let host = gh_host.or(last.map(|o| o.account.host));
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
         // The daily prune forgets the others, as it does the sections. A
@@ -469,6 +470,7 @@ pub async fn source(
         state_dir,
         sections,
         config_file,
+        synced,
         config_repos: repos,
         config_not_found,
         issue_tabs,
