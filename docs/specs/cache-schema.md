@@ -1281,6 +1281,15 @@ only when the stored field of its own direction is 0.
       the rollup shows, and "passing" and "no checks" are unknown, "not
       checked" (`ci::linked`): an older row's check can be of another
       head. Nothing is stored for it.
+    - A check can come before GitHub made a push's suites (#713): it finds
+      no checks and none waiting, and the rollup stays so when every
+      workflow waits. Such an answer of an open PR's head is due again,
+      once, 2 minutes after the PR's `updated_at_ms` (a push moves it)
+      unless it started after them (`SETTLES_MS`). The row shows "no
+      checks" meanwhile. An answer from then on is final for its head: a
+      process that made one does not ask again after a later update, such
+      as a comment (memory of the process, no schema step); another process
+      asks at most once more per update.
     - An answer with `waiting_count` NULL leaves the row unknown, "not
       counted", for that head and rollup: more than 100 check suites (1 of
       about 1,600 open heads of 12 public repos, 2026-11-24), or a PR the

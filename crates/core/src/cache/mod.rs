@@ -35,7 +35,8 @@ pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
     FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
-    ReviewRecord, ReviewWord, ReviewWords, SectionFetch, Size, ThreadRecord, WaitingDue,
+    ReviewRecord, ReviewWord, ReviewWords, SETTLES_MS, SectionFetch, Size, ThreadRecord,
+    WaitingDue,
 };
 
 use std::path::{Path, PathBuf};
@@ -94,6 +95,9 @@ pub struct Cache {
     /// Heads that the last approval check of this process left without an
     /// answer, by PR node ID: the head, and when (#658).
     unanswered: Arc<std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>>,
+    /// Heads this process checked at or after `WaitingDue::settles_at_ms`,
+    /// by PR node ID (#713).
+    settled: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// `keep_issue_tabs`.
     kept_tabs: Arc<std::sync::OnceLock<Vec<String>>>,
 }
@@ -215,6 +219,7 @@ impl Cache {
             replaced,
             rebuilt,
             unanswered: Arc::default(),
+            settled: Arc::default(),
             kept_tabs: Arc::default(),
         })
     }
@@ -773,12 +778,23 @@ impl Cache {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The host did not answer for these heads at `now_ms`, or did.
+    fn settled(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
+        self.settled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The host did not answer for these heads in a read that started at
+    /// `now_ms`, or did.
     pub fn note_answers(&self, asked: &[WaitingDue], answered: &[String], now_ms: i64) {
         let mut left = self.unanswered();
+        let mut settled = self.settled();
         for d in asked {
             if answered.contains(&d.node_id) {
                 left.remove(&d.node_id);
+                if now_ms >= d.settles_at_ms {
+                    settled.insert(d.node_id.clone(), d.head_sha.clone());
+                }
             } else {
                 left.insert(d.node_id.clone(), (d.head_sha.clone(), now_ms));
             }
@@ -965,11 +981,22 @@ impl Cache {
     }
 
     /// A section's PRs whose waiting workflows are due (NEX-89), those
-    /// whose shown CI needs the read first, at most `limit`.
-    pub async fn waiting_due(&self, section_key: String, limit: usize) -> Result<Vec<WaitingDue>> {
+    /// whose shown CI needs the read first, at most `limit`. A head that
+    /// this process checked late enough is not due again because of a later
+    /// update of its PR, such as a comment (#713).
+    pub async fn waiting_due(
+        &self,
+        section_key: String,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<Vec<WaitingDue>> {
         let host = self.account().host.clone();
-        self.read(move |conn| read::waiting_due(conn, &host, &section_key, limit))
-            .await
+        let mut due = self
+            .read(move |conn| read::waiting_due(conn, &host, &section_key, limit, now_ms))
+            .await?;
+        let settled = self.settled();
+        due.retain(|d| !d.early || settled.get(&d.node_id) != Some(&d.head_sha));
+        Ok(due)
     }
 
     /// The repos of my world: every repo with a PR in a section (NEX-48).

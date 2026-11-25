@@ -8724,8 +8724,13 @@ mod waiting {
         summary(cache, 1, 1).await.details.unwrap()
     }
 
+    /// What is due before any head could settle (#713).
     async fn due(cache: &Cache) -> Vec<String> {
-        let due = cache.waiting_due("s".into(), 10).await.unwrap();
+        due_at(cache, 0).await
+    }
+
+    async fn due_at(cache: &Cache, now: i64) -> Vec<String> {
+        let due = cache.waiting_due("s".into(), 10, now).await.unwrap();
         due.into_iter().map(|d| d.node_id).collect()
     }
 
@@ -9082,6 +9087,141 @@ mod waiting {
             .await
             .unwrap();
         assert_eq!(shown().await, CiNow::Known(failure));
+    }
+
+    /// #713: a check in the 2 minutes after the PR's update that found no
+    /// checks and none waiting came perhaps before GitHub made the suites.
+    /// The head is due again once, when they are over: the next answer
+    /// shows what waits, or is final.
+    #[tokio::test]
+    async fn a_check_too_soon_after_a_push_is_due_again() {
+        const PUSH: i64 = 1_000;
+        const SETTLED: i64 = PUSH + SETTLES_MS;
+        let dir = Dir::new("waiting-early");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        let list = async |at: i64, head: &str, ci, updated| {
+            let mut p = with_ci(pr(1, 1, "a", updated), ci, None);
+            let d = p.details.as_mut().unwrap();
+            (d.head_sha, d.head_at_ms) = (Some(head.into()), Some(PUSH));
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![p]))
+                .await
+                .unwrap();
+        };
+        let check = async |at: i64, head: &str, ci, n| {
+            let reads = vec![read(head, ci, Some(n))];
+            cache.record_waiting(at, reads).await.unwrap();
+        };
+        let none = CiNow::Known(None);
+        list(PUSH + 10, A, None, PUSH).await;
+        check(PUSH + 20, A, None, 0).await;
+        assert_eq!(details(&cache).await.ci(NOW), none);
+        // Not before: the checks do not poll.
+        assert!(due_at(&cache, SETTLED - 1).await.is_empty());
+        assert_eq!(due_at(&cache, SETTLED).await, ["PR_1_1"]);
+        // Another process asks for it too: it is a fact in the cache.
+        let other = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(due_at(&other, SETTLED).await, ["PR_1_1"]);
+        // A later read that comes too soon keeps it due.
+        check(SETTLED - 1, A, None, 0).await;
+        assert_eq!(due_at(&cache, SETTLED).await, ["PR_1_1"]);
+        // It finds what waits.
+        check(SETTLED, A, None, 2).await;
+        assert_eq!(
+            details(&cache).await.ci(NOW),
+            CiNow::Known(Some(CiState::Expected))
+        );
+        // Or that the repo has no workflows: final, whatever the time.
+        check(SETTLED, A, None, 0).await;
+        assert_eq!(details(&cache).await.ci(NOW), none);
+        assert!(due_at(&cache, i64::MAX).await.is_empty());
+        // Only an answer that "no checks" rests on: not one that found a
+        // run.
+        let b = "b".repeat(40);
+        let again = SETTLED + 1_000;
+        list(again + 10, &b, success, again).await;
+        check(again + 20, &b, success, 0).await;
+        assert_eq!(details(&cache).await.ci(NOW), CiNow::Known(success));
+        assert!(
+            due_at(&cache, again + SETTLES_MS).await.is_empty(),
+            "passing"
+        );
+        // Nor one that could not count them: to ask costs up to 5 queries.
+        let d = "d".repeat(40);
+        list(again + 30, &d, None, again).await;
+        let heads = vec![("PR_1_1".to_owned(), d)];
+        cache
+            .record_waiting_uncounted(again + 40, heads)
+            .await
+            .unwrap();
+        assert!(
+            due_at(&cache, again + SETTLES_MS).await.is_empty(),
+            "not counted"
+        );
+        // A merged PR's workflows matter no more.
+        let c = "c".repeat(40);
+        let mut p = with_ci(pr(1, 1, "a", again + 100), None, None);
+        p.state = PrState::Merged;
+        p.details.as_mut().unwrap().head_sha = Some(c.clone());
+        cache
+            .record_section_fetch(fetch("s", again + 110, true, vec![p]))
+            .await
+            .unwrap();
+        check(again + 120, &c, None, 0).await;
+        assert!(
+            due_at(&cache, again + 100 + SETTLES_MS).await.is_empty(),
+            "merged"
+        );
+    }
+
+    /// #713: one later check per head. A comment on a PR with no workflows
+    /// moves its update, and asks for nothing more in this process; a new
+    /// head does.
+    #[tokio::test]
+    async fn a_settled_head_is_not_due_after_each_update() {
+        const PUSH: i64 = 1_000;
+        let dir = Dir::new("waiting-settled");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let list = async |at: i64, updated, head: &str| {
+            let mut p = with_ci(pr(1, 1, "a", updated), None, None);
+            p.details.as_mut().unwrap().head_sha = Some(head.into());
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![p]))
+                .await
+                .unwrap();
+        };
+        // As a sync asks: the heads due, and what the host answered.
+        let sync = async |at: i64, head: &str| -> usize {
+            let due = cache.waiting_due("s".into(), 10, at).await.unwrap();
+            if due.is_empty() {
+                return 0;
+            }
+            cache.note_answers(&due, &["PR_1_1".to_owned()], at);
+            let reads = vec![read(head, None, Some(0))];
+            cache.record_waiting(at, reads).await.unwrap();
+            due.len()
+        };
+        let mut asked = Vec::new();
+        list(PUSH + 10, PUSH, A).await;
+        for at in (PUSH + 20..PUSH + 5 * SETTLES_MS).step_by(30_000) {
+            asked.push(sync(at, A).await);
+        }
+        assert_eq!((asked[0], asked.iter().sum::<usize>()), (1, 2), "{asked:?}");
+        // Two comments.
+        let later = PUSH + 10 * SETTLES_MS;
+        for n in 1..=2 {
+            let at = later * n;
+            list(at + 10, at, A).await;
+            assert_eq!(sync(at + SETTLES_MS, A).await, 0, "comment {n}");
+        }
+        // A push: checked at once, and once more.
+        let b = "b".repeat(40);
+        list(later * 3 + 10, later * 3, &b).await;
+        assert_eq!(sync(later * 3 + 20, &b).await, 1);
+        assert_eq!(sync(later * 3 + 30, &b).await, 0);
+        assert_eq!(sync(later * 3 + SETTLES_MS, &b).await, 1);
+        assert_eq!(sync(later * 4, &b).await, 0);
     }
 
     /// #658 review: a head the host does not answer for is not counted, for

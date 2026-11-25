@@ -4474,14 +4474,18 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
 /// (#658), most recently updated first. Then the open heads that still
 /// wait, and those whose rollup shows as it is, the one not read for the
 /// longest first, so a section of many waiting heads reads all in turn.
+/// With these the heads that showed no checks and none waiting to a read
+/// less than `SETTLES_MS` after the PR's update (#713), once that time is
+/// over at `now_ms`: the host makes the suites some seconds after a push.
 pub(super) fn waiting_due(
     conn: &Connection,
     host: &Host,
     section_key: &str,
     limit: usize,
+    now_ms: i64,
 ) -> Result<Vec<super::WaitingDue>> {
     conn.prepare_cached(concat!(
-        "SELECT node_id, repo_db_id, number, hides, head_sha FROM (
+        "SELECT node_id, repo_db_id, number, hides, head_sha, settles_at, early FROM (
            SELECT p.pk, p.node_id, p.repo_db_id, p.number, p.updated_at_ms, p.head_sha,
                   p.waiting_at_ms, p.state = 'open' AS open, p.waiting_count > 0 AS waits,
                   coalesce(",
@@ -4490,17 +4494,27 @@ pub(super) fn waiting_due(
                   p.ci_known = 1 AND coalesce(p.ci_state, 'success') = 'success'
                   AND NOT coalesce(",
         approval_answered!(),
-        ", 0) AS hides
+        ", 0) AS hides,
+                  p.updated_at_ms + ?3 AS settles_at,
+                  p.ci_known = 1 AND p.ci_state IS NULL AND p.waiting_head = p.head_sha
+                  AND p.waiting_rollup = 'none' AND p.waiting_count = 0
+                  AND p.waiting_at_ms < p.updated_at_ms + ?3
+                  AND p.updated_at_ms + ?3 <= ?4 AS early
            FROM section_members m JOIN pull_requests p ON p.pk = m.pr_pk
            WHERE m.section_key = ?1 AND p.head_sha IS NOT NULL)
-         WHERE hides OR (open AND (NOT answered OR waits))
+         WHERE hides OR (open AND (NOT answered OR waits OR early))
          ORDER BY hides DESC, CASE WHEN hides THEN 0 ELSE coalesce(waiting_at_ms, 0) END,
                   updated_at_ms DESC, pk
          LIMIT ?2"
     ))
     .and_then(|mut s| {
         s.query_map(
-            params![section_key, i64::try_from(limit).unwrap_or(i64::MAX)],
+            params![
+                section_key,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                super::SETTLES_MS,
+                now_ms
+            ],
             |r| {
                 Ok(super::WaitingDue {
                     node_id: r.get(0)?,
@@ -4511,6 +4525,8 @@ pub(super) fn waiting_due(
                     },
                     hides: r.get(3)?,
                     head_sha: r.get(4)?,
+                    settles_at_ms: r.get(5)?,
+                    early: r.get::<_, Option<bool>>(6)? == Some(true),
                 })
             },
         )?

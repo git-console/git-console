@@ -406,7 +406,15 @@ pub struct WaitingDue {
     pub hides: bool,
     /// The head the read is for.
     pub head_sha: String,
+    /// A read from this time on is final for a head with no checks (#713).
+    pub settles_at_ms: i64,
+    /// Due only because the stored read came before that time.
+    pub early: bool,
 }
+
+/// How long after a PR's last update (a push is one) the host may not
+/// have made the head's check suites yet (#713).
+pub const SETTLES_MS: i64 = 2 * 60 * 1000;
 
 /// One successful fetch of a saved section.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -368,6 +368,11 @@ actionable.
   issue tab on screen is read every 30 s and the PR's section is not, so
   these PRs mostly say "not checked"; a stored head (a schema step) would
   let an older check of the same head answer.
+- An approval check that found no checks and none waiting is final only
+  from `SETTLES_MS` after the PR's update (#713): GitHub makes a push's
+  suites some seconds later. Until then nothing asks again: one later
+  check per head (`WaitingDue::early`, `Cache::settled`), never a poll. A
+  test of `waiting_due` passes its time; `0` leaves this rule out.
 - A read that can take minutes must not hold the section's sync slot
   (`pending`): `Early::wanted` ends the checks when the user wants it.
 - The approval check of a sync (NEX-310) is `Approvals` (what it asked,
@@ -922,7 +927,7 @@ actionable.
   CLI's reads of one PR or path check at their start
   (`agent::fetch_pr_status`, `read_xray`, `read_xray_path`,
   `read_failures`, `sync_compare`), never `fetch_pr`: writes use it.
-  `triage_replies` checks nothing yet. A new
+  A new
   read of these kinds needs a test like `asks_nothing`.
 
 - `xray compare` (NEX-345): `xray::pair` is the one rule that turns

@@ -16716,6 +16716,65 @@ async fn checks_reach(state: &State, n: usize) {
     panic!("no check {n}");
 }
 
+/// #713: GitHub makes a push's suites some seconds later. A sync's check
+/// before that finds no checks and none waiting; one later check, when 2
+/// minutes are over, finds what waits, or settles the head. A comment
+/// after it asks for nothing more.
+#[tokio::test(start_paused = true)]
+async fn a_check_too_soon_after_a_push_is_made_again_once() {
+    let (mut run, state, _cache, _dir) = unchecked_session("early-check", 0, Duration::ZERO);
+    *state.waiting_of.lock().unwrap() = None;
+    let pushed = clock();
+    let listed = |n: u64, updated: i64| {
+        let mut p = waiting_pr(n);
+        p.updated_at_ms = updated;
+        let d = p.details.as_mut().unwrap();
+        (d.ci_state, d.head_at_ms) = (None, Some(pushed));
+        p
+    };
+    *state.fallback.lock().unwrap() = Some(vec![listed(1, pushed), listed(2, pushed)]);
+    let answer = |n: u64, waiting| crate::provider::Waiting {
+        node_id: format!("PR_{n}"),
+        head_sha: "a".repeat(40),
+        ci_state: None,
+        ci_known: true,
+        waiting: Some(waiting),
+    };
+    state.waiting.lock().unwrap().extend([
+        Ok(vec![answer(1, 0), answer(2, 0)]),
+        Ok(vec![answer(1, 2), answer(2, 0)]),
+    ]);
+    let calls = |state: &State| state.waiting_calls.lock().unwrap().clone();
+    let ci = |run: &Run| -> Vec<crate::ci::CiNow> {
+        let view = last_section(&run.seen);
+        let of = |n| view.prs.iter().find(|p| p.id.number == n).unwrap();
+        [1, 2]
+            .map(|n| of(n).details.as_ref().unwrap().ci(clock()))
+            .into()
+    };
+    let none = crate::ci::CiNow::Known(None);
+    run.sync_done().await;
+    assert_eq!(ci(&run), [none, none]);
+    while clock() < pushed + crate::cache::SETTLES_MS - 40_000 {
+        run.sync_done().await;
+    }
+    assert_eq!(calls(&state).len(), 1, "no poll");
+    while clock() < pushed + crate::cache::SETTLES_MS + 40_000 {
+        run.sync_done().await;
+    }
+    assert_eq!(calls(&state)[1].len(), 2);
+    let expected = crate::ci::CiNow::Known(Some(CiState::Expected));
+    assert_eq!(ci(&run), [expected, none]);
+    let commented = clock();
+    *state.fallback.lock().unwrap() = Some(vec![listed(1, commented), listed(2, commented)]);
+    while clock() < commented + 2 * crate::cache::SETTLES_MS {
+        run.sync_done().await;
+    }
+    // #1 waits, so each sync reads it, as before.
+    let later = calls(&state)[2..].concat();
+    assert!(later.iter().all(|n| n == "PR_1"), "{later:?}");
+}
+
 /// #658 review: a query that fails for its own heads leaves them, and the
 /// next ones are read: before, the order is fixed, so one bad query kept
 /// every later row "not checked" for ever. The section says why.

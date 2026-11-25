@@ -2319,6 +2319,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR whose workflows all wait for approval no longer stays at "no
+  checks" when ngt checked its head seconds after the push, before GitHub
+  made the workflows (#713). ngt checks such a head once more, 2 minutes
+  after the PR's last update.
 - A linked PR says "passing" or "no checks" only after its check for
   workflows that wait for approval (#714), as the PR list does: in the
   popup on `:next`'s "open PRs link issue" line, in an issue's Fix, and in

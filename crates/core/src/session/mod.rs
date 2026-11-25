@@ -1504,7 +1504,7 @@ async fn sync_section_showing<P: Provider>(
             // next sync, as it does after a failed search.
             // The first heads only; the rest after the section's other
             // reads, which must not wait for minutes (#658).
-            let due = cache.waiting_due(section.key.clone(), 1).await;
+            let due = cache.waiting_due(section.key.clone(), 1, clock()).await;
             if let Some(rows) =
                 rows.filter(|r| r.on_screen() && due.is_ok_and(|due| !due.is_empty()))
             {
@@ -2313,7 +2313,10 @@ impl Approvals {
                 return None;
             }
         }
-        match cache.waiting_due(section_key.to_owned(), LIST_LIMIT).await {
+        match cache
+            .waiting_due(section_key.to_owned(), LIST_LIMIT, clock())
+            .await
+        {
             Ok(due) => {
                 // A head this process got no answer for goes last, one
                 // query of them in a sync: it must not keep the others
