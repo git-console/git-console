@@ -77,6 +77,9 @@ pub struct Options {
     pub mouse: bool,
     /// Writes are off (NEX-82): the write keys say so and send nothing.
     pub read_only: bool,
+    /// `ngt demo` (ADR 0038): the session answers with demo data. The
+    /// header says so on every screen, and writes are off.
+    pub demo: bool,
     /// `[ui] background` (NEX-61): `auto` asks the terminal.
     pub background: Background,
     /// `[ui] motion` (NEX-255).
@@ -111,6 +114,7 @@ pub async fn run(
         kitty_keyboard,
         mouse,
         read_only,
+        demo,
         background,
         motion,
         theme,
@@ -151,6 +155,7 @@ pub async fn run(
     app.set_issue_tabs(issue_tabs);
     app.set_cursor(cursor);
     app.set_read_only(read_only);
+    app.set_demo(demo);
     // Reads the system time-zone database: before the first frame, on the
     // blocking pool (ADR 0020). UTC if it cannot be read.
     let tz = tokio::task::spawn_blocking(|| {

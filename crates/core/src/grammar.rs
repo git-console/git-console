@@ -21,6 +21,9 @@ pub enum Command {
     /// Check the setup and print what a bug report needs.
     #[command(long_about = DOCTOR_HELP, after_long_help = EXAMPLES_DOCTOR)]
     Doctor(DoctorArgs),
+    /// The TUI on demo data: no token, no network, nothing sent or stored.
+    #[command(long_about = DEMO_HELP, after_long_help = EXAMPLES_DEMO)]
+    Demo,
     /// Fetch fresh data from the host now: every section and my world.
     #[command(after_long_help = EXAMPLES_SYNC)]
     Sync(SyncArgs),
@@ -530,6 +533,18 @@ The output holds your login and local paths. Read it before you share it.
 
 Exit status: 0 when no check failed. Otherwise the exit status of the first failed check's error code, as for any command: 1 config, io, cache, network, host or internal; 2 usage; 3 auth; 5 rate limited.";
 
+const DEMO_HELP: &str = "The TUI on demo data: no token, no network, nothing sent or stored.
+
+Opens the TUI with a made-up organization (ochre-labs) and a made-up account (ana-oc), so you can try ngt before you give it a token. The header says \"demo data\" on every screen.
+
+It needs no gh and no token, and it reads none. It opens no network connection and starts no other program. It does not read or write your config, cache, state, history or log, and it leaves no file behind. Every write key answers \"demo data: nothing is sent\". The update check is off. Only NO_COLOR and the terminal's own variables are read.
+
+The demo holds one day of one organization: the review queue, `:next`, what landed, the CI board, activity, and one pull request with its diff, history and threads (ochre-labs/api-gateway#4812). What it does not hold says \"demo data: the demo does not hold this\". It holds no issues, and `:search` finds only `lock`.
+
+It needs a terminal, as `ngt` does. An agent gets a usage error: the demo answers no command and prints no JSON.
+
+Exit status: 0 after you quit; 2 without a terminal, for an agent, or with an output flag or --account; 128 plus the signal number when a signal stopped it.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct DoctorArgs {
     /// Also ask the host whose token each one is, and its scopes.
@@ -626,6 +641,10 @@ const EXAMPLES_DOCTOR: &str = "Examples:
 
   # Check each cache whole, and compare a sample with GitHub
   ngt doctor --full --verify";
+
+const EXAMPLES_DEMO: &str = "Examples:
+  # Try the TUI before you give ngt a token
+  ngt demo";
 
 const EXAMPLES_SYNC: &str = "Examples:
   # Read every section and my world from GitHub
@@ -997,6 +1016,7 @@ impl Command {
             Self::Watch(WatchCommand::Pr(a)) => &mut a.pr,
             Self::Xray(XrayCommand::Path(_))
             | Self::Doctor(_)
+            | Self::Demo
             | Self::Sync(_)
             | Self::Activity(_)
             | Self::Landed(_)
@@ -1586,6 +1606,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
 pub const SHELL_ONLY: &[&str] = &[
+    "demo",
     "schema",
     "watch",
     "skill",

@@ -17,6 +17,7 @@ pub mod clip;
 pub mod complete;
 pub mod config;
 pub mod context;
+pub mod demo;
 pub mod diff;
 pub mod doctor;
 pub mod drift;

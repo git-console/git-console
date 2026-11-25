@@ -370,6 +370,7 @@ pub struct IssueView {
     triage: Option<super::triage::TriageTab>,
     triage_queue: Option<Arc<ngt_core::triage::Queue>>,
     read_only: bool,
+    demo: bool,
     /// A send of a decision on it ended: read the issue again.
     reread: bool,
 }
@@ -408,6 +409,7 @@ impl IssueView {
             triage: None,
             triage_queue: None,
             read_only: false,
+            demo: false,
             reread: false,
         }
     }
@@ -418,6 +420,12 @@ impl IssueView {
         self
     }
 
+    /// `ngt demo`: the triage keys say so in the demo's words.
+    pub fn with_demo(mut self, on: bool) -> Self {
+        self.demo = on;
+        self
+    }
+
     /// The triage decisions of the issue on screen, made for its ID.
     fn triage_for(&mut self) -> Option<&mut super::triage::TriageTab> {
         let id = self.issue()?.id.clone();
@@ -425,6 +433,7 @@ impl IssueView {
         if self.triage.as_ref().is_none_or(|t| t.issue() != Some(&id)) {
             let mut t = super::triage::TriageTab::for_issue(id);
             t.read_only = self.read_only;
+            t.demo = self.demo;
             t.set_viewer(viewer.as_deref());
             if let Some(q) = &self.triage_queue {
                 t.update(&Update::TriageQueue(q.clone()));

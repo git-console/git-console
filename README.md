@@ -52,6 +52,9 @@ gh auth login   # once: ngt takes the token from gh
 ngt
 ```
 
+Try it without a token: `ngt demo` opens the app on demo data. It
+reads no token, opens no connection and leaves no file behind.
+
 From the first release on: a shell installer, and binaries with
 checksums for macOS, Linux and Windows. To run a checkout without
 installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).

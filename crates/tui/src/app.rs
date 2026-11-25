@@ -773,6 +773,9 @@ pub struct App {
     /// Writes are off (NEX-82). The provider refuses them too; this says
     /// so before a dialog opens.
     read_only: bool,
+    /// `ngt demo` (ADR 0038): the header says "demo data" on every
+    /// screen, writes are off, and no editor starts.
+    demo: bool,
     /// The header's message and when it goes (NEX-157); a failure
     /// stays until the next key.
     /// The message, when it goes, and when it was said: a `✓` flashes
@@ -994,13 +997,27 @@ impl App {
             colour_unsent: Default::default(),
             busy: Default::default(),
             read_only: false,
+            demo: false,
             message: None,
         }
     }
 
     /// Read-only mode (NEX-82): a write key says so and sends nothing.
+    /// The demo stays read-only whatever is asked here.
     pub fn set_read_only(&mut self, on: bool) {
-        self.read_only = on;
+        self.read_only = on || self.demo;
+    }
+
+    /// `ngt demo` (ADR 0038): demo data on screen. It turns read-only
+    /// mode on, and nothing turns it off again.
+    pub fn set_demo(&mut self, on: bool) {
+        self.demo = on;
+        self.read_only |= on;
+    }
+
+    /// What a write key says when writes are off.
+    fn no_write(&self) -> String {
+        crate::components::status::no_write(self.demo)
     }
 
     /// The terminal's background, once known (NEX-61): its kind, and
@@ -1329,9 +1346,11 @@ impl App {
     }
 
     /// The refs the last frame drew, each with its URL (NEX-84). The host
-    /// is the account's; without an account, none.
+    /// is the account's; without an account, none. None in the demo
+    /// either: its pages do not exist, and a link would lead to whoever
+    /// takes the demo's names on the host.
     pub fn links(&self) -> Vec<(Rect, String, String)> {
-        let Some(host) = self.host() else {
+        let Some(host) = self.host().filter(|_| !self.demo) else {
             self.links.take();
             return Vec::new();
         };
@@ -1352,9 +1371,10 @@ impl App {
         self.clipboard.take()
     }
 
-    /// The editor text the main loop should open, once.
+    /// The editor text the main loop should open, once. Never in the
+    /// demo: an editor is a child process, and finding it can run gh.
     pub fn take_edit(&mut self) -> Option<String> {
-        self.edit.take()
+        self.edit.take().filter(|_| !self.demo)
     }
 
     /// The editor closed: check the text, keep it as a draft, then ask.
@@ -2189,6 +2209,9 @@ impl App {
             grammar::Command::Mcp(_) => {
                 return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
             }
+            grammar::Command::Demo => {
+                return Err("demo runs in a shell: ngt demo".into());
+            }
             grammar::Command::AgentContext(_) => {
                 return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
             }
@@ -2229,7 +2252,7 @@ impl App {
                     return Ok(());
                 };
                 if self.read_only {
-                    return Err(ngt_core::Error::ReadOnly.to_string());
+                    return Err(self.no_write());
                 }
                 if call.confirm.is_some() {
                     return Err("--confirm is for the shell; here the dialog asks".into());
@@ -2448,6 +2471,7 @@ impl App {
         Action::Top(Box::new(
             crate::components::issues::IssuesView::new(self.issue_tabs.clone())
                 .with_read_only(self.read_only)
+                .with_demo(self.demo)
                 .with_account(self.account.as_deref()),
         ))
     }
@@ -3633,6 +3657,11 @@ impl App {
             Action::None | Action::Consumed => {}
             Action::Quit => self.leave(),
             Action::Top(view) => self.open_top(view),
+            // The demo's pages do not exist: no URL of one on screen,
+            // and none in the clipboard.
+            Action::CopyMenu(..) if self.demo => {
+                self.notify(ngt_core::demo::NOT_HELD.into(), true);
+            }
             Action::CopyMenu(page, chosen) => match self.copy_menu(*page, chosen) {
                 Some(menu) => self.copy = Some(menu),
                 None => self.say(Message::info("nothing to copy: the item has no page")),
@@ -3698,7 +3727,7 @@ impl App {
                 self.send(Command::Open(id));
             }
             Action::Write(_, _) if self.read_only => {
-                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+                self.notify(self.no_write(), true);
             }
             // The PR opens, and its arrival starts the dialog, as the
             // `:` bar's write does (NEX-167).
@@ -3721,12 +3750,15 @@ impl App {
                 self.handle_action(Action::Open(pr));
             }
             Action::Send(Command::Prepare { .. }) if self.read_only => {
-                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+                self.notify(self.no_write(), true);
             }
             Action::Send(Command::TriagePrepare { .. } | Command::TriageSend { .. })
                 if self.read_only =>
             {
-                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+                self.notify(self.no_write(), true);
+            }
+            Action::Edit(_) if self.demo => {
+                self.notify(self.no_write(), true);
             }
             Action::Edit(text) => {
                 if self.flow.is_some() || self.edit.is_some() {
@@ -3739,7 +3771,7 @@ impl App {
                 self.view_edit = true;
             }
             Action::Send(Command::PrepareRerun { .. }) if self.read_only => {
-                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+                self.notify(self.no_write(), true);
             }
             Action::Send(Command::Prepare { target, kind }) => {
                 if self.flow.is_some() {
@@ -3816,7 +3848,8 @@ impl App {
                 let view = crate::components::issue::IssueView::new(*target, row.map(|r| *r))
                     .with_viewer(self.account.as_deref())
                     .after_left(self.left_sent())
-                    .with_read_only(self.read_only);
+                    .with_read_only(self.read_only)
+                    .with_demo(self.demo);
                 self.handle_action(Action::Push(Box::new(view)));
             }
             Action::Send(cmd) => {
@@ -5460,6 +5493,12 @@ impl App {
         let width = usize::from(area.width);
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.accent)];
+        // `ngt demo` (ADR 0038): on every screen, before anything that
+        // can give way, so no width and no message hides it.
+        if self.demo {
+            let mark = format!("{} ", ngt_core::demo::MARK);
+            spans.push(Span::styled(mark, self.theme.warn));
+        }
         // The freshness room: by state, never by width (NEX-231). A
         // failure line is the one in `alert` (`status::Fresh`). It comes
         // before the account: every view says how old its data is

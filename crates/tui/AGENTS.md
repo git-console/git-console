@@ -210,17 +210,20 @@ actionable.
   (NEX-306). `diff code` is the one screen with syntax colour: the
   others never get the colour worker's answer.
 - Demo takes (NEX-390): `shots::demo` drives the app with keys and
-  answers its commands from a demo world (`ochre-labs`, viewer
-  `ana-oc`; `shots/demo/world.rs`); `docs/demo/README.md` turns the
+  answers its commands as `ngt demo` does (#673): through
+  `ngt_core::demo::Demo::answer`, from the demo world (`ochre-labs`,
+  viewer `ana-oc`; `crates/core/src/demo/world.rs`). A change to the
+  world or to an answer changes both: record the takes before and
+  after, and compare the files. `docs/demo/README.md` turns the
   takes into the README GIFs and the launch videos. Cargo runs tests in
   the crate folder: give `NGT_DEMO` an absolute path. A change to a view
   the films show needs new takes and GIFs (`node docs/demo/record.mjs
   --takes`, then `--gif --publish`). The take labels are the contract
   with `docs/demo/films.js`. `shots::demo::takes_hold` runs every take
   in the normal suite and writes nothing: each named frame names text
-  it must show, a request the world does not answer (and that is not in
-  the allow-list of `Take::answer`) fails, and no frame may show
-  `torben` or `github.com/`. Each world fact has one source (sizes from
+  it must show, a request the world does not hold (`Answer::held` is
+  false) fails, and no frame may show a text of `demo::DENIED`
+  (`torben`, `github.com/`). Each world fact has one source (sizes from
   the patches, CI times from the runs, the queue from `next::derive`):
   derive a new fact, never type a second copy. A header message goes
   with `Take::wait`, not with extra keys.
@@ -1021,3 +1024,12 @@ actionable.
   (NEX-441): never a `Line` of its own for an empty view, no match, a
   failed read or a rate limit. `/` is `FilterLine::render_row` in the last
   row. The contract's `10 no match` checks both in each view.
+- Demo mode (#673, ADR 0038): `App::set_demo` puts `demo data` in the
+  header's top line right after the name, turns read-only mode on for
+  good, and stops the editor, the links and the copy menu. A new place
+  that says "read-only" takes its words from `status::no_write(demo)`.
+  A new key that starts a program, writes a link or shows a URL needs a
+  demo guard and a step in `every_screen_of_the_demo_says_demo_data`
+  (`tests/shots/demo.rs`, the `Live` harness: the app in demo mode with
+  the live session's answers). `Harness::screen` quotes each line: trim
+  the quotes before `starts_with`.

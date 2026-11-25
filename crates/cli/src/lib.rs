@@ -82,7 +82,8 @@ Environment:
 const LONG_ABOUT: &str = "\
 Pull requests, reviews and CI in the terminal.
 
-Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI.
+Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI. `ngt demo` opens the TUI on \
+demo data, with no token.
 
 Run without a command on a terminal to open the TUI. Commands print JSON when stdout is not a \
 terminal or with --json.
@@ -1157,6 +1158,9 @@ where
         Command::Config(_) => Err(Error::Internal("config runs before this point".into())),
         // It serves until stdin closes: the binary runs it (`ngt_mcp`).
         Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
+        // It opens the TUI and reads nothing of the user's: the binary
+        // runs it before the config, the log and the cache.
+        Command::Demo => Err(Error::Internal("demo runs before this point".into())),
         // NEX-422: a view of the TUI; the CLI's issue commands come later.
         Command::Issues => Err(Error::Usage(
             "issues is a view of the TUI: run ngt, then press I or type :issues".into(),
@@ -1260,6 +1264,7 @@ mod tests {
         (&["skill", "uninstall"], &[]),
         (&["config", "example"], &[]),
         (&["mcp"], &[]),
+        (&["demo"], &[]),
         // NEX-422: a view of the TUI; it takes no feed flag.
         (&["issues"], &[]),
     ];

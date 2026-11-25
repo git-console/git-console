@@ -476,6 +476,12 @@ impl IssuesView {
         self
     }
 
+    /// `ngt demo`: `w` says so in the demo's words.
+    pub fn with_demo(mut self, on: bool) -> Self {
+        self.triage.demo = on;
+        self
+    }
+
     /// The Triage tab is on screen.
     fn on_triage(&self) -> bool {
         self.tab().key == ngt_core::triage::TAB_KEY

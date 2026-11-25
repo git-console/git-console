@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt demo` opens the TUI on demo data, with no token (#673): a
+  made-up organization and account, so you can try ngt before you give
+  it a token. It needs no gh, opens no network connection, starts no
+  other program, and reads and writes no config, cache, state, history
+  or log. The header says `demo data` on every screen, every write key
+  answers `demo data: nothing is sent`, and what the demo does not hold
+  says so. It is the TUI only: an agent or a pipe gets a usage error.
 - A scope takes people and bots (NEX-320): `@login`, `author:`, `actor:`
   and `author-kind:bot|user`, with `-` to hide and `|` for OR, as in the
   `/` filter. `acme -author-kind:bot` is acme without its bots. They hide

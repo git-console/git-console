@@ -590,6 +590,8 @@ pub struct TriageTab {
     edit: Option<EditFor>,
     pane: Pane,
     pub(super) read_only: bool,
+    /// `ngt demo`: `w` says so in the demo's words.
+    pub(super) demo: bool,
     /// The viewer's login, for "me".
     pub(super) viewer: Option<String>,
     now_ms: Cell<i64>,
@@ -672,6 +674,7 @@ impl TriageTab {
             edit: None,
             pane: Pane::default(),
             read_only: false,
+            demo: false,
             viewer: None,
             now_ms: Cell::new(0),
             only: None,
@@ -724,10 +727,10 @@ impl TriageTab {
 
     /// Another account: nothing of the old one stays.
     pub fn reset(&mut self) {
-        let read_only = self.read_only;
+        let (read_only, demo) = (self.read_only, self.demo);
         let first_tab = self.first_tab.take();
         *self = Self::new();
-        self.read_only = read_only;
+        (self.read_only, self.demo) = (read_only, demo);
         self.first_tab = first_tab;
     }
 
@@ -1082,7 +1085,7 @@ impl TriageTab {
     /// #611).
     fn send(&mut self) -> Action {
         if self.read_only {
-            self.note = Some(Message::failure(ngt_core::Error::ReadOnly.to_string()));
+            self.note = Some(Message::failure(super::status::no_write(self.demo)));
             return Action::Consumed;
         }
         self.dialog = Some(Dialog::Send(Send::Reading { early: false }));

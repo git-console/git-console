@@ -52,3 +52,4 @@ holds the amendments.
 | [0035](0035-licence.md) | Licence: MIT OR Apache-2.0 | Accepted 2026-11-24 |
 | [0036](0036-follow-standing-and-events.md) | Follow: one standing, a follow file, an event log | Accepted 2026-11-24 |
 | [0037](0037-history-file.md) | A history file that outlives the cache | Accepted 2026-11-24 |
+| [0038](0038-ngt-demo.md) | `ngt demo`: the app on demo data, with a scripted session | Accepted 2026-11-25 |

@@ -20,6 +20,16 @@ pub const SYNC_FAILED: &str = "sync failed";
 /// A read of the cache failed.
 pub const READ_FAILED: &str = "read failed";
 
+/// What a write key says when writes are off: read-only mode's words
+/// (NEX-82), or the demo's (ADR 0038).
+pub fn no_write(demo: bool) -> String {
+    if demo {
+        ngt_core::demo::NO_WRITE.to_owned()
+    } else {
+        ngt_core::Error::ReadOnly.to_string()
+    }
+}
+
 /// `Reading the checks…`: the one word for data on its way (NEX-231),
 /// from the cache or from the host.
 pub fn reading(what: &str, ellipsis: &str) -> String {

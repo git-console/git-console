@@ -2167,3 +2167,288 @@ fn i_on_a_force_push_says_when_the_old_head_is_gone() {
         .unwrap();
     assert_eq!(stored, None, "the cache holds no compare");
 }
+
+/// Every path under `root`, with its size: what a run may not change.
+fn files_under(root: &Path) -> Vec<(PathBuf, u64)> {
+    let mut all = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            }
+            all.push((entry.path(), if meta.is_dir() { 0 } else { meta.len() }));
+        }
+    }
+    all.sort();
+    all
+}
+
+/// A loopback address that counts each connection and answers nothing.
+fn counting_host() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if stream.is_err() {
+                break;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    (url, asked)
+}
+
+/// The home of a person who never ran ngt: no config, cache or state,
+/// and a `gh` on `PATH` that leaves a file when anything starts it.
+fn demo_home(name: &str) -> Sandbox {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = Sandbox::bare(name);
+    std::fs::remove_dir_all(sb.root.join("config")).unwrap();
+    let gh = sb.root.join("empty-bin").join("gh");
+    let marker = sb.root.join("gh-ran");
+    std::fs::write(
+        &gh,
+        format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sb
+}
+
+/// What `ngt demo` runs with: no `NGT_*_DIR`, so the folders would be
+/// the home's own; a token, a host and a release address on `host`, and
+/// the update check on, so a normal start would send requests there; a
+/// proxy on `host` for anything else.
+fn demo_env(host: &str) -> Vec<(&'static str, String)> {
+    let graphql = format!("{host}/graphql");
+    [
+        ("NGT_CONFIG_DIR", ""),
+        ("NGT_CACHE_DIR", ""),
+        ("NGT_STATE_DIR", ""),
+        ("NGT_NO_UPDATE_NOTIFIER", ""),
+        ("GH_TOKEN", "not-a-token"),
+        ("NGT_DEBUG_GITHUB_URL", graphql.as_str()),
+        ("NGT_DEBUG_RELEASES_URL", host),
+        ("HTTPS_PROXY", host),
+        ("HTTP_PROXY", host),
+        ("ALL_PROXY", host),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k, v.to_owned()))
+    .collect()
+}
+
+/// #673: `ngt demo` is the real app on demo data, for a person who has
+/// not given ngt a token yet. It starts with no usable gh and with no
+/// network, says "demo data" on each screen, sends no write, opens no
+/// connection, runs no gh and leaves no file behind: not in the home,
+/// and not where `NGT_*_DIR` would point.
+#[test]
+fn ngt_demo_runs_with_no_token_and_leaves_nothing_behind() {
+    use std::sync::atomic::Ordering;
+    let _one_at_a_time = serial();
+    let sb = demo_home("demo");
+    let (host, connections) = counting_host();
+    let env = demo_env(&host);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let before = files_under(&sb.root);
+    let mut pty = Pty::spawn_args(&sb, &["demo"], &env);
+    let marked = |s: &vt100::Screen| row(s, 0).contains(" ngt demo data ");
+    let secs = Duration::from_secs(10);
+    assert!(
+        pty.until(secs, |s| marked(s)
+            && s.contents().contains("Needs my review 6")),
+        "no list:\n{}",
+        pty.screen.screen().contents()
+    );
+    let screen = pty.screen.screen().contents();
+    assert!(screen.contains("account  ana-oc@github.com"), "{screen}");
+    assert!(screen.contains("#4812"), "{screen}");
+    // The PR on top, then a write key: approve.
+    pty.master.write_all(b"\r").unwrap();
+    assert!(
+        pty.until(secs, |s| marked(s)
+            && row(s, 0).contains("#4812")
+            && s.contents().contains("v approve")),
+        "no PR view:\n{}",
+        pty.screen.screen().contents()
+    );
+    pty.master.write_all(b"v").unwrap();
+    assert!(
+        pty.until(secs, |s| marked(s)
+            && row(s, 0).contains("demo data: nothing is sent")),
+        "the write key said nothing:\n{}",
+        pty.screen.screen().contents()
+    );
+    let screen = pty.screen.screen().contents();
+    assert!(!screen.contains("Approve ochre-labs"), "a dialog: {screen}");
+    // What landed: another view, the same mark.
+    pty.master.write_all(b"L").unwrap();
+    assert!(
+        pty.until(secs, |s| marked(s) && s.contents().contains("main red in")),
+        "no landed view:\n{}",
+        pty.screen.screen().contents()
+    );
+    // The browser key starts nothing.
+    pty.master.write_all(b"o").unwrap();
+    assert!(
+        pty.until(secs, |s| marked(s)
+            && row(s, 0).contains("the demo does not hold this")),
+        "the browser key said nothing:\n{}",
+        pty.screen.screen().contents()
+    );
+    // `q` goes back above the list, then quits.
+    pty.master.write_all(b"q").unwrap();
+    assert!(pty.until(secs, |s| !s.contents().contains("main red in")));
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    assert_frames_are_synced(&bytes);
+    let text = String::from_utf8_lossy(&bytes).to_lowercase();
+    for denied in ngt_core::demo::DENIED {
+        assert!(!text.contains(denied), "the demo wrote {denied:?}");
+    }
+    assert_eq!(files_under(&sb.root), before, "the demo left a file");
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        0,
+        "the demo opened a connection"
+    );
+}
+
+/// The proof above is worth something only if a normal start, in the
+/// same home with the same variables, does ask the host and write
+/// files: else it would pass with no demo mode at all.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore NGT_DEBUG_GITHUB_URL"
+)]
+fn a_normal_start_in_the_demo_s_home_asks_the_host_and_writes_files() {
+    use std::sync::atomic::Ordering;
+    let _one_at_a_time = serial();
+    let sb = demo_home("demo-control");
+    let (host, connections) = counting_host();
+    let env = demo_env(&host);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let before = files_under(&sb.root);
+    let mut pty = Pty::spawn_args(&sb, &[], &env);
+    let end = Instant::now() + Duration::from_secs(10);
+    while connections.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        pty.until(Duration::from_millis(50), |_| false);
+    }
+    assert!(connections.load(Ordering::SeqCst) > 0, "no request");
+    drop(pty);
+    assert_ne!(files_under(&sb.root), before, "no file");
+}
+
+/// `ngt demo` is the TUI, for a person on a terminal, as `ngt` alone:
+/// an agent, a pipe, an output flag or an account gets a usage error
+/// (exit 2), no screen and no file.
+#[test]
+fn ngt_demo_refuses_an_agent_a_pipe_and_flags() {
+    let _one_at_a_time = serial();
+    let sb = demo_home("demo-refused");
+    let before = files_under(&sb.root);
+    let unset = [
+        ("NGT_CONFIG_DIR", ""),
+        ("NGT_CACHE_DIR", ""),
+        ("NGT_STATE_DIR", ""),
+    ];
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let env: Vec<(&str, &str)> = unset.iter().chain(env).copied().collect();
+        let mut pty = Pty::spawn_args(&sb, args, &env);
+        let end = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = pty.child.try_wait().unwrap() {
+                break status.code();
+            }
+            assert!(Instant::now() < end, "ngt {args:?} did not exit");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(200)) {
+            pty.bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&pty.bytes).into_owned();
+        assert!(find(&pty.bytes, b"\x1b[?1049h").is_none(), "a TUI: {text}");
+        (status, text)
+    };
+    let (status, text) = run(&["demo"], &[("CLAUDECODE", "1")]);
+    assert_eq!(status, Some(2), "{text}");
+    assert!(text.trim_start().starts_with("{\"error\""), "{text}");
+    assert!(
+        text.contains("`ngt demo` opens the TUI on demo data"),
+        "{text}"
+    );
+    for flags in [
+        &["demo", "--json"][..],
+        &["demo", "--account", "a@github.com"],
+    ] {
+        let (status, text) = run(flags, &[]);
+        assert_eq!(status, Some(2), "{text}");
+        assert!(text.contains("`demo` takes no flag"), "{text}");
+    }
+    let (status, text) = run(&["demo"], &[("TERM", "dumb")]);
+    assert_eq!(status, Some(2), "{text}");
+    assert!(text.contains("cannot show the TUI"), "{text}");
+    // No terminal: a pipe.
+    let piped = Command::new(env!("CARGO_BIN_EXE_ngt"))
+        .arg("demo")
+        .env_clear()
+        .envs(sb.env())
+        .env_remove("NGT_CONFIG_DIR")
+        .env_remove("NGT_CACHE_DIR")
+        .env_remove("NGT_STATE_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&piped.stderr);
+    assert_eq!(piped.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("`ngt demo` opens the TUI: it needs a terminal"),
+        "{text}"
+    );
+    assert!(piped.stdout.is_empty());
+    assert_eq!(files_under(&sb.root), before, "a refused demo left a file");
+}
+
+/// The demo's first screen comes as fast as a start from a warm cache
+/// (the cold start budget): it opens no cache at all.
+#[test]
+fn ngt_demo_paints_its_list_within_the_cold_start_budget() {
+    let _one_at_a_time = serial();
+    let sb = demo_home("demo-cold");
+    const DEMO_RUNS: usize = 10;
+    let mut times = Vec::with_capacity(DEMO_RUNS);
+    // One warm-up run: the first launch of a new binary is slow on macOS.
+    for run in 0..=DEMO_RUNS {
+        let start = Instant::now();
+        let mut pty = Pty::spawn_args(&sb, &["demo"], &[]);
+        assert!(
+            pty.until(Duration::from_secs(5), |s| s
+                .contents()
+                .contains("Needs my review 6")),
+            "run {run}: no list within 5 s:\n{}",
+            pty.screen.screen().contents()
+        );
+        if run > 0 {
+            times.push(start.elapsed());
+        }
+        assert_eq!(pty.quit().0, Some(0));
+    }
+    times.sort();
+    let median = times[DEMO_RUNS / 2];
+    eprintln!(
+        "demo start to list: median {median:?}, max {:?}",
+        times[DEMO_RUNS - 1]
+    );
+    assert!(
+        median < MEDIAN_BUDGET,
+        "median {median:?} ≥ {MEDIAN_BUDGET:?}"
+    );
+}

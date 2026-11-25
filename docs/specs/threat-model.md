@@ -1046,6 +1046,48 @@ Limits, and work at open-sourcing (ADR 0009, NEX-19):
 - `release.yml` installs dist and rustup with `curl … | sh`, pinned by
   version, not by hash (`.github/workflows/release.yml:66`, `:126`).
 
+## T9. Demo mode (`ngt demo`, #673, ADR 0038)
+
+A mode that needs no token must not become a way around the controls
+above, and its text must not pass for real data.
+
+- **It reaches no host and reads no token.** `run_demo`
+  (`crates/ngt/src/main.rs`) runs before the account, the folders, the
+  log, the config and the cache. It resolves no `Dirs`, builds no HTTP
+  client, holds no provider and starts no update check. A test with the
+  real binary gives it a token, a host and a proxy that all point at a
+  listener, and a `gh` that leaves a file when it runs: the listener
+  sees no connection and the file never appears. A control test proves
+  that `ngt` alone, with the same variables, does connect.
+- **It writes nothing.** No config, cache, state, history or log is
+  opened; the same test compares every file under the home before and
+  after. A crash prints its place and writes no log.
+- **It sends nothing.** Demo mode turns read-only mode on and nothing
+  turns it off (`App::set_demo`). The write keys answer before any
+  dialog, and the demo's session answers every write command as
+  refused, whatever the front-end sends (`demo::Demo::answer`). No
+  editor starts: finding the editor can run gh.
+- **The demo's text is ngt's own, built in** (`ngt_core::demo::world`),
+  not host text. It is drawn through the same cleaning as host text, as
+  every view does.
+- **No link and no URL.** The demo's org and logins do not exist on
+  GitHub (checked 2026-11-14). A link to them would lead to whoever
+  registers those names. Demo mode writes no OSC 8 link, shows no URL,
+  opens no browser and puts nothing in the clipboard.
+- **It cannot pass for real data.** The header's top line says `demo
+  data` on every screen, before anything that can give way; a test
+  walks the views at 80x24, 120x35 and 200x50. `demo::DENIED` (the
+  founder's login, a link to GitHub) guards every answer of the world
+  and every frame of the films.
+- **Normal mode is as it was.** The demo is one early branch in the
+  binary and one switch in the TUI (`Options::demo`, false in every
+  other start). No check of normal mode reads it but the header, the
+  refusal's words, the links and the copy menu.
+
+Accepted: a person can leave `ngt demo` open and another person can
+take its made-up PRs for real ones at a glance. The mark is in the top
+line; ngt does no more.
+
 ## Out of scope and accepted risks
 
 - An attacker who runs as the user: that attacker can read the token

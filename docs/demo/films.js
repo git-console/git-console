@@ -154,7 +154,7 @@ var FILMS = {
 };
 
 // Screens drawn by hand for the film: the CLI and an agent. They show
-// only what the demo world in `shots::demo` holds: change one, and
+// only what the demo world (`crates/core/src/demo/world.rs`) holds: change one, and
 // change the other.
 var HANDS = {
   shell: {

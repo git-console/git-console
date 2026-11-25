@@ -1,0 +1,580 @@
+use std::sync::Arc;
+
+use ngt_proto::{Host, PrId, PrRef};
+
+use super::*;
+use crate::landed::PrLink;
+use crate::review::{Write, WriteKind, WriteTarget};
+use crate::session::PrNumber;
+
+/// 2026-09-24T10:11:12Z.
+const THEN: i64 = 1_790_244_672_000;
+const DAY: i64 = 86_400_000;
+
+fn updates(demo: &mut Demo, command: Command, now: i64) -> Vec<Update> {
+    demo.answer(command, now).updates
+}
+
+/// The first update of an answer that must hold.
+fn held(demo: &mut Demo, command: Command, now: i64) -> Update {
+    let asked = format!("{command:?}");
+    let answer = demo.answer(command, now);
+    assert!(answer.held, "the world does not hold {asked}");
+    answer
+        .updates
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no answer to {asked}"))
+}
+
+/// Every PR the lists show, from the sections' tabs.
+fn listed(demo: &mut Demo, now: i64) -> Vec<(PrId, PrRef)> {
+    let mut prs: Vec<(PrId, PrRef)> = Vec::new();
+    for tab in 0..sections().len() {
+        match held(demo, Command::Show(tab), now) {
+            Update::Section(view) => {
+                assert_eq!(view.key, sections()[tab].key);
+                // None of my PRs fails its checks: that tab is empty.
+                assert_eq!(view.prs.is_empty(), tab == 2, "tab {tab}");
+                prs.extend(view.prs.into_iter().map(|p| (p.id, p.pr_ref)));
+            }
+            other => panic!("tab {tab}: {other:?}"),
+        }
+    }
+    held(demo, Command::Show(0), now);
+    prs
+}
+
+/// What a visitor can ask for from the rows on screen, each with the
+/// world's answer: every tab, each PR's view and preview, the queue,
+/// the board, both feeds with each landing's runs, jobs and logs, the
+/// search, and the one PR with a diff and a history.
+fn tour(mut demo: Demo, now: i64) -> Vec<Update> {
+    let mut all = demo.start();
+    let prs = listed(&mut demo, now);
+    for tab in 0..sections().len() {
+        all.extend(updates(&mut demo, Command::Show(tab), now));
+    }
+    for (id, pr_ref) in &prs {
+        all.push(held(&mut demo, Command::Open(id.clone()), now));
+        all.push(held(&mut demo, Command::Preview(id.clone()), now));
+        let target = PrTarget::Ref {
+            host: None,
+            full_name: pr_ref.full_name.clone(),
+            number: pr_ref.number,
+        };
+        all.push(held(&mut demo, Command::Find(target), now));
+    }
+    all.push(held(&mut demo, Command::Next { sync: false }, now));
+    all.push(held(&mut demo, Command::CiBoard, now));
+    let activity = Command::Activity {
+        filter: Default::default(),
+        pinned: None,
+    };
+    let numbered = |repo: &str, number: u64| {
+        Command::PreviewNumber(PrNumber {
+            repo: repo.to_owned(),
+            number,
+        })
+    };
+    match held(&mut demo, activity, now) {
+        Update::Activity(feed) => {
+            assert!(!feed.rows.is_empty());
+            for row in &feed.rows {
+                if let Some(number) = row.pr {
+                    all.push(held(&mut demo, numbered(&row.repo, number), now));
+                }
+            }
+            all.push(Update::Activity(feed));
+        }
+        other => panic!("{other:?}"),
+    }
+    let landed = Command::Landed {
+        filter: Default::default(),
+        pinned: None,
+    };
+    match held(&mut demo, landed, now) {
+        Update::Landed(feed) => {
+            assert!(!feed.rows.is_empty());
+            for row in &feed.rows {
+                if let PrLink::Pr(number) = row.pr {
+                    all.push(held(&mut demo, numbered(&row.repo, number), now));
+                    // The PR's own view, with its body: a merged PR is
+                    // in no section.
+                    let target = PrTarget::Ref {
+                        host: None,
+                        full_name: row.repo.clone(),
+                        number,
+                    };
+                    if let Update::Found { pr, .. } = held(&mut demo, Command::Find(target), now) {
+                        all.push(held(&mut demo, Command::Open(pr.id.clone()), now));
+                    }
+                }
+                let (repo, oid) = (row.repo.clone(), row.oid.clone());
+                let runs = match held(&mut demo, Command::LandingRuns { repo, oid }, now) {
+                    Update::LandingRuns(runs) => runs,
+                    other => panic!("{other:?}"),
+                };
+                for run in &runs.runs {
+                    let (repo, run_id) = (row.repo.clone(), run.run_id);
+                    let jobs = match held(
+                        &mut demo,
+                        Command::RunJobs {
+                            repo,
+                            run_id,
+                            attempt: 1,
+                            open: true,
+                        },
+                        now,
+                    ) {
+                        Update::RunJobs { jobs, .. } => jobs,
+                        other => panic!("{other:?}"),
+                    };
+                    for job in jobs.iter() {
+                        // Only a failed job has a log in the world.
+                        let (repo, job_id) = (row.repo.clone(), job.id);
+                        all.extend(updates(&mut demo, Command::JobLog { repo, job_id }, now));
+                    }
+                    all.push(Update::RunJobs {
+                        repo: row.repo.clone(),
+                        run_id,
+                        attempt: 1,
+                        jobs,
+                        list: crate::rerun::JobList::Final,
+                    });
+                }
+                all.push(Update::LandingRuns(runs));
+            }
+            all.push(Update::Landed(feed));
+        }
+        other => panic!("{other:?}"),
+    }
+    let search = Command::Search {
+        seq: 1,
+        query: "lock".into(),
+    };
+    all.push(held(&mut demo, search, now));
+    let (id, _) = prs
+        .iter()
+        .find(|(id, _)| id.number == 4812)
+        .expect("the PR with a diff")
+        .clone();
+    all.extend(updates(&mut demo, Command::OpenDiff(id.clone()), now));
+    let xray = Command::Xray {
+        id: id.clone(),
+        refresh: false,
+    };
+    all.push(held(&mut demo, xray, now));
+    let colour = Command::Colour {
+        id,
+        paths: vec!["src/session.rs".into()],
+        ahead: vec![],
+    };
+    all.push(held(&mut demo, colour, now));
+    all
+}
+
+/// Each run of 13 digits that stands alone: a time in milliseconds
+/// (2001 to 2286). An object ID holds letters; a hash of a hunk is
+/// longer.
+fn times(text: &str) -> Vec<i64> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() == 13 && w.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|w| w.parse().ok())
+        .collect()
+}
+
+/// Each `YYYY-MM-DDT` in `text`: the day of a time as the host writes
+/// it.
+fn days(text: &str) -> std::collections::BTreeSet<String> {
+    let bytes = text.as_bytes();
+    (0..bytes.len().saturating_sub(10))
+        .filter(|&i| {
+            bytes[i + 10] == b'T'
+                && bytes[i..i + 10].iter().enumerate().all(|(n, b)| match n {
+                    4 | 7 => *b == b'-',
+                    _ => b.is_ascii_digit(),
+                })
+        })
+        .map(|i| text[i..i + 10].to_owned())
+        .collect()
+}
+
+/// The world's times move with now (the note on fixtures with fixed
+/// times in the root `AGENTS.md`): the same world 400 days later has
+/// every time 400 days later, and no day of the first as text.
+#[test]
+fn every_time_of_the_world_moves_with_now() {
+    for at in [Demo::film, Demo::live] {
+        times_move(at);
+    }
+}
+
+fn times_move(at: fn(i64) -> Demo) {
+    let shift = 400 * DAY;
+    let (then, later) = (
+        format!("{:?}", tour(at(THEN), THEN)),
+        format!("{:?}", tour(at(THEN + shift), THEN + shift)),
+    );
+    let (a, b) = (times(&then), times(&later));
+    assert!(a.len() > 500, "{} times: the tour read nothing", a.len());
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(&b) {
+        assert_eq!(b - a, shift, "{a} did not move with now");
+    }
+    let (a, b) = (days(&then), days(&later));
+    assert!(a.len() > 3, "{a:?}");
+    let fixed: Vec<&String> = a.intersection(&b).collect();
+    assert!(fixed.is_empty(), "days that did not move: {fixed:?}");
+    // Not in the future, and not older than the feeds reach.
+    for t in times(&then) {
+        assert!(
+            (THEN - 120 * DAY..=THEN).contains(&t),
+            "{t} is not in the world's window"
+        );
+    }
+}
+
+/// The takes' guard, for every answer and not only for the films'
+/// frames: no name or link the demo must never show.
+#[test]
+fn no_answer_holds_a_denied_text() {
+    for update in tour(Demo::live(THEN), THEN) {
+        let text = format!("{update:?}").to_lowercase();
+        for denied in DENIED {
+            assert!(
+                !text.contains(denied),
+                "a {} holds {denied:?}",
+                update.kind()
+            );
+        }
+    }
+    assert!(!account().to_lowercase().contains(DENIED[1]));
+}
+
+fn foreign() -> (PrId, PrRef) {
+    (
+        PrId {
+            host: Host::github_com(),
+            repo_db_id: 999,
+            number: 4812,
+        },
+        PrRef {
+            host: Host::github_com(),
+            full_name: "someone/else".into(),
+            number: 4812,
+        },
+    )
+}
+
+/// What the world does not hold is answered with its failure and the
+/// demo's words, never with a panic and never with an empty result.
+#[test]
+fn a_request_outside_the_world_says_so() {
+    let mut demo = Demo::film(THEN);
+    let (id, pr_ref) = foreign();
+    let numbered = PrNumber {
+        repo: pr_ref.full_name.clone(),
+        number: 4812,
+    };
+    let asks = vec![
+        Command::Open(id.clone()),
+        Command::OpenDiff(id.clone()),
+        Command::Find(PrTarget::Ref {
+            host: None,
+            full_name: pr_ref.full_name.clone(),
+            number: 4812,
+        }),
+        Command::Find(PrTarget::Id(id.clone())),
+        Command::FetchPreview(numbered),
+        Command::Xray {
+            id: id.clone(),
+            refresh: false,
+        },
+        Command::LandingRuns {
+            repo: "ochre-labs/api-gateway".into(),
+            oid: "0".repeat(40),
+        },
+        Command::RunJobs {
+            repo: "ochre-labs/api-gateway".into(),
+            run_id: 1,
+            attempt: 1,
+            open: true,
+        },
+        Command::RunJobs {
+            repo: "ochre-labs/api-gateway".into(),
+            run_id: u64::MAX,
+            attempt: 1,
+            open: true,
+        },
+        Command::JobLog {
+            repo: "ochre-labs/api-gateway".into(),
+            job_id: 7,
+        },
+        Command::Search {
+            seq: 3,
+            query: "rustls".into(),
+        },
+        Command::Landed {
+            filter: crate::landed::Filter {
+                repo: Some("ochre-labs/infra".into()),
+                ..Default::default()
+            },
+            pinned: None,
+        },
+        Command::Activity {
+            filter: crate::events::Filter {
+                actor: Some("ana-oc".into()),
+                ..Default::default()
+            },
+            pinned: None,
+        },
+        Command::IssueTab {
+            tab: 0,
+            sync: false,
+        },
+        Command::Overlap(None),
+        // The world holds no blame (NEX-234).
+        Command::LineOrigin(Box::new(crate::xray::line::Ask {
+            id: id.clone(),
+            head: "a".repeat(40),
+            base: "b".repeat(40),
+            path: "src/lib.rs".into(),
+            line: 1,
+        })),
+        Command::Doctor(crate::grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        }),
+    ];
+    for ask in asks {
+        let asked = format!("{ask:?}");
+        let answer = demo.answer(ask, THEN);
+        assert!(!answer.held, "{asked}");
+        let said = format!("{:?}", answer.updates);
+        assert!(
+            matches!(answer.updates.first(), Some(Update::PrMissing(_))) || said.contains(NOT_HELD),
+            "{asked}: {said}"
+        );
+    }
+    // A PR of another repo with a number of the world is not its PR.
+    assert!(world::holds("ochre-labs/api-gateway", 4812));
+    assert!(!world::holds("ochre-labs/web-app", 4812));
+    assert!(!world::holds_id(&id));
+}
+
+/// No write leaves the demo, whatever the front-end sends: each is
+/// answered as refused, with "nothing is sent".
+#[test]
+fn every_write_is_refused_and_says_nothing_is_sent() {
+    let mut demo = Demo::film(THEN);
+    let (id, pr_ref) = listed(&mut demo, THEN)
+        .into_iter()
+        .find(|(id, _)| id.number == 4812)
+        .unwrap();
+    let target = WriteTarget {
+        pr: id.clone(),
+        pr_ref: pr_ref.clone(),
+        node_id: "PR_demo".into(),
+        thread: None,
+        seen_head: Some(world::head(4812)),
+    };
+    let plan = crate::viewed::Plan {
+        pr: id.clone(),
+        pr_ref,
+        node_id: "PR_demo".into(),
+        head_oid: world::head(4812),
+        marks: vec![],
+    };
+    let writes = vec![
+        Command::Write(Box::new(Write {
+            target,
+            kind: WriteKind::Approve,
+            context: world::context(),
+            body: None,
+            spaces_replaced: 0,
+            reviewer: None,
+        })),
+        Command::SendViewed(Box::new(plan.clone())),
+        Command::PrepareViewed(Box::new(plan)),
+        Command::PrepareRerun {
+            pr: id,
+            job_id: 72_100_011,
+        },
+        Command::TriagePrepare { only: None },
+        Command::TriageSend {
+            batch: Arc::new(crate::triage::Batch {
+                read_at_ms: THEN,
+                viewer: world::ME.into(),
+                issues: vec![],
+            }),
+            held: vec![],
+        },
+    ];
+    for write in writes {
+        let asked = format!("{write:?}");
+        let answer = demo.answer(write, THEN);
+        assert!(!answer.held, "{asked}");
+        assert_eq!(answer.updates.len(), 1, "{asked}");
+        let refused = matches!(
+            &answer.updates[0],
+            Update::WriteFailed { message, unknown: false, refresh_failed: None, .. }
+            | Update::ViewedRefused { message, .. }
+            | Update::RerunRefused { message, .. }
+            | Update::TriageRefused(message) if message == NO_WRITE
+        );
+        assert!(refused, "{asked}: {:?}", answer.updates);
+    }
+    // No browser, no clipboard, no config file.
+    let page = crate::web::Page::Pr {
+        repo: "ochre-labs/api-gateway".into(),
+        number: 4812,
+        files: false,
+    };
+    for (ask, said) in [
+        (Command::Browse(page), NOT_HELD),
+        (Command::CopyText("text".into()), NOT_HELD),
+        (Command::SaveTheme(Default::default()), NOT_SAVED),
+    ] {
+        let asked = format!("{ask:?}");
+        let answer = demo.answer(ask, THEN);
+        let refused = matches!(
+            answer.updates.as_slice(),
+            [Update::BrowseFailed { message }
+            | Update::CopyFailed { message }
+            | Update::ThemeNotSaved { message }] if message == said
+        );
+        assert!(refused && !answer.held, "{asked}: {:?}", answer.updates);
+    }
+}
+
+fn first_update_ms(update: &Update) -> i64 {
+    match update {
+        Update::Section(view) => view.prs[0].updated_at_ms,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A sync key reads the world again as it is now; any other answer
+/// keeps the world's time, so the list and a PR opened later agree.
+#[test]
+fn only_a_sync_moves_the_world_to_now() {
+    let mut demo = Demo::film(THEN + 999);
+    let start = first_update_ms(&demo.start()[2]);
+    assert_eq!(start % 1_000, 0, "a host's times are whole seconds");
+    let hour = 3_600_000;
+    let shown = held(&mut demo, Command::Show(0), THEN + hour);
+    assert_eq!(first_update_ms(&shown), start);
+    let synced = demo.answer(Command::Refresh, THEN + hour);
+    assert!(matches!(synced.updates[0], Update::Syncing(false)));
+    assert_eq!(first_update_ms(&synced.updates[1]), start + hour);
+    let shown = held(&mut demo, Command::Show(0), THEN + 2 * hour);
+    assert_eq!(first_update_ms(&shown), start + hour);
+}
+
+fn synced_at(updates: &[Update]) -> i64 {
+    updates
+        .iter()
+        .find_map(|u| match u {
+            Update::Section(view) => view.sync.as_ref()?.last_synced_at_ms,
+            _ => None,
+        })
+        .expect("a section with its sync")
+}
+
+/// A view calls data stale after two missed polls. The demo's session
+/// polls its world: the section and what the views on screen read last
+/// come again, read at the poll. The films' moment keeps its ages.
+#[test]
+fn a_poll_reads_again_what_is_on_screen() {
+    let mut demo = Demo::live(THEN);
+    assert_eq!(synced_at(&demo.start()), THEN);
+    assert_eq!(synced_at(&Demo::film(THEN).start()), THEN - 60_000);
+    let (id, _) = listed(&mut demo, THEN).remove(0);
+    held(&mut demo, Command::Open(id.clone()), THEN);
+    held(&mut demo, Command::CiBoard, THEN);
+    let later = THEN + i64::try_from(POLL.as_millis()).unwrap();
+    let polled = demo.poll(later);
+    assert_eq!(synced_at(&polled), later);
+    let pr_again = |updates: &[Update]| {
+        updates
+            .iter()
+            .any(|u| matches!(u, Update::Pr(pr) if pr.summary.id == id))
+    };
+    assert!(pr_again(&polled));
+    assert!(polled.iter().any(|u| matches!(u, Update::CiBoard(_))));
+    assert!(polled.iter().any(|u| matches!(u, Update::EventsChanged)));
+    assert!(!polled.iter().any(|u| matches!(u, Update::Next { .. })));
+    // The PR view closed: its PR is read no more.
+    demo.answer(Command::Close, later);
+    assert!(!pr_again(&demo.poll(later)));
+}
+
+/// A snooze in `:next` holds for the run: the PR moves to the snoozed
+/// rows and back.
+#[test]
+fn a_snooze_holds_until_it_is_taken_back() {
+    let mut demo = Demo::film(THEN);
+    let shown = |update: Update| match update {
+        Update::Next { shown, .. } => (
+            shown
+                .queue
+                .rows
+                .iter()
+                .map(|r| r.pr.id.clone())
+                .collect::<Vec<_>>(),
+            shown
+                .snoozed
+                .iter()
+                .map(|r| r.pr.id.number)
+                .collect::<Vec<_>>(),
+        ),
+        other => panic!("{other:?}"),
+    };
+    let (rows, snoozed) = shown(held(&mut demo, Command::Next { sync: false }, THEN));
+    assert_eq!(snoozed, world::SNOOZED);
+    let id = rows[0].clone();
+    let snooze = Command::Snooze {
+        id: id.clone(),
+        fingerprint: Some("f".into()),
+    };
+    let (rows, snoozed) = shown(held(&mut demo, snooze, THEN));
+    assert!(!rows.contains(&id) && snoozed.contains(&id.number));
+    let wake = Command::Snooze {
+        id: id.clone(),
+        fingerprint: None,
+    };
+    let (rows, snoozed) = shown(held(&mut demo, wake, THEN));
+    assert!(rows.contains(&id) && !snoozed.contains(&id.number));
+}
+
+/// The session answers through the channel, in order, and ends when
+/// the front-end goes.
+#[tokio::test]
+async fn the_session_answers_until_the_front_end_goes() {
+    let (commands_tx, commands_rx) = mpsc::channel(4);
+    let (updates_tx, mut updates_rx) = mpsc::channel(64);
+    let session = tokio::spawn(run(commands_rx, updates_tx, || THEN));
+    let label = match updates_rx.recv().await {
+        Some(Update::Account { label, previous }) => {
+            assert_eq!(previous, None);
+            label
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(label, "ana-oc@github.com");
+    commands_tx.send(Command::CiBoard).await.unwrap();
+    loop {
+        match updates_rx.recv().await {
+            Some(Update::CiBoard(board)) => {
+                assert!(!board.red.is_empty());
+                break;
+            }
+            Some(_) => {}
+            None => panic!("the session ended before it answered"),
+        }
+    }
+    drop(commands_tx);
+    session.await.unwrap();
+}

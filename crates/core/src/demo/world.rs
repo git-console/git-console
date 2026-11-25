@@ -8,19 +8,72 @@
 //!
 //! Each fact has one source, and every view reads it from there: the
 //! sizes come from the patches, the CI times from the runs, the queue
-//! from `ngt_core::next::derive`, the main's health from
+//! from `crate::next::derive`, the main's health from
 //! `landed::health::Health::of`. No login here is a GitHub account
 //! (checked 2026-11-14), except `renovate`, a real GitHub app.
 
-use super::super::*;
-use ngt_core::cache::{Conversation, ConversationComment, Opinionated, Size};
-use ngt_core::files::{Area, Areas, ChangeType, ChangedFile, FileList};
-use ngt_core::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, RevertLink};
-use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
-use ngt_proto::{AuthorKind, Mergeable};
+use crate::cache::{
+    CheckKind, CheckRecord, CommentRecord, Conversation, ConversationComment, Opinionated,
+    PrDetailView, PrDetailsView, PrSummary, PrView, ReviewRecord, SectionView, Size, SyncStatus,
+    ThreadRecord,
+};
+use crate::files::{Area, Areas, ChangeType, ChangedFile, FileList};
+use crate::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, RevertLink};
+use crate::merge::{BaseRules, MergeFacts, QueueEntry};
+use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
+
+/// When the world is looked at. Every time in the world is "this
+/// long before it", so the world reads the same on any day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Time {
+    ms: i64,
+    live: bool,
+}
+
+impl Time {
+    /// A fixed moment, for the films: the data was read a little before
+    /// it (a list a minute, a PR 25 s), as their frames show.
+    pub fn film(ms: i64) -> Self {
+        Self { ms, live: false }
+    }
+
+    /// The moment of a read in `ngt demo`: the data was read now. The
+    /// session reads again before a view calls its data stale, as the
+    /// real session polls the host.
+    pub fn live(ms: i64) -> Self {
+        Self { ms, live: true }
+    }
+
+    /// The same kind of time, at `ms`.
+    pub fn at(self, ms: i64) -> Self {
+        Self { ms, ..self }
+    }
+
+    pub fn ms(self) -> i64 {
+        self.ms
+    }
+
+    /// When data was read: `ago` before a film's moment, else now.
+    fn read(self, ago: i64) -> i64 {
+        if self.live { self.ms } else { self.ms - ago }
+    }
+}
+
+/// A time of the world: `ago` before now.
+impl std::ops::Sub<i64> for Time {
+    type Output = i64;
+
+    fn sub(self, ago: i64) -> i64 {
+        self.ms - ago
+    }
+}
+
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+const DAY: i64 = 24 * HOUR;
 
 /// The viewer.
-pub(super) const ME: &str = "ana-oc";
+pub const ME: &str = "ana-oc";
 const MAX: &str = "max-ochre";
 const LENA: &str = "lena-ochre";
 const JO: &str = "jo-ochre";
@@ -31,7 +84,7 @@ const RENOVATE: &str = "renovate";
 const ORG: &str = "ochre-labs";
 
 /// A realistic object ID, the same for the same seed.
-pub(super) fn sha(seed: &str) -> String {
+pub fn sha(seed: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut out = String::new();
     for round in 0u8..3 {
@@ -44,11 +97,33 @@ pub(super) fn sha(seed: &str) -> String {
     out[..40].to_owned()
 }
 
-/// A time as GitHub writes it.
+/// A time as GitHub writes it, to the second.
 fn utc(at_ms: i64) -> String {
-    jiff::Timestamp::from_millisecond(at_ms)
-        .unwrap()
-        .to_string()
+    // `2025-03-01 14:05 UTC`.
+    let minute = crate::time::utc_minute(at_ms);
+    let (date, rest) = minute.split_once(' ').unwrap_or_default();
+    let clock = rest.trim_end_matches(" UTC");
+    let secs = at_ms.div_euclid(1_000).rem_euclid(60);
+    format!("{date}T{clock}:{secs:02}Z")
+}
+
+/// A sync that ended well a minute ago.
+fn synced(now: Time) -> SyncStatus {
+    SyncStatus {
+        last_attempt_at_ms: now.read(MIN),
+        last_synced_at_ms: Some(now.read(MIN)),
+        last_synced_end_ms: None,
+        complete: Some(true),
+        read_all: Some(true),
+        total: None,
+        last_error: None,
+        next_allowed_at_ms: None,
+        hidden: None,
+        waiting_error: None,
+        asks_error: None,
+        since_error: None,
+        links_error: None,
+    }
 }
 
 fn full(repo: &str) -> String {
@@ -378,6 +453,21 @@ fn find(number: u64) -> &'static Pr {
         .unwrap_or_else(|| panic!("#{number} is not a PR of the world"))
 }
 
+/// The world holds PR `number` of `repo` (`owner/name`). Ask before
+/// any function that takes a PR's number: they panic for another.
+pub fn holds(repo: &str, number: u64) -> bool {
+    PRS.iter()
+        .any(|p| p.number == number && full(p.repo).eq_ignore_ascii_case(repo))
+}
+
+/// The world holds the PR with this ID.
+pub fn holds_id(id: &PrId) -> bool {
+    id.host == Host::github_com()
+        && PRS
+            .iter()
+            .any(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id)
+}
+
 fn bot(login: &str) -> bool {
     login == RENOVATE
 }
@@ -404,7 +494,7 @@ fn approver(p: &Pr) -> &'static str {
     }
 }
 
-pub(super) fn head(number: u64) -> String {
+pub fn head(number: u64) -> String {
     sha(&format!("head {number}"))
 }
 
@@ -426,9 +516,9 @@ fn branch(p: &Pr) -> String {
 
 /// When my review was asked, for the PRs that ask for it. #4812's is
 /// a request again, after its force push.
-fn asked(number: u64) -> Option<i64> {
+fn asked(now: Time, number: u64) -> Option<i64> {
     Some(
-        NOW - match number {
+        now - match number {
             4812 => 20 * HOUR,
             9921 => HOUR,
             4807 => 3 * HOUR,
@@ -442,10 +532,10 @@ fn asked(number: u64) -> Option<i64> {
 
 /// The PRs I reviewed before: when, and on which head. Both changed
 /// since.
-fn my_review(number: u64) -> Option<ngt_core::review::ReviewedAt> {
-    matches!(number, 4812 | 1204).then(|| ngt_core::review::ReviewedAt {
+fn my_review(now: Time, number: u64) -> Option<crate::review::ReviewedAt> {
+    matches!(number, 4812 | 1204).then(|| crate::review::ReviewedAt {
         commit_oid: reviewed_head(number),
-        submitted_at_ms: NOW - DAY,
+        submitted_at_ms: now - DAY,
     })
 }
 
@@ -455,11 +545,11 @@ const ASKING: [u64; 6] = [4812, 9921, 4807, 311, 2214, 2210];
 const REVIEWED: [u64; 2] = [4812, 1204];
 const MINE: [u64; 4] = [9935, 4815, 1212, 318];
 
-fn areas(p: &Pr) -> Areas {
+fn areas(now: Time, p: &Pr) -> Areas {
     let (_, _, files) = size3(p);
     let mut areas: Vec<(Area, u64)> = Vec::new();
     if p.number == 4812 {
-        for f in diff().files {
+        for f in diff(now).files {
             let area = match f.path.rsplit_once('/') {
                 Some(("tests", _)) => Area::Tests,
                 Some((dir, _)) => Area::Dir(dir.into()),
@@ -480,7 +570,7 @@ fn areas(p: &Pr) -> Areas {
         areas,
         listed: files,
         total: files,
-        fetched_at_ms: NOW - MIN,
+        fetched_at_ms: now.read(MIN),
     }
 }
 
@@ -497,7 +587,7 @@ fn size_of(p: &Pr) -> Size {
     }
 }
 
-fn summary(p: &Pr) -> PrSummary {
+fn summary(now: Time, p: &Pr) -> PrSummary {
     let open = p.state == PrState::Open;
     PrSummary {
         id: PrId {
@@ -516,66 +606,89 @@ fn summary(p: &Pr) -> PrSummary {
         state: p.state,
         is_draft: false,
         labels: vec![],
-        comments_count: conversation(p).len() as u64,
-        created_at_ms: NOW - p.opened,
-        updated_at_ms: NOW - p.upd,
-        fetched_at_ms: NOW - MIN,
+        comments_count: conversation(now, p).len() as u64,
+        created_at_ms: now - p.opened,
+        updated_at_ms: now - p.upd,
+        fetched_at_ms: now.read(MIN),
         details: Some(PrDetailsView {
             stack: Some(None),
             read_by_viewer: Some(true),
             base_ref: Some("main".into()),
             head_ref: Some(branch(p)),
-            my_review: Some(my_review(p.number)),
+            my_review: Some(my_review(now, p.number)),
             review_decision: Some(p.review),
             ci_state: Some(p.ci),
             head_sha: Some(head(p.number)),
-            fetched_at_ms: NOW - MIN,
+            fetched_at_ms: now.read(MIN),
             ci_known: true,
-            ci_at_ms: NOW - MIN,
+            ci_at_ms: now.read(MIN),
             waiting: Some(0),
             waiting_not_known: None,
-            asked_at_ms: asked(p.number),
+            asked_at_ms: asked(now, p.number),
             // #1204: three plain pushes since my review. #4812's is
             // not read: its gates stay what the queue knows.
-            since: (p.number == 1204).then_some(ngt_core::review::Since {
+            since: (p.number == 1204).then_some(crate::review::Since {
                 commits: Some(3),
                 forced: 0,
                 forced_more: false,
                 dismissed: None,
             }),
             links: None,
-            head_at_ms: Some(NOW - p.pushed),
-            retention: ngt_core::ci::Retention { days: Some(90) },
+            head_at_ms: Some(now - p.pushed),
+            retention: crate::ci::Retention { days: Some(90) },
             review_known: true,
-            opinions: Some(ngt_core::review::Opinions {
+            opinions: Some(crate::review::Opinions {
                 approved: u64::from(p.review == Approved),
                 changes_requested: u64::from(p.review == ChangesRequested),
-                bots: Some(ngt_core::review::Bots {
+                bots: Some(crate::review::Bots {
                     approved: 0,
                     changes_requested: 0,
                 }),
             }),
             size: Some(size_of(p)),
-            mergeable: open.then_some((Mergeable::Mergeable, NOW - MIN)),
-            areas: Some(areas(p)),
+            mergeable: open.then_some((Mergeable::Mergeable, now.read(MIN))),
+            areas: Some(areas(now, p)),
         }),
-        seen_ms: Some(NOW - MIN),
+        seen_ms: Some(now.read(MIN)),
     }
 }
 
-pub(super) fn pr(number: u64) -> PrSummary {
-    summary(find(number))
+pub fn pr(now: Time, number: u64) -> PrSummary {
+    summary(now, find(number))
 }
 
 /// The review queue, newest update first.
-pub(super) fn section() -> SectionView {
-    let mut prs: Vec<&Pr> = ASKING.iter().map(|n| find(*n)).collect();
+pub fn section(now: Time) -> SectionView {
+    listed(now, crate::session::Section::review_queue().key, &ASKING)
+}
+
+fn listed(now: Time, key: String, numbers: &[u64]) -> SectionView {
+    let mut prs: Vec<&Pr> = numbers.iter().map(|n| find(*n)).collect();
     prs.sort_by_key(|p| p.upd);
+    prs.dedup_by_key(|p| p.number);
     SectionView {
-        key: ngt_core::session::Section::review_queue().key,
-        sync: Some(synced(MIN, None)),
-        prs: prs.into_iter().map(summary).collect(),
+        key,
+        sync: Some(synced(now)),
+        prs: prs.into_iter().map(|p| summary(now, p)).collect(),
     }
+}
+
+/// Every section of `Section::defaults`, in its order: the review
+/// queue, my PRs, those of them with failing checks, and the PRs of
+/// others that involve me.
+pub fn sections(now: Time) -> Vec<SectionView> {
+    let failing: Vec<u64> = MINE
+        .iter()
+        .copied()
+        .filter(|n| find(*n).ci == Failure)
+        .collect();
+    let involved: Vec<u64> = ASKING.iter().chain(&REVIEWED).copied().collect();
+    let lists: [&[u64]; 4] = [&ASKING, &MINE, &failing, &involved];
+    crate::session::Section::defaults()
+        .into_iter()
+        .zip(lists)
+        .map(|(section, numbers)| listed(now, section.key, numbers))
+        .collect()
 }
 
 // ---- a PR's CI, reviews and threads ----
@@ -626,8 +739,8 @@ fn took(repo: &str, name: &str) -> i64 {
 
 /// The checks of `p`'s head: all start 20 s after its push. Pending:
 /// the tests still run.
-fn checks(p: &Pr) -> Vec<CheckRecord> {
-    let start = NOW - p.pushed + 20_000;
+fn checks(now: Time, p: &Pr) -> Vec<CheckRecord> {
+    let start = now - p.pushed + 20_000;
     let done = |i: u64, name: &str, ok: bool| {
         let c = if ok { "SUCCESS" } else { "FAILURE" };
         check(p.number * 10 + i, name, Some(c), start, took(p.repo, name))
@@ -646,18 +759,23 @@ fn checks(p: &Pr) -> Vec<CheckRecord> {
     out.push(done(5, "fmt", true));
     for c in &out {
         if let Some(end) = c.completed_at_ms {
-            assert!(end <= NOW, "{} of #{} ends after now", c.name, p.number);
+            assert!(
+                end <= now.ms(),
+                "{} of #{} ends after now",
+                c.name,
+                p.number
+            );
         }
     }
     out
 }
 
-fn review(who: &str, state: &str, ago: i64) -> ReviewRecord {
+fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
     ReviewRecord {
         author_login: Some(who.into()),
         author_kind: kind(who),
         state: state.into(),
-        submitted_at_ms: Some(NOW - ago),
+        submitted_at_ms: Some(now - ago),
         body: None,
     }
 }
@@ -676,29 +794,29 @@ fn reviews_4812() -> Vec<(&'static str, i64, String)> {
 }
 
 /// Who said what on each PR.
-fn reviews(p: &Pr) -> Vec<ReviewRecord> {
+fn reviews(now: Time, p: &Pr) -> Vec<ReviewRecord> {
     match (p.number, p.review, p.state) {
         (4812, ..) => reviews_4812()
             .into_iter()
-            .map(|(who, ago, _)| review(who, "COMMENTED", ago))
+            .map(|(who, ago, _)| review(now, who, "COMMENTED", ago))
             .collect(),
-        (1204, ..) => vec![review(ME, "COMMENTED", DAY)],
-        (9935, ..) => vec![review(LENA, "CHANGES_REQUESTED", 3 * HOUR)],
-        (_, Approved, PrState::Merged) => vec![review(approver(p), "APPROVED", p.upd + HOUR)],
-        (_, Approved, _) => vec![review(approver(p), "APPROVED", 5 * HOUR)],
+        (1204, ..) => vec![review(now, ME, "COMMENTED", DAY)],
+        (9935, ..) => vec![review(now, LENA, "CHANGES_REQUESTED", 3 * HOUR)],
+        (_, Approved, PrState::Merged) => vec![review(now, approver(p), "APPROVED", p.upd + HOUR)],
+        (_, Approved, _) => vec![review(now, approver(p), "APPROVED", 5 * HOUR)],
         _ => vec![],
     }
 }
 
 /// A review comment. `render.rs`'s `comment` has another file's hunk;
 /// GitHub sends the lines of the patch up to the comment's line.
-fn said(id: u64, who: &str, body: &str, ago: i64, hunk: &str) -> CommentRecord {
+fn said(now: Time, id: u64, who: &str, body: &str, ago: i64, hunk: &str) -> CommentRecord {
     CommentRecord {
         db_id: id,
         author_login: Some(who.into()),
         author_kind: kind(who),
         body: body.into(),
-        created_at_ms: NOW - ago,
+        created_at_ms: now - ago,
         published_at_ms: None,
         diff_hunk: hunk.into(),
         author_association: Some("MEMBER".into()),
@@ -709,6 +827,7 @@ fn said(id: u64, who: &str, body: &str, ago: i64, hunk: &str) -> CommentRecord {
 }
 
 fn thread(
+    now: Time,
     id: &str,
     path: &str,
     (line, hunk): (u64, String),
@@ -717,7 +836,7 @@ fn thread(
 ) -> ThreadRecord {
     let comments: Vec<CommentRecord> = comments
         .into_iter()
-        .map(|(n, who, body, ago)| said(n, who, body, ago, &hunk))
+        .map(|(n, who, body, ago)| said(now, n, who, body, ago, &hunk))
         .collect();
     ThreadRecord {
         node_id: id.into(),
@@ -736,10 +855,11 @@ fn thread(
 }
 
 /// #4812's threads, and the commit each was written on.
-fn threads_4812() -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
+fn threads_4812(now: Time) -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
     let threads = vec![
         // From my first review, on v1; the line is the same since.
         thread(
+            now,
             "T_1",
             "src/session.rs",
             at_line(&session_patch(), "let _flight"),
@@ -760,6 +880,7 @@ fn threads_4812() -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
             ],
         ),
         thread(
+            now,
             "T_2",
             "src/lock.rs",
             at_line(LOCK_PATCH, "inner: Mutex"),
@@ -767,6 +888,7 @@ fn threads_4812() -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
             vec![(3, JO, "Use a RwLock here?", 20 * MIN)],
         ),
         thread(
+            now,
             "T_3",
             "tests/refresh.rs",
             at_line(TEST_PATCH, "async fn two_requests_refresh_once"),
@@ -796,13 +918,13 @@ fn threads_4812() -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
 }
 
 /// The conversation of `p`: GitHub's comment count is its length.
-fn conversation(p: &Pr) -> Vec<ConversationComment> {
+fn conversation(now: Time, p: &Pr) -> Vec<ConversationComment> {
     let spoke = |n: u64, who: &str, body: &str, ago: i64| ConversationComment {
         db_id: p.number * 100 + n,
         author_login: Some(who.into()),
         author_kind: kind(who),
         body: body.into(),
-        created_at_ms: NOW - ago,
+        created_at_ms: now - ago,
         minimized: false,
         minimized_reason: None,
     };
@@ -832,16 +954,16 @@ const BODY_4812: &str = "## Summary\n\nTwo requests that see an expired token at
 fn body(p: &Pr) -> String {
     match p.number {
         4812 => BODY_4812.into(),
-        4790 => "Bumps [rustls](https://github.com/rustls/rustls) from 0.23.12 to 0.24.1.\n\n## Release notes\n\n- Certificates signed with SHA-1 are refused by default.\n- `ClientConfig::builder` takes the crypto provider first.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
+        4790 => "Bumps [rustls](https://crates.io/crates/rustls) from 0.23.12 to 0.24.1.\n\n## Release notes\n\n- Certificates signed with SHA-1 are refused by default.\n- `ClientConfig::builder` takes the crypto provider first.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
         311 => "This PR updates [hashicorp/aws](https://registry.terraform.io/providers/hashicorp/aws) from `6.13.0` to `6.14.0`.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
         _ => format!("## Summary\n\n{}.\n\n- [x] Tests\n- [x] Docs", p.title),
     }
 }
 
 /// The detail read of `p`, 25 s ago: never STALE.
-fn detail(p: &Pr) -> PrDetailView {
+fn detail(now: Time, p: &Pr) -> PrDetailView {
     let (threads, written_on) = if p.number == 4812 {
-        threads_4812()
+        threads_4812(now)
     } else {
         (vec![], vec![])
     };
@@ -850,9 +972,9 @@ fn detail(p: &Pr) -> PrDetailView {
         (_, Success, Approved) => "CLEAN",
         _ => "BLOCKED",
     };
-    let conversation = conversation(p);
-    let checks = checks(p);
-    let all = reviews(p);
+    let conversation = conversation(now, p);
+    let checks = checks(now, p);
+    let all = reviews(now, p);
     let opinionated: Vec<ReviewRecord> = all
         .iter()
         .filter(|r| r.state != "COMMENTED")
@@ -865,20 +987,20 @@ fn detail(p: &Pr) -> PrDetailView {
         .collect();
     PrDetailView {
         // Read, and nobody asks the viewer by name.
-        asks: Some(ngt_core::next::asks::Digest {
+        asks: Some(crate::next::asks::Digest {
             me: ME.to_owned(),
-            state: ngt_core::next::asks::AskState::No,
+            state: crate::next::asks::AskState::No,
         }),
-        fetched_at_ms: NOW - 25_000,
-        pr_updated_at_ms: Some(NOW - p.upd),
-        checks_at_ms: NOW - 25_000,
+        fetched_at_ms: now.read(25_000),
+        pr_updated_at_ms: Some(now - p.upd),
+        checks_at_ms: now.read(25_000),
         head_sha: Some(head(p.number)),
         base_oid: None,
         ci_state: Some(Some(p.ci)),
         check_medians: checks
             .iter()
             .map(|c| {
-                Some(ngt_core::cache::CheckMedian {
+                Some(crate::cache::CheckMedian {
                     ms: took(p.repo, &c.name),
                     runs: 41,
                 })
@@ -910,8 +1032,11 @@ fn detail(p: &Pr) -> PrDetailView {
             reviews: opinionated,
         }),
         reviews: all.clone(),
-        requested_reviewers: asked(p.number).map(|_| ME.to_owned()).into_iter().collect(),
-        requested_total: u64::from(asked(p.number).is_some()),
+        requested_reviewers: asked(now, p.number)
+            .map(|_| ME.to_owned())
+            .into_iter()
+            .collect(),
+        requested_total: u64::from(asked(now, p.number).is_some()),
         threads_total: threads.len() as u64,
         threads,
         thread_commits: written_on
@@ -925,9 +1050,9 @@ fn detail(p: &Pr) -> PrDetailView {
             reviews: None,
             comments: conversation,
         }),
-        life: Some(ngt_core::life::Life {
+        life: Some(crate::life::Life {
             reviews_total: all.len() as u64,
-            journey: Some(ngt_core::life::JourneyFacts {
+            journey: Some(crate::life::JourneyFacts {
                 approvals_total: approvals.len() as u64,
                 approvals,
                 ..Default::default()
@@ -939,12 +1064,12 @@ fn detail(p: &Pr) -> PrDetailView {
 }
 
 /// The PR view, or a preview, of any PR of the world.
-pub(super) fn pr_view(number: u64) -> PrView {
+pub fn pr_view(now: Time, number: u64) -> PrView {
     let p = find(number);
     let body = body(p);
-    let detail = detail(p);
+    let detail = detail(now, p);
     let files = (p.number == 4812).then(|| {
-        let d = diff();
+        let d = diff(now);
         std::sync::Arc::new(FileList {
             head_oid: head(4812),
             base_ref: "main".into(),
@@ -956,20 +1081,20 @@ pub(super) fn pr_view(number: u64) -> PrView {
                     path: f.path.clone(),
                     additions: f.additions,
                     deletions: f.deletions,
-                    change: Some(if f.status == ngt_core::diff::FileStatus::Added {
+                    change: Some(if f.status == crate::diff::FileStatus::Added {
                         ChangeType::Added
                     } else {
                         ChangeType::Modified
                     }),
                 })
                 .collect(),
-            fetched_at_ms: NOW - MIN,
+            fetched_at_ms: now.read(MIN),
         })
     });
-    let overlap = (p.state == PrState::Open).then(|| ngt_core::overlap::ForPr {
+    let overlap = (p.state == PrState::Open).then(|| crate::overlap::ForPr {
         base: "main".into(),
         with: if p.number == 4812 {
-            vec![(pr(4815), vec!["src/middleware/auth.rs".into()])]
+            vec![(pr(now, 4815), vec!["src/middleware/auth.rs".into()])]
         } else {
             vec![]
         },
@@ -980,8 +1105,8 @@ pub(super) fn pr_view(number: u64) -> PrView {
     PrView {
         drift: None,
         standing: None,
-        code: std::sync::Arc::new(ngt_core::cache::bodies_code(Some(&detail))),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body)),
+        code: std::sync::Arc::new(crate::cache::bodies_code(Some(&detail))),
+        doc: std::sync::Arc::new(crate::markdown::Doc::parse(&body)),
         body,
         node_id: format!("PR_kwDO{number}"),
         since_review: None,
@@ -989,40 +1114,43 @@ pub(super) fn pr_view(number: u64) -> PrView {
         detail: Some(detail),
         files,
         overlap,
-        summary: summary(p),
+        summary: summary(now, p),
     }
 }
 
 // ---- :next ----
 
-/// The queue as the session derives it from the cache, with #2214
-/// snoozed (`next::split` keeps it apart).
-pub(super) fn next() -> ngt_core::next::Shown {
-    use ngt_core::next::{Inputs, Shown, Source, derive};
-    let of = |ns: &[u64]| ns.iter().map(|n| pr(*n)).collect::<Vec<_>>();
+/// The PR snoozed in `:next` when the world starts.
+pub const SNOOZED: [u64; 1] = [2214];
+
+/// The queue as the session derives it from the cache, with the PRs
+/// of `snoozed` apart (`next::split` keeps them so).
+pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next::Shown {
+    use crate::next::{Inputs, Shown, Source, derive};
+    let of = |ns: &[u64]| ns.iter().map(|n| pr(now, *n)).collect::<Vec<_>>();
     let details = MINE
         .iter()
         .chain(&REVIEWED)
-        .map(|n| (pr(*n).id, detail(find(*n))))
+        .map(|n| (pr(now, *n).id, detail(now, find(*n))))
         .collect();
     let mut queue = derive(
         Inputs {
-            review_requested: section().prs,
+            review_requested: section(now).prs,
             mine: of(&MINE),
             reviewed: of(&REVIEWED),
             syncs: Source::ALL
                 .iter()
-                .map(|s| (*s, Some(synced(MIN, None))))
+                .map(|s| (*s, Some(synced(now))))
                 .collect(),
             details,
             me: Some(ME.into()),
             issues: Default::default(),
         },
-        NOW,
+        now.ms(),
     );
     let (snoozed, rows) = std::mem::take(&mut queue.rows)
         .into_iter()
-        .partition(|r| r.pr.id.number == 2214);
+        .partition(|r| snoozed.contains(&r.pr.id.number));
     queue.rows = rows;
     Shown {
         queue,
@@ -1234,8 +1362,8 @@ fn at_line(raw: &str, needle: &str) -> (u64, String) {
 }
 
 /// #4812's diff, its files by path, as GitHub sends them.
-pub(super) fn diff() -> ngt_core::diff::PrDiff {
-    use ngt_core::diff::{FileDiff, FileStatus};
+pub fn diff(now: Time) -> crate::diff::PrDiff {
+    use crate::diff::{FileDiff, FileStatus};
     let file = |path: &str, status: &str, raw: &str| {
         let (additions, deletions) = counts(raw);
         FileDiff {
@@ -1255,26 +1383,26 @@ pub(super) fn diff() -> ngt_core::diff::PrDiff {
         file("src/session.rs", "modified", &session_patch()),
         file("tests/refresh.rs", "added", TEST_PATCH),
     ];
-    ngt_core::diff::PrDiff {
+    crate::diff::PrDiff {
         head_oid: head(4812),
         base_oid: landing_oid(REBASED),
         base_ref: Some("main".into()),
         files_total: files.len() as u64,
         files,
-        fetched_at_ms: NOW - MIN,
+        fetched_at_ms: now.read(MIN),
         blob_oids_known: true,
     }
 }
 
 /// The order the viewer keeps for diffs (`O`): the largest file first.
-pub(super) const ORDER: ngt_core::diff::order::Order = ngt_core::diff::order::Order::Largest;
+pub const ORDER: crate::diff::order::Order = crate::diff::order::Order::Largest;
 
 /// GitHub's Viewed marks of #4812: I looked at the test.
-pub(super) fn viewed() -> ngt_core::diff::ViewedFiles {
-    use ngt_core::diff::Viewed;
-    ngt_core::diff::ViewedFiles {
+pub fn viewed(now: Time) -> crate::diff::ViewedFiles {
+    use crate::diff::Viewed;
+    crate::diff::ViewedFiles {
         head_oid: head(4812),
-        files: diff()
+        files: diff(now)
             .files
             .iter()
             .map(|f| {
@@ -1287,35 +1415,33 @@ pub(super) fn viewed() -> ngt_core::diff::ViewedFiles {
             })
             .collect(),
         complete: true,
-        fetched_at_ms: NOW - MIN,
+        fetched_at_ms: now.read(MIN),
     }
 }
 
 /// Syntax colour of each line of #4812's diff, as the session sends
 /// it: each hunk's lines coloured in order.
-pub(super) fn colours(paths: &[String]) -> Vec<(String, Vec<ngt_core::syntax::LineColours>)> {
-    diff()
+pub fn colours(now: Time, paths: &[String]) -> Vec<(String, Vec<crate::syntax::LineColours>)> {
+    diff(now)
         .files
         .iter()
         .filter(|f| paths.contains(&f.path))
         .filter_map(|f| {
-            let hunks = ngt_core::diff::parse_patch(f.patch.as_deref()?).ok()?;
+            let hunks = crate::diff::parse_patch(f.patch.as_deref()?).ok()?;
             let texts: Vec<&str> = hunks
                 .iter()
                 .flat_map(|h| &h.lines)
                 .map(|l| l.text.as_str())
                 .collect();
-            Some((
-                f.path.clone(),
-                ngt_core::syntax::colour_text(&f.path, &texts)?,
-            ))
+            Some((f.path.clone(), crate::syntax::colour_text(&f.path, &texts)?))
         })
         .collect()
 }
 
 /// #4812's size: its diff's.
 fn diff_size() -> (u64, u64, u64) {
-    let d = diff();
+    // The sizes do not depend on when the diff was read.
+    let d = diff(Time::film(0));
     (
         d.files.iter().map(|f| f.additions).sum(),
         d.files.iter().map(|f| f.deletions).sum(),
@@ -1330,7 +1456,7 @@ const REBASED: u64 = 4798;
 /// #4812's force push: the rebase, a few minutes after `REBASED` landed.
 const FORCE_PUSHED: i64 = 20 * HOUR + 5 * MIN;
 
-pub(super) fn commit_oid(n: u64) -> String {
+pub fn commit_oid(n: u64) -> String {
     if n == 4 {
         head(4812)
     } else {
@@ -1396,12 +1522,12 @@ fn pushes_4812() -> Vec<(i64, &'static str, Option<String>, String)> {
     ]
 }
 
-pub(super) fn xray() -> ngt_core::xray::Stored {
-    use ngt_core::xray::versions::{
+pub fn xray(now: Time) -> crate::xray::Stored {
+    use crate::xray::versions::{
         BranchEvents, BranchPush, CiState as Cs, CommitFacts, EventKind, Facts, MyReview, PushKind,
         Review, ReviewState, TimelineEvent,
     };
-    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, LineCounts, Stored};
+    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList, LineCounts, Stored};
     let commits = commits_4812();
     let mut list = CommitList {
         head_oid: head(4812),
@@ -1418,8 +1544,8 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
                     headline: (*headline).into(),
                     author_name: Some("Max Ochre".into()),
                     author_login: Some(MAX.into()),
-                    authored_at_ms: Some(NOW - authored),
-                    committed_at_ms: NOW - committed,
+                    authored_at_ms: Some(now - *authored),
+                    committed_at_ms: now - *committed,
                     additions,
                     deletions,
                     changed_files: Some(files.len() as u64),
@@ -1437,7 +1563,7 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
             })
             .collect(),
         total: commits.len() as u64,
-        fetched_at_ms: NOW - MIN,
+        fetched_at_ms: now.read(MIN),
         versions: None,
     };
     let files = commits
@@ -1455,7 +1581,7 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
                             CommitFile {
                                 path: (*path).into(),
                                 previous_path: None,
-                                status: ngt_core::diff::FileStatus::parse(status),
+                                status: crate::diff::FileStatus::parse(status),
                                 lines: Some(LineCounts {
                                     additions,
                                     deletions,
@@ -1465,7 +1591,7 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
                         })
                         .collect(),
                     complete: true,
-                    fetched_at_ms: NOW - MIN,
+                    fetched_at_ms: now.read(MIN),
                     patches: false,
                 },
             )
@@ -1478,18 +1604,18 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
             id: format!("PRR_{}", i + 1),
             author: Some(who.into()),
             state: ReviewState::Commented,
-            submitted_at_ms: Some(NOW - ago),
+            submitted_at_ms: Some(now - ago),
             commit: Some(commit),
         })
         .collect();
     let facts = Facts {
         base_oid: landing_oid(REBASED),
         base_ref: None,
-        opened_at_ms: NOW - find(4812).opened,
+        opened_at_ms: now - find(4812).opened,
         events: vec![TimelineEvent {
             id: "HRFPE_1".into(),
             kind: EventKind::HeadForcePush,
-            at_ms: NOW - FORCE_PUSHED,
+            at_ms: now - FORCE_PUSHED,
             actor: Some(MAX.into()),
             before: Some(reviewed_head(4812)),
             before_headline: Some(commits[1].0.into()),
@@ -1508,15 +1634,15 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
     };
     let mine = MyReview::At {
         oid: reviewed_head(4812),
-        at_ms: NOW - DAY,
+        at_ms: now - DAY,
     };
     let branch = BranchEvents {
-        covered_from_ms: NOW - 90 * DAY,
-        covered_to_ms: NOW - 40_000,
+        covered_from_ms: now - 90 * DAY,
+        covered_to_ms: now.read(40_000),
         pushes: pushes_4812()
             .into_iter()
             .map(|(ago, kind, before, after)| BranchPush {
-                at_ms: NOW - ago,
+                at_ms: now - ago,
                 kind: match kind {
                     "branch_creation" => PushKind::Created,
                     "force_push" => PushKind::ForcePush,
@@ -1528,9 +1654,9 @@ pub(super) fn xray() -> ngt_core::xray::Stored {
             })
             .collect(),
     };
-    let versions = ngt_core::xray::Versions::derive(&list, &facts, Some(&branch), &mine);
+    let versions = crate::xray::Versions::derive(&list, &facts, Some(&branch), &mine);
     list.versions = Some(facts);
-    use ngt_core::xray::compare::Step;
+    use crate::xray::compare::Step;
     let step = |raw: &[&str]| {
         let (additions, deletions) = raw
             .iter()
@@ -1586,7 +1712,7 @@ fn red(number: u64) -> bool {
 /// #9918's Tests failed once, then passed on a re-run.
 const RETRIED: u64 = 9918;
 
-pub(super) fn landing_oid(number: u64) -> String {
+pub fn landing_oid(number: u64) -> String {
     sha(&format!("landing {number}"))
 }
 
@@ -1623,33 +1749,28 @@ fn run_id(landing: usize, workflow: usize) -> u64 {
 }
 
 /// The landing and workflow of run `id`.
-fn run_of(id: u64) -> (usize, usize) {
-    let n = id
-        .checked_sub(7_210_001)
-        .unwrap_or_else(|| panic!("run {id} is not of the world"));
+/// `None`: the run is not of the world.
+fn run_of(id: u64) -> Option<(usize, usize)> {
+    let n = id.checked_sub(7_210_001)?;
     let (landing, workflow) = ((n / 10) as usize, (n % 10) as usize);
-    assert!(
-        landing < LANDINGS.len() && workflow < 4,
-        "run {id} is not of the world"
-    );
-    (landing, workflow)
+    (landing < LANDINGS.len() && workflow < 4).then_some((landing, workflow))
 }
 
 /// When the runs of a landing start: created 10 s after it lands,
 /// started 15 s later.
-fn runs_start(number: u64) -> i64 {
-    NOW - find(number).upd + 25_000
+fn runs_start(now: Time, number: u64) -> i64 {
+    now - find(number).upd + 25_000
 }
 
-fn workflow_runs(landing: usize) -> Vec<ngt_core::landed::WorkflowRun> {
+fn workflow_runs(now: Time, landing: usize) -> Vec<crate::landed::WorkflowRun> {
     let number = LANDINGS[landing];
-    let start = runs_start(number);
+    let start = runs_start(now, number);
     let mut runs: Vec<_> = workflows(number)
         .iter()
         .enumerate()
         .map(|(w, (name, took))| {
             let failed = w == 0 && red(number);
-            ngt_core::landed::WorkflowRun {
+            crate::landed::WorkflowRun {
                 run_id: run_id(landing, w),
                 workflow_id: w as u64 + 1,
                 name: (*name).into(),
@@ -1669,14 +1790,14 @@ fn workflow_runs(landing: usize) -> Vec<ngt_core::landed::WorkflowRun> {
     runs
 }
 
-fn red_tests(number: u64) -> Vec<RedWorkflow> {
+fn red_tests(now: Time, number: u64) -> Vec<RedWorkflow> {
     let first = 4790;
     vec![RedWorkflow {
         name: "Tests".into(),
         red_since: (number != first).then(|| landing_oid(first)),
         last_green: Some(landing_oid(4801)),
-        runs_from_ms: Some(NOW - 90 * DAY),
-        changes: vec![ngt_core::landed::Change {
+        runs_from_ms: Some(now - 90 * DAY),
+        changes: vec![crate::landed::Change {
             oid: landing_oid(first),
             pr: PrLink::Pr(first),
         }],
@@ -1684,14 +1805,14 @@ fn red_tests(number: u64) -> Vec<RedWorkflow> {
         green_again: None,
         green_on_retry: None,
         still_red: true,
-        first_red_at_ms: Some(NOW - find(first).upd),
+        first_red_at_ms: Some(now - find(first).upd),
     }]
 }
 
-fn landed_row(landing: usize) -> LandedRow {
+fn landed_row(now: Time, landing: usize) -> LandedRow {
     let number = LANDINGS[landing];
     let p = find(number);
-    let runs = workflow_runs(landing);
+    let runs = workflow_runs(now, landing);
     let ci = if red(number) { Ci::Fail } else { Ci::Pass };
     let first = runs.iter().map(|r| r.created_at_ms).min().unwrap();
     let last = runs.iter().filter_map(|r| r.updated_at_ms).max().unwrap();
@@ -1703,7 +1824,7 @@ fn landed_row(landing: usize) -> LandedRow {
         oid: landing_oid(number),
         headline: format!("{} (#{number})", p.title),
         author_login: Some(p.author.into()),
-        landed_at_ms: NOW - p.upd,
+        landed_at_ms: now - p.upd,
         kind: "pr_merge".into(),
         actor_login: Some(merger(p).into()),
         position: 0,
@@ -1717,16 +1838,16 @@ fn landed_row(landing: usize) -> LandedRow {
         release: release(p),
         seq: Some(10_000 - p.upd / MIN),
         released_after_ms: None,
-        fetched_at_ms: NOW - p.upd + 20_000,
+        fetched_at_ms: now - p.upd + 20_000,
         red: if red(number) {
-            red_tests(number)
+            red_tests(now, number)
         } else {
             vec![]
         },
         reverts: RevertLink::None,
         reverted_by: RevertLink::None,
-        revert: ngt_core::landed::RevertState::None,
-        retention: ngt_core::ci::Retention { days: Some(90) },
+        revert: crate::landed::RevertState::None,
+        retention: crate::ci::Retention { days: Some(90) },
         pr_facts: Some(PrFacts {
             title: p.title.into(),
             author_login: Some(p.author.into()),
@@ -1741,11 +1862,11 @@ fn landed_row(landing: usize) -> LandedRow {
             vec![]
         },
         checks,
-        timing: ngt_core::landed::CiTiming {
+        timing: crate::landed::CiTiming {
             took_ms: Some(last - first),
             queued_ms: Some(15_000),
             ended_at_ms: Some(last),
-            actions: ngt_core::landed::Actions::Green,
+            actions: crate::landed::Actions::Green,
         },
         failed_checks: vec![],
         repo_db_id: repo_id(p.repo),
@@ -1755,8 +1876,8 @@ fn landed_row(landing: usize) -> LandedRow {
 }
 
 /// Each workflow on each repo's main over the window, from the runs.
-fn health(rows: &[LandedRow]) -> ngt_core::landed::health::Health {
-    use ngt_core::landed::health::{Check, Health, Now, Point, run_mark};
+fn health(now: Time, rows: &[LandedRow]) -> crate::landed::health::Health {
+    use crate::landed::health::{Check, Health, Now, Point, run_mark};
     let points: Vec<Point> = rows
         .iter()
         .map(|r| Point {
@@ -1765,7 +1886,7 @@ fn health(rows: &[LandedRow]) -> ngt_core::landed::health::Health {
             landed_at_ms: r.landed_at_ms,
         })
         .collect();
-    let runs: Vec<_> = (0..rows.len()).map(workflow_runs).collect();
+    let runs: Vec<_> = (0..rows.len()).map(|i| workflow_runs(now, i)).collect();
     let mut checks = Vec::new();
     for repo in REPOS {
         for (name, _) in workflows(0) {
@@ -1795,13 +1916,13 @@ fn health(rows: &[LandedRow]) -> ngt_core::landed::health::Health {
             checks.push((check, marks));
         }
     }
-    Health::of(checks, NOW - DAY, NOW)
+    Health::of(checks, now - DAY, now.ms())
 }
 
-pub(super) fn landed() -> Feed {
-    use ngt_core::landed::{HOUR_MS, Hour, Hours, Took};
-    let rows: Vec<LandedRow> = (0..LANDINGS.len()).map(landed_row).collect();
-    let first_ms = (NOW - DAY).div_euclid(HOUR_MS) * HOUR_MS;
+pub fn landed(now: Time) -> Feed {
+    use crate::landed::{HOUR_MS, Hour, Hours, Took};
+    let rows: Vec<LandedRow> = (0..LANDINGS.len()).map(|i| landed_row(now, i)).collect();
+    let first_ms = (now - DAY).div_euclid(HOUR_MS) * HOUR_MS;
     let mut hours = vec![
         Hour {
             landed: 0,
@@ -1816,7 +1937,7 @@ pub(super) fn landed() -> Feed {
         hours[i].red |= r.ci == Ci::Fail;
     }
     let tip = rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
-    let facts = ngt_core::landed::WindowFacts {
+    let facts = crate::landed::WindowFacts {
         reverted: 0,
         took: {
             let mut by_repo: std::collections::BTreeMap<String, Vec<_>> = Default::default();
@@ -1828,20 +1949,20 @@ pub(super) fn landed() -> Feed {
                 .map(|(repo, t)| (repo, Took::of(&t)))
                 .collect()
         },
-        main: ngt_core::landed::MainState {
-            red: vec![ngt_core::ci::BranchRow {
+        main: crate::landed::MainState {
+            red: vec![crate::ci::BranchRow {
                 tip,
                 newer: 0,
-                red_since: ngt_core::ci::RedSince::Commit {
+                red_since: crate::ci::RedSince::Commit {
                     oid: landing_oid(4790),
-                    at_ms: Some(NOW - find(4790).upd),
+                    at_ms: Some(now - find(4790).upd),
                 },
             }],
             repos: REPOS.len() as u64,
             unknown: 0,
         },
         hours: Hours { first_ms, hours },
-        health: std::sync::Arc::new(health(&rows)),
+        health: std::sync::Arc::new(health(now, &rows)),
         ..Default::default()
     };
     Feed {
@@ -1849,42 +1970,43 @@ pub(super) fn landed() -> Feed {
         failed: rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64,
         rows,
         facts: Some(facts),
-        since_ms: NOW - DAY,
+        since_ms: now - DAY,
         repos: REPOS.len() as u64,
         failing: 0,
         releases_failing: 0,
         unsynced: 0,
-        synced_at_ms: Some(NOW - 40_000),
-        sync_ended_ms: Some(NOW - 30_000),
-        complete_since_ms: Some(NOW - 90 * DAY),
+        synced_at_ms: Some(now.read(40_000)),
+        sync_ended_ms: Some(now.read(30_000)),
+        complete_since_ms: Some(now - 90 * DAY),
         ..Default::default()
     }
 }
 
 // ---- a landing's runs, their jobs and a log ----
 
-pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
-    let landing = LANDINGS
-        .iter()
-        .position(|n| landing_oid(*n) == oid)
-        .unwrap_or_else(|| panic!("{oid} is not a landing of the world"));
-    let row = landed_row(landing);
-    assert_eq!(row.repo, repo, "{oid} landed in another repo");
-    let runs = workflow_runs(landing);
+/// The runs of the landing `oid` of `repo`. `None`: no landing of the
+/// world.
+pub fn runs(now: Time, repo: &str, oid: &str) -> Option<crate::landed::LandingRuns> {
+    let landing = LANDINGS.iter().position(|n| landing_oid(*n) == oid)?;
+    let row = landed_row(now, landing);
+    if row.repo != repo {
+        return None;
+    }
+    let runs = workflow_runs(now, landing);
     // The failing runs' jobs are stored (NEX-304).
     let stored = runs
         .iter()
-        .filter(|r| r.outcome() == ngt_core::checks::Outcome::Failed)
-        .map(|r| {
-            let jobs = jobs(r.run_id);
-            ngt_core::landed::RunJobs {
+        .filter(|r| r.outcome() == crate::checks::Outcome::Failed)
+        .filter_map(|r| {
+            let jobs = jobs(now, r.run_id)?;
+            Some(crate::landed::RunJobs {
                 run_id: r.run_id,
                 total: jobs.len() as u64,
                 failed: jobs.into_iter().filter(|j| j.failed()).collect(),
-            }
+            })
         })
         .collect();
-    ngt_core::landed::LandingRuns {
+    Some(crate::landed::LandingRuns {
         repo: repo.into(),
         oid: oid.into(),
         runs,
@@ -1892,24 +2014,25 @@ pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
         ci: row.ci,
         landed_at_ms: Some(row.landed_at_ms),
         headline: Some(row.headline.clone()),
-        retention: ngt_core::ci::Retention { days: Some(90) },
-        synced_at_ms: Some(NOW - 40_000),
+        retention: crate::ci::Retention { days: Some(90) },
+        synced_at_ms: Some(now.read(40_000)),
         complete: true,
         settled: true,
         sync_failed: false,
         failed_checks: vec![],
         ci_on: None,
         jobs: stored,
-    }
+    })
 }
 
 /// The jobs of a run: its ID times 10, plus the job's place.
-pub(super) fn jobs(run_id: u64) -> Vec<ngt_core::rerun::JobInfo> {
-    let (landing, workflow) = run_of(run_id);
+/// The jobs of a run. `None`: the run is not of the world.
+pub fn jobs(now: Time, run_id: u64) -> Option<Vec<crate::rerun::JobInfo>> {
+    let (landing, workflow) = run_of(run_id)?;
     let number = LANDINGS[landing];
     let (name, took) = workflows(number)[workflow];
-    let start = runs_start(number);
-    let job = |j: u64, name: &str, ok: bool, took: i64| ngt_core::rerun::JobInfo {
+    let start = runs_start(now, number);
+    let job = |j: u64, name: &str, ok: bool, took: i64| crate::rerun::JobInfo {
         id: run_id * 10 + j,
         name: name.into(),
         status: "completed".into(),
@@ -1917,7 +2040,7 @@ pub(super) fn jobs(run_id: u64) -> Vec<ngt_core::rerun::JobInfo> {
         started_at_ms: Some(start),
         completed_at_ms: Some(start + took),
     };
-    if workflow == 0 {
+    Some(if workflow == 0 {
         vec![
             job(1, "test (linux)", !red(number), took - 30_000),
             job(2, "test (macos)", true, took),
@@ -1925,19 +2048,20 @@ pub(super) fn jobs(run_id: u64) -> Vec<ngt_core::rerun::JobInfo> {
         ]
     } else {
         vec![job(1, &name.to_ascii_lowercase(), true, took)]
-    }
+    })
 }
 
 /// The log of a failed `test (linux)` job: the TLS bump broke a test.
 /// Its times fill the job, from its start.
-pub(super) fn log(job_id: u64) -> ngt_core::ci::JobLog {
-    let (landing, workflow) = run_of(job_id / 10);
+/// The log of a failed job. `None`: the world holds no log for it
+/// (only the failed test jobs of the red landings have one).
+pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
+    let (landing, workflow) = run_of(job_id / 10)?;
     let number = LANDINGS[landing];
-    assert!(
-        workflow == 0 && job_id % 10 == 1 && red(number),
-        "job {job_id} has no log in the world"
-    );
-    let job = jobs(job_id / 10).remove(0);
+    if !(workflow == 0 && job_id % 10 == 1 && red(number)) {
+        return None;
+    }
+    let job = jobs(now, job_id / 10)?.remove(0);
     let (start, end) = (
         job.started_at_ms.unwrap() / 1000,
         job.completed_at_ms.unwrap() / 1000,
@@ -1957,7 +2081,7 @@ pub(super) fn log(job_id: u64) -> ngt_core::ci::JobLog {
     at("##[group]Run actions/checkout@v4", 0);
     at("Syncing repository: ochre-labs/api-gateway", 1);
     at("##[endgroup]", 2);
-    at("##[group]Run Swatinem/rust-cache@v2", 0);
+    at("##[group]Run actions/cache@v4", 0);
     at(
         "Cache restored from key: v0-rust-test-Linux-x64-5f1c2a9e",
         4,
@@ -2049,18 +2173,18 @@ pub(super) fn log(job_id: u64) -> ngt_core::ci::JobLog {
     at("##[group]Post job cleanup.", 1);
     assert_eq!(t, end, "the log ends when its job does");
     let text = lines.join("\r\n") + "\r\n";
-    ngt_core::ci::JobLog {
+    Some(crate::ci::JobLog {
         total: text.len() as u64,
         bytes: text.into_bytes(),
         start: 0,
-    }
+    })
 }
 
 // ---- :ci ----
 
-pub(super) fn board() -> ngt_core::ci::CiBoard {
-    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
-    let feed = landed();
+pub fn board(now: Time) -> crate::ci::CiBoard {
+    use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    let feed = landed(now);
     let red_tip = feed.rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
     let retried = feed
         .rows
@@ -2071,9 +2195,9 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
     let mine = |n: u64| {
         let p = find(n);
         BoardRow {
-            pr: summary(p),
+            pr: summary(now, p),
             ci: p.ci,
-            detail: Some(detail(p)),
+            detail: Some(detail(now, p)),
         }
     };
     CiBoard {
@@ -2083,7 +2207,7 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
             .filter(|n| find(**n).ci != Success)
             .map(|n| mine(*n))
             .collect(),
-        mine_sync: Some(synced(MIN, None)),
+        mine_sync: Some(synced(now)),
         mine_total: MINE.len(),
         mine_unknown: 0,
         red: vec![BranchRow {
@@ -2091,7 +2215,7 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
             newer: 0,
             red_since: RedSince::Commit {
                 oid: landing_oid(4790),
-                at_ms: Some(NOW - find(4790).upd),
+                at_ms: Some(now - find(4790).upd),
             },
         }],
         retried: vec![BranchRow {
@@ -2101,14 +2225,14 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
         }],
         branches: REPOS.len(),
         branches_unknown: 0,
-        landed_synced_at_ms: Some(NOW - MIN),
+        landed_synced_at_ms: Some(now.read(MIN)),
         branch_synced_at_ms: Default::default(),
         failing_repos: 0,
         unsynced_repos: 0,
         queue: vec![QueueRow {
-            pr: pr(318),
-            entry: detail(find(318)).merge.unwrap().queue.unwrap(),
-            read_at_ms: NOW - MIN,
+            pr: pr(now, 318),
+            entry: detail(now, find(318)).merge.unwrap().queue.unwrap(),
+            read_at_ms: now.read(MIN),
         }],
         outside: 0,
         mine_outside: 0,
@@ -2120,8 +2244,8 @@ pub(super) fn board() -> ngt_core::ci::CiBoard {
 /// What the cache's full-text search finds for `lock`: the PRs whose
 /// title, body or comments hold the word, and the landed commits whose
 /// headline does.
-pub(super) fn found() -> ngt_core::search::Found {
-    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
+pub fn found(now: Time) -> crate::search::Found {
+    use crate::search::{CommitHit, Field, Found, Hit, Part, Snippet};
     let snip = |parts: &[(&str, bool)], cut_start| Snippet {
         parts: parts
             .iter()
@@ -2138,8 +2262,8 @@ pub(super) fn found() -> ngt_core::search::Found {
         snip(&[(before, false), ("lock", true), (after, false)], false)
     };
     let hit = |n: u64, field, snippet, by: Option<&str>| Hit {
-        read_at_ms: pr(n).fetched_at_ms,
-        pr: pr(n),
+        read_at_ms: pr(now, n).fetched_at_ms,
+        pr: pr(now, n),
         field: Some(field),
         snippet,
         words: field != Field::Comment,
@@ -2158,14 +2282,14 @@ pub(super) fn found() -> ngt_core::search::Found {
             pr: PrLink::Pr(n),
             author: Some(p.author.into()),
             pr_author: Some((Some(p.author.into()), kind(p.author))),
-            landed_at_ms: NOW - p.upd,
+            landed_at_ms: now - p.upd,
             words: true,
         }
     };
     let body = "Hold the session lock only while the token is read";
     assert!(BODY_4812.contains(body));
     let said = "Take a row lock before the retry, or two workers apply it twice.";
-    assert!(conversation(find(1204)).iter().any(|c| c.body == said));
+    assert!(conversation(now, find(1204)).iter().any(|c| c.body == said));
     let hits = vec![
         hit(
             4812,
@@ -2202,8 +2326,8 @@ pub(super) fn found() -> ngt_core::search::Found {
         hits,
         commits_total: commits.len(),
         commits,
-        age: ngt_core::search::Age {
-            oldest_ms: Some(NOW - 2 * MIN),
+        age: crate::search::Age {
+            oldest_ms: Some(now.read(2 * MIN)),
             sections: 5,
             synced: 5,
             repos: 2,
@@ -2273,17 +2397,17 @@ fn events() -> Vec<(
             out.push((p, kind, p.author, ago, before, after));
         }
     }
-    out.retain(|e| e.3 <= ngt_core::events::DEFAULT_SINCE.as_millis() as i64);
+    out.retain(|e| e.3 <= crate::events::DEFAULT_SINCE.as_millis() as i64);
     out.sort_by_key(|e| std::cmp::Reverse(e.3));
     out
 }
 
-pub(super) fn activity() -> ngt_core::events::Feed {
-    use ngt_core::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS, Looks, Mark};
+pub fn activity(now: Time) -> crate::events::Feed {
+    use crate::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS, Looks, Mark};
     let all = events();
     // The store's order is the events' order; my last look was 1 h ago.
-    let looked = NOW - HOUR;
-    let cursor = all.iter().filter(|e| NOW - e.3 < looked).count() as i64;
+    let looked = now - HOUR;
+    let cursor = all.iter().filter(|e| now - e.3 < looked).count() as i64;
     let mut rows: Vec<FeedRow> = all
         .iter()
         .enumerate()
@@ -2306,8 +2430,8 @@ pub(super) fn activity() -> ngt_core::events::Feed {
                     actor_login: Some((*who).into()),
                     actor_db_id: Some(user_id(who)),
                     actor_kind: kind(who),
-                    occurred_at: utc(NOW - ago),
-                    occurred_at_ms: NOW - ago,
+                    occurred_at: utc(now - *ago),
+                    occurred_at_ms: now - *ago,
                 },
                 repo: full(p.repo),
                 seq,
@@ -2335,7 +2459,7 @@ pub(super) fn activity() -> ngt_core::events::Feed {
     Feed {
         outside: 0,
         events_outside: 0,
-        asked: ngt_core::events::RepoAsked::Read,
+        asked: crate::events::RepoAsked::Read,
         filter: Default::default(),
         total: rows.len() as u64,
         new_count: rows.iter().filter(|r| r.new).count() as u64,
@@ -2344,10 +2468,10 @@ pub(super) fn activity() -> ngt_core::events::Feed {
         repos: REPOS.len() as u64,
         failing: 0,
         unsynced: 0,
-        synced_at_ms: Some(NOW - 40_000),
-        complete_since_ms: Some(NOW - 90 * DAY),
+        synced_at_ms: Some(now.read(40_000)),
+        complete_since_ms: Some(now - 90 * DAY),
         history: Default::default(),
-        since_ms: Some(NOW - ngt_core::events::DEFAULT_SINCE.as_millis() as i64),
+        since_ms: Some(now - crate::events::DEFAULT_SINCE.as_millis() as i64),
         last_looked: Some(Looks {
             cache_id: "c1".into(),
             base: None,
@@ -2371,15 +2495,15 @@ pub(super) fn activity() -> ngt_core::events::Feed {
         cache_id: "c1".into(),
         look_lost: false,
         problem: None,
-        sync_ended_ms: Some(NOW - 30_000),
+        sync_ended_ms: Some(now.read(30_000)),
         heat: Default::default(),
     }
 }
 
 // ---- writes ----
 
-pub(super) fn context() -> ngt_core::review::WriteContext {
-    ngt_core::review::WriteContext {
+pub fn context() -> crate::review::WriteContext {
+    crate::review::WriteContext {
         head_oid: head(4812),
         viewer_is_author: false,
         is_draft: false,

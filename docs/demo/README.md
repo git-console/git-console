@@ -6,8 +6,9 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
 ## How it works
 
 1. **Takes.** `shots::demo` (`crates/tui/tests/shots/demo.rs`) drives the
-   real `App` with keys, at a fixed time. A scripted session answers
-   each request from a demo world in the org `ochre-labs`. Each key
+   real `App` with keys, at a fixed time. The scripted session of
+   `ngt demo` (`crates/core/src/demo/`) answers each request from a
+   demo world in the org `ochre-labs`. Each key
    press writes a frame as JSON cells, in the Cendre theme, dark and
    light. Named frames are the ones the films show. The normal test
    suite runs the takes too, without writing, and checks each named

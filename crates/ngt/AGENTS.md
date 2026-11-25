@@ -200,3 +200,13 @@ actionable.
   A status of 0 in its answer drops the connection, 1 waits 3 s; with
   `NGT_DEBUG_READ_TIMEOUT_MS` (debug builds) the client's read and
   request timeouts shrink, so a lost write answer takes under a second.
+- `ngt demo` (#673): `run_demo` in `main.rs` comes before `Dirs`, the
+  log and the config, and must stay there. Its tests in `terminal.rs`
+  (`demo_home`, `demo_env`, `counting_host`, `files_under`) start it in
+  a home with no ngt folder, with a token, a host, a release address
+  and a proxy that all point at a listener, and compare every file
+  before and after. Keep the control test
+  (`a_normal_start_in_the_demo_s_home_…`): without it the proof passes
+  for a binary that ignores those variables. The whole output of the
+  pty is searched for `demo::DENIED`: it found the OSC 8 links to
+  github.com, which no screen text shows.

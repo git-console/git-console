@@ -1232,6 +1232,20 @@ actionable.
   show it proves nothing. A new write goes into `provider::Guarded`, the session's
   `write_pending` slot, and the two places that clear prepared writes on
   an account change.
+- `ngt demo` (#673, ADR 0038): `demo::Demo::answer` is the demo's
+  whole session, and its `match` has no catch-all: a new
+  `session::Command` does not compile until you say what the demo does
+  with it. Answer what the world (`demo/world.rs`) holds, else the
+  command's failure update with `demo::NOT_HELD`, never an empty
+  result; a write gets `demo::NO_WRITE`. A world function that takes a
+  number or an ID from the front-end returns `Option` or is asked
+  through `world::holds` first: the others panic outside the world.
+  Every time in the world is `now - ago`; a time that says when data
+  was read goes through `Time::read` (in the live demo a list row said
+  "[not seen 1m]" and the header STALE, because a film's read is a
+  minute old). `every_time_of_the_world_moves_with_now` finds a fixed
+  time. New world text: no real account, repo or person, and no link to
+  GitHub (`demo::DENIED`; the test dumps every answer).
 
 - A scope's people terms (NEX-320) are decided in two places that must
   agree: `Scope::holds_who` for rows in memory and `read::people_sql`

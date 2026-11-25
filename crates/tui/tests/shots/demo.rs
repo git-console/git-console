@@ -1,9 +1,10 @@
 //! Takes for the README and launch videos (`docs/demo/README.md`):
-//! the real app, driven by keys at a fixed time, with a scripted
-//! session that answers each request from a demo world (`world`: the
-//! org `ochre-labs`, the viewer `ana-oc`). Each frame is written as
-//! JSON cells for the studio page to draw. `node docs/demo/record.mjs
-//! --takes` runs it; by hand: `NGT_DEMO=<absolute dir>
+//! the real app, driven by keys at a fixed time, with the scripted
+//! session of `ngt demo` (`ngt_core::demo`), which answers each request
+//! from its world: the org `ochre-labs`, the viewer `ana-oc`. Each
+//! frame is written as JSON cells for the studio page to draw.
+//! `node docs/demo/record.mjs --takes` runs it; by hand:
+//! `NGT_DEMO=<absolute dir>
 //! NGT_SHOTS_THEME=cendre cargo test -p ngt-tui --test render --
 //! --ignored --exact shots::demo::demo`.
 //!
@@ -12,17 +13,8 @@
 //! frame may show a real name or link.
 
 use super::*;
-use ngt_core::ci_log::LogRows;
-use ngt_core::diff::rows::DiffRows;
+use ngt_core::demo::{self, world};
 use std::collections::HashMap;
-use std::sync::Arc;
-
-mod world;
-
-/// Text no frame may show, in lower case: the founder's login, and a
-/// link to GitHub. The account's label (`<viewer>@github.com`) has no
-/// slash.
-const DENIED: [&str; 2] = ["torben", "github.com/"];
 
 /// A flag of a style, as the studio reads it (`docs/demo/studio`).
 const FLAGS: [Modifier; 5] = [
@@ -39,6 +31,8 @@ struct Take {
     p: &'static Palette,
     w: u16,
     rows: u16,
+    /// The session that answers the app: the world at `NOW`.
+    demo: demo::Demo,
     /// The app's clock: `NOW`, until `wait` moves it on.
     now: i64,
     /// Keys pressed since the last frame.
@@ -53,7 +47,7 @@ impl Take {
     fn new(p: &'static Palette, w: u16, rows: u16) -> Self {
         let mut h = Harness::themed(themed(p));
         h.app.update(&Update::Account {
-            label: format!("{}@github.com", world::ME),
+            label: demo::account(),
             previous: None,
         });
         h.app
@@ -65,114 +59,31 @@ impl Take {
             p,
             w,
             rows,
+            demo: demo::Demo::film(NOW),
             now: NOW,
             keys: Vec::new(),
             styles: Vec::new(),
             index: HashMap::new(),
             frames: Vec::new(),
         };
-        take.h.app.update(&Update::Section(world::section()));
+        take.h
+            .app
+            .update(&Update::Section(world::section(world::Time::film(NOW))));
         take.settle();
         take.shot("start", &[" ngt    ", "Needs my review 6"]);
         take
     }
 
-    /// Answer what the app asked for, as the session would from the
-    /// cache of the demo's world. A request the world cannot answer
-    /// fails the take: a frame after it would show a view that waits.
+    /// Answer what the app asked for, as `ngt demo`'s session does
+    /// (`ngt_core::demo`). A request the world does not hold fails the
+    /// take: a frame after it would show a failure, not the view.
     fn answer(&mut self) {
         for c in commands_of(&mut self.h) {
-            let update = match c {
-                Command::Open(id) => Update::Pr(Box::new(world::pr_view(id.number))),
-                Command::Preview(id) => Update::Preview {
-                    pr: Some(Box::new(world::pr_view(id.number).into())),
-                    id,
-                },
-                Command::PreviewNumber(pr) => Update::PreviewNumber {
-                    view: Some(Box::new(world::pr_view(pr.number).into())),
-                    pr,
-                },
-                Command::Next { .. } => Update::Next {
-                    shown: Arc::new(world::next()),
-                    syncing: false,
-                    problem: None,
-                },
-                Command::OpenDiff(id) => {
-                    self.h.app.update(&Update::Diff {
-                        id: id.clone(),
-                        diff: Arc::new(DiffRows::ordered(world::diff(), world::ORDER)),
-                        current: true,
-                    });
-                    Update::Viewed {
-                        id,
-                        viewed: Arc::new(world::viewed()),
-                    }
-                }
-                Command::Xray { id, .. } => Update::Xray {
-                    id,
-                    stored: Arc::new(world::xray()),
-                    reading: false,
-                    files_of: None,
-                },
-                Command::Landed { .. } => Update::Landed(Box::new(world::landed())),
-                Command::LandingRuns { repo, oid } => {
-                    Update::LandingRuns(Arc::new(world::runs(&repo, &oid)))
-                }
-                Command::RunJobs {
-                    repo,
-                    run_id,
-                    attempt,
-                    ..
-                } => Update::RunJobs {
-                    repo,
-                    run_id,
-                    attempt,
-                    list: ngt_core::rerun::JobList::Final,
-                    jobs: Arc::new(world::jobs(run_id)),
-                },
-                Command::CiBoard => Update::CiBoard(Arc::new(world::board())),
-                Command::JobLog { job_id, .. } => Update::JobLog {
-                    job_id,
-                    log: Arc::new(LogRows::new(&world::log(job_id))),
-                },
-                Command::Search { seq, query } => {
-                    assert_eq!(query, "lock", "the world holds hits for `lock` only");
-                    Update::Searched {
-                        seq,
-                        found: Arc::new(world::found()),
-                    }
-                }
-                Command::Activity { .. } => Update::Activity(Box::new(world::activity())),
-                Command::Find(target) => match &target {
-                    ngt_core::grammar::PrTarget::Ref { number, .. } => Update::Found {
-                        pr: Box::new(world::pr(*number)),
-                        target,
-                    },
-                    other => panic!("the demo world finds PRs by number only: {other:?}"),
-                },
-                Command::Colour { id, paths, .. } => Update::Colours {
-                    id,
-                    head_oid: world::head(4812),
-                    files: world::colours(&paths),
-                },
-                Command::Prepare { target, kind } => Update::Prepared {
-                    target,
-                    kind,
-                    context: world::context(),
-                },
-                // What the user did or saw, kept for later: no answer.
-                Command::Prefetch(_)
-                | Command::FeedOnScreen(_)
-                | Command::Close
-                | Command::Remember(_)
-                | Command::Looked { .. }
-                | Command::LandedLooked { .. }
-                | Command::SeenHunks { .. }
-                | Command::LeftPr { .. }
-                | Command::DiffLeft(_) => continue,
-                other => panic!("the demo world does not answer {other:?}"),
-            };
-            self.h.app.update(&update);
+            let answer = self.demo.answer(c.clone(), self.now);
+            assert!(answer.held, "the demo world does not hold {c:?}");
+            for update in &answer.updates {
+                self.h.app.update(update);
+            }
         }
     }
 
@@ -302,7 +213,7 @@ impl Take {
             rows.push(format!("[{}]", runs.join(",")));
         }
         let lower = text.to_lowercase();
-        for d in DENIED {
+        for d in demo::DENIED {
             assert!(
                 !lower.contains(d),
                 "frame {label} (keys {keys:?}) shows {d:?}:\n{text}"
@@ -526,4 +437,268 @@ fn demo() {
     for p in [&ITERM_DARK, &TERMINAL_LIGHT] {
         takes(p, Some(&dir));
     }
+}
+
+/// `ngt demo` as the binary runs it (#673): the app in demo mode, with
+/// the answers of the live session at `NOW`.
+struct Live {
+    h: Harness,
+    demo: demo::Demo,
+    w: u16,
+    rows: u16,
+    /// What the app asked the session for, in order.
+    asked: Vec<Command>,
+}
+
+impl Live {
+    fn new(icons: IconSet, w: u16, rows: u16) -> Self {
+        let mut h = Harness::new(icons);
+        h.app.set_demo(true);
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let demo = demo::Demo::live(NOW);
+        for update in demo.start() {
+            h.app.update(&update);
+        }
+        let mut live = Self {
+            h,
+            demo,
+            w,
+            rows,
+            asked: Vec::new(),
+        };
+        live.settle();
+        live
+    }
+
+    /// Answer what the app asked for, held or not, as the session does.
+    fn answer(&mut self) {
+        for c in commands_of(&mut self.h) {
+            for update in self.demo.answer(c.clone(), NOW).updates {
+                self.h.app.update(&update);
+            }
+            self.asked.push(c);
+        }
+    }
+
+    /// As `Take::settle`: answer, draw, and answer what the frame asks.
+    fn settle(&mut self) {
+        for now in [NOW, NOW, NOW, NOW + 1_000, NOW] {
+            self.answer();
+            self.h.app.set_now(now);
+            self.h.drawn(self.w, self.rows);
+            self.h.app.ask_prefetch();
+        }
+        self.answer();
+    }
+
+    /// Press one key and give the screen after it.
+    fn press(&mut self, code: KeyCode) -> String {
+        self.h.press(code);
+        self.settle();
+        self.h.screen(self.w, self.rows)
+    }
+
+    /// Type a line into the `:` bar and run it.
+    fn run(&mut self, line: &str) -> String {
+        self.press(Char(':'));
+        for c in line.chars() {
+            self.press(Char(c));
+        }
+        self.press(Enter)
+    }
+}
+
+/// The header's top line. The test backend quotes each line.
+fn top_line(screen: &str) -> &str {
+    screen.lines().next().unwrap_or_default().trim_matches('"')
+}
+
+#[test]
+fn the_demo_s_list_says_demo_data() {
+    insta::assert_snapshot!(
+        "demo_list_80x24",
+        Live::new(IconSet::Unicode, 80, 24).h.screen(80, 24)
+    );
+    insta::assert_snapshot!(
+        "demo_list_200x50",
+        Live::new(IconSet::Unicode, 200, 50).h.screen(200, 50)
+    );
+    insta::assert_snapshot!(
+        "demo_list_ascii_80x24",
+        Live::new(IconSet::Ascii, 80, 24).h.screen(80, 24)
+    );
+}
+
+/// A write key at 80x24: the mark stays beside the answer.
+#[test]
+fn the_demo_s_refused_write_keeps_the_mark() {
+    let mut live = Live::new(IconSet::Unicode, 80, 24);
+    live.press(Enter);
+    insta::assert_snapshot!("demo_write_refused_80x24", live.press(Char('v')));
+}
+
+/// Every screen of the demo says "demo data" in its top line, at every
+/// size, also under an overlay and beside a message; and no screen
+/// shows a text the demo must never show (the takes' guard).
+#[test]
+fn every_screen_of_the_demo_says_demo_data() {
+    use KeyCode::Tab;
+    // Each walk starts on the list.
+    let walks: &[&[KeyCode]] = &[
+        // A PR, its diff, a thread, a write key, the copy menu, help.
+        &[
+            Enter,
+            Char('d'),
+            Char('n'),
+            Char('v'),
+            Char('y'),
+            Char('o'),
+            Char('e'),
+            Char('?'),
+            Esc,
+            Char('/'),
+            Char('l'),
+            Enter,
+        ],
+        // Its history, its checks and a job's log.
+        &[Enter, Char('T'), Char('l'), Char('j'), Char('l'), Esc],
+        &[Enter, Char('C'), Enter, Char('R')],
+        // A PR the world holds no diff of.
+        &[Char('j'), Char('d'), Char('T')],
+        // The tabs, the copy menu, the browser, the overlap map.
+        &[Tab, Tab, Tab, Char('y'), Char('o'), Char('O'), Char('r')],
+        // What landed, a red landing, its runs and log; activity.
+        &[
+            Char('L'),
+            Char('n'),
+            Char('C'),
+            Enter,
+            Esc,
+            Esc,
+            Char('A'),
+            Char('j'),
+            Enter,
+        ],
+        // Issues and triage.
+        &[Char('I'), Tab, Char('4'), Char('w'), Char('r')],
+    ];
+    let lines = [
+        "next",
+        "ci",
+        "search lock",
+        "search rustls",
+        "doctor",
+        "theme",
+        "issue ochre-labs/api-gateway#7",
+        "pr show ochre-labs/api-gateway#4801",
+        "pr show someone/else#1",
+        "landed --repo ochre-labs/infra",
+        "xray path ochre-labs/api-gateway src",
+        "pr approve ochre-labs/api-gateway#4812",
+        "demo",
+    ];
+    for (w, rows) in [(80, 24), (120, 35), (200, 50)] {
+        let check = |screen: &str, at: &str| {
+            assert!(
+                top_line(screen).starts_with(" ngt demo data "),
+                "{at} at {w}x{rows}: no mark:\n{screen}"
+            );
+            let lower = screen.to_lowercase();
+            for denied in demo::DENIED {
+                assert!(
+                    !lower.contains(denied),
+                    "{at} at {w}x{rows} shows {denied:?}:\n{screen}"
+                );
+            }
+        };
+        for (n, walk) in walks.iter().enumerate() {
+            let mut live = Live::new(IconSet::Unicode, w, rows);
+            check(&live.h.screen(w, rows), "the list");
+            for (step, key) in walk.iter().enumerate() {
+                check(
+                    &live.press(*key),
+                    &format!("walk {n}, key {step} ({key:?})"),
+                );
+            }
+            assert!(live.h.app.links().is_empty(), "walk {n}: a link");
+        }
+        for line in lines {
+            let mut live = Live::new(IconSet::Unicode, w, rows);
+            check(&live.run(line), &format!(":{line}"));
+            // A key in the view it opened, and the way back.
+            check(&live.press(Char('j')), &format!(":{line}, j"));
+            check(&live.press(Esc), &format!(":{line}, esc"));
+        }
+    }
+}
+
+/// Read-only mode wins in the demo over everything: every write key
+/// says "demo data: nothing is sent", in the PR view, the diff and the
+/// bar, and the session is asked for no write, no prepare step and no
+/// editor, also after something turned read-only mode off.
+#[test]
+fn a_write_key_in_the_demo_sends_and_asks_nothing() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    live.h.app.set_read_only(false);
+    live.press(Enter);
+    let said = |screen: &str, key: &str| {
+        assert!(
+            top_line(screen).contains(demo::NO_WRITE),
+            "{key} did not say it:\n{screen}"
+        );
+    };
+    for key in ['v', 'c', 'm', 'x'] {
+        said(&live.press(Char(key)), &format!("{key} in the PR view"));
+        assert!(live.h.app.take_edit().is_none(), "{key} opened an editor");
+        live.press(Esc);
+        live.press(Enter);
+    }
+    live.press(Char('d'));
+    said(&live.press(Char('v')), "v in the diff");
+    // `a` on a thread offers reply and resolve: both are writes.
+    live.press(Char('n'));
+    live.press(Char('a'));
+    said(&live.press(Enter), "a reply in the diff");
+    let bar = live.run("pr approve ochre-labs/api-gateway#4812");
+    assert!(bar.contains(demo::NO_WRITE), "{bar}");
+    let writes: Vec<&Command> = live
+        .asked
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                Command::Prepare { .. }
+                    | Command::Write(_)
+                    | Command::PrepareViewed(_)
+                    | Command::SendViewed(_)
+                    | Command::PrepareRerun { .. }
+                    | Command::Rerun(_)
+                    | Command::TriagePrepare { .. }
+                    | Command::TriageSend { .. }
+                    | Command::Browse(_)
+                    | Command::Copy { .. }
+            )
+        })
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+    assert!(live.asked.iter().any(|c| matches!(c, Command::Open(_))));
+}
+
+/// Outside the demo nothing changed: read-only mode keeps its own
+/// words, no screen says "demo data", and refs are links.
+#[test]
+fn read_only_mode_keeps_its_words_outside_the_demo() {
+    let mut h = Harness::new(IconSet::Unicode).with(world::section(world::Time::film(NOW)));
+    h.app.set_read_only(true);
+    let screen = h.screen(120, 35);
+    assert!(!screen.contains(demo::MARK), "{screen}");
+    assert!(!h.app.links().is_empty(), "the list's refs are links");
+    h.press(Char('m'));
+    let screen = h.screen(120, 35);
+    assert!(
+        top_line(&screen).contains("read-only mode: ngt sends no writes"),
+        "{screen}"
+    );
+    assert!(!screen.contains("demo data"), "{screen}");
 }

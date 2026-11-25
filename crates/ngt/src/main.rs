@@ -91,6 +91,11 @@ fn run(
     out: OutputMode,
     agent: bool,
 ) -> Result<u8> {
+    // `ngt demo` (ADR 0038): before the account, the folders, the log,
+    // the config and the cache. It reads and writes none of them.
+    if let Some(grammar::Command::Demo) = &cli.command {
+        return run_demo(cli, stdin_tty && stdout_tty, agent);
+    }
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
     // GH_HOST (NEX-245): the host when no account is named, as gh reads it.
@@ -309,15 +314,7 @@ fn run(
             Ok(printed.status)
         }
         (Mode::Tui, _) => {
-            let term = std::env::var("TERM").ok();
-            if !can_draw(term.as_deref()) {
-                let term = term.filter(|t| !t.trim().is_empty());
-                return Err(Error::Usage(format!(
-                    "this terminal ({}) cannot show the TUI; run a command instead, \
-                     for example `ngt pr list`, or see `ngt --help`",
-                    term.map_or("TERM is not set".into(), |t| format!("TERM={t}"))
-                )));
-            }
+            drawing_terminal()?;
             let kitty =
                 config::kitty_keyboard(loaded.config.ui.kitty_keyboard, |k| std::env::var(k).ok())?;
             ngt_core::timing::phase("config");
@@ -357,6 +354,7 @@ fn run(
                     kitty_keyboard: kitty,
                     mouse: loaded.config.ui.mouse.unwrap_or(true),
                     read_only,
+                    demo: false,
                     background: loaded.config.ui.background,
                     motion: loaded.config.ui.motion,
                     theme: loaded.config.ui.theme,
@@ -397,6 +395,89 @@ fn run(
         _ => Err(Error::Usage(
             "no command given and no terminal attached; the TUI needs a terminal".into(),
         )),
+    }
+}
+
+/// The terminal can draw the TUI (`can_draw`), or a usage error that
+/// names it.
+fn drawing_terminal() -> Result<()> {
+    let term = std::env::var("TERM").ok();
+    if can_draw(term.as_deref()) {
+        return Ok(());
+    }
+    let term = term.filter(|t| !t.trim().is_empty());
+    Err(Error::Usage(format!(
+        "this terminal ({}) cannot show the TUI; run a command instead, \
+         for example `ngt pr list`, or see `ngt --help`",
+        term.map_or("TERM is not set".into(), |t| format!("TERM={t}"))
+    )))
+}
+
+/// `ngt demo` (ADR 0038, #673): the TUI with the scripted session of
+/// `ngt_core::demo` in place of the real one. No token is looked up, no
+/// client is built and no gh runs: this path holds no provider. No
+/// `Dirs` are resolved, so no config, cache, state, history or log is
+/// read or written, and the log is never started. The update check
+/// never starts. Read-only mode is on, whatever the environment says.
+fn run_demo(cli: &Cli, terminal: bool, agent: bool) -> Result<u8> {
+    // As `ngt` alone: the TUI is for a person on a terminal.
+    if agent {
+        return Err(Error::Usage(
+            "an agent runs ngt with a command, not the TUI: `ngt demo` opens the TUI on demo \
+             data and prints no records; see `ngt --help`"
+                .into(),
+        ));
+    }
+    if cli.output_flags() || cli.account.is_some() {
+        return Err(Error::Usage(
+            "`demo` takes no flag: it opens the TUI on demo data, with no account and no output"
+                .into(),
+        ));
+    }
+    if !terminal {
+        return Err(Error::Usage(
+            "`ngt demo` opens the TUI: it needs a terminal".into(),
+        ));
+    }
+    drawing_terminal()?;
+    let env = |k: &str| std::env::var(k).ok();
+    // The defaults of a first run, not the user's config.
+    let ui = config::UiConfig::default();
+    let options = ngt_tui::Options {
+        icons: ui.icons,
+        // https://no-color.org: set and not empty means no colour.
+        color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        palette: ui.palette,
+        cursor: ui.cursor,
+        kitty_keyboard: config::kitty_keyboard(None, env)?,
+        mouse: true,
+        read_only: true,
+        demo: true,
+        background: ui.background,
+        motion: ui.motion,
+        theme: ui.theme,
+        transparent: ui.transparent,
+    };
+    let rt = runtime(true)?;
+    let start = |updates, commands| {
+        tokio::spawn(ngt_core::demo::run(
+            commands,
+            updates,
+            ngt_core::time::now_ms,
+        ))
+    };
+    let exit = rt.block_on(ngt_tui::run(
+        options,
+        ngt_core::demo::sections(),
+        Default::default(),
+        Vec::new(),
+        ngt_core::issues::Tab::defaults(),
+        start,
+    ));
+    rt.shutdown_timeout(EXIT_WAIT);
+    match exit? {
+        ngt_tui::Exit::Quit => Ok(0),
+        ngt_tui::Exit::Signal(status) => Ok(status),
     }
 }
 
