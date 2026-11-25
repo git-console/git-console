@@ -157,17 +157,17 @@ pub async fn run(
     app.set_read_only(read_only);
     app.set_demo(demo);
     // Reads the system time-zone database: before the first frame, on the
-    // blocking pool (ADR 0020). UTC if it cannot be read.
+    // blocking pool (ADR 0020). UTC if it cannot be read. The session
+    // starts first: the cache's open and the first rows need no time zone,
+    // and the first read of it takes about 1 ms (#722).
     let tz = tokio::task::spawn_blocking(|| {
         jiff::tz::TimeZone::try_system().unwrap_or_else(|e| {
             tracing::warn!("cannot read the time zone, showing UTC: {e}");
             jiff::tz::TimeZone::UTC
         })
-    })
-    .await
-    .unwrap_or(jiff::tz::TimeZone::UTC);
-    app.set_time_zone(tz);
+    });
     let session = start(updates_tx, commands_rx);
+    app.set_time_zone(tz.await.unwrap_or(jiff::tz::TimeZone::UTC));
     // On Windows crossterm reads input through the console API, not as
     // escape codes; the mouse needs a console mode there. Not checked.
     let mouse = mouse && !cfg!(windows);

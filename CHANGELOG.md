@@ -1516,6 +1516,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The TUI starts its session before it reads the system time zone
+  (#722): the cache opens and the first rows are read while it reads.
+  The first read of the time zone takes about 1 ms.
 - The checks view's medians read only the passing runs of the PR's
   check names, from an index (#722, cache step 92): on a repo with 24,000
   stored runs a PR view's read took 8.2 ms, now 0.75 ms. A PR detail
