@@ -18830,6 +18830,126 @@ mod ci_view {
         h
     }
 
+    /// The checks of `detail`, read for the row's head, each with a
+    /// required state (`None`: not asked).
+    fn with_required(required: &[(&str, Option<bool>)], attempts: &[(&str, u32)]) -> PrView {
+        let mut view = detail();
+        let head = view
+            .summary
+            .details
+            .as_ref()
+            .and_then(|x| x.head_sha.clone());
+        assert!(head.is_some(), "the row names its head");
+        let d = view.detail.as_mut().unwrap();
+        d.head_sha = head;
+        for c in &mut d.checks {
+            let of = |list: &[(&str, _)]| list.iter().find(|(key, _)| *key == c.key).map(|x| x.1);
+            c.is_required = of(required).flatten();
+            c.attempt = attempts.iter().find(|(key, _)| *key == c.key).map(|x| x.1);
+        }
+        view
+    }
+
+    fn line_of(screen: &str, name: &str) -> String {
+        screen
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("no {name} in\n{screen}"))
+            .to_owned()
+    }
+
+    const ALL: [&str; 6] = ["run:1", "run:6", "run:3", "run:4", "run:5", "status:S_1"];
+
+    /// #676: a check that must pass before the merge says `required`, and
+    /// a run that ran again says its attempt, in the checks view and in
+    /// the PR view. The failing count says how many of them block the
+    /// merge. A first attempt and a check that is not required say
+    /// nothing.
+    #[test]
+    fn a_check_says_that_it_is_required_and_its_attempt() {
+        let required: Vec<(&str, Option<bool>)> =
+            ALL.iter().map(|k| (*k, Some(*k == "run:6"))).collect();
+        let view = with_required(&required, &[("run:1", 1), ("run:6", 2), ("run:3", 3)]);
+        for key in [KeyCode::Char('C'), KeyCode::Enter] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(key);
+            h.app.update(&Update::Pr(Box::new(view.clone())));
+            for (w, hgt) in [(140, 40), (80, 40)] {
+                let screen = h.screen(w, hgt);
+                let failed = line_of(&screen, "test (linux)");
+                assert!(
+                    failed.contains("required · attempt 2"),
+                    "{key:?} {w}: {screen}"
+                );
+                assert!(failed.contains("failing"), "{key:?} {w}: {failed}");
+                let running = line_of(&screen, "test (macos)");
+                assert!(
+                    running.contains("attempt 3") && !running.contains("required"),
+                    "{key:?} {w}: {running}"
+                );
+                assert!(
+                    screen.contains("1 failing (1 required)"),
+                    "{key:?} {w}: {screen}"
+                );
+                // One check is required: no other check row says it.
+                assert_eq!(
+                    screen.matches("required · attempt").count(),
+                    1,
+                    "{key:?} {w}: {screen}"
+                );
+                for name in ["build", "lint", "codecov/patch", "netlify/deploy-preview"] {
+                    let row = screen.lines().find(|l| l.contains(name));
+                    assert!(
+                        row.is_none_or(|l| !l.contains("required") && !l.contains("attempt")),
+                        "{key:?} {w}: {row:?}"
+                    );
+                }
+                assert_eq!(
+                    screen.matches("attempt").count(),
+                    2,
+                    "{key:?} {w}: {screen}"
+                );
+            }
+        }
+    }
+
+    /// #676: no mark is not "not required". Where ngt does not know it
+    /// for each check, the checks view says so, and the failing count
+    /// names only what it knows.
+    #[test]
+    fn a_required_state_that_is_not_known_is_said() {
+        let shown = |view: PrView| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('C'));
+            h.app.update(&Update::Pr(Box::new(view)));
+            h.screen(140, 40)
+        };
+        // Not asked for any check: as before, with one line that says it.
+        let screen = shown(with_required(&[], &[]));
+        let note = line_of(&screen, "required: not known");
+        assert!(!note.contains(" for "), "{note}");
+        assert!(screen.contains("1 failing, "), "{screen}");
+        // Known for the failing check only.
+        let screen = shown(with_required(&[("run:6", Some(true))], &[]));
+        assert!(
+            screen.contains("required: not known for 5 of 6 checks"),
+            "{screen}"
+        );
+        assert!(screen.contains("1 failing (1 required)"), "{screen}");
+        // Known for each, and the failing one does not block the merge.
+        let none: Vec<(&str, Option<bool>)> = ALL.iter().map(|k| (*k, Some(false))).collect();
+        let screen = shown(with_required(&none, &[]));
+        assert!(screen.contains("1 failing (none required)"), "{screen}");
+        assert!(!screen.contains("required: not known"), "{screen}");
+        // Checks of an older head say nothing for this one.
+        let mut old = with_required(&[("run:6", Some(true))], &[]);
+        old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
+        let screen = shown(old);
+        let note = line_of(&screen, "required: not known");
+        assert!(!note.contains(" for "), "{note}");
+        assert!(!screen.contains("(1 required)"), "{screen}");
+    }
+
     /// NEX-263: from 110 columns each run's time shows as a bar against
     /// the longest time or median shown, with its median when it passes;
     /// a run with too few passing runs says "median not known"; a commit

@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The checks view (`C`) and the PR view's check rows say which checks are
+  `required` before the merge and which runs ran again (`attempt 2`)
+  (#676). The count line says how many failing checks block the merge:
+  `2 failing (1 required)` or `(none required)`. ngt says this only where
+  it knows it, by the same rule as `ngt ci`'s `required` field; where it
+  does not, the checks view says `required: not known`.
 - `.` opens go to (NEX-441): a picker of where the thing under the
   cursor leads, in every view whose row leads somewhere. The landed row,
   its CI runs, the PR's checks, the PR it reverts or that reverted it,

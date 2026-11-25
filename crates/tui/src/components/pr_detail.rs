@@ -2565,17 +2565,28 @@ impl PrDetailView {
         // (NEX-303). Only the newest run of each check counts (NEX-89).
         let row = self.pr.details.as_ref();
         let (checks, replaced) = checks::newest_sorted(d);
-        out.push(checks::summary_line(&checks, replaced, d, row, now, t));
+        // #676: which checks must pass before the merge, by `ngt ci`'s rule.
+        let required = checks::required(&self.pr, d, &checks);
+        out.push(checks::summary_line(
+            &checks, &required, replaced, d, row, now, t,
+        ));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
-        let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> = checks;
+        let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord, Option<bool>)> = checks
+            .into_iter()
+            .zip(required)
+            .map(|((o, c), r)| (o, c, r))
+            .collect();
         if !c.two() {
-            listed.retain(|(o, _)| o.needs_look());
+            listed.retain(|(o, ..)| o.needs_look());
         }
         // A matrix with fail-fast cancels many jobs (review of #445).
         let more = listed.len().saturating_sub(CHECK_ROWS);
         listed.truncate(listed.len() - more);
-        out.extend(checks::rows(&listed, now, cols, t));
+        let required: Vec<Option<bool>> = listed.iter().map(|(.., r)| *r).collect();
+        let listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> =
+            listed.into_iter().map(|(o, c, _)| (o, c)).collect();
+        out.extend(checks::rows(&listed, &required, now, cols, t));
         if more > 0 {
             out.push(Line::styled(
                 format!("   +{more} more · C lists all"),

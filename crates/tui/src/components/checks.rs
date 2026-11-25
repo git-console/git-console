@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView};
+use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView, PrSummary};
 use ngt_core::checks::{Outcome, raw};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -19,6 +19,54 @@ pub(crate) fn newest_sorted(d: &Detail) -> (Vec<(Outcome, &CheckRecord)>, usize)
     ngt_core::checks::worst_first(&d.checks, d.events_known)
 }
 
+/// For each of `checks`, whether it must pass before the PR can merge
+/// (#676), by the rule `ngt ci` has (`agent::required_of`). `None`: not
+/// known, never "not required".
+pub(crate) fn required(
+    pr: &PrSummary,
+    d: &Detail,
+    checks: &[(Outcome, &CheckRecord)],
+) -> Vec<Option<bool>> {
+    let of = ngt_core::agent::required_of(pr, d);
+    checks
+        .iter()
+        .map(|(_, c)| of(c).map(|(is, _)| is))
+        .collect()
+}
+
+/// What a row says after a check's own facts (#676): `required` when it
+/// must pass before the merge, and `attempt 2` for a run that ran again.
+/// A first attempt and a check that is not required say nothing; so does
+/// one whose state is not known (`required_unknown` counts those).
+pub(crate) fn notes(required: Option<bool>, c: &CheckRecord) -> String {
+    let attempt = c.attempt.filter(|n| *n > 1).map(|n| format!("attempt {n}"));
+    [
+        (required == Some(true)).then(|| "required".to_owned()),
+        attempt,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// `   required: not known for 3 of 14 checks`, when ngt cannot say it
+/// for each check (#676): no mark on a row is then not "not required".
+pub(crate) fn required_unknown(required: &[Option<bool>], t: &Theme) -> Option<Line<'static>> {
+    let unknown = required.iter().filter(|r| r.is_none()).count();
+    (unknown > 0).then(|| {
+        let text = if unknown == required.len() {
+            "   required: not known".to_owned()
+        } else {
+            format!(
+                "   required: not known for {unknown} of {} checks",
+                required.len()
+            )
+        };
+        Line::styled(text, t.muted)
+    })
+}
+
 fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -29,9 +77,13 @@ fn waiting(row: Option<&PrDetailsView>) -> u64 {
     row.and_then(|x| x.waiting).unwrap_or(0)
 }
 
-/// ` Checks 2 failing, 14 passing · … · as of 3m ago`.
+/// ` Checks 2 failing (1 required), 14 passing · … · as of 3m ago`.
+/// `required` is `required()` of `checks`. The failing count says how
+/// many of them block the merge (#676) only when ngt knows it: for each
+/// failing check, or for at least one that is required.
 pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
+    required: &[Option<bool>],
     replaced: usize,
     d: &Detail,
     row: Option<&PrDetailsView>,
@@ -49,7 +101,14 @@ pub(crate) fn summary_line(
     ]
     .into_iter()
     .filter(|o| count(*o) > 0)
-    .map(|o| format!("{} {}", count(o), o.word()))
+    .map(|o| {
+        let blocking = if o == Outcome::Failed {
+            failing_required(checks, required)
+        } else {
+            String::new()
+        };
+        format!("{} {}{blocking}", count(o), o.word())
+    })
     .collect();
     let waiting = waiting(row);
     let notes: String = [
@@ -86,6 +145,29 @@ pub(crate) fn summary_line(
         Span::raw(notes),
         Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.muted),
     ])
+}
+
+/// ` (1 required)` after the failing count (#676). `(none required)` only
+/// when each failing check is known not to be; with some not known, they
+/// are counted, and with none known to be required nothing is said.
+fn failing_required(checks: &[(Outcome, &CheckRecord)], required: &[Option<bool>]) -> String {
+    let failing = || {
+        checks
+            .iter()
+            .zip(required)
+            .filter(|((o, _), _)| *o == Outcome::Failed)
+            .map(|(_, r)| *r)
+    };
+    let is = failing().filter(|r| *r == Some(true)).count();
+    let unknown = failing().filter(Option::is_none).count();
+    match (is, unknown) {
+        // No required state at all (an older read): as before.
+        _ if failing().count() == 0 || required.len() != checks.len() => String::new(),
+        (0, 0) => " (none required)".to_owned(),
+        (0, _) => String::new(),
+        (is, 0) => format!(" ({is} required)"),
+        (is, unknown) => format!(" ({is} required, {unknown} not known)"),
+    }
 }
 
 /// Whether the counts of `n` checks are known (NEX-291), as
@@ -227,6 +309,7 @@ fn row_widths(rows: &[(Outcome, &CheckRecord)], now: i64, cols: usize) -> RowWid
 /// like one.
 pub(crate) fn rows(
     checks: &[(Outcome, &CheckRecord)],
+    required: &[Option<bool>],
     now: i64,
     cols: usize,
     t: &Theme,
@@ -244,8 +327,10 @@ pub(crate) fn rows(
     checks
         .iter()
         .zip(&names)
-        .flat_map(|((o, c), name)| {
-            let mut out = row(*o, c, name, w, now, t);
+        .enumerate()
+        .flat_map(|(i, ((o, c), name))| {
+            let note = notes(required.get(i).copied().flatten(), c);
+            let mut out = row(*o, c, name, &note, w, now, t);
             let whole = clean(&c.name);
             if seen[name.as_str()] > 1 && width(&whole) > w.name {
                 out.push(Line::styled(format!("     {whole}"), t.muted));
@@ -259,10 +344,13 @@ pub(crate) fn rows(
 /// its tone, workflow faint and when, muted. A state ngt does not know
 /// says what the host sent after the row, so the columns stay in place;
 /// on a second row under the name when the row has no room for it.
+/// `note` (`notes`: required, the attempt) comes after the row the same
+/// way (#676).
 fn row(
     o: Outcome,
     c: &CheckRecord,
     name: &str,
+    note: &str,
     w: RowWidths,
     now: i64,
     t: &Theme,
@@ -287,13 +375,18 @@ fn row(
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fit(&when(o, c, now), w.when, ell), t.muted));
     let mut row = Line::from(spans);
-    if o != Outcome::Unknown {
+    let sent = (o == Outcome::Unknown).then(|| format!("({})", clean(&raw(c))));
+    let after: Vec<&str> = [sent.as_deref(), (!note.is_empty()).then_some(note)]
+        .into_iter()
+        .flatten()
+        .collect();
+    if after.is_empty() {
         return vec![row];
     }
-    let sent = format!("({})", clean(&raw(c)));
-    if row.width() + 2 + width(&sent) <= w.cols {
-        row.push_span(Span::styled(format!("  {sent}"), t.muted));
+    let after = after.join(" · ");
+    if row.width() + 2 + width(&after) <= w.cols {
+        row.push_span(Span::styled(format!("  {after}"), t.muted));
         return vec![row];
     }
-    vec![row, Line::styled(format!("     {sent}"), t.muted)]
+    vec![row, Line::styled(format!("     {after}"), t.muted)]
 }

@@ -172,6 +172,12 @@ pub struct CiView {
     /// it passes (NEX-263). `scale` is the longest of them all.
     times: Vec<(Option<i64>, Option<CheckMedian>)>,
     scale: i64,
+    /// Per check in `checks`: whether it must pass before the merge
+    /// (#676, `checks::required`). `None`: not known.
+    required: Vec<Option<bool>>,
+    /// The widest name with its notes, 60 cells at most: measured when
+    /// the checks arrive, never per frame.
+    names: usize,
     replaced: usize,
     rows: Vec<Row>,
     /// The chosen check and the scroll (NEX-441).
@@ -215,6 +221,8 @@ const DUR: usize = 8;
 const WHEN: usize = 16;
 /// `pull_request_target`, the longest common event, fits.
 const EVENT: usize = 19;
+/// A name keeps this much before its notes (`checks::notes`) are cut.
+const NAME_MIN: usize = 12;
 
 /// The widths of a check row's columns for one width of screen.
 #[derive(Debug, Clone, Copy)]
@@ -272,6 +280,8 @@ impl CiView {
             checks: Vec::new(),
             times: Vec::new(),
             scale: 0,
+            required: Vec::new(),
+            names: 0,
             replaced: 0,
             rows: Vec::new(),
             list: Rows::default(),
@@ -376,6 +386,24 @@ impl CiView {
                 self.checks.push((o, c));
             }
         }
+        let listed: Vec<(Outcome, &CheckRecord)> =
+            self.checks.iter().map(|(o, c)| (*o, c)).collect();
+        self.required = checks::required(&self.pr, d, &listed);
+        self.names = listed
+            .iter()
+            .zip(&self.required)
+            .map(|((_, c), required)| {
+                let notes = checks::notes(*required, c);
+                let notes = if notes.is_empty() {
+                    0
+                } else {
+                    width(&notes) + 3
+                };
+                width(&clean(&c.name)) + notes
+            })
+            .max()
+            .unwrap_or(0)
+            .min(60);
         // NEX-263: each check's time and median, by its key.
         let medians: std::collections::HashMap<&str, CheckMedian> = d
             .checks
@@ -545,7 +573,8 @@ impl CiView {
         let row = self.pr.details.as_ref();
         let shown: Vec<(Outcome, &CheckRecord)> =
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
-        let mut summary = checks::summary_line(&shown, self.replaced, d, row, ctx.now_ms, t);
+        let mut summary =
+            checks::summary_line(&shown, &self.required, self.replaced, d, row, ctx.now_ms, t);
         // NEX-409: a read changed too many checks to tint them.
         if self.burst && !self.marks.is_empty() {
             summary.push_span(Span::styled(
@@ -562,6 +591,8 @@ impl CiView {
             "checks",
             t,
         ));
+        // #676: a row with no `required` is then not "not required".
+        out.extend(checks::required_unknown(&self.required, t));
         out
     }
 
@@ -610,10 +641,13 @@ impl CiView {
     /// `c`: the columns (`columns`). From `BARS_FROM` columns, after the
     /// duration: a bar of the time against `scale` and the check's median
     /// (NEX-263). `lead`: the first cell, the cursor or a change's mark.
+    /// `required`: `checks::required` of the check; with the attempt it
+    /// comes after the name, in the name's column (#676).
     #[allow(clippy::too_many_arguments)]
     fn check_line(
         o: Outcome,
         c: &CheckRecord,
+        required: Option<bool>,
         time: (Option<i64>, Option<CheckMedian>),
         scale: i64,
         cols: Columns,
@@ -640,17 +674,32 @@ impl CiView {
         // "› ✗ " then name, state, duration, when, and the event if room:
         // the cursor in the first cell, as in the list (NEX-288).
         let (bars, event_w, name_w) = (cols.bars, cols.event, cols.name);
+        // The name keeps `NAME_MIN` cells; the notes get the rest, cut.
+        let notes = checks::notes(required, c);
+        let notes_w = if notes.is_empty() {
+            0
+        } else {
+            (width(&notes) + 3).min(name_w.saturating_sub(NAME_MIN))
+        };
         let mut spans = vec![
             lead,
             Span::styled(" ", t.accent),
             Span::styled(glyph, style),
             Span::raw(" "),
-            Span::raw(fit(&clean(&c.name), name_w, ell)),
+            Span::raw(fit(&clean(&c.name), name_w - notes_w, ell)),
+        ];
+        if notes_w > 0 {
+            spans.push(Span::styled(
+                fit(&format!(" · {notes}"), notes_w, ell),
+                t.muted,
+            ));
+        }
+        spans.extend([
             Span::raw(" "),
             Span::styled(fit(&word, WORD, ell), style),
             Span::raw(" "),
             Span::raw(right(&dur, DUR, ell)),
-        ];
+        ]);
         if bars {
             let fill = t.icons.bars.last().copied().unwrap_or("#");
             let cells = match time.0 {
@@ -968,14 +1017,7 @@ impl Component for CiView {
             form::draw(frame, body, vec![line]);
             return;
         }
-        let names = self
-            .checks
-            .iter()
-            .map(|(_, c)| width(&clean(&c.name)))
-            .max()
-            .unwrap_or(0)
-            .min(60);
-        let c = Self::columns(usize::from(body.width), names);
+        let c = Self::columns(usize::from(body.width), self.names);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
@@ -1006,7 +1048,9 @@ impl Component for CiView {
                     } else {
                         Span::styled(" ", t.accent)
                     };
-                    let line = Self::check_line(*o, check, time, self.scale, c, lead, ctx);
+                    let required = self.required.get(*i).copied().flatten();
+                    let line =
+                        Self::check_line(*o, check, required, time, self.scale, c, lead, ctx);
                     let (line, under) = if chosen {
                         ctx.select_row(body, at - top_row);
                         (line.style(t.selected), t.selected.bg)

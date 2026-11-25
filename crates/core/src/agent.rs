@@ -4589,8 +4589,9 @@ pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "des
 /// and for a check not asked where `pr status` says `"unknown"`: the
 /// rules were not read for the row's head, or GitHub listed them in
 /// part, so a name may be missing. With the value, where it came from
-/// (#637): `"github"` (`isRequired`) or `"rules"`.
-fn required_of<'a>(
+/// (#637): `"github"` (`isRequired`) or `"rules"`. The TUI's check rows
+/// ask it too (#676): one rule for every place that says "required".
+pub fn required_of<'a>(
     pr: &crate::cache::PrSummary,
     detail: &'a crate::cache::PrDetailView,
 ) -> impl Fn(&crate::cache::CheckRecord) -> Option<(bool, &'static str)> + 'a {
