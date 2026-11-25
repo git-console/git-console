@@ -2874,6 +2874,8 @@ pub fn watch_state(s: &crate::watch::State, now_ms: i64, trust: Trust) -> Value 
             running: s.running,
             unknown: s.unknown,
             complete: s.checks_complete,
+            waiting: s.waiting,
+            not_done: s.not_done(),
         },
         failed_checks: s.failed_checks.clone(),
         verdict: s.verdict,

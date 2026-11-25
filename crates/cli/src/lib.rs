@@ -410,8 +410,20 @@ pub fn watch_line(record: &serde_json::Value, out: OutputMode) -> Option<String>
                     let names: Vec<&str> = a.iter().filter_map(|n| n.as_str()).collect();
                     format!(" ({})", names.join(", "))
                 });
+            // Why the checks are not finished, besides the ones that run.
+            let not_done = c["not_done"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|code| code.as_str())
+                        .filter(|code| *code != "running")
+                        .map(ngt_core::watch::not_done_words)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|a| !a.is_empty())
+                .map_or(String::new(), |a| format!(" ({})", a.join("; ")));
             Some(format!(
-                "{} · checks: {} passed, {} failed{failed}, {} running of {} · {}",
+                "{} · checks: {} passed, {} failed{failed}, {} running of {}{not_done} · {}",
                 record["pr_state"].as_str().unwrap_or_default(),
                 c["passed"],
                 c["failed"],
@@ -1162,6 +1174,29 @@ fn world(sync: bool) -> Fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #692: a `state` line for people says why the checks are not
+    /// finished when none runs; `running` is in the counts already.
+    #[test]
+    fn a_watch_state_line_says_why_the_checks_are_not_finished() {
+        let state = |not_done: &[&str]| {
+            serde_json::json!({
+                "type": "state", "pr_state": "open", "verdict": "blocked",
+                "failed_checks": [],
+                "checks": { "passed": 2, "failed": 0, "running": 0, "total": 2,
+                            "not_done": not_done },
+            })
+        };
+        let line = |not_done: &[&str]| watch_line(&state(not_done), OutputMode::Human).unwrap();
+        assert_eq!(
+            line(&["workflows_waiting_approval", "required_checks_missing"]),
+            "open · checks: 2 passed, 0 failed, 0 running of 2 (workflows wait for approval; \
+             a required check has not reported) · blocked"
+        );
+        let plain = "open · checks: 2 passed, 0 failed, 0 running of 2 · blocked";
+        assert_eq!(line(&[]), plain);
+        assert_eq!(line(&["running"]), plain);
+    }
     use clap::CommandFactory;
 
     const FEED: [&str; 5] = ["after", "fields", "limit", "ndjson", "sync"];

@@ -396,6 +396,16 @@ actionable.
   turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
   any loop over host requests: stop there, every next request fails too.
+- `watch pr --until checks` (#692) is reached only when
+  `watch::State::not_done` is empty: the checks GitHub lists can all be
+  finished while workflows wait for approval or a required check never
+  reported. What ngt cannot tell is a reason too, never "reached".
+  Required checks come from `merge::required_open` (GitHub's merge
+  state first, else the rules read whole, as the blockers and
+  `agent::required_of` read them). A watch test's detail needs a head,
+  `waiting: Some(0)` and merge facts (`watched` in the session tests);
+  `detail_of` alone never ends `--until checks`. Two reads with the
+  same reasons still print two lines when the verdict differs.
 - A refused token (`session::token_refused`: an `Error::Auth` that is
   no organization's denial) goes through `Session::reread_token` (#665,
   NEX-76): it drops the provider and asks for `r`'s reconnect, once per

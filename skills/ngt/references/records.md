@@ -424,6 +424,6 @@ a locked keyring), the stream is only `end` (`timeout`, 0 polls).
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"watch pr"`), `account`, `read_at_ms`, `pr`, `until`, `interval_secs`, `timeout_secs`, `untrusted_fields`, `trust` |
-| `state` | `at_ms`, `pr_state` (`open`, `closed`, `merged`), `head`, `checks` (`total`, `passed`, `failed`, `cancelled`, `running`, `unknown`, `complete`), `failed_checks` (at most 10 names), `verdict` (as `pr status`), `newest_review_ms`, `newest_comment`, `trust` |
+| `state` | `at_ms`, `pr_state` (`open`, `closed`, `merged`), `head`, `checks` (`total`, `passed`, `failed`, `cancelled`, `running`, `unknown`, `complete`, `waiting`: workflows that wait for a maintainer's approval, `null` when not known, and `not_done`: why `--until checks` has not come, empty when every check finished: `no_checks`, `running`, `check_state_not_known`, `checks_not_all_read`, `workflows_waiting_approval`, `workflows_waiting_not_known`, `required_checks_missing`, `required_checks_pending`, `required_checks_not_known`), `failed_checks` (at most 10 names), `verdict` (as `pr status`), `newest_review_ms`, `newest_comment`, `trust` |
 | `end` | `until`, `outcome` (`reached`, `pr_closed`, `pr_merged`, `timeout`), `polls`, `elapsed_ms` |
 

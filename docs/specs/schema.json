@@ -14009,6 +14009,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "not_done": {
+              "description": "Why `--until checks` has not come (#692), as fixed codes: what has\nnot finished (`no_checks`, `running`, `workflows_waiting_approval`,\n`required_checks_missing`, `required_checks_pending`) and what ngt\ncannot tell (`check_state_not_known`, `checks_not_all_read`,\n`workflows_waiting_not_known`, `required_checks_not_known`).\nEmpty: every check of the head finished.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "passed": {
               "description": "Passed or skipped.",
               "format": "uint",
@@ -14030,6 +14037,15 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "waiting": {
+              "description": "Workflows that wait for a maintainer's approval on the head: their\nchecks did not start. `null`: not known for this head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -14039,7 +14055,9 @@
             "cancelled",
             "running",
             "unknown",
-            "complete"
+            "complete",
+            "waiting",
+            "not_done"
           ],
           "type": "object"
         },

@@ -2679,6 +2679,16 @@ pub struct WatchChecks {
     pub unknown: usize,
     /// Every check of the head was read.
     pub complete: bool,
+    /// Workflows that wait for a maintainer's approval on the head: their
+    /// checks did not start. `null`: not known for this head.
+    pub waiting: Option<u64>,
+    /// Why `--until checks` has not come (#692), as fixed codes: what has
+    /// not finished (`no_checks`, `running`, `workflows_waiting_approval`,
+    /// `required_checks_missing`, `required_checks_pending`) and what ngt
+    /// cannot tell (`check_state_not_known`, `checks_not_all_read`,
+    /// `workflows_waiting_not_known`, `required_checks_not_known`).
+    /// Empty: every check of the head finished.
+    pub not_done: Vec<&'static str>,
 }
 
 /// Printed when what the watch compares changed (and first).

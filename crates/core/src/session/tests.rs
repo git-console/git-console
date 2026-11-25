@@ -3275,7 +3275,7 @@ mod expiring_token {
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         let (old, first) = token(&cache, "me@github.com");
         let (new, renewed) = token(&cache, "me@github.com");
-        let mut running = detail_of(1, "SUCCESS");
+        let mut running = watched(detail_of(1, "SUCCESS"));
         running.checks[0].status = Some("IN_PROGRESS".into());
         running.checks[0].conclusion = None;
         old.by_number
@@ -3293,7 +3293,7 @@ mod expiring_token {
             .by_number
             .lock()
             .unwrap()
-            .push_back(Ok(detail_of(1, "SUCCESS")));
+            .push_back(Ok(watched(detail_of(1, "SUCCESS"))));
         let (mut connect, connects) = connects(vec![renewed, last]);
         let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
         let started = clock();
@@ -18948,6 +18948,163 @@ mod origin {
     }
 }
 
+/// A detail read whose checks `watch pr` can call finished (#692): it
+/// names the head, no workflow waits for approval there, and GitHub's
+/// merge state says that no rule holds the PR.
+fn watched(mut d: PrDetailRecord) -> PrDetailRecord {
+    d.pr = waiting_pr(d.pr.number);
+    d.waiting = Some(0);
+    d.merge = Some(crate::merge::MergeFacts {
+        state: Some("CLEAN".into()),
+        ..crate::merge::MergeFacts::default()
+    });
+    d
+}
+
+/// #692: `watch pr --until checks` said "reached" when the checks GitHub
+/// listed had finished, while workflows waited for approval and required
+/// checks had not reported (home-assistant/core#191641: 2 of 2 passed, 4
+/// workflows waiting, 3 required checks missing). It now goes on until
+/// ngt can say that nothing is left to run, and each state says why not.
+#[tokio::test(start_paused = true)]
+async fn watch_checks_go_on_until_nothing_is_left_to_run() {
+    use crate::merge::{BaseRules, MergeFacts};
+    use crate::watch::{Outcome, Plan, Until};
+    fresh_clock();
+    let dir = Dir::new("watch-not-done");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    // Every listed check passed, in each read.
+    let done = watched(detail_of(1, "SUCCESS"));
+    let blocked = |complete: bool| MergeFacts {
+        state: Some("BLOCKED".into()),
+        rules: Some(BaseRules {
+            required_checks: vec!["build".into()],
+            complete,
+            ..BaseRules::default()
+        }),
+        ..MergeFacts::default()
+    };
+    let waits = PrDetailRecord {
+        waiting: Some(4),
+        ..done.clone()
+    };
+    let missing = PrDetailRecord {
+        merge: Some(blocked(true)),
+        ..done.clone()
+    };
+    let rules_cut = PrDetailRecord {
+        merge: Some(blocked(false)),
+        ..done.clone()
+    };
+    let not_computed = PrDetailRecord {
+        merge: Some(MergeFacts {
+            state: Some("UNKNOWN".into()),
+            ..MergeFacts::default()
+        }),
+        ..done.clone()
+    };
+    let more_checks = PrDetailRecord {
+        checks_total: 2,
+        ..done.clone()
+    };
+    // Under rules that block, a check GitHub listed and ngt did not read
+    // can be the required one.
+    let more_checks_blocked = PrDetailRecord {
+        checks_total: 2,
+        ..missing.clone()
+    };
+    // The required check is listed and runs.
+    let mut required_runs = PrDetailRecord {
+        merge: Some(MergeFacts {
+            rules: Some(BaseRules {
+                required_checks: vec!["test".into()],
+                complete: true,
+                ..BaseRules::default()
+            }),
+            ..blocked(true)
+        }),
+        ..done.clone()
+    };
+    required_runs.checks[0].status = Some("IN_PROGRESS".into());
+    required_runs.checks[0].conclusion = None;
+    let not_counted = PrDetailRecord {
+        waiting: None,
+        ..done.clone()
+    };
+    state.by_number.lock().unwrap().extend([
+        Ok(waits),
+        Ok(missing),
+        Ok(rules_cut),
+        Ok(not_computed),
+        Ok(more_checks),
+        Ok(more_checks_blocked),
+        Ok(required_runs),
+        Ok(not_counted),
+        Ok(done),
+    ]);
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let plan = Plan {
+        until: Until::Checks,
+        interval_ms: 30_000,
+        timeout_ms: 1_500_000,
+    };
+    let mut lines = Vec::new();
+    let outcome = crate::watch::run(
+        ok(&state, &cache, "me@github.com")().unwrap(),
+        || std::future::ready(Err(Error::Internal("connected again".into()))),
+        &target,
+        plan,
+        clock,
+        |v| lines.push(v),
+    )
+    .await;
+    assert_eq!(outcome.unwrap(), Outcome::Reached);
+    let states: Vec<_> = lines.iter().filter(|l| l["type"] == "state").collect();
+    let said: Vec<_> = states
+        .iter()
+        .map(|l| {
+            (
+                l["checks"]["not_done"].clone(),
+                l["checks"]["waiting"].clone(),
+            )
+        })
+        .collect();
+    let json = |codes: &[&str], waiting: Option<u64>| {
+        (serde_json::json!(codes), serde_json::json!(waiting))
+    };
+    assert_eq!(
+        said,
+        [
+            json(&["workflows_waiting_approval"], Some(4)),
+            json(&["required_checks_missing"], Some(0)),
+            // Rules not read whole, then a merge state GitHub has not
+            // computed: the same reason (the verdict differs).
+            json(&["required_checks_not_known"], Some(0)),
+            json(&["required_checks_not_known"], Some(0)),
+            json(&["checks_not_all_read"], Some(0)),
+            json(
+                &["checks_not_all_read", "required_checks_not_known"],
+                Some(0)
+            ),
+            json(&["running", "required_checks_pending"], Some(0)),
+            json(&["workflows_waiting_not_known"], None),
+            json(&[], Some(0)),
+        ],
+        "{lines:#?}"
+    );
+    // Every other read listed 1 check, passed and none running: the
+    // rule before #692 called each of them finished.
+    for (i, l) in states.iter().enumerate() {
+        let running = u64::from(i == 6);
+        assert_eq!(l["checks"]["passed"], 1 - running, "{l}");
+        assert_eq!(l["checks"]["running"], running, "{l}");
+    }
+    let end = lines.last().unwrap();
+    assert_eq!(end["outcome"], "reached");
+    assert_eq!(end["polls"], 9, "it went on through every read");
+}
+
 /// NEX-81: `watch pr` prints a state only when it changes, rides out a
 /// network hiccup, and ends when the checks finish.
 #[tokio::test(start_paused = true)]
@@ -18957,10 +19114,10 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
     let dir = Dir::new("watch");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     let state = Arc::new(State::default());
-    let mut running = detail_of(1, "SUCCESS");
+    let mut running = watched(detail_of(1, "SUCCESS"));
     running.checks[0].status = Some("IN_PROGRESS".into());
     running.checks[0].conclusion = None;
-    let done = detail_of(1, "SUCCESS");
+    let done = watched(detail_of(1, "SUCCESS"));
     let hiccup = || {
         Err(Error::Network {
             host: "github.com".into(),

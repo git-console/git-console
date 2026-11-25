@@ -2223,6 +2223,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt watch pr --until checks` no longer says "reached" while checks
+  are still to come (#692). It said so when every check GitHub listed
+  had finished, also while workflows waited for a maintainer's approval
+  or a required check had not reported: on home-assistant/core#191641
+  it ended on its first read with 2 of 2 checks passed, while 4
+  workflows waited and 3 required checks were missing. Now it is
+  reached only when ngt can say that nothing is left to run. What ngt
+  cannot tell (workflows it could not count, a merge state GitHub has
+  not computed, rules not read whole, a check state it does not know)
+  is never "reached". Each `state` record says why not yet in the new
+  `checks.not_done`, and `checks.waiting` counts the workflows that
+  wait. An agent that waits for CI with this command got the wrong
+  answer for most PRs of first-time contributors.
 - A token that expires no longer leaves the PR view, a write or
   `ngt watch pr` with an auth error (#665). gh can use tokens that
   expire after 8 hours, and it renews them. Before, only a section sync

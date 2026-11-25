@@ -99,6 +99,12 @@ pub struct State {
     pub unknown: usize,
     /// Every check of the head was read.
     pub checks_complete: bool,
+    /// Workflows that wait for a maintainer's approval on the head: their
+    /// checks did not start (NEX-89). `None`: not known for this head.
+    pub waiting: Option<u64>,
+    /// Whether a required check of the head never reported, and whether
+    /// one runs (`merge::required_open`). `None`: ngt cannot tell.
+    pub required_open: Option<(bool, bool)>,
     /// The failed checks' names, sorted, at most 10.
     pub failed_checks: Vec<String>,
     /// The `pr status` verdict.
@@ -142,6 +148,9 @@ impl State {
             running: count(Check::Running),
             unknown: count(Check::Unknown),
             checks_complete: d.is_some_and(|d| d.checks.len() as u64 >= d.checks_total),
+            waiting: pr.summary.details.as_ref().and_then(|r| r.waiting),
+            required_open: crate::merge::required_open(&pr.summary, d)
+                .map(|(missing, pending)| (!missing.is_empty(), !pending.is_empty())),
             failed_checks,
             verdict: crate::agent::verdict_code(pr.summary.state, &verdict),
             newest_review_ms: d
@@ -156,6 +165,64 @@ impl State {
             }),
         }
     }
+
+    /// Why `--until checks` has not come (#692), as fixed codes in a
+    /// fixed order: what has not finished, and what ngt cannot tell.
+    /// Empty: every check of the head finished. The checks GitHub lists
+    /// can all be finished while more are to come: workflows that wait
+    /// for a maintainer's approval have no check yet, and a required
+    /// check may not have reported. What ngt cannot tell is a reason
+    /// too: it never says "finished" on a guess.
+    pub fn not_done(&self) -> Vec<&'static str> {
+        let mut why = Vec::new();
+        // No check yet is no "finished": right after a push GitHub lists
+        // none for a while (cli/cli #7401).
+        if self.total == 0 {
+            why.push("no_checks");
+        }
+        if self.running > 0 {
+            why.push("running");
+        }
+        if self.unknown > 0 {
+            why.push("check_state_not_known");
+        }
+        if !self.checks_complete {
+            why.push("checks_not_all_read");
+        }
+        match self.waiting {
+            Some(0) => {}
+            Some(_) => why.push("workflows_waiting_approval"),
+            None => why.push("workflows_waiting_not_known"),
+        }
+        match self.required_open {
+            Some((missing, pending)) => {
+                if missing {
+                    why.push("required_checks_missing");
+                }
+                if pending {
+                    why.push("required_checks_pending");
+                }
+            }
+            None => why.push("required_checks_not_known"),
+        }
+        why
+    }
+}
+
+/// A `not_done` code in words, for a line people read.
+pub fn not_done_words(code: &str) -> &str {
+    match code {
+        "no_checks" => "no checks yet",
+        "running" => "checks run",
+        "check_state_not_known" => "a check's state is not known",
+        "checks_not_all_read" => "not every check was read",
+        "workflows_waiting_approval" => "workflows wait for approval",
+        "workflows_waiting_not_known" => "workflows that wait for approval not known",
+        "required_checks_missing" => "a required check has not reported",
+        "required_checks_pending" => "a required check runs",
+        "required_checks_not_known" => "required checks not known",
+        other => other,
+    }
 }
 
 /// Whether the watch ends at `now`, given the first state it saw. A PR
@@ -168,9 +235,8 @@ pub fn ends(until: Until, first: &State, now: &State) -> Option<Outcome> {
         _ => {}
     }
     let reached = match until {
-        // No check yet is no "finished": right after a push GitHub lists
-        // none for a while (cli/cli #7401).
-        Until::Checks => now.total > 0 && now.running == 0,
+        // Only when ngt can say that nothing is left to run (#692).
+        Until::Checks => now.not_done().is_empty(),
         Until::Failure => now.failed > 0,
         Until::Ready => now.verdict == "ready",
         Until::Merged => false,
@@ -322,6 +388,8 @@ mod tests {
             running: 2,
             unknown: 0,
             checks_complete: true,
+            waiting: Some(0),
+            required_open: Some((false, false)),
             failed_checks: vec![],
             verdict: "blocked",
             newest_review_ms: Some(5),
@@ -373,6 +441,7 @@ mod tests {
         fresh.total = 0;
         fresh.running = 0;
         assert_eq!(ends(Until::Checks, &first, &fresh), None);
+        assert_eq!(fresh.not_done(), ["no_checks"]);
 
         let mut merged = state();
         merged.pr_state = "merged";
@@ -396,6 +465,84 @@ mod tests {
             ]
             .map(Outcome::exit_status),
             [0, 9, 9, 10]
+        );
+    }
+
+    /// #692: the checks GitHub lists have all finished, but more are to
+    /// come, or ngt cannot tell. `checks` has not come then, and the
+    /// state says why. home-assistant/core#191641 read 2 of 2 passed
+    /// while 4 workflows waited for approval and 3 required checks had
+    /// not reported.
+    #[test]
+    fn checks_come_only_when_nothing_is_left_to_run() {
+        let listed_done = || State {
+            running: 0,
+            passed: 3,
+            ..state()
+        };
+        let first = state();
+        assert_eq!(listed_done().not_done(), [""; 0]);
+        assert_eq!(
+            ends(Until::Checks, &first, &listed_done()),
+            Some(Outcome::Reached)
+        );
+        // A code, and a change to a finished state that gives it alone.
+        type Case = (&'static str, fn(&mut State));
+        let cases: [Case; 8] = [
+            ("workflows_waiting_approval", |s| s.waiting = Some(4)),
+            ("workflows_waiting_not_known", |s| s.waiting = None),
+            ("required_checks_missing", |s| {
+                s.required_open = Some((true, false));
+            }),
+            ("required_checks_pending", |s| {
+                s.required_open = Some((false, true));
+            }),
+            ("required_checks_not_known", |s| s.required_open = None),
+            ("checks_not_all_read", |s| s.checks_complete = false),
+            ("check_state_not_known", |s| {
+                s.passed = 2;
+                s.unknown = 1;
+            }),
+            ("running", |s| {
+                s.passed = 2;
+                s.running = 1;
+            }),
+        ];
+        for (code, change) in cases {
+            let mut now = listed_done();
+            change(&mut now);
+            assert_eq!(now.not_done(), [code]);
+            assert_eq!(ends(Until::Checks, &first, &now), None, "{code}");
+            assert_ne!(not_done_words(code), code, "words for {code}");
+            // The other states do not wait for the checks.
+            now.failed = 1;
+            assert_eq!(
+                ends(Until::Failure, &first, &now),
+                Some(Outcome::Reached),
+                "{code}"
+            );
+        }
+        // Every reason at once, in the fixed order.
+        let all = State {
+            total: 0,
+            running: 1,
+            unknown: 1,
+            checks_complete: false,
+            waiting: None,
+            required_open: Some((true, true)),
+            ..state()
+        };
+        assert_eq!(
+            all.not_done(),
+            [
+                "no_checks",
+                "running",
+                "check_state_not_known",
+                "checks_not_all_read",
+                "workflows_waiting_not_known",
+                "required_checks_missing",
+                "required_checks_pending"
+            ]
         );
     }
 }

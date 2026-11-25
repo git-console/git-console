@@ -233,6 +233,11 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   came, 9 when the PR closed or merged first, 10 at `--timeout` (25
   minutes by default, under the Monitor's 30). `--until failure` stops
   at the first failed check; then run `ngt ci failures`.
+  `--until checks` comes only when ngt can say that nothing is left to
+  run: no check runs, no workflow waits for a maintainer's approval
+  and no required check is missing. Else `checks.not_done` in each
+  `state` record says why; a watch that times out with
+  `workflows_waiting_approval` needs a maintainer, not more waiting.
 - **Re-run the failed jobs of a PR?** `ngt ci rerun OWNER/NAME#N --ndjson`
   is a write. Without `--confirm` it sends nothing: it lists each failed
   run of the PR's head (`outcome: "would_rerun"`), prints a `plan_id` in

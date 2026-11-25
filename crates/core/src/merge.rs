@@ -599,6 +599,32 @@ pub fn of(
     waits(facts.as_ref(), &cx)
 }
 
+/// The required checks of the row's head that have not finished (#692):
+/// those that never reported, and those that run. `None`: ngt cannot
+/// tell. It can tell when GitHub's merge state says that no rule holds
+/// the PR (then both are empty), or when the detail is for the row's
+/// head and holds every check and the base's rules, read whole.
+pub fn required_open(
+    pr: &crate::cache::PrSummary,
+    detail: Option<&crate::cache::PrDetailView>,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let head = pr.details.as_ref().and_then(|r| r.head_sha.as_deref());
+    let d = detail.filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)?;
+    let facts = d.merge.as_ref()?;
+    if matches!(
+        facts.state.as_deref(),
+        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE")
+    ) {
+        return Some((Vec::new(), Vec::new()));
+    }
+    let rules = facts.rules.as_ref().filter(|r| r.complete)?;
+    if d.checks.len() as u64 != d.checks_total {
+        return None;
+    }
+    let (_, missing, pending) = required(rules, &d.checks, d.events_known);
+    Some((missing, pending))
+}
+
 /// Whether ngt sees every blocker it can know for the row's head
 /// (NEX-180): the base's rules read whole, every check, the review, and
 /// the threads when the rules ask for them. A `null` review decision
