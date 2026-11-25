@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Ctx;
-use super::text::{clean, fit, width};
+use super::text::{clean, fit, line_width, span_width, width};
 use crate::format::{age, ago, duration};
 
 /// The words for a failed read in the freshness line: one list, so every
@@ -353,13 +353,13 @@ impl Fresh<'_> {
 
 /// `line` in `room` cells: cut at the end, never wrapped.
 pub fn fit_line(line: Line<'static>, room: usize, ellipsis: &str) -> Line<'static> {
-    if line.width() <= room {
+    if line_width(&line) <= room {
         return line;
     }
     let mut used = 0;
     let mut spans = Vec::new();
     for span in line.spans {
-        let w = span.width();
+        let w = span_width(&span);
         if used + w <= room {
             used += w;
             spans.push(span);

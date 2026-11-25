@@ -28,7 +28,7 @@ use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::scope_picker::{Pick, ScopePicker};
 use crate::components::status::{MESSAGE_MS, Message, RedBadge, Tone};
-use crate::components::text::{clean, fit, fit_fact, fit_middle, wrap};
+use crate::components::text::{clean, fit, fit_fact, fit_middle, line_width, span_width, wrap};
 use crate::components::{Component, Crumb, Ctx, Fact};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Hint, Key};
@@ -4552,7 +4552,7 @@ impl App {
                     let at = depths.iter().position(|d| *d == pick).unwrap_or(0);
                     chips(t, &names, at)
                 };
-                let used: usize = middle.iter().map(Span::width).sum();
+                let used: usize = middle.iter().map(span_width).sum();
                 spans.extend(middle);
                 spans.push(Span::raw(" ".repeat(24usize.saturating_sub(used))));
                 if shows && let Some(s) = crate::themes::scheme(pick, kind) {
@@ -4864,14 +4864,14 @@ impl App {
             (true, false) => STATUS_USUAL,
             (true, true) => STATUS_WIDE,
         };
-        let ngt = spans.iter().map(|s| s.width()).sum::<usize>();
+        let ngt = spans.iter().map(span_width).sum::<usize>();
         let reserve = want.min(width.saturating_sub(ngt));
         let status = if reserve < STATUS_MIN {
             Line::default()
         } else {
             crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
-        let reserve = if status.width() == 0 { 0 } else { reserve };
+        let reserve = if line_width(&status) == 0 { 0 } else { reserve };
         // The scope (NEX-321): after `ngt`, before the account and the
         // breadcrumb, so a long breadcrumb never hides it. Only the
         // freshness's room comes first.
@@ -4889,7 +4889,7 @@ impl App {
                 spans.push(Span::raw(" "));
             }
         }
-        let ngt = spans.iter().map(|s| s.width()).sum::<usize>();
+        let ngt = spans.iter().map(span_width).sum::<usize>();
         // After an account switch the header always says so. The large
         // header has it in its context block. Narrow, it takes the cells
         // the freshness's words leave: the previous account goes first,
@@ -4898,10 +4898,9 @@ impl App {
         if let Some(account) = &self.account
             && ((wide && !large) || self.previous_account.is_some())
         {
-            let shown = if status.width() == 0 {
-                0
-            } else {
-                status.width() + 1
+            let shown = match line_width(&status) {
+                0 => 0,
+                w => w + 1,
             };
             let free = width.saturating_sub(ngt + shown);
             let now = format!("· {account} ");
@@ -4928,7 +4927,7 @@ impl App {
                 spans.push(Span::styled(format!("· {cut} "), self.theme.muted));
             }
         }
-        let used = spans.iter().map(|s| s.width()).sum::<usize>();
+        let used = spans.iter().map(span_width).sum::<usize>();
         let room = width.saturating_sub(used).saturating_sub(reserve);
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
@@ -4987,15 +4986,15 @@ impl App {
         };
         match self.message() {
             Some(m) => {
-                let need = m.span(ctx, width).width();
+                let need = span_width(&m.span(ctx, width));
                 // The whole breadcrumb, its last part, or none: the first
                 // that leaves the message its room (NEX-231).
                 let crumb = forms
                     .iter()
                     .enumerate()
                     .filter_map(|(i, c)| crumb_in(c.as_deref()?, room, cut(i)))
-                    .find(|c| c.width() + need < room);
-                let free = room.saturating_sub(crumb.as_ref().map_or(0, Span::width) + 1);
+                    .find(|c| span_width(c) + need < room);
+                let free = room.saturating_sub(crumb.as_ref().map_or(0, span_width) + 1);
                 spans.extend(crumb);
                 spans.push(Span::raw(" "));
                 let mut span = m.span(ctx, free);
@@ -5018,10 +5017,10 @@ impl App {
                     .find_map(|(i, c)| crumb_in(c.as_deref()?, room, cut(i))),
             ),
         }
-        let taken = spans.iter().map(Span::width).sum::<usize>();
+        let taken = spans.iter().map(span_width).sum::<usize>();
         frame.render_widget(Line::from(spans), area);
         // Right-aligned, one cell from the edge.
-        let w = status.width();
+        let w = line_width(&status);
         if w > 0 && w < width {
             let at = Rect {
                 x: area.x + area.width - (w + 1) as u16,
@@ -5035,13 +5034,13 @@ impl App {
         // `updating` moves the badge, and it says the same. The short form
         // takes what is free now, so a long breadcrumb does not hide it.
         let joint = Span::styled(if w > 0 { " ·" } else { "" }, self.theme.muted);
-        let beside = taken + joint.width() + 1;
+        let beside = taken + span_width(&joint) + 1;
         let whole = width.saturating_sub(beside + reserve.max(1));
         let short = width.saturating_sub(beside + w + 1);
         let badge = self.red_badge.as_ref();
         if let Some(badge) = badge.and_then(|b| b.span(ctx, whole, short)) {
             let line = Line::from(vec![badge, joint]);
-            let n = line.width();
+            let n = line_width(&line);
             let at = Rect {
                 x: area.x + area.width - (w + n + 1) as u16,
                 width: n as u16,

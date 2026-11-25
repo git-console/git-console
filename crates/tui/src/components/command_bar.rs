@@ -34,7 +34,7 @@ use ratatui::widgets::Clear;
 
 use super::completion::Completer;
 use super::input::{LineInput, Outcome};
-use super::text::{clean, fit, width, wrap};
+use super::text::{clean, fit, line_width, width, wrap};
 use crate::keys;
 use crate::theme::Theme;
 
@@ -611,7 +611,7 @@ impl CommandBar {
             // row's leading space).
             let shown = lines.iter().any(|l| {
                 let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
-                text.contains(&help) && l.width() <= room + 1
+                text.contains(&help) && line_width(l) <= room + 1
             });
             if !help.is_empty() && !shown {
                 let wrapped: Vec<Line<'static>> = wrap(&help, room)

@@ -85,7 +85,9 @@ use ratatui::widgets::{Clear, Paragraph};
 use super::filter_line::{self, FilterLine};
 use super::popup::{Choice, Filter, Memories, PRS_KEPT, Step, centred};
 use super::status::{Fresh, Message, NOT_KNOWN};
-use super::text::{clean, fit, fit_middle, visible, width, wrap};
+use super::text::{
+    clean, fit, fit_middle, pieces, prefix, span_width, units, visible, width, wrap,
+};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -5004,7 +5006,7 @@ impl DiffView {
             ]
         };
         let code = self.code(l, piece, room, ctx, at_starts);
-        let used: usize = code.iter().map(Span::width).sum();
+        let used: usize = code.iter().map(span_width).sum();
         spans.extend(code);
         spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
         spans
@@ -5036,12 +5038,12 @@ impl DiffView {
         // The last row of a line that goes on past `WRAP_ROWS` ends in the
         // cut mark.
         let last = piece + 1 == WRAP_ROWS;
-        // `(char, byte)` where the drawing starts, the char it stops at.
+        // `(char, byte)` where the drawing starts, the byte it stops at.
         let (start, end, cut) = if self.wrap {
             match starts {
                 Some(at) => (
                     at.get(piece).copied().unwrap_or((usize::MAX, text.len())),
-                    at.get(piece + 1).map_or(usize::MAX, |(c, _)| *c),
+                    at.get(piece + 1).map_or(text.len(), |(_, b)| *b),
                     last && at.len() > WRAP_ROWS,
                 ),
                 // One byte per char: the char is the byte.
@@ -5049,12 +5051,12 @@ impl DiffView {
                     let start = (piece * room).min(text.len());
                     (
                         (start, start),
-                        start + room,
+                        (start + room).min(text.len()),
                         last && text.len() > start + room,
                     )
                 }
                 // It fits in one row.
-                None => ((0, 0), usize::MAX, false),
+                None => ((0, 0), text.len(), false),
             }
         } else {
             // Only the part the screen needs is measured (NEX-146).
@@ -5063,10 +5065,13 @@ impl DiffView {
                 .char_indices()
                 .nth(self.left)
                 .map_or(text.len(), |(b, _)| b);
-            ((self.left, byte), usize::MAX, cut)
+            ((self.left, byte), text.len(), cut)
         };
         let (start, byte) = start;
         let max = if cut { room - 1 } else { room };
+        // What the row shows: at most `max` cells as ratatui draws them
+        // (#688), never more than was measured.
+        let shown = Span::raw(prefix(&text[byte..end], max).0);
         // Syntax colour replaces the line's colour in the code (NEX-72).
         // A file has it on every line or on none (`set_colours`): until it
         // arrives, the code takes the line's colour.
@@ -5095,14 +5100,13 @@ impl DiffView {
             paint.map(|p| p.iter().peekable()),
             l.found.iter().peekable(),
         );
-        for (i, c) in (start..).zip(text[byte..].chars()) {
-            if i >= end {
-                break;
-            }
-            let w = width(c.encode_utf8(&mut [0; 4]));
-            if used + w > max {
-                break;
-            }
+        // Piece by piece, as ratatui draws: a piece takes the style of
+        // its first char and stays in one span, so the cells counted
+        // here are the cells drawn. `i` is the piece's first char.
+        let (mut i, mut counted) = (start, 0);
+        for (at, part, w) in pieces(&shown) {
+            i += shown.content[counted..at].chars().count();
+            counted = at;
             used += w;
             while changes.next_if(|r| r.end <= i).is_some() {}
             let changed = changes.peek().is_some_and(|r| r.contains(&i));
@@ -5132,8 +5136,8 @@ impl DiffView {
                 want
             };
             match body.last_mut() {
-                Some(last) if last.style == want => last.content.to_mut().push(c),
-                _ => body.push(Span::styled(c.to_string(), want)),
+                Some(last) if last.style == want => last.content.to_mut().push_str(part),
+                _ => body.push(Span::styled(part.to_owned(), want)),
             }
         }
         if cut {
@@ -6472,9 +6476,9 @@ fn side_indent(num_w: usize) -> usize {
 #[derive(Debug, PartialEq, Eq)]
 enum Pieces {
     /// Known without measuring: a plain ASCII line takes one cell per
-    /// byte, and a line that fits at two cells per char takes one row.
+    /// byte, and a line of at most `room` bytes takes one row.
     Rows(usize),
-    /// Measured char by char: where each row starts (char, byte). One
+    /// Measured unit by unit: where each row starts (char, byte). One
     /// more start than `WRAP_ROWS` says the line goes on past the last row.
     Measured(Vec<(usize, usize)>),
 }
@@ -6487,8 +6491,10 @@ impl Pieces {
         if text.is_ascii() {
             return Self::Rows(text.len().div_ceil(room).clamp(1, WRAP_ROWS));
         }
-        // A char takes two cells at most after `clean` (NEX-67).
-        if text.chars().take(room / 2 + 1).count() <= room / 2 {
+        // No text takes more cells than bytes (test
+        // `a_line_counted_as_one_row_is_drawn_in_one_row`). Not chars:
+        // a Khmer sign takes 3 cells (#688).
+        if text.len() <= room {
             return Self::Rows(1);
         }
         Self::Measured(starts(text, room))
@@ -6497,7 +6503,8 @@ impl Pieces {
 
 /// The char where each row of `text` starts when wrapped to `room` cells:
 /// 0, then the char after each cut, at most `WRAP_ROWS` + 1 of them (the
-/// last one says there is more). A char wider than `room` still takes a
+/// last one says there is more). Rows break between the units ratatui
+/// draws (`text::units`, #688). A unit wider than `room` still takes a
 /// row of its own, so every row moves on. Only the rows it may show are
 /// measured (NEX-146).
 fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
@@ -6505,10 +6512,11 @@ fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
     if room == 0 {
         return at;
     }
-    let mut used = 0;
-    let mut buf = [0; 4];
-    for (i, (b, c)) in text.char_indices().enumerate() {
-        let w = width(c.encode_utf8(&mut buf));
+    // The chars before byte `counted`: a unit's first char.
+    let (mut used, mut i, mut counted) = (0, 0, 0);
+    for (b, _, w) in units(&Span::raw(text), room) {
+        i += text[counted..b].chars().count();
+        counted = b;
         if used + w > room && used > 0 {
             at.push((i, b));
             if at.len() > WRAP_ROWS {
@@ -8573,6 +8581,47 @@ mod tests {
     /// NEX-177: a long line wraps into rows of its own, so no change hides
     /// past the right edge; `w` cuts it again (and h/l scroll) and asks the
     /// session to save the choice. The account's saved choice applies.
+    /// #688: a wrapped line's rows are counted as ratatui draws them. A
+    /// line counted as one row without measuring takes at most `room`
+    /// cells (the Khmer sign U+17D8 takes 3 cells: half as many chars as
+    /// cells did not fit), and so does each measured row; the rows hold
+    /// the whole line. No char takes more cells than bytes, which the
+    /// count without measuring stands on.
+    #[test]
+    fn a_line_counted_as_one_row_is_drawn_in_one_row() {
+        for unit in super::super::text::HOSTILE {
+            let text = ngt_core::text::shown_code(&unit.repeat(3));
+            for room in 1..=64 {
+                match Pieces::of(&text, room) {
+                    Pieces::Rows(1) => assert!(width(&text) <= room, "{text:?} in {room}"),
+                    Pieces::Rows(_) => assert!(text.is_ascii(), "{text:?} in {room}"),
+                    Pieces::Measured(at) => {
+                        let ends = at.iter().skip(1).map(|(_, b)| *b).chain([text.len()]);
+                        for ((_, from), to) in at.iter().zip(ends).take(WRAP_ROWS) {
+                            let row = &text[*from..to];
+                            // One unit wider than the row has a row of
+                            // its own (a wide char in a row of 1 cell).
+                            let span = Span::raw(row);
+                            let drawn = units(&span, room).filter(|u| u.2 > 0);
+                            assert!(
+                                width(row) <= room || drawn.count() == 1,
+                                "{row:?} of {text:?} in {room}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for c in (0x80..=0x10FFFF).filter_map(char::from_u32) {
+            let text = c.to_string().repeat(4);
+            let room = text.len();
+            if !c.is_control() {
+                assert_eq!(Pieces::of(&text, room), Pieces::Rows(1));
+                assert!(width(&text) <= room, "U+{:04X}", c as u32);
+            }
+        }
+    }
+
     #[test]
     fn long_lines_wrap_and_w_cuts_them() {
         let mut v = long_view(60);

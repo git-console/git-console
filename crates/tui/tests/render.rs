@@ -2273,6 +2273,55 @@ fn detail_with_checks_and_threads_200x50() {
     insta::assert_snapshot!(screen);
 }
 
+/// #688: the PR of `with_detail`, with both threads on a path that
+/// holds 160 halfwidth sound marks (unicode-width: 0 cells each;
+/// ratatui: 1), and the resolved thread's first comment hidden by
+/// GitHub. Each path part is under GitHub's 255 bytes.
+fn with_sound_mark_paths() -> PrView {
+    let marks = "ﾞ".repeat(80);
+    let mut view = with_detail(20_000);
+    for th in &mut view.detail.as_mut().unwrap().threads {
+        th.path = format!("src/a{marks}/b{marks}.rs");
+    }
+    let resolved = &mut view.detail.as_mut().unwrap().threads[1].comments[0];
+    resolved.minimized = Some(true);
+    resolved.minimized_reason = Some("SPAM".into());
+    view
+}
+
+/// #688: a thread's row keeps ngt's own words after such a path. The
+/// row was measured as fitting and drawn 160 cells wider: the widget
+/// dropped `(outdated) resolved · hidden (spam)` at the screen's edge.
+/// It wraps by drawn cells now.
+#[test]
+fn a_thread_row_keeps_its_words_after_a_path_with_sound_marks() {
+    // One column (NEX-294).
+    for w in [80, 120, 150] {
+        let screen = opened_with(with_sound_mark_paths()).screen(w, 50);
+        let words = screen
+            .lines()
+            .map(|l| l.trim_matches('"').trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.contains(".rs:12 (outdated) resolved · hidden (spam)"),
+            "{w}: {screen}"
+        );
+        assert!(words.contains(".rs:84"), "{w}: {screen}");
+        // Both paths show whole: 4 runs of 80 marks.
+        assert_eq!(screen.matches('ﾞ').count(), 320, "{w}: {screen}");
+    }
+}
+
+#[test]
+fn detail_thread_paths_with_sound_marks_80x24() {
+    let mut h = opened_with(with_sound_mark_paths());
+    // To the threads: the view learns its size at its first frame.
+    h.screen(80, 24);
+    h.press(KeyCode::Char('G'));
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
 /// NEX-242: a thread's code line that hides characters has the diff's
 /// mark, in unicode and ascii; its other lines look as before.
 #[test]
@@ -9095,6 +9144,143 @@ mod diff_view {
             !wide.lines().any(|l| l.contains("yyyy") && l.contains('⋯')),
             "{wide}"
         );
+    }
+
+    /// #688: one added line that calls `grant_admin` after 60 halfwidth
+    /// letters, each with its sound mark (U+FF9E). unicode-width counts
+    /// 1 cell a pair and ratatui draws 2, so the line was measured as
+    /// 98 cells and drawn in 158: the widget dropped what did not fit.
+    fn sound_marks() -> PrDiff {
+        PrDiff {
+            files: vec![file(
+                "src/auth.rs",
+                "modified",
+                1,
+                0,
+                Some(&format!(
+                    "@@ -7,0 +8,1 @@ fn login(user: &User) {{\n+check(user); /* {} */ grant_admin(user);",
+                    "ｶﾞ".repeat(60)
+                )),
+            )],
+            files_total: 1,
+            ..sample()
+        }
+    }
+
+    /// The code of the one added line as the diff's rows show it: the
+    /// text after the sign of its first row and after the wrap mark of
+    /// each next row, joined. Rows end at the screen's edge: the quote
+    /// that ends a row's text in `Harness::screen`.
+    fn code_of(screen: &str) -> String {
+        screen
+            .lines()
+            .filter_map(|l| {
+                let row = l.trim_start_matches('"');
+                let row = &row[..row.find('"').unwrap_or(row.len())];
+                let (_, code) = row.split_once(" + ").or_else(|| row.split_once("↪ "))?;
+                Some(code.trim_end().to_owned())
+            })
+            .collect()
+    }
+
+    /// #688: a long line wraps by the cells ratatui draws. Every pair
+    /// and the call after them are on the screen, at each width; no row
+    /// ends at the screen's edge with text left.
+    #[test]
+    fn a_line_with_sound_marks_wraps_and_keeps_its_end() {
+        let h = open_with(IconSet::Unicode, false, sound_marks());
+        let line = format!("check(user); /* {} */ grant_admin(user);", "ｶﾞ".repeat(60));
+        for w in [80, 100, 120, 150] {
+            let screen = h.screen(w, 24);
+            assert_eq!(code_of(&screen), line, "{w}: {screen}");
+        }
+    }
+
+    #[test]
+    fn diff_sound_marks_wrapped_80x24() {
+        insta::assert_snapshot!(open_with(IconSet::Unicode, false, sound_marks()).screen(80, 24));
+    }
+
+    /// #688: with wrap off, the row ends in the cut mark, and `l` reaches
+    /// the call the line ends with.
+    #[test]
+    fn a_cut_line_with_sound_marks_says_so_and_scrolls_to_its_end() {
+        let mut h = open_with(IconSet::Unicode, false, sound_marks());
+        h.press(KeyCode::Char('w'));
+        let screen = h.screen(120, 24);
+        let row = screen
+            .lines()
+            .find(|l| l.contains("check(user);"))
+            .unwrap_or_else(|| panic!("no code row\n{screen}"));
+        assert!(row.contains("ｶﾞ⋯"), "{screen}");
+        assert!(!screen.contains("grant_admin"), "{screen}");
+        let reached = (0..40).any(|_| {
+            h.press(KeyCode::Char('l'));
+            let screen = h.screen(120, 24);
+            // The whole call, and nothing cut after it.
+            screen
+                .lines()
+                .any(|l| l.contains("*/ grant_admin(user);") && !l.contains('⋯'))
+        });
+        assert!(reached, "{}", h.screen(120, 24));
+    }
+
+    #[test]
+    fn diff_sound_marks_cut_80x24() {
+        let mut h = open_with(IconSet::Unicode, false, sound_marks());
+        h.press(KeyCode::Char('w'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// #688: one char with more sound marks than a row has cells is one
+    /// piece to ratatui, and it draws no piece wider than the row: the
+    /// `!` of this line was not on the screen at all, and `user` came
+    /// right after `(`. The row now breaks inside the run, so the `!`
+    /// shows, wrapped and cut.
+    #[test]
+    fn a_char_under_a_run_of_sound_marks_still_shows() {
+        let mut d = sound_marks();
+        d.files[0].patch = Some(format!(
+            "@@ -7,0 +8,1 @@ fn login(user: &User) {{\n+if (!{}user.is_admin()) {{ deny(); }}",
+            "ﾞ".repeat(300)
+        ));
+        let line = format!("if (!{}user.is_admin()) {{ deny(); }}", "ﾞ".repeat(300));
+        let mut h = open_with(IconSet::Unicode, false, d);
+        for w in [80, 120, 200] {
+            let wrapped = h.screen(w, 24);
+            assert!(wrapped.contains("if (!ﾞﾞﾞ"), "{w}: {wrapped}");
+            assert_eq!(code_of(&wrapped), line, "{w}: {wrapped}");
+        }
+        h.press(KeyCode::Char('w'));
+        let cut = h.screen(120, 24);
+        let row = cut
+            .lines()
+            .find(|l| l.contains("if ("))
+            .unwrap_or_else(|| panic!("no code row\n{cut}"));
+        assert!(row.contains("if (!ﾞﾞﾞ") && row.contains("ﾞ⋯"), "{cut}");
+    }
+
+    /// #688: Arabic lam-alef pairs (unicode-width: 1 cell a pair;
+    /// ratatui: 2) wrap by drawn cells too: all 120 letters show.
+    #[test]
+    fn a_line_of_lam_alef_pairs_keeps_its_end() {
+        let mut d = sound_marks();
+        d.files[0].patch = Some(format!(
+            "@@ -7,0 +8,1 @@ fn login(user: &User) {{\n+let s = \"{}\"; grant_admin(user);",
+            "لا".repeat(60)
+        ));
+        let mut h = open_with(IconSet::Unicode, false, d);
+        let wrapped = h.screen(120, 24);
+        assert_eq!(wrapped.matches('ل').count(), 60, "{wrapped}");
+        assert_eq!(wrapped.matches('ا').count(), 60, "{wrapped}");
+        assert!(wrapped.contains("; grant_admin(user);"), "{wrapped}");
+        h.press(KeyCode::Char('w'));
+        let cut = h.screen(120, 24);
+        let row = cut
+            .lines()
+            .find(|l| l.contains("let s = "))
+            .unwrap_or_else(|| panic!("no code row\n{cut}"));
+        assert!(row.contains('⋯'), "{cut}");
     }
 
     #[test]

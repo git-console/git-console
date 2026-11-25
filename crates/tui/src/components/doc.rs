@@ -10,7 +10,7 @@ use ngt_core::markdown::{Doc, FoldKind, Kind, Mark, hidden_words};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::text::{width, wrap_line};
+use super::text::{prefix, width, wrap_line};
 use crate::theme::Theme;
 
 /// What the description shows at a width.
@@ -39,17 +39,7 @@ fn clip(text: &str, room: usize, t: &Theme) -> (String, bool) {
         return (text.to_owned(), false);
     }
     let room = room.saturating_sub(width(t.icons.ellipsis));
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = width(c.encode_utf8(&mut [0; 4]));
-        if used + w > room {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    (out, true)
+    (prefix(text, room).0.to_owned(), true)
 }
 
 /// The rows of `doc` at `cols`, at most `max` rows (`None`: all). Folded

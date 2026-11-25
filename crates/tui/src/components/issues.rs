@@ -2301,7 +2301,7 @@ impl Component for IssuesView {
         let banner = self.banner(ctx);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
-        let has_status = status_line.width() > 0;
+        let has_status = super::text::line_width(&status_line) > 0;
         let [title, banner_area, body, status, filter_row] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(u16::from(banner.is_some())),

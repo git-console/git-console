@@ -3511,6 +3511,16 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A diff line or a file path can no longer hide its end behind
+  halfwidth Japanese sound marks (#688). ngt counted 0 cells for U+FF9E
+  and U+FF9F and 1 cell for an Arabic lam-alef pair; the screen draws 1
+  and 2. So a line that looked whole lost its end at the screen's edge
+  with no cut mark: `check(user); /* ｶﾞ… */ grant_admin(user);` showed
+  no `grant_admin`, a path could push `(outdated) resolved` off a
+  thread's row in the PR view, and one char under a long run of marks
+  (`if (!ﾞﾞﾞ…`) did not show at all. ngt now measures text in the cells
+  the screen draws: such a line wraps, or ends in the cut mark, and `l`
+  scrolls to its end.
 - A plan ID now names the account: the host and the user (#645). A dry
   run as one account never confirms a write as another. Plan IDs from
   an earlier version no longer match: run the dry run again.

@@ -2936,7 +2936,7 @@ impl TriageTab {
             + 2;
         let widest = lines
             .iter()
-            .map(Line::width)
+            .map(super::text::line_width)
             .chain([width(&title) + 6, keys_w])
             .max()
             .unwrap_or(0);

@@ -1570,7 +1570,7 @@ impl NextView {
             why.push(Span::styled(clean(&text), dim(style)));
         }
         let why = crate::components::status::fit_line(Line::from(why), c.why, ell);
-        let pad = c.why.saturating_sub(why.width());
+        let pad = c.why.saturating_sub(super::text::line_width(&why));
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
@@ -1617,7 +1617,7 @@ impl NextView {
             why.push(Span::styled(text, style));
         }
         let why = crate::components::status::fit_line(Line::from(why), c.why, ell);
-        let pad = c.why.saturating_sub(why.width());
+        let pad = c.why.saturating_sub(super::text::line_width(&why));
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {

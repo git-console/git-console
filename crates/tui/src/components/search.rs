@@ -23,7 +23,7 @@ use super::input::{LineInput, Outcome};
 use super::landed::{TITLE_MIN, share_title};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{NOT_KNOWN, filter_fact};
-use super::text::{cell, clean, width};
+use super::text::{cell, clean, prefix, width};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -781,14 +781,9 @@ impl SearchView {
         }
         let mut spans = vec![Span::styled(lead, t.muted), Span::styled(by, t.muted)];
         for (text, hit) in runs {
-            let kept: String = text
-                .chars()
-                .scan(0, |used, c| {
-                    *used += width(c.encode_utf8(&mut [0; 4]));
-                    (*used <= room).then_some(c)
-                })
-                .collect();
-            room = room.saturating_sub(width(&kept));
+            let (kept, cells) = prefix(&text, room);
+            let kept = kept.to_owned();
+            room = room.saturating_sub(cells);
             let whole = kept.len() == text.len();
             let style = if hit { t.matched } else { Style::new() };
             spans.push(Span::styled(kept, style));

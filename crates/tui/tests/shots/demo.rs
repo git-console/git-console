@@ -285,7 +285,7 @@ impl Take {
                     Some((rs, rt)) if *rs == s => rt.push_str(t),
                     _ => runs.push((s, t.to_owned())),
                 }
-                x += ratatui::text::Span::raw(t).width().max(1) as u16;
+                x += ratatui::buffer::CellWidth::cell_width(t).max(1);
             }
             text.push('\n');
             let runs: Vec<String> = runs

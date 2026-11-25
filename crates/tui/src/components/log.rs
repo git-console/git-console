@@ -30,7 +30,7 @@ use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
 use super::status::NOT_KNOWN;
-use super::text::{clean, fit, visible, width, wrap_line};
+use super::text::{clean, fit, prefix, visible, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -506,13 +506,7 @@ impl LogView {
             text.chars().count()
         } else {
             let room = room.saturating_sub(width(t.icons.ellipsis));
-            let mut used = 0;
-            text.chars()
-                .take_while(|c| {
-                    used += width(c.encode_utf8(&mut [0; 4]));
-                    used <= room
-                })
-                .count()
+            prefix(text, room).0.chars().count()
         };
         let end = fitted
             .char_indices()

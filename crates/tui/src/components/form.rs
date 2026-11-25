@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::text::clean;
+use super::text::{clean, line_width, span_width};
 use crate::format::ago;
 use crate::theme::Theme;
 
@@ -183,7 +183,7 @@ pub fn draw(frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
 
 /// `line` in rows of `cols`: broken between its keys, else between words.
 fn wrap(line: &Line<'static>, cols: usize) -> Vec<Line<'static>> {
-    if line.width() <= cols {
+    if line_width(line) <= cols {
         return vec![line.clone()];
     }
     // What stays together: the text, and each key with what it does.
@@ -199,10 +199,10 @@ fn wrap(line: &Line<'static>, cols: usize) -> Vec<Line<'static>> {
     let indent = Span::raw("   ");
     let mut rows: Vec<Vec<Span<'static>>> = vec![units.remove(0)];
     for unit in units {
-        let used = rows.last().map_or(0, |r| r.iter().map(Span::width).sum());
-        let wide: usize = unit.iter().map(Span::width).sum();
+        let used = rows.last().map_or(0, |r| r.iter().map(span_width).sum());
+        let wide: usize = unit.iter().map(span_width).sum();
         match rows.last_mut() {
-            Some(row) if used + sep.width() + wide <= cols => {
+            Some(row) if used + span_width(&sep) + wide <= cols => {
                 row.push(sep.clone());
                 row.extend(unit);
             }

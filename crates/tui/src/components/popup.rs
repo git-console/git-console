@@ -475,7 +475,7 @@ fn flow(
     n: usize,
     room: usize,
 ) -> Option<Vec<Vec<usize>>> {
-    let gap = |i: usize| lines[i].1.is_none() && lines[i].0.width() == 0;
+    let gap = |i: usize| lines[i].1.is_none() && super::text::line_width(&lines[i].0) == 0;
     let mut sections: Vec<Vec<usize>> = vec![Vec::new()];
     for i in 0..lines.len() {
         if gap(i) {

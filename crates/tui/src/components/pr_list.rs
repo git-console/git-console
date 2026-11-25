@@ -1825,7 +1825,8 @@ impl Component for PrListView {
         let banner = self.banner(ctx);
         let filter = self.filter.as_ref().filter(|f| f.shown());
         let status_line = self.status_line(ctx);
-        let has_status = status_line.width() > 0 || (filter.is_none() && ctx.account.is_some());
+        let has_status = super::text::line_width(&status_line) > 0
+            || (filter.is_none() && ctx.account.is_some());
         // A narrow header leaves the account out; it goes at the right end
         // of the last row, if that leaves room (NEX-55).
         let account = |frame: &mut Frame, row: Rect, used: usize| {
@@ -1861,7 +1862,7 @@ impl Component for PrListView {
             account(frame, filter_row, used);
         }
         if has_status {
-            let used = status_line.width();
+            let used = super::text::line_width(&status_line);
             frame.render_widget(status_line, status);
             if filter.is_none() {
                 account(frame, status, used);

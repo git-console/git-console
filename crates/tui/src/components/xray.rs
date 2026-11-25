@@ -2083,7 +2083,7 @@ impl XrayView {
         }
         spans.push(Span::styled(age, t.muted));
         let mut line = Line::from(spans);
-        let used = line.width();
+        let used = super::text::line_width(&line);
         if used + 2 <= cols {
             line.spans.push(Span::styled(
                 format!(" {}", rule.repeat(cols - used - 1)),

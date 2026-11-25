@@ -21,7 +21,7 @@ use ratatui::text::{Line, Span};
 
 use super::completion::{Completer, draw_panel};
 use super::input::{LineInput, Outcome};
-use super::text::{clean, fit, width};
+use super::text::{clean, fit, line_width, span_width, width};
 use crate::theme::Theme;
 
 /// What a key did to the filter.
@@ -427,7 +427,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             let sep = if spans.is_empty() { "  " } else { " · " };
             spans.push(Span::styled(format!("{sep}{c}"), t.warn));
         }
-        let cells: usize = spans.iter().map(Span::width).sum();
+        let cells: usize = spans.iter().map(span_width).sum();
         let [field, note] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(u16::try_from(cells).unwrap_or(0)),
@@ -474,13 +474,13 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         let mut spans = vec![Span::raw(" ")];
         spans.extend(self.chips(t, shown, total));
         // Narrow: the count stays, the words go.
-        if spans.iter().map(Span::width).sum::<usize>() > usize::from(area.width) {
+        if spans.iter().map(span_width).sum::<usize>() > usize::from(area.width) {
             spans.truncate(1);
             spans.extend(self.count_only(t, shown, total));
         }
         spans.push(Span::styled("· esc clears", t.muted));
         let line = Line::from(spans);
-        let used = line.width();
+        let used = line_width(&line);
         frame.render_widget(line, area);
         used
     }

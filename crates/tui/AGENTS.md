@@ -113,8 +113,9 @@ actionable.
   it; a rebuild (after `reshow()`, or a new width) moves `top` to the
   same line (`place_of`), because wrapping changes the row count above
   it. Never measure a whole line on the UI loop: ASCII lines are one
-  cell per byte, a line that fits at two cells per char takes one row,
-  and only long non-ASCII lines are measured, up to `WRAP_ROWS`, at
+  cell per byte, a line of at most `room` bytes takes one row (no text
+  takes more cells than bytes, #688),
+  and only longer non-ASCII lines are measured, up to `WRAP_ROWS`, at
   build, with byte offsets (`Starts`). A 4 MiB line took 2.5 s before.
   Lines around hunks (NEX-206) are `Item::Ctx` rows from the file's
   text at the head (`diff::FileText`: cleaned and coloured in core).
@@ -159,6 +160,14 @@ actionable.
 - Glyphs: the unicode set must stay free of East Asian Ambiguous code
   points (`theme.rs` test). Never guess the width from the locale (k9s
   #1091).
+- Measure text only with `text::width`, `span_width` and `line_width`
+  (#688): the cells ratatui draws, from its own pieces (`pieces`).
+  ratatui's `Span::width` and `Line::width` count with unicode-width
+  (a halfwidth sound mark 0 cells, drawn 1; lam-alef 1, drawn 2), and
+  a `Paragraph` drops what does not fit with no mark; clippy bans both.
+  Cut, pad and wrap by `text::units` (`prefix`, `fit`, `wrap_line`),
+  never char by char, and keep a piece in one span. ratatui draws no
+  piece wider than the row, so `units` gives such a piece char by char.
 - Emoji sequences have no single width: terminals with grapheme
   clustering (Ghostty, WezTerm, iTerm2) draw 👋🏽 in 2 cells, tmux and
   Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`

@@ -24,7 +24,7 @@ use super::checks;
 use super::landed::{ci_label, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
-use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::text::{clean, fit, fit_middle, line_width, span_width, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -597,7 +597,7 @@ impl PrDetailView {
         };
         rows.into_iter()
             .map(|mut row| {
-                let w = row.width();
+                let w = line_width(&row);
                 if w < cols {
                     row.push_span(Span::raw(" ".repeat(cols - w)));
                 }
@@ -3127,10 +3127,10 @@ pub(super) fn wait_span(ms: i64) -> String {
 /// indent. The facts column wraps lines that one column did not
 /// (NEX-294).
 pub(super) fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
-    if line.width() <= cols {
+    if line_width(&line) <= cols {
         return vec![line];
     }
-    let lead_w = line.spans.first().map_or(0, |s| s.width());
+    let lead_w = line.spans.first().map_or(0, span_width);
     if line.spans.len() < 2 || lead_w * 2 >= cols {
         return super::text::wrap_indented(&line, cols);
     }

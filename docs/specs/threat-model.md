@@ -144,6 +144,40 @@ Controls:
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`,
   `odd_spaces_show_as_plain_spaces`.
+- Width (#688): text that ngt measures narrower than the screen draws it
+  loses its end at the row's edge with no mark, so a PR could hide the
+  end of a diff line, and a path could push ngt's own words
+  (`(outdated) resolved`, `hidden (spam)`) off a thread's row. ratatui
+  draws a row piece by piece (a letter with its marks) and stops at the
+  first piece that does not fit; its own `Span::width` and `Line::width`
+  count the text as a whole with unicode-width, which gives a halfwidth
+  sound mark (U+FF9E, U+FF9F) 0 cells where 1 is drawn, and an Arabic
+  lam-alef pair 1 where 2 are drawn. The TUI measures only with
+  `text::width`, `span_width` and `line_width`
+  (`crates/tui/src/components/text.rs`): the sum of ratatui's own
+  pieces and their cells. Every cut, pad and wrap (`fit`, `fit_middle`,
+  `wrap`, `wrap_line`, `visible`, the diff's code rows and its wrap
+  rows) walks `text::units`: those pieces, and the chars of a piece
+  wider than 8 cells or than the row, because ratatui draws no piece
+  wider than the row (one char under 300 sound marks did not show at
+  all). `crates/tui/clippy.toml` bans `Span::width` and `Line::width`.
+  This holds for text that did not go through `clean` too. Tests
+  `width_is_the_cells_ratatui_draws` (a sweep of hostile texts against
+  `Paragraph` and `Buffer::set_stringn`: a ratatui that draws another
+  width fails it), `a_fitted_text_is_drawn_in_its_cells`,
+  `wrapped_rows_are_drawn_whole`,
+  `a_line_with_sound_marks_wraps_and_keeps_its_end`,
+  `a_cut_line_with_sound_marks_says_so_and_scrolls_to_its_end`,
+  `a_char_under_a_run_of_sound_marks_still_shows`,
+  `a_line_counted_as_one_row_is_drawn_in_one_row`,
+  `a_thread_row_keeps_its_words_after_a_path_with_sound_marks`.
+  Limit: ratatui's own `Line` widget (0.30.2), which draws the single
+  rows outside the lists (the header, titles, column heads, status and
+  detail lines), still puts each span after the one before by
+  unicode-width. In such a row a host text with these characters loses
+  its last cells under the next span; the span after it, ngt's own
+  words, shows whole. Rows of host text (lists, the diff, the PR view,
+  logs) draw through `Paragraph`, which has no such gap.
 - A landing's runs (NEX-290): workflow names, job names, a commit's first
   line and a run's raw conclusion reach the runs view, the breadcrumb, the
   header's messages and the job log. All go through `clean` before they

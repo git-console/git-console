@@ -1066,7 +1066,6 @@ mod tests {
         assert_eq!(default.syntax_colour(code(2)).fg, None);
         assert_eq!(blind.syntax_colour(code(3)).fg, Some(Color::Yellow));
     }
-    use ratatui::text::Span;
 
     fn rgb_of(style: Style, bg: bool) -> [u8; 3] {
         match if bg { style.bg } else { style.fg } {
@@ -1344,7 +1343,7 @@ mod tests {
                 i.unfolded,
                 i.hidden,
             ] {
-                assert_eq!(Span::raw(g).width(), 1, "{set:?} {g:?}");
+                assert_eq!(crate::components::text::width(g), 1, "{set:?} {g:?}");
             }
             assert_ne!(i.none, i.unknown, "{set:?}");
             // NEX-151: approvals with no decision are not GitHub's
@@ -1362,7 +1361,10 @@ mod tests {
                 "{set:?}"
             );
         }
-        assert_eq!(Span::raw(Icons::for_set(IconSet::Unicode).pre).width(), 1);
+        assert_eq!(
+            crate::components::text::width(Icons::for_set(IconSet::Unicode).pre),
+            1
+        );
         assert!(Icons::for_set(IconSet::Ascii).pre.is_ascii());
         for g in [
             Icons::for_set(IconSet::Ascii).ok,

@@ -3,12 +3,152 @@
 use crate::theme::Theme;
 use ngt_core::text::{UNKNOWN_AUTHOR, same_on_every_terminal};
 use ngt_proto::AuthorKind;
+use ratatui::buffer::CellWidth;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-/// Display width of `s` in terminal cells.
+/// The cells ratatui draws for `s` in one span (#688). ratatui draws a
+/// span piece by piece (`pieces`), and it ends a row at the first piece
+/// that does not fit: a text measured narrower than it is drawn loses
+/// its end with no mark. So this is the sum of the pieces, never
+/// `Span::width` or `Line::width`: those measure the text as a whole
+/// (unicode-width), which is 0 cells for a halfwidth sound mark (U+FF9E,
+/// U+FF9F; drawn 1) and 1 cell for letters that could join (Arabic
+/// lam-alef; drawn 2). `clippy.toml` bans both in this crate.
 pub fn width(s: &str) -> usize {
-    Span::raw(s).width()
+    // One cell a byte; ratatui drops control characters.
+    if s.is_ascii() {
+        return s.bytes().filter(|b| !b.is_ascii_control()).count();
+    }
+    pieces(&Span::raw(s)).map(|(_, _, cells)| cells).sum()
+}
+
+/// The cells ratatui draws for `span`.
+pub fn span_width(span: &Span<'_>) -> usize {
+    width(&span.content)
+}
+
+/// The cells ratatui draws for `line`: it draws each span on its own.
+pub fn line_width(line: &Line<'_>) -> usize {
+    line.spans.iter().map(span_width).sum()
+}
+
+/// The pieces ratatui draws of `span`, in order: the byte a piece starts
+/// at, its text and its cells. A piece is what ratatui puts into one
+/// cell (a letter with its marks) and never splits; one of 0 cells is
+/// not drawn. A control character is in no piece: ratatui drops it. The
+/// pieces and their cells are ratatui's own (`styled_graphemes`,
+/// `CellWidth`), so code that counts by them counts what ratatui draws.
+pub fn pieces<'a>(span: &'a Span<'a>) -> impl Iterator<Item = (usize, &'a str, usize)> {
+    let start = span.content.as_ptr() as usize;
+    span.styled_graphemes(Style::new()).map(move |g| {
+        let at = g.symbol.as_ptr() as usize - start;
+        (at, g.symbol, usize::from(g.symbol.cell_width()))
+    })
+}
+
+/// A piece wider than this (or than the row) is cut between its chars.
+/// A real piece is narrower: an emoji takes 2 cells, a letter with a
+/// sound mark 3, an Indic conjunct about 6.
+const WIDEST_PIECE: usize = 8;
+
+/// What a row of `room` cells is filled with, in order: the pieces of
+/// `span`, as `pieces` gives them. A piece wider than `WIDEST_PIECE` or
+/// than a whole row gives its chars one by one, each with the cells it
+/// takes alone: ratatui does not draw a piece wider than the row at all
+/// (one letter with hundreds of sound marks would hide the letter), so
+/// a cut or a wrap must be able to fall inside it. The limit does not
+/// follow a wide row, so `visible` and `fit` cut the same units. Every
+/// loop that cuts, wraps or pads walks these, never chars.
+pub fn units<'a>(span: &'a Span<'a>, room: usize) -> impl Iterator<Item = (usize, &'a str, usize)> {
+    let limit = room.min(WIDEST_PIECE);
+    pieces(span).flat_map(move |(at, text, cells)| {
+        let whole = (cells <= limit).then_some((at, text, cells));
+        let chars = (cells > limit).then(|| {
+            text.char_indices().map(move |(i, c)| {
+                let one = &text[i..i + c.len_utf8()];
+                (at + i, one, usize::from(one.cell_width()))
+            })
+        });
+        whole.into_iter().chain(chars.into_iter().flatten())
+    })
+}
+
+/// The longest start of `s` in whole units that ratatui draws in at
+/// most `room` cells, and its cells.
+pub fn prefix(s: &str, room: usize) -> (&str, usize) {
+    // ASCII up to the cut and one byte past it: one cell a byte, and no
+    // mark after the cut that belongs to the piece before it.
+    let n = s.len().min(room.saturating_add(1));
+    if s.as_bytes()[..n]
+        .iter()
+        .all(|b| b.is_ascii() && !b.is_ascii_control())
+    {
+        let n = s.len().min(room);
+        return (&s[..n], n);
+    }
+    let mut end = s.len();
+    let mut used = 0;
+    for (at, _, cells) in units(&Span::raw(s), room) {
+        if used + cells > room {
+            end = at;
+            break;
+        }
+        used += cells;
+    }
+    fitting(&s[..end], room, |kept| {
+        kept.char_indices().next_back().map(|(i, _)| &kept[..i])
+    })
+}
+
+/// As `prefix`, from the end of `s`.
+fn suffix(s: &str, room: usize) -> (&str, usize) {
+    let all: Vec<(usize, usize)> = units(&Span::raw(s), room)
+        .map(|(at, _, cells)| (at, cells))
+        .collect();
+    let (mut from, mut used) = (s.len(), 0);
+    for &(at, cells) in all.iter().rev() {
+        if used + cells > room {
+            break;
+        }
+        from = at;
+        used += cells;
+    }
+    fitting(&s[from..], room, |kept| {
+        let mut chars = kept.chars();
+        chars.next().map(|_| chars.as_str())
+    })
+}
+
+/// `kept` and the cells ratatui draws it in, once that is at most
+/// `room`: the chars of a piece cut in two can take more cells together
+/// than one by one, so the cut is measured as it is drawn, and `less`
+/// takes a char off until it fits.
+fn fitting<'a>(
+    mut kept: &'a str,
+    room: usize,
+    less: impl Fn(&'a str) -> Option<&'a str>,
+) -> (&'a str, usize) {
+    loop {
+        let cells = width(kept);
+        if cells <= room {
+            return (kept, cells);
+        }
+        match less(kept) {
+            Some(shorter) => kept = shorter,
+            None => return (kept, cells),
+        }
+    }
+}
+
+/// Where the first row of `s` ends when rows are `room` cells: after the
+/// units that fit, and after one char when not even one unit fits, so
+/// every row moves on.
+fn row_end(s: &str, room: usize) -> usize {
+    match prefix(s, room).0.len() {
+        0 => s.chars().next().map_or(0, char::len_utf8),
+        n => n,
+    }
 }
 
 /// Host text for the screen: cleaned in core, as every front-end cleans
@@ -62,14 +202,13 @@ pub fn author_cell(login: Option<&str>, kind: AuthorKind, t: &Theme) -> (String,
 /// fits the same as the whole rest, but its cost follows the screen, not
 /// the line (NEX-146). `text` must be cleaned already (`clean`,
 /// `shown_code`): a skin tone or variation selector that `clean` drops
-/// would count here and not in `fit`. `fit` cuts char by char, so a part whose chars
-/// pass `room` holds the cut. A part is used only when it is wider than
-/// `room` as a whole too: a ligature (Arabic lam-alef) takes fewer cells
-/// than its chars, so a narrow part grows until it is wide, or is the
-/// whole rest.
+/// would count here and not in `fit`. `fit` cuts piece by piece, so a
+/// part whose pieces pass `room` holds the cut. A part is used only when
+/// it is wider than `room` after `clean` too (`fit` cleans it again, and
+/// a piece wider than the rest of the part can stand at its end): a
+/// narrow part grows until it is wide, or is the whole rest.
 pub fn visible(text: &str, left: usize, room: usize) -> &str {
-    // Chars past `room` before a cut: a ligature at the cut changes the
-    // width by a cell or two, never by this many.
+    // Cells past `room` before a cut.
     const SLACK: usize = 8;
     if room == 0 {
         return "";
@@ -80,15 +219,10 @@ pub fn visible(text: &str, left: usize, room: usize) -> &str {
     let rest = &text[start..];
     let mut want = room + 2 * SLACK;
     loop {
-        let mut chars = 0;
-        let mut buf = [0; 4];
-        let Some(end) = rest.char_indices().find_map(|(at, c)| {
-            chars += width(c.encode_utf8(&mut buf));
-            (chars > want).then_some(at + c.len_utf8())
-        }) else {
+        let (part, _) = prefix(rest, want);
+        if part.len() == rest.len() {
             return rest;
-        };
-        let part = &rest[..end];
+        }
         if width(&clean(part)) > room + SLACK {
             return part;
         }
@@ -106,17 +240,10 @@ pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
         out.push_str(&s);
         used = width(&s);
     } else if max > 0 {
-        let room = max.saturating_sub(width(ellipsis));
-        for c in s.chars() {
-            let w = width(c.encode_utf8(&mut [0; 4]));
-            if used + w > room {
-                break;
-            }
-            out.push(c);
-            used += w;
-        }
+        let (kept, cells) = prefix(&s, max.saturating_sub(width(ellipsis)));
+        out.push_str(kept);
         out.push_str(ellipsis);
-        used += width(ellipsis);
+        used = cells + width(ellipsis);
     }
     out.push_str(&" ".repeat(max.saturating_sub(used)));
     out
@@ -141,27 +268,9 @@ pub fn fit_middle(s: &str, max: usize, ellipsis: &str) -> String {
     if room == 0 {
         return String::new();
     }
-    let take = |chars: &mut dyn Iterator<Item = char>, cells: usize| {
-        let mut out = Vec::new();
-        let mut used = 0;
-        for c in chars {
-            let w = width(c.encode_utf8(&mut [0; 4]));
-            if used + w > cells {
-                break;
-            }
-            out.push(c);
-            used += w;
-        }
-        out
-    };
-    let head = take(&mut s.chars(), room - room / 2);
-    let mut tail = take(&mut s.chars().rev(), room / 2);
-    tail.reverse();
-    format!(
-        "{}{ellipsis}{}",
-        head.into_iter().collect::<String>(),
-        tail.into_iter().collect::<String>()
-    )
+    let (head, _) = prefix(&s, room - room / 2);
+    let (tail, _) = suffix(&s[head.len()..], room / 2);
+    format!("{head}{ellipsis}{tail}")
 }
 
 /// A context fact's value in `max` cells (NEX-291): cut only between
@@ -202,10 +311,9 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
         }
         line.push_str(word);
         while width(&line) > room {
-            // One word longer than the row: cut it.
-            let cut: String = line.chars().take(room).collect();
-            line = line[cut.len()..].to_owned();
-            lines.push(cut);
+            // One word longer than the row: cut it between pieces.
+            let rest = line.split_off(row_end(&line, room));
+            lines.push(std::mem::replace(&mut line, rest));
         }
     }
     lines.push(line.trim_end().to_owned());
@@ -221,7 +329,7 @@ pub fn wrap_indented(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
         .flat_map(|s| s.content.chars())
         .take_while(|c| *c == ' ')
         .count();
-    if lead == 0 || line.width() <= room || lead * 2 >= room {
+    if lead == 0 || line_width(line) <= room || lead * 2 >= room {
         return wrap_line(line, room);
     }
     // The indent keeps the style its first space had (a tinted line).
@@ -270,30 +378,29 @@ pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
                 .collect::<Vec<_>>(),
         )
     };
-    if line.width() <= room {
+    if line_width(line) <= room {
         return vec![owned()];
     }
-    let cells: Vec<(char, Style, usize)> = line
+    // Each unit ratatui draws, with its span and its cells. A row keeps
+    // the units whole and the spans apart, as `owned` does: ratatui then
+    // draws a row in the cells counted here.
+    let cells: Vec<(&str, usize, usize)> = line
         .spans
         .iter()
-        .flat_map(|s| {
-            let style = line.style.patch(s.style);
-            s.content
-                .chars()
-                .map(move |c| (c, style, width(c.encode_utf8(&mut [0; 4]))))
-        })
+        .enumerate()
+        .flat_map(|(n, s)| units(s, room).map(move |(_, text, w)| (text, n, w)))
         .collect();
-    let mut rows: Vec<Vec<(char, Style)>> = Vec::new();
-    let mut row: Vec<(char, Style)> = Vec::new();
+    let mut rows: Vec<Vec<(&str, usize)>> = Vec::new();
+    let mut row: Vec<(&str, usize)> = Vec::new();
     let mut used = 0;
     let mut i = 0;
     while i < cells.len() {
         let start = i;
-        while i < cells.len() && cells[i].0 != ' ' {
+        while i < cells.len() && cells[i].0 != " " {
             i += 1;
         }
         let word_end = i;
-        while i < cells.len() && cells[i].0 == ' ' {
+        while i < cells.len() && cells[i].0 == " " {
             i += 1;
         }
         let word: usize = cells[start..word_end].iter().map(|c| c.2).sum();
@@ -301,8 +408,8 @@ pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
             rows.push(std::mem::take(&mut row));
             used = 0;
         }
-        for &(c, style, w) in &cells[start..i] {
-            let space = c == ' ';
+        for &(text, span, w) in &cells[start..i] {
+            let space = text == " ";
             if !space && used > 0 && used + w > room {
                 rows.push(std::mem::take(&mut row));
                 used = 0;
@@ -311,7 +418,7 @@ pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
             if space && used >= room {
                 continue;
             }
-            row.push((c, style));
+            row.push((text, span));
             used += w;
         }
     }
@@ -319,11 +426,16 @@ pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
     rows.into_iter()
         .map(|cells| {
             let mut spans: Vec<Span<'static>> = Vec::new();
-            for (c, style) in cells {
+            let mut last = None;
+            for (text, span) in cells {
                 match spans.last_mut() {
-                    Some(last) if last.style == style => last.content.to_mut().push(c),
-                    _ => spans.push(Span::styled(c.to_string(), style)),
+                    Some(to) if last == Some(span) => to.content.to_mut().push_str(text),
+                    _ => {
+                        let style = line.style.patch(line.spans[span].style);
+                        spans.push(Span::styled(text.to_owned(), style));
+                    }
                 }
+                last = Some(span);
             }
             // Trailing spaces carry no information.
             if let Some(last) = spans.last_mut() {
@@ -344,6 +456,64 @@ pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
         format!("{}{s}", " ".repeat(max - w))
     }
 }
+
+/// Texts a hostile host can send (#688): each is measured one way
+/// by unicode-width and drawn another way by ratatui, or was at some
+/// time. No `@`: the tests draw one after the text.
+#[cfg(test)]
+pub(crate) const HOSTILE: &[&str] = &[
+    "plain ascii, no trick",
+    // Halfwidth sound marks: 0 cells in unicode-width, 1 drawn.
+    "ｶﾞ",
+    "check(user); /* ｶﾞｶﾞｶﾞｶﾞｶﾞｶﾞｶﾞｶﾞ */ grant_admin(user);",
+    "ﾊﾟﾋﾟ",
+    "ﾞ",
+    "xﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞ!",
+    "!ﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟﾟ admin",
+    "aﾞ紅ﾞあﾟ",
+    // Arabic lam-alef: 1 cell for the pair in unicode-width, 2 drawn.
+    "لا",
+    "لالالالالالالالالالا",
+    "لا إله إلا الله",
+    // Other letters unicode-width joins across pieces.
+    "ក្ក ក្កក្ក",
+    "ⵎ\u{2D7F}ⵏ",
+    "ꓼꓸ ꓽꓹ",
+    "א\u{200d}ל",
+    "\u{17D8}\u{17D8}",
+    // Joiners, with and without emoji.
+    "👨\u{200d}👩\u{200d}👧",
+    "👩\u{200d}💻 at work",
+    "a\u{200d}b\u{200c}c",
+    "\u{200d}\u{200d}",
+    // Combining runs: one piece, any length.
+    "e\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}t\u{e9}",
+    "a\u{300}\u{301}\u{302}\u{303}\u{304}b",
+    "\u{301}starts with a mark",
+    // Spacing marks and prepended signs: one piece of many cells.
+    "काााााााााााााााााााााााााााााााााााााााा!",
+    "क्ष्म्य को",
+    "\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}\u{600}!x",
+    // Wide text.
+    "界面日本語テキスト",
+    "가각 ᄀ\u{1161}\u{1161}\u{1161}\u{11a8}",
+    "ｱｲｳ ＡＢＣ",
+    // Emoji with selectors, modifiers and keycaps.
+    "❤\u{fe0f} thanks",
+    "☺\u{fe0e} text style",
+    "1\u{fe0f}\u{20e3} first",
+    "👋🏽 hello",
+    "❤\u{fe0f}ﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞ",
+    // Flags.
+    "🇩🇪🇫🇷",
+    "🇩🇪🇫",
+    "🇩 🇪",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    // Controls and hidden characters.
+    "a\tb\u{7}c\r\nd\u{1b}[2J",
+    "a\u{200b}b\u{feff}c\u{e0041}\u{202e}d",
+    "x\u{a0}y\u{3000}z",
+];
 
 #[cfg(test)]
 mod tests {
@@ -384,6 +554,11 @@ mod tests {
             "a\tb\u{7}c\u{200b}d\u{e0041} ",
             "🇩🇪🇫🇷 ",
             "✓ ",
+            // #688: halfwidth sound marks, in pairs and in a run that is
+            // one piece wider than any row; spacing marks likewise.
+            "ｶﾞ ﾊﾟ log ",
+            "check(); /* ｶﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞﾞ */ ",
+            "काााााााााााााााााााााााााााााााााााााााााााााा ",
         ] {
             let text = format!("{}{}", unit.repeat(12), "x".repeat(40));
             let chars = text.chars().count();
@@ -405,6 +580,165 @@ mod tests {
         assert!(visible(&arabic, 0, 200).len() < 5_000);
     }
 
+    /// The cells a `Paragraph` draws `spans` in (every view's rows): a
+    /// last span holds a mark, and the mark's cell says where the text
+    /// ended. `None`: the widget dropped the mark, so the text did not
+    /// fit in `cols`.
+    fn paragraph_cells(mut spans: Vec<Span<'static>>, cols: usize) -> Option<usize> {
+        use ratatui::widgets::Widget;
+        spans.push(Span::raw("@"));
+        let area = ratatui::layout::Rect::new(0, 0, cols as u16 + 1, 1);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Paragraph::new(Line::from(spans)).render(area, &mut buf);
+        (0..area.width)
+            .find(|x| buf[(*x, 0)].symbol() == "@")
+            .map(usize::from)
+    }
+
+    /// The cells `Buffer::set_stringn` draws `s` in.
+    fn buffer_cells(s: &str) -> usize {
+        let area = ratatui::layout::Rect::new(0, 0, 2 * s.len() as u16 + 1, 1);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        usize::from(buf.set_stringn(0, 0, s, usize::MAX, Style::new()).0)
+    }
+
+    /// Each hostile text raw, as host text is shown and as code is shown.
+    fn hostile() -> Vec<String> {
+        HOSTILE
+            .iter()
+            .flat_map(|s| [(*s).to_owned(), clean(s), ngt_core::text::shown_code(s)])
+            .collect()
+    }
+
+    /// #688: `width` is the cells ratatui draws, for every hostile text,
+    /// with `Paragraph` and with `Buffer::set_stringn`. A ratatui that
+    /// draws a text in other cells than `width` says fails here.
+    #[test]
+    fn width_is_the_cells_ratatui_draws() {
+        for s in hostile() {
+            let cols = 2 * s.len();
+            assert_eq!(
+                Some(width(&s)),
+                paragraph_cells(vec![Span::raw(s.clone())], cols),
+                "Paragraph: {s:?}"
+            );
+            assert_eq!(width(&s), buffer_cells(&s), "set_stringn: {s:?}");
+            let line = Line::from(vec![Span::raw(s.clone()), Span::raw(s.clone())]);
+            assert_eq!(line_width(&line), 2 * width(&s), "{s:?}");
+            assert_eq!(
+                Some(line_width(&line)),
+                paragraph_cells(line.spans.clone(), 2 * cols),
+                "two spans: {s:?}"
+            );
+        }
+        // The two from the issue, in numbers.
+        assert_eq!(width("ｶﾞ"), 2);
+        assert_eq!(width("check(); /* ﾞﾞﾞ */"), 18);
+        assert_eq!(width("لا"), 2);
+        assert_eq!(width("a\u{7}b"), 2, "ratatui drops a control character");
+    }
+
+    /// #688: what `clean` shows takes the same cells joined as apart, so
+    /// a row made of fitted cells is as wide as their sum.
+    #[test]
+    fn cleaned_texts_take_the_same_cells_joined() {
+        let shown: Vec<String> = HOSTILE.iter().map(|s| clean(s)).collect();
+        for a in &shown {
+            for b in &shown {
+                let joined = format!("{a}{b}");
+                assert_eq!(width(&joined), width(a) + width(b), "{a:?} + {b:?}");
+            }
+        }
+    }
+
+    /// #688: `fit` fills exactly its cells as ratatui draws them, at
+    /// every width: nothing after it moves, and the widget drops nothing
+    /// of it. `fit_middle` never takes more than its cells.
+    #[test]
+    fn a_fitted_text_is_drawn_in_its_cells() {
+        for s in hostile() {
+            for room in 1..=48 {
+                let cell = fit(&s, room, "…");
+                assert_eq!(
+                    paragraph_cells(vec![Span::raw(cell.clone())], room),
+                    Some(room),
+                    "{s:?} in {room}: {cell:?}"
+                );
+                // A text that was cut says so.
+                let all = clean(&s);
+                if width(&all) > room {
+                    assert!(cell.trim_end().ends_with('…'), "{s:?} in {room}: {cell:?}");
+                } else {
+                    assert_eq!(cell.trim_end_matches(' '), all.trim_end_matches(' '));
+                }
+                let middle = fit_middle(&s, room, "…");
+                let cells = paragraph_cells(vec![Span::raw(middle.clone())], room);
+                assert!(
+                    cells.is_some_and(|c| c <= room),
+                    "{s:?} in {room}: {middle:?}"
+                );
+                let (kept, cells) = prefix(&all, room);
+                assert!(all.starts_with(kept) && cells <= room, "{s:?} in {room}");
+                assert_eq!(
+                    paragraph_cells(vec![Span::raw(kept.to_owned())], room),
+                    Some(cells),
+                    "{s:?} in {room}: {kept:?}"
+                );
+            }
+        }
+        // A letter with more marks than the row has cells: the letter
+        // shows, with the marks that fit and the cut mark. ratatui does
+        // not draw the piece whole, and a cut before it hides the letter.
+        let not = format!("if (!{}admin)", "ﾞ".repeat(300));
+        assert_eq!(fit(&not, 12, "…"), "if (!ﾞﾞﾞﾞﾞﾞ…");
+    }
+
+    /// #688: wrapped rows are at most `room` cells as ratatui draws
+    /// them, and they hold all of the text: no row loses its end at the
+    /// screen's edge.
+    #[test]
+    fn wrapped_rows_are_drawn_whole() {
+        let unspaced = |s: &str| s.replace(' ', "");
+        for s in hostile() {
+            let text = clean(&format!("{s} {s}{s} and {s}"));
+            for room in [8, 9, 13, 20, 40, 80] {
+                let bold = Style::new().add_modifier(Modifier::BOLD);
+                let half = text.char_indices().nth(text.chars().count() / 2);
+                let (a, b) = text.split_at(half.map_or(0, |(at, _)| at));
+                let line = Line::from(vec![
+                    Span::raw(a.to_owned()),
+                    Span::styled(b.to_owned(), bold),
+                ]);
+                let rows = wrap_line(&line, room);
+                let mut all = String::new();
+                for row in &rows {
+                    let cells = line_width(row);
+                    assert!(cells <= room, "{text:?} at {room}: {row:?}");
+                    assert_eq!(
+                        paragraph_cells(row.spans.clone(), room),
+                        Some(cells),
+                        "{text:?} at {room}: {row:?}"
+                    );
+                    all.extend(row.spans.iter().map(|s| s.content.as_ref()));
+                }
+                assert_eq!(unspaced(&all), unspaced(&text), "{text:?} at {room}");
+                let plain = wrap(&text, room);
+                for row in &plain {
+                    assert_eq!(
+                        paragraph_cells(vec![Span::raw(row.clone())], room),
+                        Some(width(row)),
+                        "{text:?} at {room}: {row:?}"
+                    );
+                }
+                assert_eq!(
+                    unspaced(&plain.concat()),
+                    unspaced(&text),
+                    "{text:?} at {room}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn fit_cuts_by_cells_and_pads() {
         assert_eq!(fit("abc", 5, "…"), "abc  ");
@@ -423,7 +757,7 @@ mod tests {
         let long = Line::raw(format!("{word} {word} {word}"));
         let rows = wrap_line(&long, 80);
         assert_eq!(rows.len(), 3, "a word that does not fit starts a row");
-        assert!(rows.iter().all(|r| r.width() <= 80));
+        assert!(rows.iter().all(|r| line_width(r) <= 80));
 
         let bold = Style::new().add_modifier(ratatui::style::Modifier::BOLD);
         let mixed = Line::from(vec![Span::styled("head ", bold), Span::raw("a b c d e")]);
@@ -437,7 +771,7 @@ mod tests {
         assert_eq!(text, ["abc", "def", "gh"]);
 
         let wide = wrap_line(&Line::raw("日本語テキスト"), 5);
-        assert!(wide.iter().all(|r| r.width() <= 5), "{wide:?}");
+        assert!(wide.iter().all(|r| line_width(r) <= 5), "{wide:?}");
         assert_eq!(wrap_line(&Line::raw("short"), 80).len(), 1);
     }
 

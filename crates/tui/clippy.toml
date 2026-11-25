@@ -15,6 +15,8 @@ disallowed-methods = [
     { path = "std::process::Command::new", reason = "a child process blocks the render thread; core runs it on a worker" },
     { path = "std::thread::sleep", reason = "sleeping stops the render thread; use a timer event" },
     { path = "std::sync::Mutex::lock", reason = "waiting on a lock can stall a frame; post an event instead" },
+    { path = "ratatui::text::Span::width", reason = "unicode-width's count, not the cells ratatui draws; use text::span_width (#688)" },
+    { path = "ratatui::text::Line::width", reason = "unicode-width's count, not the cells ratatui draws; use text::line_width (#688)" },
     { path = "crossterm::terminal::supports_keyboard_enhancement", reason = "waits 2 s when the terminal does not answer; use terminal::send_probe and read_probe (NEX-78)" },
 ]
 

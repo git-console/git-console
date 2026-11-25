@@ -9,7 +9,7 @@ use ngt_core::checks::{Outcome, raw};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::text::{clean, fit, fit_middle, width};
+use super::text::{clean, fit, fit_middle, line_width, width};
 use crate::format::ago;
 use crate::theme::Theme;
 
@@ -384,7 +384,7 @@ fn row(
         return vec![row];
     }
     let after = after.join(" · ");
-    if row.width() + 2 + width(&after) <= w.cols {
+    if line_width(&row) + 2 + width(&after) <= w.cols {
         row.push_span(Span::styled(format!("  {after}"), t.muted));
         return vec![row];
     }
