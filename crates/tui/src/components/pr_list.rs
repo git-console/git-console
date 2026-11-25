@@ -1977,7 +1977,10 @@ impl Component for PrListView {
                     width: w as u16,
                     ..row
                 };
-                frame.render_widget(Line::styled(label, t.muted), at);
+                frame.render_widget(
+                    crate::components::text::Row(Line::styled(label, t.muted)),
+                    at,
+                );
             }
         };
         let [title, banner_area, body, status, filter_row] = Layout::vertical([
@@ -1988,9 +1991,12 @@ impl Component for PrListView {
             Constraint::Length(u16::from(filter.is_some())),
         ])
         .areas(area);
-        frame.render_widget(self.title_line(ctx, title.width), title);
+        frame.render_widget(
+            crate::components::text::Row(self.title_line(ctx, title.width)),
+            title,
+        );
         if let Some(line) = banner {
-            frame.render_widget(line, banner_area);
+            frame.render_widget(crate::components::text::Row(line), banner_area);
         }
         // `/` at the bottom, as in every view (doc 73, rule 9): what it
         // hides is always counted.
@@ -2001,7 +2007,7 @@ impl Component for PrListView {
         }
         if has_status {
             let used = super::text::line_width(&status_line);
-            frame.render_widget(status_line, status);
+            frame.render_widget(crate::components::text::Row(status_line), status);
             if filter.is_none() {
                 account(frame, status, used);
             }
@@ -2064,7 +2070,7 @@ impl Component for PrListView {
         ])
         .areas(body);
         if let Some(line) = outside {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         let view = self
             .viewport
@@ -2108,7 +2114,10 @@ impl Component for PrListView {
                 header.push(' ');
             }
         }
-        frame.render_widget(Line::styled(header, t.faint), head);
+        frame.render_widget(
+            crate::components::text::Row(Line::styled(header, t.faint)),
+            head,
+        );
         let marks = self
             .filter
             .as_ref()

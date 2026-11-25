@@ -1532,7 +1532,7 @@ impl XrayView {
             ));
         }
         spans.push(Span::styled("· esc clears", t.muted));
-        frame.render_widget(Line::from(spans), area);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), area);
     }
 
     fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Picker) {

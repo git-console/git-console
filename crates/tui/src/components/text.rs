@@ -615,6 +615,31 @@ pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
     }
 }
 
+/// One row of spans, placed as ratatui draws them (#732). ratatui's own
+/// `Line` widget puts each span after the one before by unicode-width's
+/// count, not by the cells it drew: after host text with halfwidth sound
+/// marks or lam-alef, the next span covered its last cells. A
+/// `Paragraph` places the row piece by piece, as `text::width` counts.
+/// Draw a single row with this, never with a bare `Line`.
+pub(crate) struct Row<'a>(pub Line<'a>);
+
+impl ratatui::widgets::Widget for Row<'_> {
+    fn render(self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        // As the `Line` widget: one row, and nothing at all for no text.
+        if self.0.spans.iter().all(|s| s.content.is_empty()) {
+            return;
+        }
+        let area = ratatui::layout::Rect {
+            height: area.height.min(1),
+            ..area
+        };
+        let style = self.0.style;
+        ratatui::widgets::Paragraph::new(self.0)
+            .style(style)
+            .render(area, buf);
+    }
+}
+
 /// Texts a hostile host can send (#688): each is measured one way
 /// by unicode-width and drawn another way by ratatui, or was at some
 /// time. No `@`: the tests draw one after the text.
@@ -926,6 +951,58 @@ mod tests {
         // not draw the piece whole, and a cut before it hides the letter.
         let not = format!("if (!{}admin)", "ﾞ".repeat(300));
         assert_eq!(fit(&not, 12, "…"), "if (!ﾞﾞﾞﾞﾞﾞ…");
+    }
+
+    /// #732: a row of host text and then ngt's own words shows every
+    /// cell of the words, and the host text up to them, for each hostile
+    /// text, at each alignment. ratatui's `Line` widget covers the host
+    /// text's last cells with the words for some of them.
+    #[test]
+    fn a_row_after_host_text_shows_all_of_its_words() {
+        use ratatui::layout::{Alignment, Rect};
+        use ratatui::widgets::Widget;
+        let draw = |line: Line<'static>, row: bool| -> String {
+            let area = Rect::new(0, 0, 200, 1);
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            if row {
+                Row(line).render(area, &mut buf);
+            } else {
+                line.render(area, &mut buf);
+            }
+            // As the terminal shows it: a symbol of two cells hides the
+            // cell after it (`Buffer::diff`).
+            let mut shown = String::new();
+            let mut x = 0;
+            while x < area.width {
+                let symbol = buf[(x, 0)].symbol();
+                shown.push_str(symbol);
+                x += symbol.cell_width().max(1);
+            }
+            shown
+        };
+        let words = " · 3 checks failing @";
+        let mut lost = 0;
+        for s in hostile() {
+            for align in [Alignment::Left, Alignment::Center, Alignment::Right] {
+                let line = Line::from(vec![
+                    Span::raw("title "),
+                    Span::raw(s.clone()),
+                    Span::styled(words, Style::new().add_modifier(Modifier::BOLD)),
+                ])
+                .alignment(align);
+                // The host text's pieces that take a cell, then the words.
+                let host: String = pieces(&Span::raw(s.as_str()))
+                    .filter(|(_, _, cells)| *cells > 0)
+                    .map(|(_, piece, _)| piece)
+                    .collect();
+                let whole = format!("title {host}{words}");
+                let shown = draw(line.clone(), true);
+                assert!(shown.contains(&whole), "{s:?} {align:?}: {shown:?}");
+                lost += usize::from(!draw(line, false).contains(&whole));
+            }
+        }
+        // The case the row is for: without it these lose cells.
+        assert!(lost > 0);
     }
 
     /// #688: wrapped rows are at most `room` cells as ratatui draws

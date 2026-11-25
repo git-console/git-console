@@ -1162,11 +1162,14 @@ impl Component for SearchView {
             self.input.render(frame, query, prefix, Style::new());
         } else {
             frame.render_widget(
-                Line::from(vec![prefix, Span::raw(clean(self.input.value()))]),
+                crate::components::text::Row(Line::from(vec![
+                    prefix,
+                    Span::raw(clean(self.input.value())),
+                ])),
                 query,
             );
         }
-        frame.render_widget(self.status(ctx), status);
+        frame.render_widget(crate::components::text::Row(self.status(ctx)), status);
         // The preview of the chosen hit (founder, 2026-11-05).
         let body = match self.chosen() {
             Some(item) if self.pane.on() => self.pane.render(
@@ -1185,7 +1188,7 @@ impl Component for SearchView {
         ])
         .areas(body);
         if let Some(line) = outside {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         let cols = usize::from(body.width.max(1));
         let len = self.len();
@@ -1194,7 +1197,7 @@ impl Component for SearchView {
         let body = if len > 0 {
             let [heads, body] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-            frame.render_widget(c.heads(t), heads);
+            frame.render_widget(crate::components::text::Row(c.heads(t)), heads);
             body
         } else {
             body

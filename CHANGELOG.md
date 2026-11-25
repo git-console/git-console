@@ -3751,6 +3751,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Host text with halfwidth sound marks or lam-alef no longer loses its
+  last cells in a single row (#732): the header, titles, column heads,
+  the status line and detail lines are placed as ratatui draws them, and
+  a popup's title shows whole.
 - An error that holds GitHub's text says so (#690). The JSON error of
   the CLI and of `ngt mcp` has `"untrusted_fields": ["message"]` for
   `host`, `host_refused` and a `not_found` in GitHub's words: a

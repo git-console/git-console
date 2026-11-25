@@ -5784,7 +5784,10 @@ impl DiffView {
             return;
         };
         if d.files().is_empty() {
-            frame.render_widget(Line::styled("   No changed files.", ctx.theme.muted), area);
+            frame.render_widget(
+                crate::components::text::Row(Line::styled("   No changed files.", ctx.theme.muted)),
+                area,
+            );
             return;
         }
         let full = usize::from(area.width);
@@ -6113,7 +6116,10 @@ impl DiffView {
                 Layout::horizontal([Constraint::Fill(1), Constraint::Length(w)]).areas(head);
             p.filter
                 .render_input(frame, input, Span::styled(" /", t.key));
-            frame.render_widget(Line::styled(count, t.muted), right);
+            frame.render_widget(
+                crate::components::text::Row(Line::styled(count, t.muted)),
+                right,
+            );
             rest
         } else {
             let [head, rest] =
@@ -8078,9 +8084,15 @@ impl Component for DiffView {
                     ctx.theme,
                     &ngt_core::complete::Values::default(),
                 );
-                frame.render_widget(Line::styled(count, ctx.theme.warn), right);
+                frame.render_widget(
+                    crate::components::text::Row(Line::styled(count, ctx.theme.warn)),
+                    right,
+                );
             }
-            None => frame.render_widget(self.header_line(ctx, usize::from(head.width), pane), head),
+            None => frame.render_widget(
+                crate::components::text::Row(self.header_line(ctx, usize::from(head.width), pane)),
+                head,
+            ),
         }
         if let Some(menu) = &self.menu {
             self.render_menu(frame, body, ctx, menu);

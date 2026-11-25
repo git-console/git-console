@@ -2765,9 +2765,12 @@ impl Component for ActivityView {
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         if self.tab == BY_PR {
-            frame.render_widget(Self::group_heads(gw, t), heads);
+            frame.render_widget(
+                crate::components::text::Row(Self::group_heads(gw, t)),
+                heads,
+            );
         } else {
-            frame.render_widget(Self::heads(w, t), heads);
+            frame.render_widget(crate::components::text::Row(Self::heads(w, t)), heads);
         }
         let height = usize::from(body.height);
         // The page can be smaller than when the cursor last moved: the

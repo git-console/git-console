@@ -440,7 +440,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             .map(|g| Span::styled(clean(&g), t.muted));
         self.input
             .render_with_ghost(frame, field, Span::styled(" /", t.key), Style::new(), ghost);
-        frame.render_widget(Line::from(spans), note);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), note);
     }
 
     /// `/… (12 of 347) `: the count alone, where the words do not fit.
@@ -481,7 +481,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         spans.push(Span::styled("· esc clears", t.muted));
         let line = Line::from(spans);
         let used = line_width(&line);
-        frame.render_widget(line, area);
+        frame.render_widget(crate::components::text::Row(line), area);
         used
     }
 
@@ -495,7 +495,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         // The count is the last one.
         spans.pop();
         spans.push(Span::styled(" · esc clears", t.muted));
-        frame.render_widget(Line::from(spans), area);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), area);
     }
 
     /// The values offered for the token at the cursor, in a popup at the

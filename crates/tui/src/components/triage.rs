@@ -2694,7 +2694,7 @@ impl TriageTab {
         let one_repo = q.triaged() == 1;
         let whole = list.width == area.width;
         let c = Columns::of(list.width, whole, one_repo, self.widest);
-        frame.render_widget(header_line(&c, t), head);
+        frame.render_widget(crate::components::text::Row(header_line(&c, t)), head);
         let lines: Vec<Line<'static>> = view
             .range()
             .map(|i| self.slot_line(self.slots[i], q, &c, ctx))

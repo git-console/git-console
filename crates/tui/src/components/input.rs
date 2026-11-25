@@ -229,7 +229,7 @@ impl LineInput {
             let text = fitted.trim_end().to_owned();
             spans.push(Span::styled(text, ghost.style));
         }
-        frame.render_widget(Line::from(spans), area);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), area);
         let x = prefix_cells + self.inner.visual_cursor().saturating_sub(scroll);
         frame.set_cursor_position(Position::new(
             area.x

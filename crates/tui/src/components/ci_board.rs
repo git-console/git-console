@@ -1889,7 +1889,7 @@ impl Component for CiBoardView {
         let body = if self.board.is_some() && self.rows.iter().any(|r| r.item()) {
             let [heads, body] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-            frame.render_widget(c.heads(ctx.theme), heads);
+            frame.render_widget(crate::components::text::Row(c.heads(ctx.theme)), heads);
             body
         } else {
             body

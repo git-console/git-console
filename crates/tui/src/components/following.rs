@@ -666,7 +666,7 @@ impl Following {
         ])
         .areas(body);
         if let Some(line) = outside {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         let body = match self.chosen() {
             Some(row) if pane.on() => pane.render(
@@ -681,7 +681,7 @@ impl Following {
         let c = Columns::of(self.widest(ctx.now_ms, t), usize::from(body.width.max(1)));
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(c.heads(t), heads);
+        frame.render_widget(crate::components::text::Row(c.heads(t)), heads);
         let height = usize::from(body.height).max(1);
         let kind = |i: usize| self.layout[i].kind();
         let window = (self.list).window(height, self.layout.len(), kind, |_| 1);

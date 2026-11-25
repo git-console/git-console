@@ -3049,7 +3049,7 @@ impl Component for NextView {
         ])
         .areas(body);
         if let Some(line) = outside {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         // The preview of the chosen row (founder, 2026-11-05); an issue
         // row's top block alone (NEX-426).
@@ -3074,7 +3074,7 @@ impl Component for NextView {
         let c = Columns::new(cols, &self.widest, ctx.now_ms);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(Self::heads(c, t), heads);
+        frame.render_widget(crate::components::text::Row(Self::heads(c, t)), heads);
         let height = usize::from(body.height).max(1);
         let window = self
             .list

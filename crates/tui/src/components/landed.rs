@@ -2691,7 +2691,7 @@ impl LandedView {
                 Span::styled("1", t.key),
                 Span::styled(" shows all", t.muted),
             ]);
-            frame.render_widget(line, area);
+            frame.render_widget(crate::components::text::Row(line), area);
             return;
         }
         let cols = usize::from(area.width);
@@ -2706,9 +2706,9 @@ impl LandedView {
             Constraint::Length(u16::from(not_here.is_some())),
         ])
         .areas(area);
-        frame.render_widget(health::heads(&c, t), head);
+        frame.render_widget(crate::components::text::Row(health::heads(&c, t)), head);
         if let Some(line) = not_here {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         let outside = super::outside_scope(&self.scope, &[(feed.outside, "repo", "repos")]);
         let legend = health::legend(checks, feed.since_ms, self.unsettled, outside, t);
@@ -3456,7 +3456,10 @@ impl Component for LandedView {
             Layout::vertical([Constraint::Length(u16::from(tabs)), Constraint::Fill(1)])
                 .areas(body);
         if tabs {
-            frame.render_widget(self.tab_line(ctx, cols), tab_row);
+            frame.render_widget(
+                crate::components::text::Row(self.tab_line(ctx, cols)),
+                tab_row,
+            );
         }
         if tabs && self.on_health() {
             self.render_health(frame, body, feed, ctx);
@@ -3520,7 +3523,7 @@ impl Component for LandedView {
         // The column heads above the rows (NEX-262).
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(Self::heads(&c, t), head);
+        frame.render_widget(crate::components::text::Row(Self::heads(&c, t)), head);
         let height = usize::from(body.height);
         // A footer that just appeared can cover the chosen row: the
         // window keeps it in view.

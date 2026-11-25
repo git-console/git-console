@@ -2295,9 +2295,12 @@ impl Component for IssuesView {
                 Constraint::Fill(1),
             ])
             .areas(area);
-            frame.render_widget(self.title_line(ctx, usize::from(title.width)), title);
+            frame.render_widget(
+                crate::components::text::Row(self.title_line(ctx, usize::from(title.width))),
+                title,
+            );
             if let Some(line) = banner {
-                frame.render_widget(line, banner_area);
+                frame.render_widget(crate::components::text::Row(line), banner_area);
             }
             self.triage.render(frame, body, ctx, self.preview_on());
             return;
@@ -2314,11 +2317,14 @@ impl Component for IssuesView {
             Constraint::Length(u16::from(filter.is_some())),
         ])
         .areas(area);
-        frame.render_widget(self.title_line(ctx, usize::from(title.width)), title);
+        frame.render_widget(
+            crate::components::text::Row(self.title_line(ctx, usize::from(title.width))),
+            title,
+        );
         if let Some(line) = banner {
-            frame.render_widget(line, banner_area);
+            frame.render_widget(crate::components::text::Row(line), banner_area);
         }
-        frame.render_widget(status_line, status);
+        frame.render_widget(crate::components::text::Row(status_line), status);
         // `/` at the bottom, as in every view (doc 73, rule 9).
         if let Some(f) = filter {
             let passing = (self.shown.len(), self.in_scope);
@@ -2385,7 +2391,7 @@ impl Component for IssuesView {
         ])
         .areas(body);
         if let Some(line) = outside {
-            frame.render_widget(line, below);
+            frame.render_widget(crate::components::text::Row(line), below);
         }
         let view = self
             .viewport
@@ -2414,7 +2420,10 @@ impl Component for IssuesView {
         header.push_str(&fit(&title, c.title, ell));
         header.push(' ');
         header.push_str(&right("UPD", c.updated, ell));
-        frame.render_widget(Line::styled(header, t.faint), head);
+        frame.render_widget(
+            crate::components::text::Row(Line::styled(header, t.faint)),
+            head,
+        );
         let cols = usize::from(terminal);
         let lines: Vec<Line> = view
             .range()

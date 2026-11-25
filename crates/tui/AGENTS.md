@@ -168,6 +168,10 @@ actionable.
   Cut, pad and wrap by `text::units` (`prefix`, `fit`, `wrap_line`),
   never char by char, and keep a piece in one span. ratatui draws no
   piece wider than the row, so `units` gives such a piece char by char.
+- Draw a single row with `text::Row(line)`, never a bare `Line` (#732):
+  ratatui's `Line` widget puts each span after the one before by
+  unicode-width, so the next span covers the end of host text. A
+  block's title goes through `Theme::block`, which pads it to its cells.
 - Emoji sequences have no single width: terminals with grapheme
   clustering (Ghostty, WezTerm, iTerm2) draw 👋🏽 in 2 cells, tmux and
   Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`

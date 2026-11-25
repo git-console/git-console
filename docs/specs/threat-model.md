@@ -180,13 +180,15 @@ Controls:
   `a_char_under_a_run_of_sound_marks_still_shows`,
   `a_line_counted_as_one_row_is_drawn_in_one_row`,
   `a_thread_row_keeps_its_words_after_a_path_with_sound_marks`.
-  Limit: ratatui's own `Line` widget (0.30.2), which draws the single
-  rows outside the lists (the header, titles, column heads, status and
-  detail lines), still puts each span after the one before by
-  unicode-width. In such a row a host text with these characters loses
-  its last cells under the next span; the span after it, ngt's own
-  words, shows whole. Rows of host text (lists, the diff, the PR view,
-  logs) draw through `Paragraph`, which has no such gap.
+  ratatui's own `Line` widget (0.30.2) puts each span after the one
+  before by unicode-width, so in a single row a host text with these
+  characters lost its last cells under the next span. The TUI draws
+  every single row (the header, titles, column heads, status and detail
+  lines) through `text::Row`, which places it as a `Paragraph` does, and
+  pads a block's title to the cells it draws (`theme::block_title`):
+  ratatui gives a title the cells unicode-width counts (#732). Tests
+  `a_row_after_host_text_shows_all_of_its_words`,
+  `a_block_title_shows_all_of_its_host_text`.
 - A landing's runs (NEX-290): workflow names, job names, a commit's first
   line and a run's raw conclusion reach the runs view, the breadcrumb, the
   header's messages and the job log. All go through `clean` before they

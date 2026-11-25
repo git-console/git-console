@@ -1041,7 +1041,7 @@ impl Theme {
         Block::bordered()
             .border_set(self.icons.border)
             .border_style(self.faint)
-            .title(Line::styled(format!(" {title} "), self.body))
+            .title(Line::styled(block_title(title), self.body))
     }
 
     /// A popup's frame (NEX-259, founder 2026-11-02): the title names the
@@ -1093,9 +1093,45 @@ impl Theme {
     }
 }
 
+/// A block's title with a space on each side (#732). ratatui gives a
+/// block's title the cells unicode-width counts, and cuts what it draws
+/// there: host text that draws wider lost its end. Spaces after it make
+/// the count the cells drawn.
+pub(crate) fn block_title(title: &str) -> String {
+    let text = format!(" {title} ");
+    #[allow(clippy::disallowed_methods)] // The count ratatui gives the title.
+    let counted = ratatui::text::Span::raw(text.as_str()).width();
+    let more = crate::components::text::width(&text).saturating_sub(counted);
+    format!("{text}{}", " ".repeat(more))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #732: a block's title shows the whole host text, also one that
+    /// ratatui counts narrower than it draws.
+    #[test]
+    fn a_block_title_shows_all_of_its_host_text() {
+        use ratatui::layout::Rect;
+        use ratatui::widgets::Widget;
+        let theme = Theme::new(IconSet::Unicode, true);
+        let top = |block: Block<'_>| -> String {
+            let area = Rect::new(0, 0, 200, 3);
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            block.render(area, &mut buf);
+            (0..area.width).map(|x| buf[(x, 0)].symbol()).collect()
+        };
+        let mut cut = 0;
+        for s in crate::components::text::HOSTILE {
+            let title = format!("{s}@");
+            let shown = top(theme.block(&title));
+            assert!(shown.contains('@'), "{s:?}: {shown:?}");
+            cut += usize::from(!top(Block::bordered().title(format!(" {title} "))).contains('@'));
+        }
+        // Without the spaces, some lose their end.
+        assert!(cut > 0);
+    }
 
     /// A run of code in palette colour `index`.
     fn code(index: u8) -> SyntaxColour {

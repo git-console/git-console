@@ -5625,7 +5625,7 @@ impl App {
             ),
         }
         let taken = spans.iter().map(span_width).sum::<usize>();
-        frame.render_widget(Line::from(spans), area);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), area);
         // Right-aligned, one cell from the edge.
         let w = line_width(&status);
         if w > 0 && w < width {
@@ -5635,7 +5635,7 @@ impl App {
                 ..area
             };
             frame.render_widget(Clear, at);
-            frame.render_widget(status, at);
+            frame.render_widget(crate::components::text::Row(status), at);
         }
         // What it names follows the freshness's room, not its words:
         // `updating` moves the badge, and it says the same. The short form
@@ -5667,7 +5667,7 @@ impl App {
                 ..area
             };
             frame.render_widget(Clear, at);
-            frame.render_widget(line, at);
+            frame.render_widget(crate::components::text::Row(line), at);
         }
     }
 
@@ -5786,7 +5786,7 @@ impl App {
             spans.push(Span::styled(e.hint, key));
             spans.push(Span::styled(format!(" {label}"), t.muted));
         }
-        frame.render_widget(Line::from(spans), area);
+        frame.render_widget(crate::components::text::Row(Line::from(spans)), area);
     }
 
     /// The large header's grid (NEX-253, k9s): a context block, then one

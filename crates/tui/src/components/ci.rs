@@ -1020,7 +1020,7 @@ impl Component for CiView {
         let c = Self::columns(usize::from(body.width), self.names);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(Self::heads(c, t), heads);
+        frame.render_widget(crate::components::text::Row(Self::heads(c, t)), heads);
         let height = usize::from(body.height);
         let window = self
             .list

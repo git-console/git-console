@@ -837,7 +837,7 @@ impl Preview {
                 height: 1,
                 ..area
             };
-            frame.render_widget(foot, last);
+            frame.render_widget(crate::components::text::Row(foot.clone()), last);
             area.height -= 1;
         }
         if let Some(key) = key {
