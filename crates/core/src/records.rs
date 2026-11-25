@@ -114,6 +114,17 @@ impl Visibility {
         Self::level(self.by_name.get(full_name).copied())
     }
 
+    /// `of_name`, for a name the user typed (any case).
+    pub fn of_name_any_case(&self, full_name: &str) -> Confidentiality {
+        let mut found = self
+            .by_name
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case(full_name))
+            .map(|(_, private)| *private);
+        // Two repos of one name in another case: the stricter.
+        Self::level(found.next().map(|p| found.fold(p, |a, b| a || b)))
+    }
+
     /// The label of host text that names these repos: the strictest of
     /// their labels (#621). A record that names an item of another repo
     /// carries that repo's name, so it is as private as the most private
@@ -3416,7 +3427,7 @@ pub struct XrayPathCoChange {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TriageRecord {
-    Meta(TriageMeta),
+    Meta(Box<TriageMeta>),
     Issue(Box<TriageRow>),
     End(OneEnd),
 }
@@ -3429,6 +3440,17 @@ pub struct TriageMeta {
     pub read_at_ms: i64,
     /// `--repo`, or `null`.
     pub repo: Option<String>,
+    /// With `--repo`: `read` (its queue was read; the other fields say how
+    /// fresh), `queued` (looked at, or in `[issues.triage] repos`, and not
+    /// read yet), `not_triaged` (read: you cannot triage it, it is
+    /// archived, or its issues are off), `skipped` (in `[issues.triage]
+    /// skip`) or `not_read` (not among the repos the queue looks at). Only
+    /// `read` means that 0 rows say "nothing waits". `null` without
+    /// `--repo`.
+    pub repo_status: Option<&'static str>,
+    /// With a `repo_status` other than `read`: why, and what to do, in one
+    /// sentence. `null` otherwise.
+    pub repo_hint: Option<String>,
     /// The tab's last whole sync; `null`: never synced.
     pub synced_at_ms: Option<i64>,
     /// The error code of the tab's last failed sync.
@@ -3521,7 +3543,7 @@ pub struct TriageRow {
     /// with a decision can be `closed`.
     pub state: &'static str,
     /// Why `state` is `unknown`: `not_read_again`, or of a row with a
-    /// decision `gone` or `not_listed` (as in `issue list`).
+    /// decision `gone` or `not_listed` (as in `issue list`), or `moved`.
     pub state_unknown: Option<&'static str>,
     /// When ngt last read that the issue is open.
     pub state_read_at_ms: i64,

@@ -263,7 +263,8 @@ fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64)
             Known::Changed
         }
     };
-    if m.last_seen_ms >= synced {
+    // A time far after the read is from before the clock went back.
+    if m.last_seen_ms >= synced && m.last_seen_ms - synced <= crate::time::CLOCK_STEP_MS {
         return (of(issue_updated), m.last_seen_ms);
     }
     match m.open {
@@ -273,6 +274,148 @@ fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64)
             open.map_or(m.last_seen_ms, |o| o.read_ms.max(m.last_seen_ms)),
         ),
     }
+}
+
+/// Members of repo `repo_db_id` that no read returned and no state read
+/// found open in the `retention` before its last good read: rows that wait
+/// on nobody in a repo that is never read whole, which nothing else
+/// removes (review of #655). Only for a sync that read the state of every
+/// row the queue shows (`triage::read_unseen`): then each of those has a
+/// newer read, and only rows the queue does not show are left here. A row
+/// with a decision stays. Returns how many went.
+pub(super) fn forget_unseen(
+    conn: &Connection,
+    repo_db_id: u64,
+    retention_ms: i64,
+) -> Result<usize> {
+    conn.execute(
+        "DELETE FROM issue_members
+         WHERE tab_key = ?2
+           AND max(last_seen_ms, coalesce(
+                 (SELECT s.sync_ms FROM issue_state_reads s
+                  WHERE s.issue_pk = issue_members.issue_pk AND s.state = 'open'), 0))
+               < (SELECT y.last_synced_at_ms FROM sync_state y
+                  WHERE y.scope = 'issues:' || ?2) - ?1
+           AND NOT EXISTS (SELECT 1 FROM issue_triage d
+                           JOIN issues i ON i.pk = issue_members.issue_pk
+                           WHERE d.kind IN ('staged', 'sending')
+                             AND d.issue_id GLOB '*:' || i.repo_db_id || ':' || i.number)",
+        params![retention_ms, repo_key(repo_db_id)],
+    )
+    .map_err(|e| Error::cache("forget triage rows not seen for long", e))
+}
+
+/// What a sync found of the repos it looked at, after every batch was read
+/// whole.
+#[derive(Debug, Clone, Default)]
+pub struct Looked {
+    /// The host has no such repo for the token.
+    pub gone: Vec<u64>,
+    /// Read, and the viewer cannot triage it (`RepoNow::lost`).
+    pub lost: Vec<u64>,
+    /// Read, and the viewer triages it.
+    pub triaged: Vec<u64>,
+    /// Every repo the sync looked at; `None`: it may have missed one (a
+    /// config repo that was not found), so no repo is "not looked at".
+    pub all: Option<Vec<u64>>,
+}
+
+/// Forget the triage reads of the repos that are lost, or not looked at
+/// any more (#645), in one transaction. One sync can be wrong about that
+/// (an answer, a narrower token, a world that lapsed while the user was
+/// away, a clock jump, another config directory), and a cut read never
+/// gives old rows back. So a repo is first marked (`meta`, key
+/// `triage_lost:<id>`); the mark goes when a sync finds it triaged again.
+/// Its members and its sync go only when the mark and its last good read
+/// are both older than `retention`. Until then the queue shows none of its
+/// rows: it is not among the repos asked for, or its stored facts say that
+/// the viewer cannot triage it. The stored facts of a repo that is gone
+/// leave at once (nothing is known of it now), those of one not looked at
+/// with its rows; those of a lost one stay, the sync just read them. The
+/// issues stay until the daily prune finds them in no tab; the viewer's
+/// decisions stay. Returns how many members went.
+pub(super) fn forget(
+    conn: &mut Connection,
+    now_ms: i64,
+    retention_ms: i64,
+    looked: &Looked,
+) -> Result<usize> {
+    let fail = |what: &str| {
+        let what = what.to_owned();
+        move |e| Error::cache(what, e)
+    };
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let stored: Vec<i64> = tx
+        .prepare_cached(
+            "SELECT CAST(substr(tab_key, 8) AS INTEGER) FROM issue_members
+               WHERE tab_key GLOB 'triage:[0-9]*'
+             UNION SELECT CAST(substr(scope, 15) AS INTEGER) FROM sync_state
+               WHERE scope GLOB 'issues:triage:[0-9]*'
+             UNION SELECT repo_db_id FROM triage_repos",
+        )
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(fail("read the triage repos stored"))?;
+    let all = looked.all.as_ref().filter(|a| !a.is_empty());
+    let mut members = 0;
+    for id in stored {
+        let is = |list: &[u64]| list.iter().any(|x| i64::try_from(*x) == Ok(id));
+        let mark = format!("triage_lost:{id}");
+        if is(&looked.triaged) {
+            tx.execute("DELETE FROM meta WHERE key = ?1", [&mark])
+                .map_err(fail("unmark a triage repo"))?;
+            continue;
+        }
+        let gone = is(&looked.gone);
+        let unlooked = all.is_some_and(|a| !is(a));
+        if !(gone || unlooked || is(&looked.lost)) {
+            continue;
+        }
+        if gone {
+            tx.execute("DELETE FROM triage_repos WHERE repo_db_id = ?1", [id])
+                .map_err(fail("forget a gone repo's triage facts"))?;
+        }
+        // A mark after now is from before a clock step: it counts again.
+        let since: i64 = tx
+            .query_row(
+                "INSERT INTO meta (key, value) VALUES (?1, CAST(?2 AS TEXT))
+                 ON CONFLICT (key) DO UPDATE SET value =
+                   CAST(min(CAST(value AS INTEGER), ?2) AS TEXT)
+                 RETURNING CAST(value AS INTEGER)",
+                params![mark, now_ms],
+                |r| r.get(0),
+            )
+            .map_err(fail("mark a lost triage repo"))?;
+        let key = format!("triage:{id}");
+        let scope = super::issues::tab_scope(&key);
+        let synced: Option<i64> = tx
+            .query_row(
+                "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+                [&scope],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail("read the triage repo's state"))?
+            .flatten();
+        let old = |at: i64| now_ms - at > retention_ms;
+        if !old(since) || synced.is_some_and(|at| !old(at)) {
+            continue;
+        }
+        members += tx
+            .execute("DELETE FROM issue_members WHERE tab_key = ?1", [&key])
+            .map_err(fail("forget triage rows"))?;
+        tx.execute("DELETE FROM sync_state WHERE scope = ?1", [&scope])
+            .map_err(fail("forget a triage sync"))?;
+        if unlooked {
+            tx.execute("DELETE FROM triage_repos WHERE repo_db_id = ?1", [id])
+                .map_err(fail("forget triage facts"))?;
+        }
+        tx.execute("DELETE FROM meta WHERE key = ?1", [&mark])
+            .map_err(fail("unmark a triage repo"))?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(members)
 }
 
 /// The stored triage facts of repos `ids`, with each repo's tab sync.

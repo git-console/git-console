@@ -650,6 +650,38 @@ fn records_say_what_was_not_read_again() {
         row(2, Known::Changed),
         row(3, Known::NotRead),
     ];
+    // A decision on an issue that moved: its old row is never open
+    // (review of #655).
+    let mut moved = row(4, Known::Left);
+    moved.issue.moved_to = Some(moved.issue.id.clone());
+    moved.staged = Some(Staged {
+        issue: moved.issue.id.clone(),
+        seq: 1,
+        decided_at_ms: 0,
+        seen_updated: String::new(),
+        writes: vec![Write::Lock],
+        sending: false,
+    });
+    let left = Queue {
+        lanes: vec![(Lane::Staged, vec![moved])],
+        ..Queue::default()
+    };
+    let r = crate::issue_records::triage_records(
+        "me",
+        &left,
+        None,
+        None,
+        NOW,
+        (
+            &ngt_proto::Host::github_com(),
+            &crate::records::Visibility::default(),
+        ),
+        &TriageConfig::default(),
+    );
+    assert_eq!(
+        (&r[1]["state"], &r[1]["state_unknown"]),
+        (&"unknown".into(), &"moved".into())
+    );
     // GITHUB SUGGESTS is newest first; a row not read again is last there
     // too, also the newest (review of #655).
     let mut suggested = rows.clone();
@@ -719,5 +751,173 @@ fn records_say_what_was_not_read_again() {
         assert_eq!(x["state_read_at_ms"], 5);
         assert_eq!(x["waiting_since_ms"].is_null(), !current);
         assert_eq!(x["wait_level"] == "unknown", !current);
+    }
+}
+
+/// #645: `meta.repos` names each repo looked at and its labels, so the
+/// meta takes the strictest label of them all: also of a private repo
+/// with no row, and with no row at all. `--repo` leaves the others out.
+#[test]
+fn the_meta_takes_the_label_of_each_repo_it_names() {
+    use crate::records::{Confidentiality, Trust, Visibility};
+    let repo = |name: &str, private: bool| RepoState {
+        full_name: name.into(),
+        private,
+        labels_total: 1,
+        labels: vec!["bug".into()],
+        ..repo_state()
+    };
+    let q = Queue {
+        repos: vec![repo("o/r", false), repo("o/secret", true)],
+        ..Queue::default()
+    };
+    let trust = |only: Option<&str>, q: &Queue| {
+        crate::issue_records::triage_records(
+            "me",
+            q,
+            only,
+            None,
+            NOW,
+            (&ngt_proto::Host::github_com(), &Visibility::default()),
+            &TriageConfig::default(),
+        )[0]["trust"]
+            .clone()
+    };
+    let label = |c| serde_json::to_value(Trust::host_text(c)).unwrap();
+    assert_eq!(trust(None, &q), label(Confidentiality::Private));
+    assert_eq!(trust(Some("o/r"), &q), label(Confidentiality::Public));
+    assert_eq!(
+        trust(None, &Queue::default()),
+        serde_json::to_value(Trust::strictest([])).unwrap(),
+        "no repo, no name"
+    );
+}
+
+/// `--repo` of a repo the queue did not read says so, with what to do, and
+/// is never public by default (seen live, 2026-11-24: a private repo that
+/// is not in the triage set answered no rows, public).
+#[test]
+fn a_repo_the_queue_did_not_read_says_so() {
+    use crate::records::{Confidentiality, Trust, Visibility};
+    let vis = Visibility {
+        by_name: [("o/Secret".to_owned(), true), ("o/open".to_owned(), false)].into(),
+        ..Visibility::default()
+    };
+    let looked = |permission: Option<&str>, triaged: bool, synced: Option<i64>| RepoState {
+        full_name: "o/open".into(),
+        permission: permission.map(str::to_owned),
+        triaged,
+        sync: synced.map(|at| crate::cache::SyncStatus {
+            last_attempt_at_ms: at,
+            last_synced_at_ms: Some(at),
+            last_synced_end_ms: Some(at),
+            complete: Some(true),
+            read_all: Some(true),
+            total: Some(0),
+            last_error: None,
+            next_allowed_at_ms: None,
+            hidden: None,
+            waiting_error: None,
+            asks_error: None,
+            since_error: None,
+            links_error: None,
+        }),
+        ..repo_state()
+    };
+    let config = TriageConfig {
+        repos: vec!["o/Later".into()],
+        skip: vec!["o/skipped".into()],
+        ..TriageConfig::default()
+    };
+    let meta = |repo: Option<&str>, repos: Vec<RepoState>| {
+        let q = Queue {
+            repos,
+            ..Queue::default()
+        };
+        crate::issue_records::triage_records(
+            "me",
+            &q,
+            repo,
+            None,
+            NOW,
+            (&ngt_proto::Host::github_com(), &vis),
+            &config,
+        )[0]
+        .clone()
+    };
+    use Confidentiality::{Private, Public, Unknown};
+    for (repo, repos, status, hint, trust) in [
+        (
+            "o/secret",
+            vec![],
+            "not_read",
+            "[issues.triage] repos",
+            Private,
+        ),
+        (
+            "x/gone",
+            vec![],
+            "not_read",
+            "[issues.triage] repos",
+            Unknown,
+        ),
+        ("o/later", vec![], "queued", "--sync", Unknown),
+        ("o/skipped", vec![], "skipped", "skip", Unknown),
+        (
+            "O/open",
+            vec![looked(None, false, None)],
+            "queued",
+            "--sync",
+            Public,
+        ),
+        (
+            "o/open",
+            vec![looked(Some("WRITE"), true, None)],
+            "queued",
+            "--sync",
+            Public,
+        ),
+        (
+            "o/open",
+            vec![looked(Some("READ"), false, None)],
+            "not_triaged",
+            "`read`",
+            Public,
+        ),
+    ] {
+        let m = meta(Some(repo), repos);
+        assert_eq!(m["repo_status"], status, "{repo}");
+        let said = m["repo_hint"].as_str().unwrap();
+        assert!(said.contains(hint), "{repo}: {said}");
+        assert_eq!(
+            m["trust"],
+            serde_json::to_value(Trust::host_text(trust)).unwrap(),
+            "{repo}"
+        );
+    }
+    let m = meta(Some("o/open"), vec![looked(Some("WRITE"), true, Some(1))]);
+    assert_eq!(m["repo_status"], "read");
+    assert!(m["repo_hint"].is_null());
+    let m = meta(None, vec![]);
+    assert!(m["repo_status"].is_null() && m["repo_hint"].is_null());
+}
+
+fn repo_state() -> RepoState {
+    RepoState {
+        full_name: String::new(),
+        repo_db_id: 7,
+        private: false,
+        permission: Some("WRITE".into()),
+        triaged: true,
+        creation_policy: None,
+        sync: None,
+        stored: 0,
+        intake: None,
+        needs_info: None,
+        intake_unknown: false,
+        needs_info_unknown: false,
+        labels: Vec::new(),
+        labels_total: 0,
+        issue_types: None,
     }
 }

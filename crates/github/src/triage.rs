@@ -11,7 +11,9 @@
 //! the intake label at any age, with a limit of its own.
 
 use ngt_core::issues::Actor;
-use ngt_core::triage::{Act, Can, RepoAsk, RepoRead, Said, Suggestion, TriageFacts, TriageIssue};
+use ngt_core::triage::{
+    Act, Can, RepoAsk, RepoNow, RepoRead, Said, Suggestion, TriageFacts, TriageIssue,
+};
 use ngt_core::{Error, Result};
 use ngt_proto::Host;
 use serde::Deserialize;
@@ -208,15 +210,16 @@ fn bad(host: &Host, what: &str) -> Error {
 }
 
 /// The facts of a batch of repos (node IDs, at most `REPO_BATCH`), in the
-/// order asked. `None`: GitHub has no such repo for the token (deleted,
-/// or kept from it). GitHub answers a gone node with `NOT_FOUND` for the
-/// whole batch (live, 2026-11-17): such a batch is read one repo at a
-/// time.
+/// order asked. `Gone`: GitHub has no such repo for the token (deleted, or
+/// no access). `NotKnown`: GitHub gave nothing for it (an organization
+/// keeps it from the token), which is no proof that it is gone (#645).
+/// GitHub answers a gone node with `NOT_FOUND` for the whole batch (live,
+/// 2026-11-17): such a batch is read one repo at a time.
 pub async fn repos(
     client: &crate::Client,
     document: &str,
     node_ids: &[String],
-) -> Result<Vec<Option<ngt_core::triage::TriageRepo>>> {
+) -> Result<Vec<RepoNow>> {
     if node_ids.len() > REPO_BATCH {
         return Err(Error::Usage(format!(
             "a triage repo batch holds at most {REPO_BATCH} repos"
@@ -227,14 +230,14 @@ pub async fn repos(
             let mut out = Vec::with_capacity(node_ids.len());
             for id in node_ids {
                 match batch(client, document, std::slice::from_ref(id)).await {
-                    Ok(mut one) => out.push(one.pop().flatten()),
-                    Err(Error::NotFound { .. }) => out.push(None),
+                    Ok(mut one) => out.push(one.pop().unwrap_or(RepoNow::NotKnown)),
+                    Err(Error::NotFound { .. }) => out.push(RepoNow::Gone),
                     Err(e) => return Err(e),
                 }
             }
             Ok(out)
         }
-        Err(Error::NotFound { .. }) => Ok(vec![None]),
+        Err(Error::NotFound { .. }) => Ok(vec![RepoNow::Gone]),
         other => other,
     }
 }
@@ -243,7 +246,7 @@ async fn batch(
     client: &crate::Client,
     document: &str,
     node_ids: &[String],
-) -> Result<Vec<Option<ngt_core::triage::TriageRepo>>> {
+) -> Result<Vec<RepoNow>> {
     let answer = client
         .graphql_partial::<ReposData>(document, serde_json::json!({ "ids": node_ids }))
         .await?;
@@ -255,8 +258,10 @@ async fn batch(
     nodes
         .into_iter()
         .map(|n| match n {
-            Some(n) if n.typename == "Repository" => repo_of(host, n).map(Some),
-            _ => Ok(None),
+            Some(n) if n.typename == "Repository" => {
+                repo_of(host, n).map(|r| RepoNow::Read(Box::new(r)))
+            }
+            _ => Ok(RepoNow::NotKnown),
         })
         .collect()
 }

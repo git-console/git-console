@@ -169,8 +169,10 @@ fn triage_line(r: &Value, now_ms: i64) -> String {
         None if r["wait_level"] == "unknown" => "?".into(),
         None => "-".into(),
     };
-    let known = if r["state"] == "unknown" {
+    let known = if r["state_unknown"] == "not_read_again" {
         Known::NotRead
+    } else if r["state"] != "open" {
+        Known::Left
     } else if r["facts_current"] == false {
         Known::Changed
     } else {
@@ -251,7 +253,9 @@ pub async fn triage(
         lines.push(triage_line(r, src.now_ms));
     }
     if records.len() == 2 {
-        lines.push(if triaged == 0 {
+        lines.push(if let Some(hint) = meta["repo_hint"].as_str() {
+            ngt_core::text::clean(hint)
+        } else if triaged == 0 {
             "no repo here that you can triage; add one under [issues.triage] repos, or add \
              --sync to read the repos' permissions"
                 .into()
@@ -475,7 +479,8 @@ mod tests {
     #[test]
     fn a_triage_row_not_read_again_says_so() {
         let row = |state: &str, current: bool, since: Option<i64>, level: &str| {
-            serde_json::json!({ "repo": "o/r", "number": 7, "title": "t", "rules": ["new"],
+            let why = (state == "unknown").then_some("not_read_again");
+            serde_json::json!({ "state_unknown": why, "repo": "o/r", "number": 7, "title": "t", "rules": ["new"],
                 "tags": ["1 link"], "state": state, "facts_current": current,
                 "waiting_since_ms": since, "wait_level": level })
         };
@@ -499,6 +504,19 @@ mod tests {
             ),
         ] {
             assert_eq!(triage_line(&r, 3 * day), line);
+        }
+        // A decision whose issue left (review of #655).
+        for (state, why) in [
+            ("closed", None),
+            ("unknown", Some("gone")),
+            ("unknown", Some("not_listed")),
+            ("unknown", Some("moved")),
+        ] {
+            let mut r = row("open", false, None, "unknown");
+            r["state"] = state.into();
+            r["state_unknown"] = why.into();
+            let line = triage_line(&r, 3 * day);
+            assert!(line.contains("(not open on GitHub now · new"), "{line}");
         }
     }
 

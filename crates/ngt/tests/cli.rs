@@ -5077,8 +5077,32 @@ mod mcp {
                 serde_json::Value::Null
             );
         }
+        // The triage queue too, and it calls no such repo public.
+        let args = serde_json::json!({ "repo": "astral-sh/uv" });
+        let r = c.call("triage_queue", args);
+        assert_eq!(r["isError"], false, "{r}");
+        let m = &r["structuredContent"]["meta"];
+        assert_eq!(m["repo_status"], "not_read", "{m}");
+        assert_eq!(m["trust"]["confidentiality"], "unknown", "{m}");
+        assert!(
+            m["repo_hint"]
+                .as_str()
+                .unwrap()
+                .contains("[issues.triage] repos"),
+            "{m}"
+        );
         let (status, _, _) = c.finish();
         assert_eq!(status, Some(0));
+        let run = |args: &[&str]| {
+            let mut a = vec!["issue", "triage", "--repo", "astral-sh/uv"];
+            a.extend_from_slice(args);
+            let out = sb.run(&a, &[]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let json: serde_json::Value = serde_json::from_str(&run(&["--json"])).unwrap();
+        assert_eq!(json["meta"]["repo_status"], "not_read");
+        assert_eq!(json["meta"]["trust"]["confidentiality"], "unknown");
     }
 
     /// A gone cursor is an error result that names the tool's argument,
@@ -6990,6 +7014,54 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             .unwrap_or_else(|e| panic!("not JSON ({e}): {out:?}"));
         mask(&mut v);
         v
+    }
+
+    /// #645: the daily prune forgets the issue tabs the config has no more;
+    /// not a command that connects with another config (review of #679),
+    /// and not a config that does not load.
+    #[test]
+    fn a_removed_issue_tab_is_forgotten() {
+        let sb = Sandbox::new("issue-tab-removed");
+        let config = |text: &str| {
+            std::fs::write(sb.root.join("config/config.toml"), text).unwrap();
+        };
+        let mine = "[[issues.tabs]]\ntitle = \"Mine\"\nquery = \"is:issue repo:astral-sh/uv\"\n";
+        let other = "[[issues.tabs]]\ntitle = \"Other\"\nquery = \"is:issue repo:cli/cli\"\n";
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let list = |args: &[&str], env: &[(&str, &str)]| {
+            let mut a = vec!["issue", "list", "--json"];
+            a.extend_from_slice(args);
+            sb.run(&a, env)
+        };
+        let rows = |out: &Output| masked_times(out)["meta"]["rows"].as_u64().unwrap();
+        config(mine);
+        let stored = rows(&list(&["--sync"], &env));
+        assert!(stored > 0);
+        config("[[issues.tabs]]\ntitle = ");
+        assert_ne!(list(&["--sync"], &env).status.code(), Some(0));
+        config(mine);
+        assert_eq!(rows(&list(&[], &[])), stored, "a broken config: all stay");
+        config(other);
+        assert!(rows(&list(&["--sync"], &env)) > 0);
+        config(mine);
+        assert_eq!(rows(&list(&[], &[])), stored, "connected, not pruned");
+        // A section's sync runs the daily prune.
+        config(other);
+        // An empty section, as GitHub answers it.
+        gh.fail_next(
+            "search",
+            200,
+            None,
+            serde_json::json!({ "data": { "search": { "issueCount": 0, "nodes": [],
+                "pageInfo": { "hasNextPage": false, "endCursor": null } } } }),
+        );
+        let out = sb.run(&["pr", "list", "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(rows(&list(&[], &[])) > 0, "the config's own tab stays");
+        config(mine);
+        assert_eq!(rows(&list(&[], &[])), 0, "the removed tab is forgotten");
     }
 
     /// NEX-424: `issue triage --sync` reads the repos the config names,

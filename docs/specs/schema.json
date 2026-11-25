@@ -6681,6 +6681,20 @@
                 "null"
               ]
             },
+            "repo_hint": {
+              "description": "With a `repo_status` other than `read`: why, and what to do, in one\nsentence. `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "repo_status": {
+              "description": "With `--repo`: `read` (its queue was read; the other fields say how\nfresh), `queued` (looked at, or in `[issues.triage] repos`, and not\nread yet), `not_triaged` (read: you cannot triage it, it is\narchived, or its issues are off), `skipped` (in `[issues.triage]\nskip`) or `not_read` (not among the repos the queue looks at). Only\n`read` means that 0 rows say \"nothing waits\". `null` without\n`--repo`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "repos": {
               "description": "The repos the queue looked at: my world and `[issues.triage]\nrepos`, less `skip`.",
               "items": {
@@ -6763,6 +6777,8 @@
             "account",
             "read_at_ms",
             "repo",
+            "repo_status",
+            "repo_hint",
             "synced_at_ms",
             "error",
             "repos",
@@ -7016,7 +7032,7 @@
               "type": "integer"
             },
             "state_unknown": {
-              "description": "Why `state` is `unknown`: `not_read_again`, or of a row with a\ndecision `gone` or `not_listed` (as in `issue list`).",
+              "description": "Why `state` is `unknown`: `not_read_again`, or of a row with a\ndecision `gone` or `not_listed` (as in `issue list`), or `moved`.",
               "type": [
                 "string",
                 "null"

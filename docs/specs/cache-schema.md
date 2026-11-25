@@ -800,7 +800,27 @@ only when the stored field of its own direction is 0.
    successful section sync (NEX-53): first forget sections that are not in
    the config (removed, or their query changed, since the key is the
    query): their `section_members` and `section:` rows of `sync_state` go
-   (NEX-36). Then delete PRs that are in no section and
+   (NEX-36). Issue tabs that are not in the config (nor `:next`'s two
+   searches) are forgotten the same way (`Cache::keep_issue_tabs`, set
+   when a command or the TUI has connected; `forget_tabs`, #645); never
+   with no tab known, and a config that does not load stops ngt before.
+   Triage repos are the triage sync's to forget (`triage::forget`), after
+   every batch of repo facts was read whole. A repo the read says is lost
+   (gone for the token, no triage permission, archived, issues off), and
+   one the tab looks at no more (not in my world or the config, or
+   skipped; not while a config repo was not found), gets a mark in `meta`
+   (`triage_lost:<repo_db_id>`: since when). A sync that finds it triaged
+   removes the mark. Its members and `sync_state` row go when the mark
+   and its last good read are both older than 30 days (review of #679:
+   one wrong moment lost rows that a cut read never gives back). Its
+   `triage_repos` row goes at once only when it is gone, and with the
+   members when it is not looked at; a lost repo keeps it. A failed read,
+   a denial, a permission GitHub did not give and an empty list mark
+   nothing. Triage members that no read returned and no state read found
+   open in the 30 days before their repo's last good read leave too,
+   unless they hold a decision (`triage::forget_unseen`), but only after a
+   sync whose state read was whole.
+   Then delete PRs that are in no section and
    were neither fetched nor opened in the last 30 days, and `world` rows
    older than 14 days. Then delete blobs no stored diff names (NEX-107),
    commits' files that no stored commit list of their repo names (NEX-33),
@@ -3074,7 +3094,8 @@ No CLI or MCP command starts this optional work.
       it did not return. A whole read writes `left` before it prunes.
     - It holds for an open row only, until a newer read of the issue:
       `closed` by the host's times (a later `updatedAt`; of the same
-      update, the later read), `gone` and `left` by ngt's. Then
+      update, the later read), `gone` and `left` by ngt's. The write of
+      the newer row deletes it, with a clock step in mind. Until then
       `read_issues` gives the row closed with no reason, no time and no
       closer, or leaves it open with `StoredIssue::state_read`, and
       `StoredIssue::standing` says not known. It is never written into

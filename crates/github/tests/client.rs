@@ -12891,6 +12891,9 @@ mod triage_states {
         /// After the walk's first page, this issue is updated: it moves
         /// past the cursor, and is in no later page.
         updates: Option<u64>,
+        /// Issues up to this number were answered by a member: they wait
+        /// on nobody.
+        answered: u64,
         /// The state reads: how many IDs each asked.
         asked: Vec<usize>,
         requests: usize,
@@ -12931,7 +12934,20 @@ mod triage_states {
                         let list: Vec<u64> =
                             f.open.iter().copied().filter(|n| Some(*n) != moved).collect();
                         let to = (from + 25).min(list.len());
-                        let nodes: Vec<Value> = list[from..to].iter().map(|n| node(*n)).collect();
+                        let nodes: Vec<Value> = list[from..to]
+                            .iter()
+                            .map(|n| {
+                                let mut x = node(*n);
+                                if *n <= f.answered {
+                                    x["said"] = json!({ "totalCount": 1, "nodes": [{
+                                        "id": format!("C_{n}"),
+                                        "author": { "login": "maya", "__typename": "User" },
+                                        "authorAssociation": "MEMBER",
+                                        "createdAt": updated(*n), "isMinimized": false }] });
+                                }
+                                x
+                            })
+                            .collect();
                         return ok(json!({ "data": { "node": { "__typename": "Repository", "issues": {
                             "totalCount": total,
                             "pageInfo": { "hasNextPage": to < list.len(), "endCursor": to.to_string() },
@@ -13055,6 +13071,10 @@ mod triage_states {
         }
 
         async fn sync(&self) -> Result<(), ngt_core::Error> {
+            self.sync_at(clock).await
+        }
+
+        async fn sync_at(&self, clock: ngt_core::session::Clock) -> Result<(), ngt_core::Error> {
             ngt_core::triage::sync(
                 &self.gh,
                 &self.cache,
@@ -13196,6 +13216,64 @@ mod triage_states {
                 (1..=60).all(|n| known(&q, n) == Some(Known::NotRead)),
                 "{name}: never as plainly open"
             );
+        }
+    }
+
+    /// Rows that wait on nobody and that no read reached for 30 days of
+    /// syncs leave a repo that is never whole; only when the sync read the
+    /// state of every row the queue shows (review of #679): not after a
+    /// failed state read, one past the bound, or one without an answer for
+    /// each. A row that waits is never among them.
+    #[tokio::test]
+    async fn old_rows_leave_only_after_a_whole_state_read() {
+        static NOW: AtomicI64 = AtomicI64::new(1_795_700_000_000);
+        fn own() -> i64 {
+            NOW.fetch_add(1_000, Ordering::SeqCst)
+        }
+        for (name, tops, left) in [
+            ("whole", &[60u64][..], 0usize),
+            ("failed", &[60], 10),
+            ("denied", &[60], 10),
+            // 11 to 300 wait: more than one sync reads.
+            ("bound", &[100, 200, 300], 10),
+        ] {
+            let b = Bench::new(&format!("old-{name}")).await;
+            let members = || async {
+                let key = ngt_core::cache::triage_key(UV);
+                let tab = b.cache.issue_tab(key, 1000).await.unwrap().issues;
+                let old = tab.iter().filter(|i| i.record.number <= 10).count();
+                (tab.len(), old)
+            };
+            b.fake.lock().unwrap().answered = 10;
+            for top in tops {
+                b.fake.lock().unwrap().open = (1..=*top).rev().collect();
+                b.sync_at(own).await.unwrap();
+            }
+            NOW.fetch_add(31 * 86_400_000, Ordering::SeqCst);
+            {
+                let mut f = b.fake.lock().unwrap();
+                f.open = (1..=500).rev().collect();
+                match name {
+                    "failed" => {
+                        f.fail_states = Some(
+                            HttpMockResponse::builder()
+                                .status(504)
+                                .body("{}".to_owned())
+                                .build(),
+                        );
+                    }
+                    "denied" => {
+                        f.states.insert("I_30".into(), json!({ "sso": true }));
+                    }
+                    _ => {}
+                }
+            }
+            let before = members().await;
+            assert_eq!(before.1, 10, "{name}");
+            let _ = b.sync_at(own).await;
+            let after = members().await;
+            assert_eq!(after.1, left, "{name}");
+            assert_eq!(after.0, before.0 + 100 - (10 - left), "{name}: only those");
         }
     }
 
@@ -13381,6 +13459,435 @@ mod triage_states {
         b.sync().await.unwrap();
         let second = unread(&b.queue().await);
         assert!(first.iter().all(|n| !second.contains(n)), "read next");
+    }
+}
+
+/// What the Triage tab's sync forgets (#645): the real client, the sync
+/// and the cache against a fake GitHub. The repos and issues are copies
+/// of live reads of astral-sh/uv (`triage_repos.json`,
+/// `triage_issues_uv.json`).
+mod triage_lost {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::triage::{TriageConfig, TriageRepo};
+    use ngt_proto::{AccountId, Host};
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// Two repos: database ID, node ID, name.
+    const UV: (u64, &str, &str) = (699_532_645, "R_kgDOKbIFZQ", "astral-sh/uv");
+    const CLI: (u64, &str, &str) = (212_613_049, "R_cli", "cli/cli");
+
+    static CLOCK: AtomicI64 = AtomicI64::new(1_795_500_000_000);
+
+    fn clock() -> i64 {
+        CLOCK.fetch_add(1_000, Ordering::SeqCst)
+    }
+
+    fn fixture(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// A repo's facts as the fixture has them, with `permission`.
+    fn facts(repo: (u64, &str, &str), permission: Value) -> Value {
+        let d = fixture(include_str!("fixtures/triage_repos.json"));
+        let mut n = d["data"]["nodes"][0].clone();
+        n["databaseId"] = json!(repo.0);
+        n["id"] = json!(repo.1);
+        n["nameWithOwner"] = json!(repo.2);
+        n["viewerPermission"] = permission;
+        n
+    }
+
+    /// How the fake answers for cli/cli's facts; uv's are always WRITE.
+    #[derive(Clone)]
+    enum Cli {
+        Is(Value),
+        Gone,
+        Sso,
+        Fails(u16, &'static str),
+    }
+
+    async fn serve(server: &MockServer, cli: Arc<Mutex<Cli>>, cli_issues: Arc<Mutex<bool>>) {
+        server
+            .mock_async(move |when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let query = body["query"].as_str().unwrap_or_default();
+                    let vars = &body["variables"];
+                    let send = |status: u16, text: String| {
+                        HttpMockResponse::builder().status(status).body(text).build()
+                    };
+                    if query.contains("...TriageRepo") {
+                        let mut errors = Vec::new();
+                        let mut nodes = Vec::new();
+                        for (i, id) in vars["ids"].as_array().unwrap().iter().enumerate() {
+                            if id == UV.1 {
+                                nodes.push(facts(UV, json!("WRITE")));
+                                continue;
+                            }
+                            nodes.push(match &*cli.lock().unwrap() {
+                                Cli::Is(facts) => facts.clone(),
+                                Cli::Fails(status, text) => {
+                                    return send(*status, (*text).to_owned());
+                                }
+                                Cli::Gone => {
+                                    errors.push(json!({ "type": "NOT_FOUND", "path": ["nodes", i],
+                                        "message": "Could not resolve to a node with the global id of 'R_cli'." }));
+                                    Value::Null
+                                }
+                                Cli::Sso => {
+                                    errors.push(json!({ "type": "FORBIDDEN", "path": ["nodes", i],
+                                        "extensions": { "saml_failure": true },
+                                        "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." }));
+                                    Value::Null
+                                }
+                            });
+                        }
+                        let mut answer = json!({ "data": { "nodes": nodes } });
+                        if !errors.is_empty() {
+                            answer["errors"] = json!(errors);
+                        }
+                        return send(200, answer.to_string());
+                    }
+                    if query.contains("...IssueTriage") {
+                        let repo = if vars["id"] == UV.1 { UV } else { CLI };
+                        if repo == CLI && !*cli_issues.lock().unwrap() {
+                            return send(403, r#"{"message":"Forbidden"}"#.into());
+                        }
+                        let d = fixture(include_str!("fixtures/triage_issues_uv.json"));
+                        let mut n = d["data"]["node"]["issues"]["nodes"][2].clone();
+                        n["id"] = json!(format!("I_{}", repo.0));
+                        n["repository"] = json!({ "databaseId": repo.0, "id": repo.1,
+                            "nameWithOwner": repo.2, "isPrivate": false });
+                        return send(200, json!({ "data": { "node": { "__typename": "Repository",
+                            "issues": { "totalCount": 1,
+                                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                "nodes": [n] } } } }).to_string());
+                    }
+                    send(200, r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}"#.into())
+                });
+            })
+            .await;
+    }
+
+    struct Bench {
+        _server: MockServer,
+        gh: GitHub,
+        cache: Cache,
+        dir: std::path::PathBuf,
+        cli: Arc<Mutex<Cli>>,
+        cli_issues: Arc<Mutex<bool>>,
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Bench {
+        /// Both repos read whole, one issue each.
+        async fn new(name: &str) -> Self {
+            let (server, gh) = setup().await;
+            let cli = Arc::new(Mutex::new(Cli::Is(facts(CLI, json!("TRIAGE")))));
+            let cli_issues = Arc::new(Mutex::new(true));
+            serve(&server, cli.clone(), cli_issues.clone()).await;
+            let dir =
+                std::env::temp_dir().join(format!("ngt-triage-lost-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let owner = Owner {
+                account: AccountId {
+                    host: Host::github_com(),
+                    user_db_id: 1,
+                },
+                login: "torben".into(),
+                scopes: "repo".into(),
+            };
+            let cache = Cache::open(&dir, &owner).unwrap();
+            let repos = [UV, CLI].map(|(db_id, node_id, full_name)| TriageRepo {
+                repo: ngt_core::cache::RepoRecord {
+                    db_id,
+                    node_id: node_id.into(),
+                    full_name: full_name.into(),
+                    is_private: false,
+                },
+                permission: Some("WRITE".into()),
+                has_issues: true,
+                archived: false,
+                creation_policy: None,
+                labels: Vec::new(),
+                labels_total: 0,
+                issue_types: None,
+            });
+            cache.record_triage_repos(repos.to_vec(), 1).await.unwrap();
+            let b = Self {
+                _server: server,
+                gh,
+                cache,
+                dir,
+                cli,
+                cli_issues,
+            };
+            b.sync(&["astral-sh/uv", "cli/cli"]).await.unwrap();
+            assert_eq!(b.stored().await, [1, 1]);
+            b
+        }
+
+        async fn sync(&self, repos: &[&str]) -> Result<(), ngt_core::Error> {
+            self.sync_at(repos, clock).await
+        }
+
+        async fn sync_at(
+            &self,
+            repos: &[&str],
+            clock: ngt_core::session::Clock,
+        ) -> Result<(), ngt_core::Error> {
+            let config = TriageConfig {
+                repos: repos.iter().map(|r| (*r).to_owned()).collect(),
+                ..TriageConfig::default()
+            };
+            ngt_core::triage::sync(
+                &self.gh,
+                &self.cache,
+                &config,
+                clock,
+                0,
+                ngt_core::issues::Asked::user(),
+                None,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|f| f.error)
+        }
+
+        /// The queue with both repos looked at: the repos whose rows it
+        /// shows, the repos not known, and cli/cli's permission.
+        async fn shown(&self) -> ([usize; 2], usize, Option<String>) {
+            let q = self
+                .cache
+                .triage_queue(ngt_core::cache::QueueAsk {
+                    repos: vec![UV.0, CLI.0],
+                    unknown: 0,
+                    config: TriageConfig::default(),
+                    viewer: Some("torben".into()),
+                    now_ms: clock(),
+                })
+                .await
+                .unwrap();
+            let rows = |id| q.rows().filter(|r| r.issue.record.repo.db_id == id).count();
+            let cli = q.repos.iter().find(|r| r.repo_db_id == CLI.0).unwrap();
+            (
+                [rows(UV.0), rows(CLI.0)],
+                q.unknown_repos,
+                cli.permission.clone(),
+            )
+        }
+
+        /// The rows stored for uv and for cli/cli.
+        async fn stored(&self) -> [usize; 2] {
+            let mut out = [0; 2];
+            for (i, r) in [UV, CLI].into_iter().enumerate() {
+                let key = ngt_core::cache::triage_key(r.0);
+                out[i] = self.cache.issue_tab(key, 10).await.unwrap().issues.len();
+            }
+            out
+        }
+    }
+
+    const BOTH: &[&str] = &["astral-sh/uv", "cli/cli"];
+
+    /// A clock of its own: the time, moved by each call and by hand.
+    macro_rules! own_clock {
+        ($now:ident, $clock:ident) => {
+            // After the shared clock, which set the bench up.
+            static $now: AtomicI64 = AtomicI64::new(1_795_700_000_000);
+            fn $clock() -> i64 {
+                $now.fetch_add(1_000, Ordering::SeqCst)
+            }
+        };
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    /// A repo of my world that the read says is READ only, archived or
+    /// without issues is read, not unknown: its permission stays, and the
+    /// queue hides its rows (review of #679).
+    #[tokio::test]
+    async fn a_repo_that_is_not_triaged_is_read_and_hidden() {
+        let with = |key: &str, value: Value| {
+            let mut f = facts(CLI, json!("READ"));
+            f[key] = value;
+            f
+        };
+        for (name, cli) in [
+            ("read", facts(CLI, json!("READ"))),
+            ("archived", with("isArchived", json!(true))),
+            ("no-issues", with("hasIssuesEnabled", json!(false))),
+        ] {
+            let b = Bench::new(&format!("hidden-{name}")).await;
+            *b.cli.lock().unwrap() = Cli::Is(cli);
+            b.sync(BOTH).await.unwrap();
+            assert_eq!(
+                b.shown().await,
+                ([1, 0], 0, Some("READ".into())),
+                "{name}: hidden, and known"
+            );
+            assert_eq!(b.stored().await, [1, 1], "{name}: kept");
+        }
+    }
+
+    /// One wrong moment loses no row (review of #679): each of these hides
+    /// the repo, and the next sync shows it again with its rows. Lost for
+    /// longer than the retention, it goes.
+    #[tokio::test]
+    async fn one_answer_that_says_lost_loses_nothing() {
+        own_clock!(NOW, own);
+        for (name, cli, unknown, permission) in [
+            ("read", Cli::Is(facts(CLI, json!("READ"))), 0, Some("READ")),
+            ("not-found", Cli::Gone, 1, None),
+        ] {
+            let b = Bench::new(&format!("once-{name}")).await;
+            b.sync_at(BOTH, own).await.unwrap();
+            *b.cli.lock().unwrap() = cli;
+            b.sync_at(BOTH, own).await.unwrap();
+            let hidden = ([1, 0], unknown, permission.map(str::to_owned));
+            assert_eq!(b.shown().await, hidden, "{name}: hidden");
+            assert_eq!(b.stored().await, [1, 1], "{name}: kept");
+            // Still lost 29 days later: kept. Then triaged again.
+            NOW.fetch_add(29 * DAY, Ordering::SeqCst);
+            b.sync_at(BOTH, own).await.unwrap();
+            assert_eq!(b.stored().await, [1, 1], "{name}: 29 days");
+            let lost = std::mem::replace(
+                &mut *b.cli.lock().unwrap(),
+                Cli::Is(facts(CLI, json!("TRIAGE"))),
+            );
+            b.sync_at(BOTH, own).await.unwrap();
+            assert_eq!(b.shown().await.0, [1, 1], "{name}: shown again");
+            // Lost again: the 30 days count from now, not from before.
+            *b.cli.lock().unwrap() = lost;
+            NOW.fetch_add(2 * DAY, Ordering::SeqCst);
+            b.sync_at(BOTH, own).await.unwrap();
+            NOW.fetch_add(29 * DAY, Ordering::SeqCst);
+            b.sync_at(BOTH, own).await.unwrap();
+            assert_eq!(b.stored().await, [1, 1], "{name}: 31 days, lost for 29");
+            NOW.fetch_add(2 * DAY, Ordering::SeqCst);
+            b.sync_at(BOTH, own).await.unwrap();
+            assert_eq!(b.stored().await, [1, 0], "{name}: lost for 31");
+            // A lost repo stays read; a gone one is not known.
+            assert_eq!(b.shown().await, hidden, "{name}");
+        }
+    }
+
+    /// My world lapsed while the user was away, also for longer than the
+    /// retention: the first sync after it hides the repo and loses no row;
+    /// once it is in my world again, its rows show (review of #679).
+    #[tokio::test]
+    async fn a_world_that_lapsed_loses_nothing() {
+        own_clock!(NOW, own);
+        let b = Bench::new("world").await;
+        b.sync_at(BOTH, own).await.unwrap();
+        NOW.fetch_add(60 * DAY, Ordering::SeqCst);
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.stored().await, [1, 1], "back after 60 days");
+        // The world: cli/cli has a PR in a section again.
+        b.cache.mark_world(vec![CLI.0], own()).await.unwrap();
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.shown().await.0, [1, 1]);
+        assert_eq!(b.stored().await, [1, 1]);
+    }
+
+    /// The clock jumps two months ahead and back: my world lapses for a
+    /// moment, and no row is lost; a mark from the jump counts again
+    /// (review of #679).
+    #[tokio::test]
+    async fn a_clock_jump_loses_nothing() {
+        own_clock!(NOW, own);
+        let b = Bench::new("jump").await;
+        b.cache.mark_world(vec![CLI.0], own()).await.unwrap();
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.stored().await, [1, 1]);
+        NOW.fetch_add(60 * DAY, Ordering::SeqCst);
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.stored().await, [1, 1], "jumped");
+        NOW.fetch_add(-60 * DAY, Ordering::SeqCst);
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.shown().await.0, [1, 1], "back");
+    }
+
+    /// Two config directories on one cache: one of them does not name the
+    /// repo. Its syncs lose no row while the other's read it (review of
+    /// #679).
+    #[tokio::test]
+    async fn another_config_directory_loses_nothing() {
+        own_clock!(NOW, own);
+        let b = Bench::new("two-configs").await;
+        for _ in 0..4 {
+            b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+            assert_eq!(b.stored().await, [1, 1]);
+            NOW.fetch_add(15 * DAY, Ordering::SeqCst);
+            b.sync_at(BOTH, own).await.unwrap();
+            assert_eq!(b.shown().await.0, [1, 1]);
+            NOW.fetch_add(15 * DAY, Ordering::SeqCst);
+        }
+    }
+
+    /// A read that fails, or that says nothing of the repo, forgets
+    /// nothing.
+    #[tokio::test]
+    async fn a_failed_or_silent_read_forgets_nothing() {
+        for (name, cli) in [
+            ("sso", Cli::Sso),
+            ("no-permission", Cli::Is(facts(CLI, Value::Null))),
+            ("403", Cli::Fails(403, r#"{"message":"Forbidden"}"#)),
+            (
+                "429",
+                Cli::Fails(
+                    429,
+                    r#"{"message":"You have exceeded a secondary rate limit"}"#,
+                ),
+            ),
+            ("timeout", Cli::Fails(504, "{}")),
+            ("malformed", Cli::Fails(200, "{\"data\":")),
+            ("short", Cli::Fails(200, r#"{"data":{"nodes":[]}}"#)),
+        ] {
+            let b = Bench::new(name).await;
+            *b.cli.lock().unwrap() = cli;
+            let _ = b.sync(BOTH).await;
+            assert_eq!(b.stored().await, [1, 1], "{name}");
+        }
+        // The repo's own read fails: it is not lost.
+        let b = Bench::new("issues-403").await;
+        *b.cli_issues.lock().unwrap() = false;
+        b.sync(BOTH).await.unwrap();
+        assert_eq!(b.stored().await, [1, 1]);
+    }
+
+    /// A repo the config names no more leaves after the retention, with its
+    /// facts; not while another name of the config is not found (it may be
+    /// this repo, renamed), and never with no repo at all to look at.
+    #[tokio::test]
+    async fn a_repo_the_tab_looks_at_no_more_is_forgotten() {
+        own_clock!(NOW, own);
+        let b = Bench::new("unnamed").await;
+        b.sync_at(BOTH, own).await.unwrap();
+        for (names, why) in [
+            (&[][..], "no repo at all"),
+            (&["astral-sh/uv", "cli/renamed"][..], "one name not found"),
+        ] {
+            for _ in 0..2 {
+                b.sync_at(names, own).await.unwrap();
+                NOW.fetch_add(40 * DAY, Ordering::SeqCst);
+            }
+            assert_eq!(b.stored().await, [1, 1], "{why}");
+        }
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.stored().await, [1, 1], "named no more now");
+        NOW.fetch_add(31 * DAY, Ordering::SeqCst);
+        b.sync_at(&["astral-sh/uv"], own).await.unwrap();
+        assert_eq!(b.stored().await, [1, 0]);
+        assert_eq!(b.shown().await, ([1, 0], 1, None), "not known any more");
     }
 }
 

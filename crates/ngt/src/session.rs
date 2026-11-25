@@ -63,14 +63,21 @@ pub fn start(
             let last_host = gh_host.or(last_host);
             let state_dir = dirs.state.clone();
             let config_file = dirs.config_file();
+            let kept = ngt_core::issues::Tab::kept(&issue_tabs);
             let connect = move |rebuild| {
-                connect(
+                let connected = connect(
                     dirs.clone(),
                     selector.clone(),
                     last_host.clone(),
                     read_only,
                     rebuild,
-                )
+                );
+                let kept = kept.clone();
+                async move {
+                    let c = connected.await?;
+                    c.cache.keep_issue_tabs(kept);
+                    Ok(c)
+                }
             };
             let setup = session::Setup {
                 sections,
@@ -159,6 +166,10 @@ pub async fn source(
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = gh_host.or(last.map(|o| o.account.host));
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
+        // The daily prune forgets the others, as it does the sections. A
+        // config that does not load never comes this far.
+        c.cache
+            .keep_issue_tabs(ngt_core::issues::Tab::kept(&issue_tabs));
         match &fetch {
             ngt_cli::Fetch::All(args) => {
                 // NEX-224: a person on a terminal sees each step; a

@@ -384,12 +384,11 @@ pub trait Provider {
 
     /// The Triage tab's facts of these repos (node IDs, at most
     /// `triage` batch size), in order (NEX-424): the viewer's permission,
-    /// whether issues are on, the labels and the issue types. `None`: the
-    /// host has no such repo for the token.
+    /// whether issues are on, the labels and the issue types.
     fn triage_repos(
         &self,
         _node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<Option<crate::triage::TriageRepo>>>> + Send {
+    ) -> impl Future<Output = Result<Vec<crate::triage::RepoNow>>> + Send {
         async { Err(Error::NotImplemented("triage")) }
     }
 
@@ -1010,7 +1009,7 @@ impl<P: Provider> Provider for Guarded<P> {
     fn triage_repos(
         &self,
         node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<Option<crate::triage::TriageRepo>>>> + Send {
+    ) -> impl Future<Output = Result<Vec<crate::triage::RepoNow>>> + Send {
         self.inner.triage_repos(node_ids)
     }
 

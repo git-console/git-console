@@ -143,6 +143,13 @@ pub enum Error {
     #[error("{0}")]
     Usage(String),
 
+    /// A write ngt refuses before it sends it: the PR or the issue does
+    /// not allow it now. Code `usage`. Its words name repos, logins and
+    /// labels (host text), so the log never gets them (#645); a bad
+    /// argument stays `Usage`, whose words are the command's own.
+    #[error("{0}")]
+    WriteRefused(String),
+
     #[error("invalid config file {path}: {message}")]
     Config { path: PathBuf, message: String },
 
@@ -335,6 +342,7 @@ impl Error {
             Self::Network { host, .. } => format!("cannot reach {host}"),
             Self::HostRefused { host, .. } => format!("{host} refused the write"),
             Self::NotFound { .. } => "not found".into(),
+            Self::WriteRefused(_) => "the write was refused; nothing was sent".into(),
             other => other.to_string(),
         }
     }
@@ -362,7 +370,7 @@ impl Error {
 
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::Usage(_) => ErrorCode::Usage,
+            Self::Usage(_) | Self::WriteRefused(_) => ErrorCode::Usage,
             Self::Config { .. } => ErrorCode::Config,
             Self::Io { .. } => ErrorCode::Io,
             Self::Cache { .. } | Self::CacheReplaced => ErrorCode::Cache,
@@ -383,7 +391,7 @@ impl Error {
     /// One short sentence that tells the user what to do next, if we know.
     pub fn remediation(&self) -> Option<String> {
         match self {
-            Self::Usage(_) => Some("Run `ngt --help` for usage.".into()),
+            Self::Usage(_) | Self::WriteRefused(_) => Some("Run `ngt --help` for usage.".into()),
             Self::Config { path, .. } => Some(format!(
                 "Fix the file, or move it away to use defaults: {}",
                 path.display()
@@ -504,7 +512,12 @@ impl Error {
         match self {
             // The host's message; for `NotFound`, GitHub's own words for
             // a node that is gone.
-            Self::Host { .. } | Self::HostRefused { .. } | Self::NotFound { .. } => &["message"],
+            // A refused write names what the host gave: labels, logins,
+            // repos (#645).
+            Self::Host { .. }
+            | Self::HostRefused { .. }
+            | Self::NotFound { .. }
+            | Self::WriteRefused(_) => &["message"],
             Self::Usage(_)
             | Self::Config { .. }
             | Self::Io { .. }
@@ -637,6 +650,7 @@ mod tests {
         };
         let all = vec![
             Error::Usage("bad flag".into()),
+            Error::WriteRefused("the PR is closed; nothing was sent".into()),
             Error::Config {
                 path: "/c/config.toml".into(),
                 message: "bad".into(),
@@ -679,6 +693,7 @@ mod tests {
         for e in &all {
             match e {
                 Error::Usage(_)
+                | Error::WriteRefused(_)
                 | Error::Config { .. }
                 | Error::Io { .. }
                 | Error::Cache { .. }
@@ -833,6 +848,20 @@ mod log_tests {
             message: "Merge queues are not enabled for org/secret.".into(),
         };
         assert_eq!(refused.log_text(), "github.com refused the write");
+        // #645: a refused write names the repo, the login and the label.
+        let words = "org/secret has no label `acme-leak`; nothing was sent";
+        let refused = Error::WriteRefused(words.into());
+        assert_eq!(
+            refused.log_text(),
+            "the write was refused; nothing was sent"
+        );
+        assert_eq!(refused.to_string(), words, "the screen keeps the words");
+        assert_eq!(refused.code(), ErrorCode::Usage);
+        assert_eq!(refused.untrusted_fields(), ["message"]);
+        // A bad startup argument is no refused write: its words stay.
+        let usage = Error::Usage("unknown flag `--colour`".into());
+        assert_eq!(usage.log_text(), usage.to_string());
+        assert!(usage.untrusted_fields().is_empty());
         let limited = Error::RateLimited {
             host: "github.com".into(),
             retry_after_secs: 30,

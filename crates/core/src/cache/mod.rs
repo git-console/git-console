@@ -31,7 +31,7 @@ pub use read::{
     PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize, SectionView, SyncError,
     SyncStatus,
 };
-pub use triage::{QueueAsk, repo_key as triage_key};
+pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
     FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
@@ -91,6 +91,8 @@ pub struct Cache {
     replaced: Arc<AtomicBool>,
     /// This handle's open emptied the file and built it again (NEX-431).
     rebuilt: Option<Rebuilt>,
+    /// `keep_issue_tabs`.
+    kept_tabs: Arc<std::sync::OnceLock<Vec<String>>>,
 }
 
 impl Cache {
@@ -209,6 +211,7 @@ impl Cache {
             built_for: built.into(),
             replaced,
             rebuilt,
+            kept_tabs: Arc::default(),
         })
     }
 
@@ -411,6 +414,27 @@ impl Cache {
             triage::record_read(conn, &host, repo_db_id, started_ms, finished_ms, &read)
         })
         .await
+    }
+
+    /// The issue tabs the daily prune keeps (`Tab::kept`, #645), for every
+    /// clone of this handle. Not set: it forgets none.
+    pub fn keep_issue_tabs(&self, keep: Vec<String>) {
+        let _ = self.kept_tabs.set(keep);
+    }
+
+    /// Forget the triage reads of repos that are lost or not looked at any
+    /// more, past the retention (`triage::forget`, #645). Returns how many
+    /// rows left the tab.
+    pub async fn forget_triage_repos(&self, now_ms: i64, looked: Looked) -> Result<usize> {
+        self.call(move |conn| triage::forget(conn, now_ms, write::RETENTION_MS, &looked))
+            .await
+    }
+
+    /// Forget a triage repo's rows that no read reached for long
+    /// (`triage::forget_unseen`). Returns how many left the tab.
+    pub async fn forget_unseen_triage(&self, repo_db_id: u64) -> Result<usize> {
+        self.call(move |conn| triage::forget_unseen(conn, repo_db_id, write::RETENTION_MS))
+            .await
     }
 
     /// The Triage tab as stored (NEX-424).
@@ -1908,18 +1932,20 @@ impl Cache {
             .await
     }
 
-    /// Forget sections that are not in `sections` (the configured keys),
-    /// then delete PRs that are in no section and were not fetched or
+    /// Forget sections that are not in `sections` (the configured keys)
+    /// and issue tabs that are not kept (`keep_issue_tabs`), then delete PRs that are in no section and were not fetched or
     /// opened within the retention window (NEX-36). Returns the number of
     /// PRs deleted.
     pub async fn prune(&self, now_ms: i64, sections: Vec<String>) -> Result<usize> {
-        self.call(move |conn| write::prune(conn, now_ms, &sections))
+        let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
+        self.call(move |conn| write::prune(conn, now_ms, &sections, &tabs))
             .await
     }
 
     /// `prune`, at most once a day across processes (NEX-53).
     pub async fn prune_if_due(&self, now_ms: i64, sections: Vec<String>) -> Result<Option<usize>> {
-        self.call(move |conn| write::prune_if_due(conn, now_ms, &sections))
+        let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
+        self.call(move |conn| write::prune_if_due(conn, now_ms, &sections, &tabs))
             .await
     }
 }

@@ -114,6 +114,8 @@ expression: q
     "not_read": 0,
     "read_at_ms": "[time]",
     "repo": null,
+    "repo_hint": null,
+    "repo_status": null,
     "repos": [
       {
         "complete": true,

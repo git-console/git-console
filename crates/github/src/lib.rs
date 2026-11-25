@@ -942,10 +942,7 @@ impl Provider for GitHub {
         issues::search(self, query, paging).await
     }
 
-    async fn triage_repos(
-        &self,
-        node_ids: &[String],
-    ) -> Result<Vec<Option<ngt_core::triage::TriageRepo>>> {
+    async fn triage_repos(&self, node_ids: &[String]) -> Result<Vec<ngt_core::triage::RepoNow>> {
         triage::repos(&self.client, self.queries.triage_repos, node_ids).await
     }
 

@@ -465,6 +465,21 @@ impl Tab {
         .collect()
     }
 
+    /// The keys of the tabs whose rows the cache keeps (#645): the
+    /// configured ones, `:next`'s two searches, and the Triage tab.
+    pub fn kept(configured: &[Self]) -> Vec<String> {
+        let mut keep: Vec<String> = configured.iter().map(|t| t.key.clone()).collect();
+        keep.extend(
+            crate::next::IssueSource::ALL
+                .into_iter()
+                .map(|s| s.tab().key),
+        );
+        keep.push(crate::triage::TAB_KEY.into());
+        keep.sort();
+        keep.dedup();
+        keep
+    }
+
     /// The `sync_state` scope of the tab's sync.
     pub fn scope(&self) -> String {
         format!("issues:{}", self.key)

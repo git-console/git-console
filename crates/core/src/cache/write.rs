@@ -3849,11 +3849,16 @@ pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64
     Ok(())
 }
 
-pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> Result<usize> {
+pub(super) fn prune(
+    conn: &mut Connection,
+    now_ms: i64,
+    sections: &[String],
+    tabs: &[String],
+) -> Result<usize> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
-    let (deleted, others) = prune_in(&tx, now_ms, sections)?;
+    let (deleted, others) = prune_in(&tx, now_ms, sections, tabs)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted + others);
     Ok(deleted)
@@ -3921,6 +3926,7 @@ pub(super) fn prune_if_due(
     conn: &mut Connection,
     now_ms: i64,
     sections: &[String],
+    tabs: &[String],
 ) -> Result<Option<usize>> {
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
     let tx = conn
@@ -3937,7 +3943,7 @@ pub(super) fn prune_if_due(
     if last.is_some_and(|at| now_ms - at < DAY_MS) {
         return Ok(None);
     }
-    let (deleted, others) = prune_in(&tx, now_ms, sections)?;
+    let (deleted, others) = prune_in(&tx, now_ms, sections, tabs)?;
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('last_prune_ms', CAST(?1 AS TEXT))
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -3955,6 +3961,7 @@ fn prune_in(
     tx: &rusqlite::Transaction<'_>,
     now_ms: i64,
     sections: &[String],
+    tabs: &[String],
 ) -> Result<(usize, usize)> {
     let cutoff = now_ms - RETENTION_MS;
     // Sections no longer configured (removed, or their query changed: the
@@ -3975,6 +3982,10 @@ fn prune_in(
             [&keys],
         )
         .map_err(|e| Error::cache("forget removed sections' sync", e))?;
+    }
+    // Issue tabs no longer configured, the same way (#645).
+    if !tabs.is_empty() {
+        super::issues::forget_tabs(tx, tabs)?;
     }
     // A repo leaves my world `STAY` after its last PR left my sections.
     tx.execute(

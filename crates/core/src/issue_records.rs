@@ -151,7 +151,12 @@ pub fn triage_records(
             let waits_from = row.wait_from_ms();
             let facts_current = row.known == Known::Current;
             let unread = row.known == Known::NotRead;
-            let (state, state_unknown, _) = state_of(&row.issue);
+            let (state, state_unknown) = match state_of(&row.issue) {
+                // A decision on an issue that moved: its old row is as it
+                // was, never open here.
+                ("open", ..) if row.known == Known::Left => ("unknown", Some("moved")),
+                (state, why, _) => (state, why),
+            };
             let wait_level = match waits_from.map(|f| now_ms - f) {
                 _ if !facts_current => "unknown",
                 None => "none",
@@ -227,10 +232,29 @@ pub fn triage_records(
         };
         unknown.then_some(why)
     };
-    let repos = q
+    let looked_at: Vec<&crate::triage::RepoState> = q
         .repos
         .iter()
         .filter(|s| repo.is_none_or(|n| s.full_name.eq_ignore_ascii_case(n)))
+        .collect();
+    // The meta names every repo and its labels, also one with no row
+    // (#645).
+    let meta_trust = Trust::strictest(
+        rows.iter()
+            .map(|r| r.trust)
+            .chain(looked_at.iter().map(|s| repo_trust(s.private)))
+            // `meta.repo` names it, also when the queue does not look at
+            // it; a repo ngt does not store is `unknown`, never public.
+            .chain(
+                repo.filter(|_| looked_at.is_empty())
+                    .map(|n| Trust::host_text(vis.of_name_any_case(n))),
+            ),
+    );
+    let (repo_status, repo_hint) = repo
+        .map(|n| triage_repo_status(n, &looked_at, config))
+        .unzip();
+    let repos = looked_at
+        .into_iter()
         .map(|s| r::TriageRepoMeta {
             repo: clean(&s.full_name),
             permission: s
@@ -253,12 +277,14 @@ pub fn triage_records(
         })
         .collect();
     let days = |d: Option<u32>, default: u32| d.unwrap_or(default);
-    let mut out = vec![value(T::Meta(r::TriageMeta {
+    let mut out = vec![value(T::Meta(Box::new(r::TriageMeta {
         schema: crate::agent::SCHEMA,
         command: "issue triage",
         account: account.to_owned(),
         read_at_ms: now_ms,
         repo: repo.map(clean),
+        repo_status,
+        repo_hint: repo_hint.flatten(),
         synced_at_ms: q.sync.as_ref().and_then(|s| s.last_synced_at_ms),
         error: q
             .sync
@@ -278,8 +304,8 @@ pub fn triage_records(
         alert_days: days(config.alert_days, crate::triage::ALERT_DAYS),
         window_days: days(config.window_days, crate::triage::WINDOW_DAYS),
         untrusted_fields: UNTRUSTED_TRIAGE,
-        trust: Trust::strictest(rows.iter().map(|r| r.trust)),
-    }))];
+        trust: meta_trust,
+    })))];
     let count = rows.len();
     out.extend(rows.into_iter().map(|r| value(T::Issue(Box::new(r)))));
     out.push(value(T::End(r::OneEnd {
@@ -288,6 +314,66 @@ pub fn triage_records(
         next: None,
     })));
     out
+}
+
+/// What `issue triage --repo` says of a repo: whether its queue was read,
+/// and when not, what to do (as NEX-362 for `activity`). Only `read` means
+/// that no row says "nothing waits". `looked_at`: the repo's state, when
+/// the queue looks at it.
+fn triage_repo_status(
+    repo: &str,
+    looked_at: &[&crate::triage::RepoState],
+    config: &crate::triage::TriageConfig,
+) -> (&'static str, Option<String>) {
+    let name = clean(repo);
+    let Some(s) = looked_at.first() else {
+        return if config.skips(repo) {
+            (
+                "skipped",
+                Some(format!(
+                    "{name} is under [issues.triage] skip in the config: ngt does not read it here"
+                )),
+            )
+        } else if config.repos.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+            (
+                "queued",
+                Some(format!(
+                    "{name} is in [issues.triage] repos but was not read yet, or GitHub did not \
+                     find it: check the name, then run again with --sync"
+                )),
+            )
+        } else {
+            (
+                "not_read",
+                Some(format!(
+                    "{name} is not among the repos you triage here: ngt did not read it. Add it \
+                     to [issues.triage] repos in the config, then run again with --sync"
+                )),
+            )
+        };
+    };
+    match &s.permission {
+        Some(_)
+            if s.triaged
+                && s.sync
+                    .as_ref()
+                    .is_some_and(|y| y.last_synced_at_ms.is_some()) =>
+        {
+            ("read", None)
+        }
+        Some(p) if !s.triaged => (
+            "not_triaged",
+            Some(format!(
+                "ngt reads no triage queue of {name}: GitHub gives you `{}` there, the repo is \
+                 archived, or its issues are off",
+                clean(p).to_lowercase()
+            )),
+        ),
+        _ => (
+            "queued",
+            Some(format!("{name} was not read yet: run again with --sync")),
+        ),
+    }
 }
 
 /// The tab `issue list` names: `--tab` by its title (any case), else the
@@ -330,7 +416,11 @@ fn url(host: &Host, full_name: &str, number: u64) -> String {
 
 /// The label of the issue's own repo.
 fn own_trust(record: &IssueRecord) -> Trust {
-    Trust::host_text(if record.repo.is_private {
+    repo_trust(record.repo.is_private)
+}
+
+fn repo_trust(private: bool) -> Trust {
+    Trust::host_text(if private {
         Confidentiality::Private
     } else {
         Confidentiality::Public
@@ -1193,6 +1283,36 @@ mod tests {
             ship: Ship::NotReleased,
             ship_at: Some(0),
             state_read: None,
+        }
+    }
+
+    /// An issue whose state is not known matches neither `is:open` nor
+    /// `is:closed`, and no negation of them (review of #655).
+    #[test]
+    fn a_state_not_known_matches_no_state_filter() {
+        use crate::cache::{SaidNow, StateRead};
+        let matches = |s: &StoredIssue, f: &str| {
+            crate::filter::Query::<StoredIssue>::parse(f)
+                .unwrap()
+                .matches(s, 10)
+        };
+        let open = stored(issue(IssueState::Open, None, None));
+        for (f, yes) in [
+            ("is:open", true),
+            ("-is:open", false),
+            ("is:closed", false),
+            ("-is:closed", true),
+        ] {
+            assert_eq!(matches(&open, f), yes, "{f}");
+        }
+        for said in [SaidNow::Gone, SaidNow::Left] {
+            let mut s = open.clone();
+            s.state_read = Some(StateRead { at_ms: 9, said });
+            for state in ["open", "closed", "done", "not-planned", "duplicate"] {
+                for f in [format!("is:{state}"), format!("-is:{state}")] {
+                    assert!(!matches(&s, &f), "{f}");
+                }
+            }
         }
     }
 

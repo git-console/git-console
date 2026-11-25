@@ -245,10 +245,29 @@ impl TriageRepo {
         self.has_issues && !self.archived && self.permission.as_deref().is_some_and(can_triage)
     }
 
+    /// The read said that the viewer cannot triage here, or that the repo
+    /// takes no issues (#645). A permission the host did not give says
+    /// nothing.
+    pub fn lost(&self) -> bool {
+        !self.has_issues
+            || self.archived
+            || self.permission.as_deref().is_some_and(|p| !can_triage(p))
+    }
+
     /// Every label was read: a name that is not in `labels` is not one.
     pub fn labels_whole(&self) -> bool {
         self.labels.len() as u64 >= self.labels_total
     }
+}
+
+/// What the host says of one repo the tab looks at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoNow {
+    Read(Box<TriageRepo>),
+    /// The host has no such repo for the token: deleted, or no access.
+    Gone,
+    /// The host gave nothing for it and did not say why.
+    NotKnown,
 }
 
 /// Who wrote one comment, and when; the text is apart (`recent`).
@@ -1637,12 +1656,37 @@ pub async fn sync<P: crate::provider::Provider>(
         }
         // The repos' facts, a batch at a time.
         let mut read = Vec::with_capacity(repos.len());
+        let mut looked = crate::cache::Looked::default();
         for batch in repos.chunks(50) {
             let ids: Vec<String> = batch.iter().map(|(_, node, _)| node.clone()).collect();
             let found = provider.triage_repos(&ids).await?;
-            read.extend(found.into_iter().flatten());
+            for ((id, ..), now) in batch.iter().zip(found) {
+                match now {
+                    RepoNow::Gone => looked.gone.push(*id),
+                    RepoNow::NotKnown => {}
+                    RepoNow::Read(r) => {
+                        if r.triaged() {
+                            looked.triaged.push(*id);
+                        } else if r.lost() {
+                            looked.lost.push(*id);
+                        }
+                        read.push(*r);
+                    }
+                }
+            }
         }
         cache.record_triage_repos(read.clone(), started).await?;
+        // Every batch was read whole: the rows of a repo that is lost, or
+        // that the tab looks at no more, leave in time (#645). A config
+        // repo that was not found can be one stored under an older name,
+        // so none is "looked at no more" then.
+        looked.all = missing
+            .is_empty()
+            .then(|| repos.iter().map(|(id, ..)| *id).collect());
+        let left = cache.forget_triage_repos(started, looked).await?;
+        if left > 0 {
+            tracing::info!(left, "rows of triage repos no longer looked at left");
+        }
         crate::Result::Ok(read)
     }
     .await;
@@ -1695,10 +1739,17 @@ pub async fn sync<P: crate::provider::Provider>(
                         .is_none_or(|b| b.allows_background(clock()));
                 let mut unread = None;
                 if cut && !r.outdated && room {
-                    let (left, error) =
-                        read_unseen(provider, cache, config, &repo, began, clock).await;
-                    result.members_removed += left;
-                    unread = error;
+                    let found = read_unseen(provider, cache, config, &repo, began, clock).await;
+                    result.members_removed += found.left;
+                    unread = found.error;
+                    // Every row the queue shows was read: the others that
+                    // no read reached for long leave (review of #655).
+                    if found.whole {
+                        result.members_removed += cache
+                            .forget_unseen_triage(repo.repo.db_id)
+                            .await
+                            .map_err(|e| fail(e, failures))?;
+                    }
                 }
                 // The rows stay, and say they were not read again; the
                 // repo says why. Stored before the rows show.
@@ -1765,7 +1816,7 @@ pub async fn sync<P: crate::provider::Provider>(
 /// the longest time first, at most `UNSEEN_MAX` (#645). A closed or gone
 /// issue leaves; an open one says when. Each batch is stored as it comes;
 /// a failed one changes nothing and stops no other, unless every request
-/// would fail. Returns how many left, and the first failure.
+/// would fail.
 async fn read_unseen<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -1773,7 +1824,8 @@ async fn read_unseen<P: crate::provider::Provider>(
     repo: &TriageRepo,
     began: i64,
     clock: crate::session::Clock,
-) -> (usize, Option<crate::Error>) {
+) -> Unseen {
+    let mut out = Unseen::default();
     let unseen = cache
         .triage_unseen(crate::cache::QueueAsk {
             repos: vec![repo.repo.db_id],
@@ -1785,29 +1837,52 @@ async fn read_unseen<P: crate::provider::Provider>(
         .await;
     let unseen = match unseen {
         Ok(ids) => ids,
-        Err(e) => return (0, Some(e)),
+        Err(e) => {
+            out.error = Some(e);
+            return out;
+        }
     };
-    let mut left = 0;
-    let mut failed = None;
+    let mut answered = 0;
     for ids in unseen.chunks(STATES_BATCH) {
         let read_ms = clock();
         let stored = match provider.issue_states(repo.repo.db_id, ids).await {
             Ok(states) => {
+                let count = states.len();
                 cache
                     .record_triage_states(repo.repo.db_id, began, read_ms, states)
                     .await
+                    .map(|left| (left, count))
             }
             Err(e) => Err(e),
         };
         match stored {
-            Ok(n) => left += n,
-            Err(e) if e.stops_all() => return (left, Some(e)),
+            Ok((left, count)) => {
+                out.left += left;
+                answered += count;
+            }
+            Err(e) if e.stops_all() => {
+                out.error = Some(e);
+                return out;
+            }
             Err(e) => {
-                failed.get_or_insert(e);
+                out.error.get_or_insert(e);
             }
         }
     }
-    (left, failed)
+    out.whole = unseen.len() < UNSEEN_MAX && answered == unseen.len();
+    out
+}
+
+/// What `read_unseen` did.
+#[derive(Default)]
+struct Unseen {
+    /// Rows that left.
+    left: usize,
+    /// The first failure.
+    error: Option<crate::Error>,
+    /// The state of every row the queue shows was read and stored: none
+    /// past the bound, an answer for each, so no failure.
+    whole: bool,
 }
 
 /// A failed sync of the whole tab: a rate limit holds the account; the

@@ -897,8 +897,15 @@ impl Fields for crate::cache::StoredIssue {
             "is" => {
                 let standing = self.standing();
                 Some(match value {
+                    // A later read says it is not among the open issues:
+                    // closed or not is not known.
+                    "open" | "closed" | "done" | "not-planned" | "duplicate"
+                        if standing == Standing::NotKnown =>
+                    {
+                        return None;
+                    }
                     "open" => standing == Standing::Open,
-                    "closed" => !matches!(standing, Standing::Open | Standing::NotKnown),
+                    "closed" => standing != Standing::Open,
                     // A close whose reason GitHub did not give is none
                     // of the three, and not known.
                     "done" | "not-planned" | "duplicate" if standing == Standing::Closed => {

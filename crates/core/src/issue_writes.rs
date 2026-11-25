@@ -414,8 +414,8 @@ pub fn ask(full_name: &str, number: u64, req: &Request) -> Result<Ask> {
         .iter()
         .find(|a| remove.iter().any(|r| r.eq_ignore_ascii_case(a)))
     {
-        return Err(Error::Usage(format!(
-            "`{}` is both added and removed; nothing was sent",
+        return Err(refused(format!(
+            "`{}` is both added and removed",
             crate::text::clean(both)
         )));
     }
@@ -470,8 +470,8 @@ pub fn ask(full_name: &str, number: u64, req: &Request) -> Result<Ask> {
                 return Err(Error::Usage("a repo is owner/name, such as cli/cli".into()));
             }
             if to.eq_ignore_ascii_case(full_name) {
-                return Err(Error::Usage(format!(
-                    "the issue is in {} already; nothing was sent",
+                return Err(refused(format!(
+                    "the issue is in {} already",
                     crate::text::clean(full_name)
                 )));
             }
@@ -483,7 +483,7 @@ pub fn ask(full_name: &str, number: u64, req: &Request) -> Result<Ask> {
 }
 
 fn refused(why: String) -> Error {
-    Error::Usage(format!("{why}; nothing was sent"))
+    Error::WriteRefused(format!("{why}; nothing was sent"))
 }
 
 /// A permission that can triage (label, assign, close another's issue).

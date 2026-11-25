@@ -2223,6 +2223,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt issue triage --repo R` and MCP `triage_queue` say when the queue
+  of R was not read (`repo_status`, `repo_hint`), and no longer call such
+  a repo public (#645).
+- The issues of a tab you removed from the config, and the triage rows of
+  a repo you lost or no longer look at for 30 days, leave the cache
+  (#645). A failed read, or one wrong answer, forgets nothing.
 - `ngt watch pr --until checks` no longer says "reached" while checks
   are still to come (#692). It said so when every check GitHub listed
   had finished, also while workflows waited for a maintainer's approval

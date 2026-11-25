@@ -639,8 +639,14 @@ template never takes host text the preview does not show.
   list.
 - A repo whose read failed keeps its rows with their age, and the header
   names it. A repo not read yet counts `?`.
-- No repo can be triaged: the tab says why (permission) and how to add
-  one in the config.
+- A repo that a whole, successful read says is lost (gone for the token,
+  no triage permission, archived, issues off), and one the tab looks at
+  no more, shows no row at once. Its rows leave only when it stayed so
+  for 30 days of syncs and its last good read is that old too (#645,
+  rule 7 of `docs/specs/cache-schema.md`): a cut read never gives old
+  rows back, so one wrong answer must not lose them. A lost repo is read:
+  its permission and labels stay known. The issues are deleted 30 days
+  after their last read. Decisions staged on them stay.
 
 ### Built (NEX-424)
 
@@ -695,8 +701,11 @@ the evidence:
   more than 200, the rest always say `not read again`: such a repo is
   never whole. A row updated since its facts keeps its old facts until a
   walk returns it again. Rows that wait on nobody are not shown, so no
-  state read asks for them: they stay members until a whole read, and
-  their number has no bound yet (#645, the next PR bounds it).
+  state read asks for them: they stay members until a whole read. Those
+  no read reached in the 30 days before the repo's last good read leave
+  (not one with a decision), but only after a sync that read the state of
+  every row the queue shows: no failure, none past the bound, an answer
+  for each.
 - **A state read holds everywhere** (review of #655). What a state read
   (or a whole read that did not return the issue) said is stored beside
   the row (`issue_state_reads`) until a newer read of the issue. The

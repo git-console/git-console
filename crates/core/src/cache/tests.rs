@@ -23017,6 +23017,114 @@ mod triage {
         }
     }
 
+    /// After the clock went back, a newer read of the issue ends a state
+    /// read, by GitHub's time or on a tie; an older answer does not. A row
+    /// seen before the step is not "seen" by a later read, and one that
+    /// read returned is (review of #655).
+    #[tokio::test]
+    async fn a_clock_step_back_keeps_no_old_state() {
+        use crate::issues::Standing;
+        use crate::triage::{Known, StateNow};
+        let title = |n: u64| format!("Invoice sync fails with code {n}");
+        let one = |n: u64| open(7, n, &title(n));
+        let updated = one(1).issue.updated_at_ms;
+        let back = NOW - 10 * DAY;
+        for (name, state, at) in [
+            (
+                "newer",
+                StateNow::Closed {
+                    updated_at_ms: updated + 5,
+                },
+                updated + 9,
+            ),
+            (
+                "tie",
+                StateNow::Closed {
+                    updated_at_ms: updated + 5,
+                },
+                updated + 5,
+            ),
+            ("gone", StateNow::Gone, updated + 9),
+            ("gone-tie", StateNow::Gone, updated),
+        ] {
+            let dir = Dir::new(&format!("triage-step-{name}"));
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_triage_repos(vec![repo(7, "WRITE")], back)
+                .await
+                .unwrap();
+            cache
+                .record_triage_read(7, NOW - 9, NOW - 9, read(vec![one(1), one(2)], true))
+                .await
+                .unwrap();
+            cache
+                .record_triage_read(7, NOW - 5, NOW - 5, read(vec![one(2)], false))
+                .await
+                .unwrap();
+            let node = super::issues::issue(7, 1, NOW).node_id;
+            cache
+                .record_triage_states(7, NOW - 5, NOW - 4, vec![(node, state)])
+                .await
+                .unwrap();
+            let standing = || async {
+                let i = cache.issue(super::issues::id(7, 1)).await.unwrap().unwrap();
+                i.standing()
+            };
+            let closed = standing().await;
+            assert_ne!(closed, Standing::Open, "{name}");
+            let detail = |updated: i64| {
+                let mut issue = one(1).issue;
+                issue.updated_at_ms = updated;
+                crate::issues::IssueDetailRecord {
+                    issue,
+                    comments_total: 0,
+                    comments: vec![],
+                    older: false,
+                    timeline: crate::issues::Timeline::default(),
+                    transferred_from: vec![],
+                }
+            };
+            if name == "newer" {
+                // Newer than the row, older than the state: it stays.
+                cache
+                    .record_issue_detail(back, detail(updated + 2), None)
+                    .await
+                    .unwrap();
+                assert_eq!(standing().await, closed, "an older answer");
+            }
+            cache
+                .record_issue_detail(back + 1, detail(at), None)
+                .await
+                .unwrap();
+            assert_eq!(standing().await, Standing::Open, "{name}");
+        }
+        // Membership: #2 is returned by a read after the step, #1 not.
+        let dir = Dir::new("triage-step-seen");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], back)
+            .await
+            .unwrap();
+        cache
+            .record_triage_read(7, NOW, NOW, read(vec![one(1), one(2)], true))
+            .await
+            .unwrap();
+        for at in [back, back + 5] {
+            cache
+                .record_triage_read(7, at, at, read(vec![one(2)], false))
+                .await
+                .unwrap();
+            let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+            let mut known: Vec<(u64, Known, i64)> = q
+                .rows()
+                .map(|r| (r.issue.record.number, r.known, r.open_at_ms))
+                .collect();
+            known.sort_by_key(|(n, ..)| *n);
+            assert_eq!(known[0].1, Known::NotRead, "not returned since the step");
+            assert_eq!(known[1], (2, Known::Current, at), "returned at {at}");
+        }
+    }
+
     /// The facts are current only for the issue's newest update the cache
     /// holds (review of #655): a later read of the issue alone makes them
     /// old, for a row the read returned and for one its state read.
@@ -23371,6 +23479,224 @@ mod triage {
         assert_eq!(store(Some(None), NOW).await, both(Some(None)), "none");
         assert_eq!(store(known.clone(), NOW).await, both(known));
         assert_eq!(store(None, NOW + 1).await, both(None), "not known");
+    }
+
+    /// #645: the issues of a tab that is not configured any more leave it,
+    /// and the next prune past the retention deletes them with their text.
+    /// `:next`'s searches, the Triage tab and its repos stay. Nothing goes
+    /// with no tab to keep.
+    #[tokio::test]
+    async fn a_removed_issue_tab_is_forgotten_and_pruned() {
+        use crate::issues::Tab;
+        let (_dir, cache) = super::issues::open("issue-tabs-forget");
+        let tab = |key: &str, n: u64| {
+            let mut i = open(7, n, "a title").issue;
+            i.body = Some("private words".into());
+            crate::issues::TabFetch {
+                tab_key: key.into(),
+                started_ms: NOW,
+                finished_ms: NOW,
+                search: crate::issues::IssueSearch {
+                    issues: vec![i],
+                    complete: true,
+                    total: 1,
+                    hidden: None,
+                    read_all: true,
+                },
+            }
+        };
+        let mine = Tab::new("Mine", "is:issue author:@me repo:o/kept").unwrap();
+        let next: Vec<String> = crate::next::IssueSource::ALL
+            .iter()
+            .map(|s| s.tab().key)
+            .collect();
+        let gone = "is:issue label:removed";
+        for (n, key) in [gone, &mine.key, &next[0], &next[1], crate::triage::TAB_KEY]
+            .into_iter()
+            .enumerate()
+        {
+            cache
+                .record_issue_tab(tab(key, n as u64 + 1))
+                .await
+                .unwrap();
+        }
+        cache
+            .record_triage_read(7, NOW, NOW, read(vec![open(7, 9, "x")], true))
+            .await
+            .unwrap();
+        let members = |key: &str| {
+            let (cache, key) = (cache.clone(), key.to_owned());
+            async move {
+                let view = cache.issue_tab(key, 10).await.unwrap();
+                (view.issues.len(), view.sync.is_some())
+            }
+        };
+        cache.prune(NOW, vec![]).await.unwrap();
+        assert_eq!(members(gone).await, (1, true), "no tab known: nothing goes");
+        // The daily prune, beside the sections; a clone of the handle has
+        // the same tabs. Not before it is due.
+        let keep = Tab::kept(std::slice::from_ref(&mine));
+        cache.clone().keep_issue_tabs(keep);
+        assert_eq!(members(gone).await, (1, true), "only the prune forgets");
+        assert!(cache.prune_if_due(NOW, vec![]).await.unwrap().is_some());
+        assert_eq!(members(gone).await, (0, false));
+        for key in [&mine.key, &next[0], &next[1], crate::triage::TAB_KEY] {
+            assert_eq!(members(key).await, (1, true), "{key}");
+        }
+        assert_eq!(
+            members(&crate::cache::triage_key(7)).await,
+            (1, true),
+            "a triage repo's rows are its own sync's to forget"
+        );
+        // The issue stays 30 days, then goes with its text.
+        let id = |n| super::issues::id(7, n);
+        cache.prune(NOW, vec![]).await.unwrap();
+        assert!(cache.issue(id(1)).await.unwrap().is_some());
+        cache.prune(NOW + 31 * DAY, vec![]).await.unwrap();
+        assert!(cache.issue(id(1)).await.unwrap().is_none());
+        assert!(cache.issue(id(2)).await.unwrap().is_some());
+        let words: i64 = cache
+            .call(|c| {
+                c.query_row("SELECT count(*) FROM issue_bodies", [], |r| r.get(0))
+                    .map_err(|e| Error::cache("count bodies", e))
+            })
+            .await
+            .unwrap();
+        assert_eq!(words, 5, "the text of #1 went with it");
+    }
+
+    /// Rows no read reached for 30 days of syncs leave when the sync says so
+    /// (review of #655): else the rows that wait on nobody in a repo that
+    /// is never whole would grow without bound. One a state read found
+    /// open, and one with a decision, stay; a repo not synced loses none.
+    /// The daily prune removes none (review of #679).
+    #[tokio::test]
+    async fn rows_no_read_reaches_for_long_are_forgotten() {
+        use crate::triage::StateNow;
+        let dir = Dir::new("triage-unseen-long");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW)
+            .await
+            .unwrap();
+        let all = (1..=4).map(|n| open(7, n, "x")).collect();
+        cache
+            .record_triage_read(7, NOW, NOW, read(all, true))
+            .await
+            .unwrap();
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 7,
+            number: 4,
+        };
+        cache
+            .stage_triage(id, "t".into(), vec![Write::Lock], NOW)
+            .await
+            .unwrap();
+        let members = || async {
+            let key = crate::cache::triage_key(7);
+            let mut n: Vec<u64> = cache
+                .issue_tab(key, 10)
+                .await
+                .unwrap()
+                .issues
+                .iter()
+                .map(|i| i.record.number)
+                .collect();
+            n.sort_unstable();
+            n
+        };
+        cache.forget_unseen_triage(7).await.unwrap();
+        assert_eq!(members().await, [1, 2, 3, 4], "not synced since");
+        for (day, left) in [(30, vec![1, 2, 3, 4]), (31, vec![1, 3, 4])] {
+            let at = NOW + day * DAY;
+            cache
+                .record_triage_read(7, at, at, read(vec![open(7, 3, "x")], false))
+                .await
+                .unwrap();
+            let one = super::issues::issue(7, 1, NOW).node_id;
+            let updated_at_ms = open(7, 1, "x").issue.updated_at_ms;
+            cache
+                .record_triage_states(7, at, at, vec![(one, StateNow::Open { updated_at_ms })])
+                .await
+                .unwrap();
+            cache.prune(at, vec![]).await.unwrap();
+            assert_eq!(members().await, [1, 2, 3, 4], "day {day}: the prune");
+            cache.forget_unseen_triage(8).await.unwrap();
+            assert_eq!(members().await, [1, 2, 3, 4], "another repo's");
+            cache.forget_unseen_triage(7).await.unwrap();
+            assert_eq!(members().await, left, "day {day}");
+        }
+    }
+
+    /// #645: a lost repo is marked, and its rows go when the mark and its
+    /// last good read are both older than the retention (review of #679).
+    /// 7 is not 77; a decision stays, on screen.
+    #[tokio::test]
+    async fn a_lost_triage_repo_is_forgotten_after_the_retention() {
+        let dir = Dir::new("triage-forget");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let repos = [7u64, 8, 77];
+        cache
+            .record_triage_repos(repos.map(|r| repo(r, "WRITE")).to_vec(), NOW)
+            .await
+            .unwrap();
+        for r in repos {
+            cache
+                .record_triage_read(r, NOW, NOW, read(vec![open(r, 1, "x")], true))
+                .await
+                .unwrap();
+        }
+        let id = IssueId {
+            host: Host::github_com(),
+            repo_db_id: 7,
+            number: 1,
+        };
+        cache
+            .stage_triage(id, "t".into(), vec![Write::Lock], NOW)
+            .await
+            .unwrap();
+        let left = || async {
+            let mut rows = Vec::new();
+            for r in repos {
+                let tab = cache.issue_tab(crate::cache::triage_key(r), 10).await;
+                if !tab.unwrap().issues.is_empty() {
+                    rows.push(r);
+                }
+            }
+            rows
+        };
+        let lost = || Looked {
+            lost: vec![7],
+            triaged: vec![77],
+            ..Looked::default()
+        };
+        // The last good read is old, the mark is new; then the other way.
+        let day = |n: i64| NOW + n * DAY;
+        cache.forget_triage_repos(day(40), lost()).await.unwrap();
+        assert_eq!(left().await, [7, 8, 77], "marked on day 40");
+        cache
+            .record_triage_read(7, day(50), day(50), read(vec![open(7, 1, "x")], true))
+            .await
+            .unwrap();
+        cache.forget_triage_repos(day(75), lost()).await.unwrap();
+        assert_eq!(left().await, [7, 8, 77], "read on day 50");
+        let n = cache.forget_triage_repos(day(81), lost()).await.unwrap();
+        assert_eq!((n, left().await), (1, vec![8, 77]));
+        assert_eq!(cache.triage_staged().await.unwrap().len(), 1);
+        let q = cache.triage_queue(ask(vec![8])).await.unwrap();
+        assert_eq!(numbers(&q, Lane::Staged), [1], "and stays on screen");
+        // A mark from a clock that was ahead counts from now: not longer
+        // than the retention, and not shorter. 77 is lost; 7 is another.
+        let other = || Looked {
+            lost: vec![77],
+            ..Looked::default()
+        };
+        for (at, kept) in [(300, true), (100, true), (129, true), (131, false)] {
+            cache.forget_triage_repos(day(at), other()).await.unwrap();
+            let want = if kept { vec![8, 77] } else { vec![8] };
+            assert_eq!(left().await, want, "day {at}");
+        }
     }
 
     /// A send claims a decision before its first write (review of #610):

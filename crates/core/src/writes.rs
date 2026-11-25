@@ -168,7 +168,7 @@ pub fn plan_id(account: &AccountId, w: &Write) -> String {
 /// sent. A refusal is a usage error: the command asks for something the
 /// PR does not allow now.
 pub fn build(target: WriteTarget, req: &Request, context: WriteContext) -> Result<Write> {
-    let refused = |why: String| Error::Usage(format!("{why}; nothing was sent"));
+    let refused = |why: String| Error::WriteRefused(format!("{why}; nothing was sent"));
     if let Some(why) = review::refusal(req.kind, &context) {
         return Err(refused(why));
     }
@@ -255,7 +255,7 @@ pub async fn run<P: Provider>(
             }
             (kind, Some(t)) => {
                 if let Some(why) = review::thread_refusal(kind, t) {
-                    return Err(Error::Usage(format!("{why}; nothing was sent")));
+                    return Err(Error::WriteRefused(format!("{why}; nothing was sent")));
                 }
                 place = Some(t.place());
             }

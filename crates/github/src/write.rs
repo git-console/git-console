@@ -340,7 +340,7 @@ pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static 
         // when the head moved ("Head branch was modified").
         (WriteKind::Merge, _) => {
             let how = ngt_core::review::merge_how(&w.context)
-                .map_err(|why| Error::Usage(format!("{why}; nothing was sent")))?;
+                .map_err(|why| Error::WriteRefused(format!("{why}; nothing was sent")))?;
             let head = &w.context.head_oid;
             match how {
                 MergeHow::Queue => (

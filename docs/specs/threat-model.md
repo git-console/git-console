@@ -92,6 +92,10 @@ Controls:
   `log_host_allowed`).
   The link is never logged or put in an error (test
   `a_link_to_another_host_is_not_followed`).
+- A refused write's words name the repo, the login and the label: the
+  log gets only that the write was refused (`Error::WriteRefused`, #645,
+  test `logs_keep_the_status_and_drop_host_text`). A bad argument stays
+  `Error::Usage`, whose words are the command's own.
 - Error lines in the log use `Error::log_text`, which keeps only the
   host and the HTTP status of a host error (`crates/core/src/error.rs`).
   A request's log line holds its method, host, status and time
@@ -520,7 +524,9 @@ Controls:
   and `fixes[].pr`, a triage row's staged transfer or duplicate, the
   duplicate of an issue write, YOUR ISSUES `fixes`, `next`
   `duplicates` and a release's `fixes`. A repo ngt does not store is
-  `unknown`, never `public`. Tests
+  `unknown`, never `public`. `issue triage`'s `meta.trust` also counts
+  each repo of `meta.repos` (#645). Tests
+  `the_meta_takes_the_label_of_each_repo_it_names`,
   `a_list_row_takes_the_label_of_each_repo_it_names`,
   `a_status_takes_the_label_of_each_repo_it_names`,
   `a_write_takes_the_label_of_the_duplicate_repo`,

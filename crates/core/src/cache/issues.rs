@@ -168,6 +168,8 @@ fn upsert_issue(
             record_body(tx, pk, body)
                 .map_err(|e| Error::cache(format!("store the body of {}", what()), e))?;
         }
+        end_state_read(tx, pk, issue.updated_at_ms, started)
+            .map_err(|e| Error::cache(format!("end the state read of {}", what()), e))?;
         pk
     } else {
         existing
@@ -199,6 +201,28 @@ fn upsert_issue(
         (Some(_), false) => Change::SkippedOlder,
     };
     Ok((pk, change))
+}
+
+/// A row of update `updated_ms` was written by a read that started at
+/// `started`: a state read that says the issue is not open ends when this
+/// is newer by the host's time, or on a tie (and with no host time) by
+/// ngt's, with a clock step in mind (review of #655: after a step back,
+/// the read times alone kept it for ever).
+fn end_state_read(
+    tx: &Connection,
+    pk: i64,
+    updated_ms: i64,
+    started: i64,
+) -> rusqlite::Result<usize> {
+    execute_cached(
+        tx,
+        "DELETE FROM issue_state_reads
+         WHERE issue_pk = ?1 AND state <> 'open'
+           AND (host_updated_ms < ?2
+                OR ((host_updated_ms IS NULL OR host_updated_ms = ?2)
+                    AND (?3 >= read_ms OR read_ms - ?3 > ?4)))",
+        params![pk, updated_ms, started, crate::time::CLOCK_STEP_MS],
+    )
 }
 
 /// The upsert of a row: insert, or update when a value differs, so an
@@ -378,9 +402,13 @@ fn add_member(tx: &Connection, tab_key: &str, pk: i64, started: i64) -> Result<(
         "INSERT INTO issue_members (tab_key, issue_pk, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (tab_key, issue_pk) DO UPDATE SET
-           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)
-         WHERE excluded.last_seen_ms > last_seen_ms",
-        params![tab_key, pk, started],
+           last_seen_ms = excluded.last_seen_ms,
+           first_seen_ms = min(first_seen_ms, excluded.last_seen_ms)
+         -- Also after the clock went back: else the row says for ever that
+         -- the last read returned it (review of #655).
+         WHERE excluded.last_seen_ms > last_seen_ms
+            OR last_seen_ms - excluded.last_seen_ms > ?4",
+        params![tab_key, pk, started, crate::time::CLOCK_STEP_MS],
     )
     .map_err(|e| Error::cache("record issue tab member", e))?;
     Ok(())
@@ -543,6 +571,28 @@ pub(super) fn record_tab_page(
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(true)
+}
+
+/// Forget the issue tabs not among `keep` (#645): removed from the config,
+/// or their query changed (the key is the query). Their members and their
+/// `sync_state` rows go. Not the triage repos' own tabs (`triage::forget`).
+pub(super) fn forget_tabs(tx: &Connection, keep: &[String]) -> Result<()> {
+    let keys = serde_json::to_string(keep).expect("strings serialize");
+    tx.execute(
+        "DELETE FROM issue_members
+         WHERE tab_key NOT IN (SELECT value FROM json_each(?1))
+           AND tab_key NOT GLOB 'triage:[0-9]*'",
+        [&keys],
+    )
+    .map_err(|e| Error::cache("forget removed issue tabs", e))?;
+    tx.execute(
+        "DELETE FROM sync_state WHERE scope LIKE 'issues:%'
+           AND substr(scope, 8) NOT IN (SELECT value FROM json_each(?1))
+           AND substr(scope, 8) NOT GLOB 'triage:[0-9]*'",
+        [&keys],
+    )
+    .map_err(|e| Error::cache("forget removed issue tabs' sync", e))?;
+    Ok(())
 }
 
 /// A failed read of an issue tab: keeps every row and the last good
