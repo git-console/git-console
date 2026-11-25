@@ -6534,6 +6534,7 @@ mod tests {
             };
             view.update(&Update::Pr(Box::new(PrView {
                 drift: None,
+                standing: None,
                 summary: pr,
                 body: String::new(),
                 code: Default::default(),

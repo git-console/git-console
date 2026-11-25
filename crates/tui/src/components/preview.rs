@@ -2265,6 +2265,7 @@ mod tests {
         Box::new(
             ngt_core::cache::PrView {
                 drift: None,
+                standing: None,
                 summary: row.clone(),
                 body: body.into(),
                 doc: Arc::new(ngt_core::markdown::Doc::parse(body)),

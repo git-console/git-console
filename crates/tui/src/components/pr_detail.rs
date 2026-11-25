@@ -481,6 +481,8 @@ pub struct PrDetailView {
     files_error: Option<String>,
     /// What landed on its base since its merge base (NEX-387).
     drift: Option<ngt_core::drift::Drift>,
+    /// Where it stands (NEX-438), of the same read as the rest.
+    standing: Option<ngt_core::standing::Standing>,
     /// `B`: the list of PRs since the merge base, when open.
     drift_list: Option<super::drift::List>,
     /// `i` with several issues on the Fixes line (NEX-423).
@@ -826,6 +828,7 @@ impl PrDetailView {
             outline_memory: Memory::default(),
             overlap: None,
             drift: None,
+            standing: None,
             drift_list: None,
             issue_picker: None,
             drift_memory: Memory::default(),
@@ -1906,17 +1909,27 @@ impl PrDetailView {
     /// and waits are core's (`journey::of`, as `pr status` prints them).
     /// A stage ngt does not know says so; one that did not happen says
     /// what an open PR waits for. Not read yet: says so.
+    ///
+    /// Where the PR stands is known: its Path in the place of the track
+    /// (NEX-438), and the stages under it.
     fn journey_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         use ngt_core::journey::{self, Kind, State, Why};
         use ngt_core::landed::{Ci, Release};
+        use ngt_core::standing::{Stage, Track};
         let t = ctx.theme;
         let label = label("Journey", t);
         let Some(life) = self.detail.as_ref().and_then(|d| d.life.as_ref()) else {
-            return vec![Line::from(vec![
-                label,
-                Span::styled(t.icons.unknown, t.muted),
-                Span::styled(" not read yet", t.muted),
-            ])];
+            let unread = Span::styled(t.icons.unknown, t.muted);
+            return match &self.standing {
+                Some(s) => {
+                    let words = Span::styled(" stage times not read yet", t.muted);
+                    self.path_lines(s, vec![vec![unread, words]], ctx, cols)
+                }
+                None => {
+                    let words = Span::styled(" not read yet", t.muted);
+                    vec![Line::from(vec![label, unread, words])]
+                }
+            };
         };
         let p = &self.pr;
         let base = p.details.as_ref().and_then(|d| d.base_ref.as_deref());
@@ -2219,6 +2232,10 @@ impl PrDetailView {
                     Span::raw(plus(release.wait)),
                 ]));
             }
+            // The Path's words say it.
+            State::None
+                if (self.standing.as_ref())
+                    .is_some_and(|s| s.stage == Stage::Unreleased && s.track == Track::On) => {}
             State::None => parts.push(Part::Said(vec![Span::styled(
                 "not released yet",
                 t.pending,
@@ -2262,8 +2279,68 @@ impl PrDetailView {
                 ],
             })
             .collect();
+        if let Some(s) = &self.standing {
+            return self.path_lines(s, parts, ctx, cols);
+        }
         let mut out = vec![track];
         out.extend(labelled_rows(Span::raw(" ".repeat(LABEL_W)), parts, cols));
+        out
+    }
+
+    /// The Path block (NEX-438): the path, where the PR stands with what
+    /// the host stored of its landing, and the `stages` in words.
+    fn path_lines(
+        &self,
+        standing: &ngt_core::standing::Standing,
+        stages: Vec<Vec<Span<'static>>>,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let room = cols.saturating_sub(LABEL_W).max(10);
+        let [track, words] = super::follow::block(Some(standing), ctx.now_ms, room, t);
+        let said: String = words.spans.iter().map(|s| s.content.as_ref()).collect();
+        let mut first = vec![label("Path", t)];
+        first.extend(track.spans);
+        let pad = || Span::raw(" ".repeat(LABEL_W));
+        let mut facts = vec![words.spans];
+        facts.extend(self.landing_facts(&said, t));
+        let mut out = vec![Line::from(first)];
+        out.extend(labelled_rows(pad(), facts, cols));
+        out.extend(labelled_rows(pad(), stages, cols));
+        out
+    }
+
+    /// What the Path's words (`said`) do not say of the landing: its
+    /// commit, the checks that fail on it, and what reverted it.
+    fn landing_facts(&self, said: &str, t: &crate::Theme) -> Vec<Vec<Span<'static>>> {
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let muted = |s: String| vec![Span::styled(s, t.muted)];
+        let Some(l) = &self.landing else {
+            return Vec::new();
+        };
+        let Some(tip) = l.commits.first() else {
+            return match self.detail.as_ref().and_then(|d| d.merge_oid.as_ref()) {
+                Some(Some(oid)) => vec![muted(format!("merged as {}", short(oid)))],
+                Some(None) => vec![muted("GitHub gives no merge commit".into())],
+                None => Vec::new(),
+            };
+        };
+        let more = match l.commits.len() {
+            1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        let mut out = vec![muted(format!("landed as {}{more}", short(&tip.oid)))];
+        if !tip.failed.is_empty() {
+            let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
+            let names = format!("failing: {}", names.join(", "));
+            out.push(vec![Span::styled(names, t.alert)]);
+        }
+        // A rebase merge lands several commits; a revert can undo any.
+        let reverted = (l.commits.iter())
+            .find_map(|c| super::landed::revert_words("reverted by", &c.reverted_by))
+            .filter(|by| said.split(" · ").all(|part| part != by));
+        out.extend(reverted.map(|by| vec![Span::styled(by, t.notable)]));
         out
     }
 
@@ -2545,9 +2622,9 @@ impl PrDetailView {
                 t.alert,
             ));
         }
-        let landed: Vec<Line<'static>> = self
-            .landing
-            .as_ref()
+        // The Path block says it (NEX-438).
+        let landed: Vec<Line<'static>> = (self.landing.as_ref())
+            .filter(|_| self.standing.is_none())
             .map_or_else(Vec::new, |l| hang(self.landed_line(l, ctx), cols));
         let Some(d) = &self.detail else {
             // Before the checks load, the landing still shows.
@@ -3869,6 +3946,7 @@ impl Component for PrDetailView {
                     l.chosen(rows).map(|i| rows[i].number)
                 });
                 self.drift = view.drift.clone();
+                self.standing = view.standing.clone();
                 if self.drift_rows().is_empty() {
                     self.drift_list = None;
                 } else if let Some(mut list) = self.drift_list.take() {
@@ -4225,6 +4303,7 @@ mod tests {
         };
         ngt_core::cache::PrView {
             drift: None,
+            standing: None,
             summary: summary(),
             body: "A body.".into(),
             doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),

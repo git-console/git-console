@@ -8,7 +8,7 @@ use ngt_core::journey;
 use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
 use ngt_proto::{IssueId, PrId};
 use ratatui::style::Style;
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 use super::status::count;
 use super::text::{clean, fit, width};
@@ -110,15 +110,11 @@ pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
 /// in the short ones, cut. Old facts say their age, which is cut last.
 /// Host texts are cleaned.
 pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -> String {
+    let Some(at) = standing.and_then(|s| s.old_ms) else {
+        return plain(standing, cols, t);
+    };
     let (long, short) = both(standing);
     let cut = |s: &str, cols| fit(s, cols, t.icons.ellipsis).trim_end().to_owned();
-    let Some(at) = standing.and_then(|s| s.old_ms) else {
-        return if width(&long) <= cols {
-            long
-        } else {
-            cut(&short, cols)
-        };
-    };
     let age = ago(now_ms, at);
     let long = format!("{long} · as of {age}");
     if width(&long) <= cols {
@@ -129,6 +125,15 @@ pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -
         Some(room) if room > 1 => format!("{} {age}", cut(&short, room)),
         _ => cut(&age, cols),
     }
+}
+
+/// The words without the age of old facts.
+fn plain(standing: Option<&Standing>, cols: usize, t: &Theme) -> String {
+    let (long, short) = both(standing);
+    if width(&long) <= cols {
+        return long;
+    }
+    fit(&short, cols, t.icons.ellipsis).trim_end().to_owned()
 }
 
 /// The long words and the short ones, of any age.
@@ -212,6 +217,61 @@ fn off(why: &Off, s: &Standing, stage: (String, String)) -> (String, String) {
     }
 }
 
+/// The short words fit in this.
+const SHORT: usize = 18;
+
+/// The names of the cells, in order.
+const NAMES: [&str; CELLS] = ["review", "merge", "main CI", "release"];
+
+/// The path with each name at its cell, else the cells alone.
+pub fn track(standing: Option<&Standing>, room: usize, t: &Theme) -> Line<'static> {
+    let cells = path(standing, t);
+    let names: usize = NAMES.iter().map(|n| width(n)).sum();
+    if room < 2 * CELLS + names + 3 * (CELLS - 1) {
+        return Line::from(cells.to_vec());
+    }
+    let mut spans = Vec::new();
+    for (i, (cell, name)) in cells.into_iter().zip(NAMES).enumerate() {
+        if i > 0 {
+            let rule = Span::styled(t.icons.rule, t.faint);
+            spans.extend([Span::raw(" "), rule, Span::raw(" ")]);
+        }
+        spans.extend([cell, Span::raw(" "), Span::styled(name, t.muted)]);
+    }
+    Line::from(spans)
+}
+
+/// The Path block of the PR view, the issue view and the preview: the
+/// track, then where it stands and since when. The caller adds the stage
+/// times. One row each.
+pub fn block(
+    standing: Option<&Standing>,
+    now_ms: i64,
+    room: usize,
+    t: &Theme,
+) -> [Line<'static>; 2] {
+    let time = |at: Option<i64>, what: &str| {
+        at.map_or(String::new(), |at| format!(" · {what}{}", ago(now_ms, at)))
+    };
+    // The times stay, the age of old facts last; the words are cut.
+    let old = standing.and_then(|s| s.old_ms);
+    let since = time(standing.and_then(|s| s.since_ms), "");
+    let both = format!("{since}{}", time(old, "as of "));
+    let (said, since) = if old.is_some() && room < width(&both) + SHORT {
+        // Too narrow for both times: the age of old facts.
+        (words(standing, room, now_ms, t), String::new())
+    } else {
+        (plain(standing, room.saturating_sub(width(&both)), t), both)
+    };
+    [
+        track(standing, room, t),
+        Line::from(vec![
+            Span::styled(said, tone(standing, t)),
+            Span::styled(since, t.muted),
+        ]),
+    ]
+}
+
 /// A followed change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Followed {
@@ -255,8 +315,6 @@ mod tests {
     use ngt_core::config::IconSet;
     use ngt_core::merge::Blocker;
 
-    /// The room of a narrow column.
-    const SHORT: usize = 18;
     const NOW: i64 = 1_800_000_000_000;
 
     fn at(stage: Stage, track: Track) -> Standing {
@@ -458,6 +516,57 @@ mod tests {
             [Now, Out, Later, Later]
         );
         assert_eq!(cells(None), [Not; CELLS]);
+    }
+
+    /// The Path block at three rooms: the PR view's at 80 columns, its
+    /// facts column at 160, and a narrow preview.
+    #[test]
+    fn the_path_block() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let mut red = at(Stage::Unreleased, Track::Off(Off::MainRedSince));
+        red.since_ms = Some(NOW - 14 * 60_000);
+        let on = at(Stage::Queue, Track::On);
+        let mut out = String::new();
+        for room in [71, 49, 30] {
+            for s in [Some(&red), Some(&on), None] {
+                for line in block(s, NOW, room, &t) {
+                    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                    out.push_str(&format!("{room:>2} |{text}\n"));
+                }
+            }
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    /// Each row of the block keeps to its room, at every width and in
+    /// every set; the track shows its four cells from four columns on.
+    #[test]
+    fn the_path_block_keeps_to_its_room() {
+        for set in [IconSet::Unicode, IconSet::Ascii] {
+            let t = Theme::new(set, false);
+            for mut s in every() {
+                s.since_ms = Some(NOW - 90 * 86_400_000);
+                for room in CELLS..80 {
+                    for line in block(Some(&s), NOW, room, &t) {
+                        // The age alone can be wider than a tiny room.
+                        let w = super::super::text::line_width(&line);
+                        assert!(w <= room.max(12), "{room}: {line:?}");
+                    }
+                    // Old facts say so in each room that holds it.
+                    let [_, said] = block(Some(&s), NOW, room, &t);
+                    let said: String = (said.spans.iter()).map(|s| s.content.as_ref()).collect();
+                    let old = s.old_ms.is_some() && room >= 14;
+                    assert!(!old || said.contains("2h ago"), "{room}: {said}");
+                    let track = track(Some(&s), room, &t);
+                    // One shape at every width that holds it.
+                    let named = track.spans.iter().any(|s| s.content == "main CI");
+                    assert_eq!(named, room >= 42, "{room}");
+                    let of =
+                        |c: &Span<'_>| path(Some(&s), &t).iter().any(|p| p.content == c.content);
+                    assert!(track.spans.iter().filter(|c| of(c)).count() >= CELLS);
+                }
+            }
+        }
     }
 
     /// The cells say what is known, in every set: each takes one cell, and

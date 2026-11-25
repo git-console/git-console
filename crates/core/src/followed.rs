@@ -114,20 +114,29 @@ impl FollowedRow {
     }
 
     /// Its path ended. A change where its standing is an end. An issue
-    /// follows its fix; with none that can still land, its close ends it.
+    /// follows its fix to a release; with none that can still land, its
+    /// own close ends it.
     pub fn ended(&self) -> bool {
-        if let Some(s) = &self.standing {
-            return s.stage.ended();
+        use crate::standing::Stage;
+        use issues::Standing as Is;
+        let standing = self.standing.as_ref().map(|s| s.stage);
+        let What::Issue(_, issue) = &self.what else {
+            return standing.is_some_and(Stage::ended);
+        };
+        // A fix that did not land where the issue needs it fixes nothing.
+        let lost = matches!(standing, Some(Stage::Closed | Stage::MergedElsewhere));
+        if let (Some(stage), false) = (standing, lost) {
+            return stage.ended();
         }
-        let What::Issue(_, Some(i)) = &self.what else {
+        let Some(i) = issue else {
             return false;
         };
-        use issues::Standing as Is;
         // Closed for good, whatever was not read; else a fix that was not
         // read can still be on its way.
         let given_up = matches!(i.standing(), Is::NotPlanned | Is::Duplicate);
         let closed = given_up || matches!(i.standing(), Is::Done | Is::Closed);
         match self.fix() {
+            _ if lost => closed,
             None => false,
             Some(Fix::None) => closed,
             Some(Fix::NotRead | Fix::Unread { .. }) => given_up,

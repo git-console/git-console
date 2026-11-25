@@ -4,7 +4,8 @@ Status: plan (NEX-438, NEX-440; ADRs 0036 and 0037). Each build step
 changes this page to what it built. Built: the types of section 1
 (`ngt_core::standing`, no `of` yet), and the star, cells and words of
 section 4 (`components/follow.rs`); the Following tab, which no view offers
-until core sends `Update::Followed`.
+until core sends `Update::Followed`; the PR view's Path block, which waits
+for `PrView::standing`.
 
 ## 1. Standing
 
@@ -93,9 +94,12 @@ it. What a field says when it is not known:
 | `standing` of a row | `None`: four `?`, "not read yet"; for an issue, that of its fix |
 
 An issue's fix is `issues::fix_of` of its stored closing PRs, with its
-`sure` and `others`. `FollowedRow::ended` is the one rule of an end: the
-standing's stage; for an issue without one, that it is closed and no PR can
-still close it (`closed as not planned`). With closing PRs that were not
+`sure` and `others`. `FollowedRow::ended` is the one rule of an end. For a
+PR: its stage. An issue follows its fix to a release. A fix that was closed
+without a merge, or merged into another branch, fixes nothing: the issue is
+then on the way and says so (`fix #7 · closed without a merge`), until it is
+closed itself. With no standing it ended when it is closed and no PR can
+still close it (`closed as not planned`); with closing PRs that were not
 read, only a close as not planned or as a duplicate ends it.
 
 The age that the tab says is that of the facts: the oldest `as_of_ms` of
@@ -191,7 +195,22 @@ opens on that row: the issue, else its PR. `F` is a place of its own: Esc
 and `-` leave it as `L` and `M`, and `Q` opens the tab that the user chose
 last by a digit or Tab.
 
-The PR view's Path block keeps the stage times as its second line.
+The PR view's Path block (`PrView::standing`, from the facts of the same
+read): the four cells, each with its name, then the words with since when, the
+landed commit, the checks that fail on it and a revert the words do not
+name, then the stage times of the Journey. It takes the place of the
+Journey's track and of the Landed line. With `standing: None` (not known;
+no read gives one yet) the Journey and the Landed line stay as they are.
+```
+ Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+         main is red since it landed · 14m ago · landed as 0d2a7b3
+         · failing: e2e
+         first review +1d · approved +3h · merged +10m by lena-s
+         · CI on main ✗ +22m · not released yet
+```
+Under 42 cells the cells stand alone (doc 69's mockup has the names after
+the cells; here the eye need not count). "Not released" is said once. Old facts say so last:
+`reverted · 3h ago · as of 2h ago`.
 
 ## 5. Shipped
 

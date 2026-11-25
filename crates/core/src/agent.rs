@@ -5379,6 +5379,7 @@ mod golden {
             .collect();
         checked.extend((0..500).map(|n| pr(200_000 + n, Touch::Maybe)));
         let view = PrView {
+            standing: None,
             drift: Some(Drift::Read(Box::new(Moved {
                 base: "main".into(),
                 tip_oid: "d".repeat(40),
@@ -5649,6 +5650,7 @@ mod golden {
         let pick = ComparePick {
             pr: PrView {
                 drift: None,
+                standing: None,
                 summary: summary(8, false),
                 body: String::new(),
                 code: Default::default(),
@@ -5944,6 +5946,7 @@ mod golden {
         // The same answer as `pr status`.
         let view = crate::cache::PrView {
             drift: None,
+            standing: None,
             summary: pr.clone(),
             body: String::new(),
             code: Default::default(),
@@ -6959,6 +6962,7 @@ mod golden {
 
         let view = PrView {
             drift: None,
+            standing: None,
             summary: summary(8, false),
             body: String::new(),
             code: Default::default(),

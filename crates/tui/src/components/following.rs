@@ -1413,10 +1413,27 @@ mod tests {
             };
             assert_eq!(group(&row), want, "{what}");
         }
-        // It follows its fix until the fix's end.
-        let on = |stage| issue(1, with(PrState::Merged), done, at(stage, Track::On, 0));
-        assert!(!on(Stage::Unreleased).ended());
-        assert!(on(Stage::Released).ended());
+        // It follows its fix until the fix's end; a fix that fixes nothing
+        // ends it only when it is closed itself.
+        let on = |closed, stage| {
+            let row = issue(1, with(PrState::Closed), closed, at(stage, Track::On, 0));
+            (row.ended(), group(&row), words(&row, 60, NOW, &t))
+        };
+        for closed in [None, done] {
+            assert_eq!(on(closed, Stage::Unreleased).1, Group::OnTheWay);
+            assert_eq!(on(closed, Stage::Released).1, Group::Arrived);
+        }
+        for (stage, says) in [
+            (Stage::Closed, "fix #7 · closed without a merge"),
+            (
+                Stage::MergedElsewhere,
+                "fix #7 · merged into another branch",
+            ),
+        ] {
+            let open = on(None, stage);
+            assert_eq!(open, (false, Group::OnTheWay, says.to_owned()));
+            assert_eq!(on(done, stage).1, Group::Arrived);
+        }
     }
 
     /// The title keeps 20 cells from 80 columns on, with any words and any

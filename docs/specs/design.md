@@ -1768,6 +1768,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (the mockup's own words): how many commits wait since the last
   release (`not released (3 commits since v2.101.4)`): the landed store
   does not count them per PR yet.
+- The PR view's Path block takes the place of the Journey's track and of
+  the Landed line where the PR's standing is known (NEX-438, `follow.md`,
+  section 4).
 - Base drift on the Base line (NEX-387; founder 2026-11-14, doc 59's
   mockup A and its "Base-moved list" tab; words: founder 2026-11-15;
   one line: founder 2026-11-15, NEX-411): what landed on the base since

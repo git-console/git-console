@@ -297,6 +297,10 @@ pub struct PrView {
     /// What landed on its base since its merge base (NEX-387). `None`:
     /// the PR is not open, or its head or base is not known.
     pub drift: Option<crate::drift::Drift>,
+    /// Where it stands (NEX-438), from the facts of this same read, so it
+    /// never stands beside a newer state. `None`: not known, as no read
+    /// gives it yet; the PR view then shows its Journey and Landed lines.
+    pub standing: Option<crate::standing::Standing>,
 }
 
 /// A preview's stored facts. Full PR reads also load files, comparisons,
@@ -2402,6 +2406,8 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 files: files.map(std::sync::Arc::new),
                 overlap,
                 drift,
+                // With the log (NEX-438).
+                standing: None,
             }))
         }
     }

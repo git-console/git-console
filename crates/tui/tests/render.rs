@@ -837,6 +837,7 @@ fn detail_80x24_with_body() {
     let summary = queue()[0].clone();
     h.app.update(&Update::Pr(Box::new(PrView {
         drift: None,
+        standing: None,
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
         code: Default::default(),
@@ -1248,6 +1249,7 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
 fn with_detail(fetched_ago: i64) -> PrView {
     PrView {
         drift: None,
+        standing: None,
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
         code: Default::default(),
@@ -2198,6 +2200,184 @@ mod journey_line {
                 assert!(words.contains(&want), "{want}\n{words}");
             }
         }
+    }
+
+    // NEX-438: the Path block takes the place of the Journey's track and
+    // the Landed line where the standing is known.
+
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+
+    fn on_path(mut v: PrView, stage: Stage, track: Track) -> PrView {
+        v.standing = Some(Standing {
+            stage,
+            track,
+            ci: match stage {
+                Stage::Unreleased => MainCi::Failed,
+                Stage::Released => MainCi::Passed,
+                _ => MainCi::NotKnown,
+            },
+            since_ms: Some(NOW - 14 * MIN),
+            as_of_ms: Some(NOW),
+            old_ms: None,
+            release: (stage == Stage::Released).then(|| "v2.102.0".into()),
+        });
+        v
+    }
+
+    /// The Path rows of a screen, as `rows`.
+    fn path_rows(screen: &[String]) -> String {
+        let at = (screen.iter().position(|l| l.starts_with(" Path ")))
+            .unwrap_or_else(|| panic!("no Path row\n{}", screen.join("\n")));
+        std::iter::once(&screen[at])
+            .chain(
+                (screen[at + 1..].iter()).take_while(|l| l.len() > 9 && l.starts_with("         ")),
+            )
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_path_takes_the_place_of_the_journey_and_the_landed_line() {
+        let mut out = String::new();
+        let red = || {
+            on_path(
+                merged_red(),
+                Stage::Unreleased,
+                Track::Off(Off::MainRedSince),
+            )
+        };
+        for (name, v) in [
+            ("queued", on_path(queued(), Stage::Queue, Track::On)),
+            ("red", red()),
+            ("released", on_path(released(), Stage::Released, Track::On)),
+            (
+                "not known",
+                on_path(
+                    merged_red(),
+                    Stage::MainCi,
+                    Track::Unknown(Unknown::NotSynced),
+                ),
+            ),
+        ] {
+            for (icons, w) in [
+                (IconSet::Unicode, 80),
+                (IconSet::Unicode, 200),
+                (IconSet::Ascii, 80),
+            ] {
+                let screen = screen_of(icons, &v, w, 50);
+                let all = screen.join("\n");
+                assert!(!all.contains(" Journey "), "{all}");
+                assert!(!all.contains(" Landed "), "{all}");
+                out.push_str(&format!("{name} {w} {icons:?}\n{}\n\n", path_rows(&screen)));
+            }
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn path_block_160x40() {
+        let v = on_path(
+            merged_red(),
+            Stage::Unreleased,
+            Track::Off(Off::MainRedSince),
+        );
+        insta::assert_snapshot!(opened_with(v).screen(160, 40));
+    }
+
+    /// With no known standing the view is as before.
+    #[test]
+    fn no_standing_keeps_the_journey_and_the_landed_line() {
+        let v = merged_red();
+        assert_eq!(v.standing, None);
+        let screen = screen_of(IconSet::Unicode, &v, 80, 50).join("\n");
+        assert!(screen.contains(" Journey "), "{screen}");
+        assert!(screen.contains(" Landed "), "{screen}");
+        // A read that knows it, and one that does not any more.
+        let mut h = opened_with(v.clone());
+        let before = h.screen(80, 50);
+        let on = on_path(v.clone(), Stage::Unreleased, Track::On);
+        h.app.update(&Update::Pr(Box::new(on)));
+        assert!(h.screen(80, 50).contains(" Path "));
+        h.app.update(&Update::Pr(Box::new(v)));
+        assert_eq!(h.screen(80, 50), before);
+    }
+
+    /// What the Landed line says is not lost: the commit, the checks that
+    /// fail on it, what reverted it; each once.
+    #[test]
+    fn the_path_keeps_the_facts_of_the_landing() {
+        use ngt_core::landed::{PrLink, RevertLink};
+        let words = |v: &PrView| {
+            let rows = path_rows(&screen_of(IconSet::Unicode, v, 200, 50));
+            rows.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let with = |pr: PrLink| {
+            let mut v = on_path(
+                merged_red(),
+                Stage::Unreleased,
+                Track::Off(Off::Reverted(Some(4830))),
+            );
+            let l = v.landing.as_mut().expect("landed");
+            l.commits[0].failed = vec!["e2e\u{202e}".into(), "unit".into()];
+            l.commits[0].reverted_by = RevertLink::Commit {
+                oid: "f".repeat(40),
+                pr,
+            };
+            let more = l.commits[0].clone();
+            l.commits.push(more);
+            words(&v)
+        };
+        let said = with(PrLink::Pr(4830));
+        assert!(
+            said.contains("reverted by #4830 · 14m ago · landed as "),
+            "{said}"
+        );
+        assert!(said.contains(" and 1 more · failing: e2e , unit"), "{said}");
+        assert_eq!(said.matches("reverted by").count(), 1, "{said}");
+        // Another revert than the standing's, also when its number starts
+        // the same: both are said.
+        let said = with(PrLink::Pr(48));
+        assert!(said.contains("unit · reverted by #48 "), "{said}");
+        // With no landing in the store: the merge commit, when it is known.
+        let mut v = on_path(
+            merged_red(),
+            Stage::MainCi,
+            Track::Unknown(Unknown::NotLanded),
+        );
+        v.landing.as_mut().expect("landed").commits.clear();
+        v.detail.as_mut().unwrap().merge_oid = Some(Some("abcdef1234".into()));
+        let said = words(&v);
+        assert!(
+            said.contains("not in :landed, which holds 30 days · 14m ago · merged as abcdef1"),
+            "{said}"
+        );
+        v.detail.as_mut().unwrap().merge_oid = Some(None);
+        assert!(words(&v).contains("GitHub gives no merge commit"));
+        // Old facts say so, after since when.
+        let mut v = on_path(queued(), Stage::Queue, Track::On);
+        v.standing.as_mut().expect("known").old_ms = Some(NOW - 2 * HOUR);
+        let said = words(&v);
+        assert!(
+            said.contains("in the merge queue · 14m ago · as of 2h ago"),
+            "{said}"
+        );
+        // Its words and the stages say "not released" once.
+        let v = on_path(merged_red(), Stage::Unreleased, Track::On);
+        assert_eq!(
+            words(&v).matches("not released").count(),
+            1,
+            "{}",
+            words(&v)
+        );
+        // The stage times not read: the path stays.
+        let mut v = on_path(queued(), Stage::Queue, Track::On);
+        v.detail.as_mut().unwrap().life = None;
+        let said = words(&v);
+        assert!(
+            said.contains("in the merge queue · 14m ago ? stage times not read yet"),
+            "{said}"
+        );
     }
 
     #[test]
