@@ -617,10 +617,7 @@ impl IssuesView {
         if let Some(before) = self.hold.take()
             && self.marks_shown > 0
         {
-            let place: HashMap<&IssueId, usize> =
-                before.iter().enumerate().map(|(i, id)| (id, i)).collect();
-            self.shown
-                .sort_by_key(|&i| place.get(&issues[i].id).map_or((0, 0), |p| (1, *p)));
+            super::list_view::hold(&mut self.shown, &before, |i| &issues[i].id);
         }
         self.any_fix = (self.shown.iter().filter_map(|&i| issues.get(i)))
             .any(|i| Subject::of_issue(i).pr.is_some());

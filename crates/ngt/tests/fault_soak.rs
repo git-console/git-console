@@ -1131,6 +1131,11 @@ impl Rig {
         let all = format!("showing  {} PRs", want.len());
         tui.until("the burst's rows", |s| s.contains(&all));
         assert_eq!(chosen_now(&tui), chosen, "burst: the chosen row");
+        // The newest is first, whatever page it came with (#761): the
+        // changed rows' marks hold the others in place.
+        let newest = want.values().max_by_key(|r| r.3).unwrap().2.clone();
+        tui.key("g");
+        tui.until("the newest row first", |s| s.contains(&newest));
         let wal = PathBuf::from(format!("{}-wal", cache.path().display()));
         let size = || std::fs::metadata(&wal).map_or(0, |m| m.len());
         let largest = size();

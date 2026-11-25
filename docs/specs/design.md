@@ -2401,8 +2401,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
 - A fade has 8 eased steps and draws about 8 frames. A frame timer runs
   only while an effect runs. The last step is the row's normal style.
 - Rows do not re-sort under the user while marks are pending (built,
-  NEX-255): after a sync, rows already shown keep their place and rows
-  new to the list go first; the list's own order returns at a sync
+  NEX-255): after a sync, rows already shown keep their place. A row new
+  to the list goes above the first of them that the list's order puts
+  after it (#761), so the pages of one sync stay in that order, below
+  each other. The list's own order returns at a sync
   once every mark is seen, or at the user's own sort, filter, drafts
   switch or section.
 - A first load lasts until the view's first whole sync (NEX-278): the

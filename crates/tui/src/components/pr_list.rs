@@ -521,17 +521,13 @@ impl PrListView {
                 .filter(|&&i| marks.contains(&prs[i].id))
                 .count()
         };
-        // NEX-255: while marks are pending, rows keep their place; rows
-        // new to the list go first, in the list's order. Only a mark on
-        // a row shown holds them (NEX-279): a hidden row is never seen,
-        // and its mark would hold them for good.
+        // NEX-255: while marks are pending, rows keep their place. Only a
+        // mark on a row shown holds them (NEX-279): a hidden row is never
+        // seen, and its mark would hold them for good.
         if let Some(before) = self.hold.take()
             && self.marks_shown > 0
         {
-            let place: std::collections::HashMap<&PrId, usize> =
-                before.iter().enumerate().map(|(i, id)| (id, i)).collect();
-            self.shown
-                .sort_by_key(|&i| place.get(&prs[i].id).map_or((0, 0), |p| (1, *p)));
+            super::list_view::hold(&mut self.shown, &before, |i| &prs[i].id);
         }
         self.drafts_hidden = drafts;
         self.cursor.set_total(self.shown.len());

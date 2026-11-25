@@ -2340,6 +2340,10 @@ tool copies the matching section into the GitHub release notes.
   days it covers (`median of 5 days`, `from_ms`). `no_runs`, in `ci` too, is
   said only when both run lists were read 10 minutes after the landing, and
   while GitHub still keeps the commit's CI history.
+- While change marks are pending, the pages of one sync stay in the
+  list's order: a later page went above the newer rows of the page before
+  (#761). A row new to the list goes above the first row that sorts after
+  it, in the PR list and the issues view.
 - The Triage preview shows another issue from its top: it kept the
   scroll of the issue before (#735). It says when more of a text or of a
   comment is not shown, and a text at GitHub's limit no longer takes

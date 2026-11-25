@@ -41678,6 +41678,75 @@ mod change_marks {
         assert_eq!(sorted[0], 2210, "the usual order: {sorted:?}");
     }
 
+    /// #761: a sync sends its pages one by one. While a mark is pending
+    /// the new rows of each page stay in the list's order, and the rows
+    /// that were there keep their place.
+    #[test]
+    fn the_pages_of_a_sync_stay_in_the_lists_order() {
+        let newest_first = |list: &mut SectionView| {
+            list.prs.sort_by_key(|p| std::cmp::Reverse(p.updated_at_ms));
+        };
+        // The newest page first, as the host sends them, and out of it.
+        let pages = [[5012, 5011, 5010], [5009, 5008, 5007], [5006, 5005, 5004]];
+        for pages in [pages, [pages[1], pages[2], pages[0]]] {
+            let mut h = Harness::themed(toned()).with(normal()).no_preview();
+            h.screen(120, 40);
+            // A row gets a comment: its mark is pending, it keeps its place.
+            let mut list = normal();
+            let late = list.prs.iter_mut().find(|p| p.id.number == 2210).unwrap();
+            late.comments_count += 1;
+            late.updated_at_ms = NOW;
+            newest_first(&mut list);
+            h.app.update(&Update::Section(list.clone()));
+            for page in pages {
+                for n in page {
+                    let ago = MIN - (n - 5_000);
+                    let n = u64::try_from(n).unwrap();
+                    list.prs
+                        .push(pr("org/app", n, "New", Some("lena"), ago, None));
+                }
+                newest_first(&mut list);
+                h.app.update(&Update::Section(list.clone()));
+                h.screen(120, 40);
+            }
+            let screen = h.screen(120, 40);
+            let mut want: Vec<u64> = (5004..=5012).rev().collect();
+            want.extend([4812, 9921, 4807, 311, 1204, 57, 2210]);
+            assert_eq!(numbers(&screen), want, "{screen}");
+        }
+    }
+
+    /// A row new to the list, but older than others, goes to its place.
+    #[test]
+    fn a_new_row_that_is_not_the_newest_goes_to_its_place() {
+        let mut h = Harness::themed(toned()).with(normal()).no_preview();
+        h.screen(120, 40);
+        let mut list = normal();
+        list.prs[0].comments_count += 1;
+        h.app.update(&Update::Section(list.clone()));
+        let at = list.prs.iter().position(|p| p.id.number == 311).unwrap();
+        let mut old = pr("org/app", 78, "Not new", Some("lena"), 0, None);
+        old.updated_at_ms = list.prs[at].updated_at_ms + 1;
+        list.prs.insert(at, old);
+        h.app.update(&Update::Section(list));
+        let screen = h.screen(120, 40);
+        assert_eq!(
+            numbers(&screen),
+            [4812, 9921, 4807, 78, 311, 1204, 57, 2210],
+            "{screen}"
+        );
+    }
+
+    /// The PR or issue numbers on screen, from the top.
+    pub(super) fn numbers(screen: &str) -> Vec<u64> {
+        let number = |l: &str| -> Option<u64> {
+            let n = l.split('#').nth(1)?;
+            let end = n.find(|c: char| !c.is_ascii_digit())?;
+            n[..end].parse().ok()
+        };
+        screen.lines().filter_map(number).collect()
+    }
+
     /// A copy or a write that went through: its `✓` message flashes
     /// with the accent tint, then returns to the normal style; a frame is
     /// due only while it moves.
@@ -47214,6 +47283,53 @@ mod issues_view {
         );
         assert!(!screen.contains("Not synced yet"), "{screen}");
         assert!(screen.contains("updating"), "{screen}");
+    }
+
+    /// #761: the pages of a tab's sync stay in the tab's order while a
+    /// mark is pending; the rows that were there keep their place.
+    #[test]
+    fn the_pages_of_a_tab_stay_in_its_order() {
+        let mut h = open(IconSet::Unicode).no_preview();
+        let mut all = rows();
+        all.sort_by_key(|i| std::cmp::Reverse(i.record.updated_at_ms));
+        let send = |h: &mut Harness, all: &mut Vec<StoredIssue>| {
+            all.sort_by_key(|i| std::cmp::Reverse(i.record.updated_at_ms));
+            h.app.update(&Update::IssueTab {
+                key: assigned_key(),
+                view: Arc::new(IssueTabView {
+                    sync: Some(sync(MIN, None)),
+                    issues: all.clone(),
+                }),
+            });
+        };
+        send(&mut h, &mut all);
+        let shown = |h: &Harness| -> Vec<u64> {
+            let screen = h.screen(120, 60);
+            // The fix's number comes before the issue's.
+            let rows = screen.lines().filter(|l| l.contains(" #"));
+            rows.filter_map(|l| {
+                let n = l.rsplit(" #").next()?;
+                let n: String = n.chars().take_while(char::is_ascii_digit).collect();
+                n.parse().ok()
+            })
+            .collect()
+        };
+        let before = shown(&h);
+        // The last one is updated: its mark is pending.
+        let last = *before.last().unwrap();
+        let i = all.iter_mut().find(|i| i.record.number == last).unwrap();
+        i.record.updated_at_ms = NOW;
+        send(&mut h, &mut all);
+        assert_eq!(shown(&h), before, "it keeps its place");
+        for page in [[7006i64, 7005], [7004, 7003], [7002, 7001]] {
+            for n in page {
+                let number = u64::try_from(n).unwrap();
+                all.push(issue("infra", number, "New", MIN - (n - 7_000)));
+            }
+            send(&mut h, &mut all);
+        }
+        let want: Vec<u64> = (7001..=7006).rev().chain(before).collect();
+        assert_eq!(shown(&h), want, "{}", h.screen(120, 60));
     }
 
     /// Before the first read of a tab its count is `?`, never 0.
