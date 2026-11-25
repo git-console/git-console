@@ -2594,6 +2594,18 @@ ALTER TABLE landed_sync ADD COLUMN queue_kept_ms INTEGER
 ALTER TABLE landed_sync ADD COLUMN push_read_ms INTEGER;
 ALTER TABLE landed_sync ADD COLUMN queue_read_ms INTEGER;
 "#,
+    // Step 92 (#722): the passing runs of each check name of a repo, for
+    // the medians of the checks view. Without it the read walked every
+    // history row of the repo by the primary key (23,906 rows of a real
+    // cache: 406,361 VM steps, 133,787 with it). It holds every column
+    // the read needs, so the read does not go to the table. SQLite uses a
+    // partial index only when the query holds its condition word for
+    // word: keep `read::CHECK_MEDIANS_SQL` in step with it.
+    r#"
+CREATE INDEX IF NOT EXISTS check_history_ok ON check_history
+  (repo_db_id, name, completed_at_ms, started_at_ms, workflow, app_id, head_oid)
+  WHERE conclusion = 'SUCCESS';
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

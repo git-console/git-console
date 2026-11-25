@@ -364,6 +364,20 @@ pub struct CheckMedian {
 /// 2026-11-01).
 pub const MEDIAN_FROM: usize = 3;
 
+/// The passing runs of a PR's checks in its repo's history (#722). It
+/// reads only the index `check_history_ok` (schema step 92): SQLite uses
+/// a partial index only when the query holds its condition word for
+/// word, so `h.conclusion = 'SUCCESS'` must stay as it is
+/// (`the_medians_read_only_passing_runs_of_the_checks_names`).
+pub(super) const CHECK_MEDIANS_SQL: &str =
+    "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms, h.app_id
+     FROM check_history h
+     WHERE h.repo_db_id = (SELECT repo_db_id FROM pull_requests WHERE pk = ?1)
+       AND h.conclusion = 'SUCCESS'
+       AND h.completed_at_ms >= ?2
+       AND h.head_oid IS NOT ?3
+       AND h.name IN (SELECT name FROM pr_checks WHERE pr_pk = ?1)";
+
 /// The medians of `checks` (NEX-263), in their order: one read of the
 /// repo's successful runs on other heads, by name.
 fn check_medians(
@@ -376,15 +390,7 @@ fn check_medians(
     use std::collections::HashMap;
     let since = fetched_at_ms - super::write::CHECK_HISTORY_DAYS * 86_400_000;
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms, h.app_id
-             FROM check_history h
-             WHERE h.repo_db_id = (SELECT repo_db_id FROM pull_requests WHERE pk = ?1)
-               AND h.conclusion = 'SUCCESS'
-               AND h.completed_at_ms >= ?2
-               AND h.head_oid IS NOT ?3
-               AND h.name IN (SELECT name FROM pr_checks WHERE pr_pk = ?1)",
-        )
+        .prepare_cached(CHECK_MEDIANS_SQL)
         .map_err(|e| Error::cache("prepare check medians", e))?;
     // An Actions job is keyed by its workflow; another app's check by its
     // app too, with no app as one more app (NEX-396). Runs stored before

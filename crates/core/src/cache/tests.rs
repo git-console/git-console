@@ -113,6 +113,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// too, except those that only follow another one (`UNDO_69`,
 /// `UNDO_57`, `UNDO_75`, `UNDO_74`): SQLite has no `DROP COLUMN IF
 /// EXISTS`. Step 84 needs no undo: it runs again (`IF NOT EXISTS`).
+/// Step 92's index holds `app_id`: each text that drops the column drops
+/// the index first, and the step makes it again.
 const UNDO_85: &str = "
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -125,7 +127,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ";
 
 /// Undoes steps 85 and 83 (NEX-396, NEX-372): no app of a check, no
@@ -143,7 +145,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ";
 
@@ -163,7 +165,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
@@ -185,7 +187,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -208,7 +210,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -231,7 +233,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -256,7 +258,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -282,7 +284,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -312,7 +314,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -368,7 +370,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -432,7 +434,7 @@ ALTER TABLE pull_requests DROP COLUMN state_next_ms;
 ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated_ms;
 ALTER TABLE pr_checks DROP COLUMN is_required;
-ALTER TABLE pr_checks DROP COLUMN app_id; ALTER TABLE check_history DROP COLUMN app_id;
+ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok; ALTER TABLE check_history DROP COLUMN app_id;
 ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 ALTER TABLE pr_version_reads DROP COLUMN base_ref;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
@@ -3420,6 +3422,63 @@ async fn a_check_shows_against_the_median_of_its_passing_runs() {
         ],
         "a status has none; lint has 2 runs on other heads"
     );
+}
+
+/// #722: the medians read only the passing runs of the PR's check names
+/// (`check_history_ok`), from the index alone, on a fresh cache and on a
+/// busy one with its statistics. Before, they walked every history row
+/// of the repo by the primary key. SQLite uses a partial index only when
+/// the query holds its condition word for word.
+#[tokio::test]
+async fn the_medians_read_only_passing_runs_of_the_checks_names() {
+    let dir = Dir::new("check-medians-plan");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![check("run:1", "SUCCESS")], vec![]);
+    d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+    cache.record_pr_detail(1_800_000_000_000, d).await.unwrap();
+    async fn plan(cache: &Cache) -> Vec<String> {
+        cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::CHECK_MEDIANS_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(rusqlite::params![1, 0, "a"], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap()
+    }
+    let check = |plan: Vec<String>| {
+        assert!(
+            plan.iter().any(|l| l
+                == "SEARCH h USING COVERING INDEX check_history_ok \
+                    (repo_db_id=? AND name=? AND completed_at_ms>?)"),
+            "{plan:?}"
+        );
+    };
+    check(plan(&cache).await);
+    // A busy repo: 24,000 runs of 60 checks, two in three passed.
+    cache
+        .call(|conn| {
+            conn.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 24000)
+                 INSERT INTO check_history (repo_db_id, check_key, name, workflow, head_oid,
+                                            conclusion, started_at_ms, completed_at_ms)
+                 SELECT 1, 'run:' || (i + 10), 'job ' || (i % 60), 'CI',
+                        printf('%040d', i / 20),
+                        CASE WHEN i % 3 = 0 THEN 'FAILURE' ELSE 'SUCCESS' END,
+                        1000 + i, 2000 + i
+                 FROM n;
+                 ANALYZE;",
+            )
+            .map_err(|e| crate::Error::cache("busy history", e))
+        })
+        .await
+        .unwrap();
+    check(plan(&cache).await);
 }
 
 /// Review of #629 (NEX-396): two apps report `build` (no workflow). Each

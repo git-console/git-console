@@ -1509,6 +1509,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The checks view's medians read only the passing runs of the PR's
+  check names, from an index (#722, cache step 92): on a repo with 24,000
+  stored runs a PR view's read took 8.2 ms, now 0.75 ms. A PR detail
+  write takes about 0.1 ms more.
 - A frame that changes nothing on screen is not written to the terminal.
   An idle session wrote about 29 frames a minute, and now writes about 5.
 - The columns of every list fit the rows (#643): a column takes its
