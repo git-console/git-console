@@ -1011,7 +1011,11 @@ only when the stored field of its own direction is 0.
     history and cursor of the newer read; one that started before a newer
     failed attempt stores its data but keeps that error; a failure older
     than the stored success or attempt changes nothing. The clock-step
-    rule below applies. A sync that stops at the stored history leaves
+    rule below applies. The landed sync (rule 19) follows the same
+    order by start (NEX-277), except that one that started before the
+    stored success stores nothing at all: its ETags, chain and frontier go
+    on from a state that is no longer there, and the events it mapped stay
+    due. A sync that stops at the stored history leaves
     `complete_since_ms` as it stands then: a read of older events may
     have moved it meanwhile. "My world" is the repos of the PRs in my
     sections, the repos in `world` (schema step 7: in the world within the

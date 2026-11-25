@@ -13692,6 +13692,166 @@ mod flow_rows {
         (dir, cache)
     }
 
+    /// Every row a landed sync writes, as stored.
+    fn landed_tables(cache: &Cache) -> Vec<(&'static str, Vec<Vec<rusqlite::types::Value>>)> {
+        let conn = Connection::open(cache.path()).unwrap();
+        [
+            "SELECT * FROM landed_sync",
+            "SELECT * FROM landed_commits ORDER BY oid",
+            "SELECT * FROM landed_events ORDER BY event_key",
+            "SELECT * FROM workflow_runs ORDER BY run_id",
+            "SELECT * FROM main_chain ORDER BY seq",
+            "SELECT * FROM release_tags ORDER BY name",
+            "SELECT * FROM meta WHERE key = 'landed_seq'",
+        ]
+        .map(|sql| {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let n = stmt.column_count();
+            let rows = stmt
+                .query_map([], |r| (0..n).map(|i| r.get(i)).collect())
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            (sql, rows)
+        })
+        .into()
+    }
+
+    /// The landed sync's times and error: last attempt, success, error.
+    fn landed_sync(cache: &Cache) -> (i64, Option<i64>, Option<String>) {
+        Connection::open(cache.path())
+            .unwrap()
+            .query_row(
+                "SELECT last_attempt_ms, last_success_ms, last_error FROM landed_sync",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    }
+
+    /// A sync of repo 1 that mapped event `id` to commit `c`, with a run,
+    /// the chain, a release and the lists' ETag.
+    fn whole(id: u64, c: char, conclusion: &str, etag: &str) -> RepoLanded {
+        let commits = vec![commit(id, c, 0, PrLink::None, None)];
+        let mut l = landed(commits, &[id], vec![run(id, 1, "Tests", c, conclusion, 1)]);
+        l.push = Some(crate::landed::RunsRead {
+            etag: Some(etag.into()),
+            since_ms: Some(T - id as i64),
+        });
+        l.queue = l.push.clone();
+        l.runs_full = true;
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: true,
+            cut_above: None,
+            rows: vec![(oid(c), 1)],
+        });
+        l.releases = Some(crate::landed::ReleasesRead::Read {
+            source: crate::landed::TagSource::Releases,
+            tags: vec![crate::landed::StoredTag {
+                tag: crate::landed::Tag {
+                    name: format!("v{id}"),
+                    commit_oid: oid(c),
+                    at_ms: T,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+        });
+        l
+    }
+
+    /// NEX-277: two processes share the cache. A holds the claim and
+    /// starts; B takes it for a manual sync, starts later and stores
+    /// first. A's late result changes nothing: not B's times, ETags and
+    /// error, not a commit's CI, the chain or the releases. Nor does its
+    /// late failure.
+    #[tokio::test]
+    async fn a_late_landed_sync_changes_nothing() {
+        let events = vec![
+            ev(1, "push", "refs/heads/main", 'a'),
+            ev(2, "push", "refs/heads/main", 'b'),
+        ];
+        let (dir, a) = setup("landed-late", events).await;
+        let b = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = b
+            .record_landed(whole(2, 'b', "failure", "B"), T + 200, T + 200)
+            .await
+            .unwrap();
+        assert!(stored > 0);
+        let before = landed_tables(&b);
+        assert!(before.iter().all(|(_, rows)| !rows.is_empty()));
+        // Another commit, and an older answer for the same one.
+        for late in [whole(1, 'a', "success", "A"), whole(2, 'b', "success", "A")] {
+            let added = a.record_landed(late, T + 100, T + 201).await.unwrap();
+            assert_eq!(added, 0);
+            assert_eq!(landed_tables(&a), before);
+        }
+        a.record_landed_failure(1, T + 100, "A failed".into())
+            .await
+            .unwrap();
+        assert_eq!(landed_tables(&a), before, "an older failure");
+        // The next sync stores, also one that started in the same ms.
+        for (c, id, at) in [('b', 2, T + 200), ('a', 1, T + 300)] {
+            let next = whole(id, c, "success", "next");
+            assert!(a.record_landed(next, at, at).await.unwrap() > 0);
+            assert_eq!(landed_sync(&a), (at, Some(at), None));
+        }
+    }
+
+    /// NEX-277: after a newer failure, an older success is the newest data
+    /// and is stored, but the newer attempt's error stays; an older
+    /// failure never replaces it.
+    #[tokio::test]
+    async fn a_late_landed_sync_keeps_a_newer_failure() {
+        let events = vec![ev(1, "push", "refs/heads/main", 'a')];
+        let (_dir, cache) = setup("landed-late-failure", events).await;
+        let fail = async |at, error: &str| {
+            cache
+                .record_landed_failure(1, at, error.into())
+                .await
+                .unwrap();
+        };
+        fail(T + 200, "new error").await;
+        fail(T + 100, "old error").await;
+        assert_eq!(
+            landed_sync(&cache),
+            (T + 200, None, Some("new error".into()))
+        );
+        let older = whole(1, 'a', "success", "A");
+        assert!(cache.record_landed(older, T + 150, T + 200).await.unwrap() > 0);
+        assert_eq!(
+            landed_sync(&cache),
+            (T + 200, Some(T + 150), Some("new error".into()))
+        );
+        let next = whole(1, 'a', "success", "B");
+        cache.record_landed(next, T + 300, T + 300).await.unwrap();
+        assert_eq!(landed_sync(&cache), (T + 300, Some(T + 300), None));
+    }
+
+    /// NEX-277, NEX-91: a stored time more than a clock step ahead means
+    /// the clock went back: the sync, or the failure, is the newer news.
+    #[tokio::test]
+    async fn a_clock_step_back_stores_the_landed_sync() {
+        use crate::time::CLOCK_STEP_MS;
+        let events = vec![ev(1, "push", "refs/heads/main", 'a')];
+        let (_dir, cache) = setup("landed-clock", events).await;
+        let ahead = T + 10 * CLOCK_STEP_MS;
+        let first = whole(1, 'a', "failure", "ahead");
+        cache.record_landed(first, ahead, ahead).await.unwrap();
+        let now = ahead - CLOCK_STEP_MS - 1;
+        cache
+            .record_landed_failure(1, now, "after the step".into())
+            .await
+            .unwrap();
+        let (_, _, error) = landed_sync(&cache);
+        assert_eq!(error.as_deref(), Some("after the step"));
+        let stepped = whole(1, 'a', "success", "now");
+        assert!(cache.record_landed(stepped, now, now).await.unwrap() > 0);
+        assert_eq!(landed_sync(&cache), (ahead, Some(now), None));
+    }
+
     #[tokio::test]
     async fn an_older_landed_read_grows_and_stays_bounded() {
         use crate::landed::{FEED_LIMIT, Filter, MAX_FEED_LIMIT};
@@ -14975,7 +15135,7 @@ mod flow_rows {
                 unreadable: vec![(6, None), (7, Some(30))],
                 ..ClosesRead::default()
             },
-            T + 1,
+            T,
         )
         .await;
         assert_eq!(due(T).await, [5]);
@@ -19544,8 +19704,9 @@ mod flow_rows {
             (Ci::Fail, vec![failed_check("buildkite/bun")])
         );
         // The rollup read failed: nothing changes.
+        let next = read_at + 1;
         cache
-            .record_landed(landed(vec![], &[], vec![]), T + 1, T + 1)
+            .record_landed(landed(vec![], &[], vec![]), next, next)
             .await
             .unwrap();
         let again = feed(cache.clone()).await;
@@ -19554,7 +19715,7 @@ mod flow_rows {
         // Buildkite passed on a re-run: the names of the failure go.
         let mut l = landed(vec![], &[], vec![]);
         l.rollups.states = vec![rollup('d', Some("SUCCESS"))];
-        cache.record_landed(l, T + 2, T + 2).await.unwrap();
+        cache.record_landed(l, next + 1, next + 1).await.unwrap();
         let after = feed(cache.clone()).await;
         let d = after.rows.iter().find(|r| r.oid == oid('d')).unwrap();
         assert_eq!((d.ci, d.failed_checks.clone()), (Ci::Pass, vec![]));

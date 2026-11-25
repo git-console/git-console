@@ -2325,6 +2325,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A sync of landed commits that started before the stored one, such as a
+  slow one of another ngt, changes nothing any more (NEX-277): it replaced
+  the times, the error, the runs lists' ETags, the chain and the releases.
+  An older failure no longer hides a newer answer.
 - After a failed sync the open TUI shows what another ngt synced since
   within 15 s, and syncs as usual again (#760). Before, it kept the old
   rows and "sync failed" until its own wait ended, up to 15 minutes. The

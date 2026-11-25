@@ -4252,6 +4252,28 @@ pub(super) fn record_landed(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(l.repo_db_id, "repo ID")?;
+    let (last_success, last_attempt): (Option<i64>, Option<i64>) = tx
+        .query_row(
+            "SELECT last_success_ms, last_attempt_ms FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read landed sync", e))?
+        .unwrap_or_default();
+    if last_success.is_some_and(|last| clock_stepped(started_ms, last)) {
+        tracing::warn!("the clock stepped back: this landed sync counts as the newest");
+    }
+    // Older than the stored success (`older`; another process's manual
+    // sync may finish first): nothing of it is stored (NEX-277). Its ETags,
+    // chain and frontier go on from a state that is no longer there, and
+    // the newer sync leaves the events it did not map for the next one.
+    if last_success.is_some_and(|last| older(started_ms, last)) {
+        tracing::debug!(repo, "a landed sync older than the stored one: not stored");
+        return Ok(0);
+    }
+    // Older than the last attempt only: newer data, but that error stays.
+    let newest_attempt = last_attempt.is_none_or(|last| !older(started_ms, last));
     let push_old = old_copy(&tx, repo, "push", l)?;
     let queue_old = old_copy(&tx, repo, "merge_group", l)?;
     let old = push_old || queue_old;
@@ -4683,7 +4705,7 @@ pub(super) fn record_landed(
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
            last_success_ms = CASE WHEN ?11 IS NULL THEN excluded.last_success_ms
                                   ELSE landed_sync.last_success_ms END,
-           last_error = ?11,
+           last_error = CASE WHEN ?16 THEN ?11 ELSE landed_sync.last_error END,
            runs_full_ms = CASE WHEN ?10 THEN excluded.last_attempt_ms
                                ELSE landed_sync.runs_full_ms END",
         params![
@@ -4701,7 +4723,8 @@ pub(super) fn record_landed(
             push_kept,
             queue_kept,
             read(&l.push, push_old),
-            read(&l.queue, queue_old)
+            read(&l.queue, queue_old),
+            newest_attempt
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
@@ -5160,7 +5183,9 @@ pub(super) fn record_push_prs(
     Ok(changed)
 }
 
-/// A failed landed sync of one repo; what it stored stays.
+/// A failed landed sync of one repo; what it stored stays. A failure
+/// older than the last success or attempt (`older`) is old news and
+/// changes nothing (NEX-277), as in `record_events_failure`.
 pub(super) fn record_landed_failure(
     conn: &Connection,
     repo_db_id: u64,
@@ -5171,8 +5196,18 @@ pub(super) fn record_landed_failure(
         "INSERT INTO landed_sync (repo_db_id, last_attempt_ms, last_error) VALUES (?1, ?2, ?3)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_error = excluded.last_error",
-        params![to_i64(repo_db_id, "repo ID")?, started_ms, error],
+           last_error = excluded.last_error
+         WHERE NOT (excluded.last_attempt_ms < coalesce(landed_sync.last_success_ms, 0)
+                    AND coalesce(landed_sync.last_success_ms, 0)
+                        - excluded.last_attempt_ms <= ?4)
+           AND NOT (excluded.last_attempt_ms < landed_sync.last_attempt_ms
+                    AND landed_sync.last_attempt_ms - excluded.last_attempt_ms <= ?4)",
+        params![
+            to_i64(repo_db_id, "repo ID")?,
+            started_ms,
+            error,
+            CLOCK_STEP_MS
+        ],
     )
     .map_err(|e| Error::cache("store landed sync failure", e))?;
     Ok(())
