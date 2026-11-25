@@ -747,7 +747,11 @@ impl<'a> Tui<'a> {
 
     /// Wait until the screen passes.
     fn until(&self, what: &str, done: impl Fn(&str) -> bool) -> String {
-        let end = Instant::now() + PATIENCE;
+        self.until_in(PATIENCE, what, done)
+    }
+
+    fn until_in(&self, patience: Duration, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let end = Instant::now() + patience;
         loop {
             let screen = self.screen();
             if done(&screen) {
@@ -1067,12 +1071,10 @@ impl Rig {
             "{step}: {now:?}"
         );
         assert_eq!(now.synced.3, Some(want.len() as u64), "{step}");
-        // The TUI shows what the other process stored. It waits out its
-        // own backoff in memory, so `r` makes it read the cache now (ADR
-        // 0015); it is taken at most once per 5 s.
-        tui.key("r");
+        // The TUI shows what the other process stored, with no key: it
+        // looks at the cache every 15 s after a failure (#760).
         let newest = want.values().max_by_key(|r| r.3).unwrap().2.clone();
-        tui.until("the recovered list", |s| {
+        tui.until_in(2 * PATIENCE, "the recovered list", |s| {
             s.contains(&newest) && !s.contains("sync failed")
         });
     }

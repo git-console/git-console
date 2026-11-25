@@ -2528,6 +2528,31 @@ fn pr_links(pr: &crate::cache::PrView) -> Option<crate::links::Links> {
         .map(|(l, _)| l.clone())
 }
 
+/// See `Session::limit_met`.
+fn limit(backoff: &mut Option<i64>, failed_sync: &mut Option<(i64, i64)>, until: i64) {
+    *backoff = Some(backoff.map_or(until, |b| b.max(until)));
+    *failed_sync = None;
+}
+
+/// No sync of a section before this time: this process's `backoff`, or a
+/// stored wait. The backoff of `failed_sync` (its end, and when the sync
+/// failed) counts no more once a good sync of the section started later.
+fn allowed(
+    backoff: Option<i64>,
+    failed_sync: Option<(i64, i64)>,
+    shared: &ScheduleState,
+) -> Option<i64> {
+    let own = backoff.filter(|until| {
+        !failed_sync.is_some_and(|(end, failed)| {
+            end == *until && shared.last_synced_at_ms.is_some_and(|at| at > failed)
+        })
+    });
+    match (own, shared.next_allowed_at_ms) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// The shared schedule without times from before a backward clock step
 /// (NEX-91): a last attempt, a claim or a wait further ahead than any real
 /// one can be would hold every sync until the clock catches up.
@@ -2538,6 +2563,7 @@ fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
     // A claim is at most one interval ahead; a stored wait at most the
     // client's longest (one hour).
     s.last_attempt_at_ms = at_most(s.last_attempt_at_ms, Duration::ZERO);
+    s.last_synced_at_ms = at_most(s.last_synced_at_ms, Duration::ZERO);
     s.next_due_at_ms = at_most(s.next_due_at_ms, schedule::AWAY);
     s.next_allowed_at_ms = at_most(
         s.next_allowed_at_ms,
@@ -3134,6 +3160,11 @@ struct Session<P> {
     blocked: bool,
     /// No try before this time (this process's backoff).
     backoff_until_ms: Option<i64>,
+    /// The backoff of a failed sync that was no rate limit (#760): its end,
+    /// and when the sync failed. A good sync of a section that started
+    /// later, by any process, ends it for that section (`allowed`), while
+    /// `backoff_until_ms` is this end. `None` once a rate limit is met.
+    failed_sync: Option<(i64, i64)>,
     /// Start of this process's last sync, per section key.
     last_attempt_ms: std::collections::HashMap<String, i64>,
     /// Start of the last sync `r` asked for.
@@ -3456,10 +3487,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// No try before this time: this process's backoff, or another
     /// process's, from the cache. `None`: no wait.
     fn allowed_ms(&self, shared: &ScheduleState) -> Option<i64> {
-        match (self.backoff_until_ms, shared.next_allowed_at_ms) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        }
+        allowed(self.backoff_until_ms, self.failed_sync, shared)
     }
 
     /// When the next automatic try is due, or `None` while none is.
@@ -3467,8 +3495,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         let blocked = self.blocked;
         let connected = self.provider.is_some();
         let backoff = self.backoff_until_ms;
+        let failed_sync = self.failed_sync;
+        let failing = self.failures > 0;
         let clock = self.clock;
         let interval = schedule::interval(self.presence());
+        let look = crate::events::interval(self.presence());
         let key = self.section().key.clone();
         let ours = self.last_attempt_ms.get(&key).copied();
         let cache = self.shown.as_ref().map(|(c, _)| c.clone());
@@ -3501,10 +3532,15 @@ impl<P: Provider + Send + Sync> Session<P> {
                 None => clock(),
             };
             let due = due.max(shared.next_due_at_ms.unwrap_or(due));
-            Some(
-                due.max(backoff.unwrap_or(due))
-                    .max(shared.next_allowed_at_ms.unwrap_or(due)),
-            )
+            // After a failure, and while a wait holds, look at the cache as
+            // often as the feeds poll: another process can sync the section
+            // well, which also ends the wait of a failure (#760). The look
+            // shows what is stored and reads the cache only.
+            let waits = allowed(backoff, failed_sync, &shared).unwrap_or(due);
+            let look = look
+                .filter(|_| failing || waits > due)
+                .map_or(i64::MAX, |every| clock() + ms(every));
+            Some(due.max(waits).min(look))
         })
     }
 
@@ -3605,6 +3641,22 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// A read met a rate limit until `until`. The wait that holds now is no
+    /// longer a failed sync's alone: no good sync ends it.
+    fn limit_met(&mut self, until: i64) {
+        limit(&mut self.backoff_until_ms, &mut self.failed_sync, until);
+    }
+
+    /// `fail` for a sync. A rate limit binds the account: no good sync
+    /// ends it.
+    fn sync_failed(&mut self, f: &Failure) {
+        self.fail(f.retry_in);
+        self.failed_sync = self
+            .backoff_until_ms
+            .filter(|_| f.retry_in.is_some() && !matches!(f.error, Error::RateLimited { .. }))
+            .map(|until| (until, (self.clock)()));
+    }
+
     /// A finished sync: update the schedule, then show the section as
     /// stored, success or failure.
     async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
@@ -3634,7 +3686,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // Another ngt rebuilt the cache: the loop connects again.
             Err(f) if matches!(f.error, Error::CacheReplaced) => {}
             Err(f) => {
-                self.fail(f.retry_in);
+                self.sync_failed(&f);
                 if f.retry_in.is_none() && !self.send(Update::blocked(&f.error)).await {
                     return false;
                 }
@@ -6070,7 +6122,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         } = &e
         {
             let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
-            self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+            self.limit_met(until);
             if let Some((cache, _)) = &self.shown {
                 hold_on_rate_limit(cache, &self.section().key, &e, self.clock).await;
             }
@@ -7006,7 +7058,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 ..
             }) => {
                 let until = (self.clock)().saturating_add(wait_ms(secs));
-                self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                self.limit_met(until);
                 if let Some((cache, _)) = &self.shown
                     && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
                 {
@@ -7917,7 +7969,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 } = e
                 {
                     let until = now.saturating_add(wait_ms(*retry_after_secs));
-                    self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                    self.limit_met(until);
                 }
                 self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             }
@@ -8208,7 +8260,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     // The limit binds the whole account: extend the wait,
                     // never shorten it, and tell other processes (NEX-52).
                     let until = now.saturating_add(wait_ms(*retry_after_secs));
-                    self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                    self.limit_met(until);
                     if let Some((cache, _)) = &self.shown
                         && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
                     {
@@ -8353,6 +8405,7 @@ pub async fn run<P, C, F>(
         failures: 0,
         blocked: false,
         backoff_until_ms: None,
+        failed_sync: None,
         last_attempt_ms: std::collections::HashMap::new(),
         last_manual_ms: None,
         refresh_wanted: false,
@@ -10200,7 +10253,7 @@ pub async fn run<P, C, F>(
                     if e.stops_all() || e.is_transient() { s.warm_queue.clear(); }
                     if let Error::RateLimited { retry_after_secs, .. } = e {
                         let until = clock().saturating_add(wait_ms(retry_after_secs));
-                        s.backoff_until_ms = Some(s.backoff_until_ms.unwrap_or(until).max(until));
+                        s.limit_met(until);
                     }
                 }
                 if s.sections[s.visible].key == key { s.show_section().await } else { s.send_sizes().await }

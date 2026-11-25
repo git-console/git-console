@@ -2325,6 +2325,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- After a failed sync the open TUI shows what another ngt synced since
+  within 15 s, and syncs as usual again (#760). Before, it kept the old
+  rows and "sync failed" until its own wait ended, up to 15 minutes. The
+  wait of a rate limit stays.
 - Landed's CI time says what it is (#663): `Actions 12m`, GitHub Actions'
   push runs, never all CI. Its median is its own repo's, over green first
   attempts; the header shows one only in a feed of one repo. The journeys

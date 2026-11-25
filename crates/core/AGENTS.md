@@ -430,6 +430,14 @@ actionable.
   `waiting: Some(0)` and merge facts (`watched` in the session tests);
   `detail_of` alone never ends `--until checks`. Two reads with the
   same reasons still print two lines when the verdict differs.
+- `backoff_until_ms` holds waits of two kinds. Only the wait of a failed
+  sync (`failed_sync`) ends at a newer good sync of the section by any
+  process (`allowed`, #760); a rate limit never does. Ask `allowed_ms`
+  with the section's `ScheduleState`, not `backoff_until_ms` alone, before
+  a section sync. A read that meets a limit calls `limit_met`, never sets
+  `backoff_until_ms` itself. After a failure `due_ms` wakes the loop as
+  often as the feeds poll, to show what is stored: its wake time is not
+  always a sync.
 - A refused token (`session::token_refused`: an `Error::Auth` that is
   no organization's denial) goes through `Session::reread_token` (#665,
   NEX-76): it drops the provider and asks for `r`'s reconnect, once per

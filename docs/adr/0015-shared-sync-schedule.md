@@ -31,6 +31,17 @@ and open PR detail target 15 s. Sections and `:next` retain 30 s to bound
 GraphQL cost. A running feed sync keeps a lease of at least 30 s, longer
 than the renewal window; completion restores its 15 s polling deadline.
 
+Amended 2026-11-25 (#760): a good sync of a section, by any process, that
+started after this process's sync failed ends this one's backoff for that
+section. The wait of a rate limit stays. After a failure, and while a wait
+holds, a process looks at the cache as often as it polls the feeds (15 s
+while the user is here, 15 min away) and shows what is stored; it asks the
+host only when the section is due. The automatic `:next` round asks with
+the section on screen, as before, not with each search's own row: a good
+sync of that section ends the wait for the round too. Before, the open TUI showed
+old rows and the failure until its own backoff ended (60 s to 15 min)
+while the cache held a newer good sync.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across

@@ -4417,6 +4417,162 @@ async fn a_follower_shows_another_processs_sync() {
     assert_eq!(state.calls.lock().unwrap().len(), 1);
 }
 
+/// #760: this session's sync fails with `error`; 5 s later another process
+/// stores a sync of the section that found PR 7 and started `ago` before.
+/// How long after the failure PR 7 showed, and the host was asked again.
+async fn synced_elsewhere(name: &str, error: Result<SearchResult>, ago: Duration) -> (i64, i64) {
+    fresh_clock();
+    let dir = Dir::new(name);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(vec![pr(1)]), error]);
+    *state.fallback.lock().unwrap() = Some(vec![pr(7), pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.sync_done().await;
+    let failed = clock();
+    tokio::time::sleep(5 * SEC).await;
+    run.drain();
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let now = clock();
+    assert!(
+        other
+            .claim_sync(Section::review_queue().key, now, now + 27_000, true)
+            .await
+            .unwrap()
+    );
+    seed(&other, vec![pr(7), pr(1)], ago).await;
+    run.until(|u| matches!(u, Update::Section(v) if numbers(v) == vec![7, 1]))
+        .await;
+    let shown = clock() - failed;
+    run.until(|u| matches!(u, Update::Syncing(true))).await;
+    run.sync_done().await;
+    (shown, state.calls.lock().unwrap()[2] - failed)
+}
+
+/// #760: a good sync by another process ends this one's wait after a
+/// failure: its rows show at the next look at the cache, and this one
+/// syncs when the section is due, not when its backoff ends.
+#[tokio::test(start_paused = true)]
+async fn a_good_sync_elsewhere_ends_the_wait_after_a_failure() {
+    let error = || {
+        Err(Error::Host {
+            host: "github.com".into(),
+            message: "bad answer".into(),
+        })
+    };
+    let (shown, asked) = synced_elsewhere("ends-wait", error(), Duration::ZERO).await;
+    assert!(shown <= 16_000, "shown {shown} ms after the failure");
+    // Due 27 to 30 s after the other one's sync, and no sooner.
+    assert!((31_000..=36_000).contains(&asked), "asked after {asked} ms");
+    // One that started before the failed sync is older news: its rows
+    // show, and the 60 s stay.
+    let (shown, asked) = synced_elsewhere("keeps-wait", error(), 6 * SEC).await;
+    assert!(shown <= 16_000, "shown {shown} ms after the failure");
+    assert!(asked >= 60_000, "asked after {asked} ms");
+}
+
+/// #760: a lost connection waits a random time below 60 s, so often less
+/// than until the next sync is due. The look does not depend on it.
+#[tokio::test(start_paused = true)]
+async fn a_good_sync_elsewhere_shows_after_a_short_wait_too() {
+    for n in 0..6 {
+        let error = Err(Error::Network {
+            host: "github.com".into(),
+            message: "offline".into(),
+        });
+        let name = format!("short-wait-{n}");
+        let (shown, _) = synced_elsewhere(&name, error, Duration::ZERO).await;
+        assert!(shown <= 16_000, "shown {shown} ms after the failure");
+    }
+}
+
+/// #760: what does not end a wait: a sync that started before the failure
+/// (while the failing one ran: its success clears the stored wait), and
+/// any sync when a rate limit met since made the wait longer. A stored
+/// wait holds in each case.
+#[test]
+fn only_a_later_sync_ends_only_the_failures_wait() {
+    let synced = |at| ScheduleState {
+        last_synced_at_ms: at,
+        ..ScheduleState::default()
+    };
+    let wait = |end| Some((end, 50));
+    assert_eq!(allowed(Some(100), wait(100), &synced(Some(51))), None);
+    assert_eq!(allowed(Some(100), wait(100), &synced(Some(50))), Some(100));
+    assert_eq!(allowed(Some(100), wait(100), &synced(None)), Some(100));
+    assert_eq!(allowed(Some(200), wait(100), &synced(Some(51))), Some(200));
+    let stored = ScheduleState {
+        next_allowed_at_ms: Some(70),
+        ..synced(Some(51))
+    };
+    assert_eq!(allowed(Some(100), wait(100), &stored), Some(70));
+    // The failure waits 8 min, then a read that was in flight meets a
+    // limit of 120 s: the end stays, and is the limit's too.
+    let later = synced(Some(51));
+    let (mut backoff, mut failed) = (Some(480_000), wait(480_000));
+    assert_eq!(allowed(backoff, failed, &later), None);
+    limit(&mut backoff, &mut failed, 120_000);
+    assert_eq!(allowed(backoff, failed, &later), Some(480_000));
+    // A longer limit moves it.
+    limit(&mut backoff, &mut failed, 900_000);
+    assert_eq!(allowed(backoff, failed, &later), Some(900_000));
+}
+
+/// #760: the look follows the presence, as the feeds do: away it is not
+/// made every 15 s. Coming back shows what is stored.
+#[tokio::test(start_paused = true)]
+async fn the_look_after_a_failure_follows_the_presence() {
+    fresh_clock();
+    let dir = Dir::new("look-away");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    state.answers.lock().unwrap().extend([
+        found(vec![pr(1)]),
+        Err(Error::Host {
+            host: "github.com".into(),
+            message: "bad answer".into(),
+        }),
+    ]);
+    *state.fallback.lock().unwrap() = Some(vec![pr(7), pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.sync_done().await;
+    run.send(Command::Focus(false)).await;
+    // A look promised before that comes first.
+    tokio::time::sleep(20 * SEC).await;
+    run.drain();
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&other, vec![pr(7), pr(1)], Duration::ZERO).await;
+    let from = run.seen.len();
+    tokio::time::sleep(2 * MIN).await;
+    run.drain();
+    let lists = |run: &Run| {
+        let seen = run.seen[from..].iter();
+        seen.filter(|u| matches!(u, Update::Section(_))).count()
+    };
+    assert_eq!(lists(&run), 0, "away");
+    run.send(Command::Focus(true)).await;
+    run.until(|u| matches!(u, Update::Section(v) if numbers(v) == vec![7, 1]))
+        .await;
+}
+
+/// #760: a rate limit is the account's: no good sync of a section ends it.
+#[tokio::test(start_paused = true)]
+async fn a_good_sync_elsewhere_ends_no_rate_limit() {
+    let (shown, asked) = synced_elsewhere("keeps-limit", rate_limited(300), Duration::ZERO).await;
+    assert!(shown <= 16_000, "shown {shown} ms after the failure");
+    assert!(asked >= 300_000, "asked after {asked} ms");
+}
+
 /// A finished CI run does not change a PR's `updated_at`. The next sync
 /// must still show the new CI state.
 #[tokio::test(start_paused = true)]

@@ -299,7 +299,8 @@ free pages of 5,946.
 1. #760: after a failure the open TUI waits out its own backoff (at
    least 60 s after a host error, up to 15 min) although another
    process synced the section well. The rows have their age and the
-   failure, so nothing is false. `r` shows the new rows.
+   failure, so nothing is false. `r` shows the new rows. (Fixed: ADR
+   0015, amendment of 2026-11-25; the soak presses no `r` now.)
 2. #761: pages of one sync that come while change marks are pending go
    above one another, so the list holds the last page's rows on top
    under `newest update first`.

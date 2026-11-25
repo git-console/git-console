@@ -1160,6 +1160,8 @@ pub struct ScheduleState {
     pub next_due_at_ms: Option<i64>,
     /// No sync at all before this time: backoff or the host's rate limit.
     pub next_allowed_at_ms: Option<i64>,
+    /// When the last good sync started.
+    pub last_synced_at_ms: Option<i64>,
 }
 
 pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<ScheduleState> {
@@ -1170,7 +1172,7 @@ pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<Sch
         .map_err(|e| Error::cache("begin schedule read", e))?;
     let mut state = tx
         .query_row(
-            "SELECT last_attempt_at_ms, next_due_at_ms, next_allowed_at_ms
+            "SELECT last_attempt_at_ms, next_due_at_ms, next_allowed_at_ms, last_synced_at_ms
          FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -1178,6 +1180,7 @@ pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<Sch
                     last_attempt_at_ms: r.get(0)?,
                     next_due_at_ms: r.get(1)?,
                     next_allowed_at_ms: r.get(2)?,
+                    last_synced_at_ms: r.get(3)?,
                 })
             },
         )
