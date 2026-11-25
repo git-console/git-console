@@ -690,6 +690,11 @@ pub struct App {
     alerts: std::collections::VecDeque<String>,
     /// The default branches red now, for the top line (NEX-292).
     red_badge: Option<RedBadge>,
+    /// The badge's pulse (NEX-268): it waits for its first frame, so a
+    /// late frame still shows all of it.
+    pulse_waits: std::cell::Cell<bool>,
+    /// When that first frame was drawn.
+    pulse_ms: std::cell::Cell<Option<i64>>,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -903,6 +908,8 @@ impl App {
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
             red_badge: None,
+            pulse_waits: Default::default(),
+            pulse_ms: Default::default(),
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             queries: Default::default(),
@@ -1049,8 +1056,8 @@ impl App {
         self.aliases = aliases;
     }
 
-    /// When the view on top next needs a frame for motion (NEX-255);
-    /// `None`: nothing moves.
+    /// When the view on top, a message or the badge next needs a frame for
+    /// motion (NEX-255); `None`: nothing moves.
     pub fn next_frame_ms(&self) -> Option<i64> {
         let flash = self
             .message()
@@ -1060,7 +1067,20 @@ impl App {
                 crate::fx::confirm(*said, self.now_ms, None, &self.theme).next_ms
             });
         let view = self.top().next_frame_ms(self.now_ms, &self.theme);
-        flash.into_iter().chain(view).min()
+        let pulse = self
+            .pulse_ms
+            .get()
+            .and_then(|at| crate::fx::pulse(at, self.now_ms, &self.theme).next_ms);
+        flash.into_iter().chain(view).chain(pulse).min()
+    }
+
+    /// The red badge, or none: then nothing pulses.
+    fn set_badge(&mut self, badge: Option<RedBadge>) {
+        if badge.is_none() {
+            self.pulse_waits.set(false);
+            self.pulse_ms.set(None);
+        }
+        self.red_badge = badge;
     }
 
     pub fn set_now(&mut self, now_ms: i64) {
@@ -3748,7 +3768,7 @@ impl App {
                 // account's views; so do its PRs and repos in the palette.
                 self.bar = None;
                 self.values = std::sync::Arc::default();
-                self.red_badge = None;
+                self.set_badge(None);
                 self.help = None;
                 self.copy = None;
                 if let Some(picker) = self.theme_picker.take() {
@@ -4069,7 +4089,8 @@ impl App {
             Update::ThemeNotSaved { message } => self.say(Message::failure(message.clone())),
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
-            Update::RedMains(red) => self.red_badge = RedBadge::of(red),
+            Update::RedMains(red) => self.set_badge(RedBadge::of(red)),
+            Update::MainTurnedRed => self.pulse_waits.set(true),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -5132,7 +5153,20 @@ impl App {
         let whole = width.saturating_sub(beside + reserve.max(1));
         let short = width.saturating_sub(beside + w + 1);
         let badge = self.red_badge.as_ref();
-        if let Some(badge) = badge.and_then(|b| b.span(ctx, whole, short)) {
+        // A badge with no room now does not pulse later.
+        let starts = self.pulse_waits.take();
+        if let Some(mut badge) = badge.and_then(|b| b.span(ctx, whole, short)) {
+            if starts {
+                self.pulse_ms.set(Some(self.now_ms));
+            }
+            let pulse = self.pulse_ms.get();
+            if let Some(colour) =
+                pulse.and_then(|at| crate::fx::pulse(at, self.now_ms, &self.theme).colour)
+            {
+                // The body colour: alert's does not read on its own tint.
+                let body = ratatui::style::Color::Reset;
+                badge = badge.patch_style(ratatui::style::Style::new().fg(body).bg(colour));
+            }
             let line = Line::from(vec![badge, joint]);
             let n = line_width(&line);
             let at = Rect {

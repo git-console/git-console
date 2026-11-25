@@ -16,6 +16,11 @@ tool copies the matching section into the GitHub release notes.
 - The copy menu (`y`) of a PR has `agent context` (NEX-441): the command
   `ngt agent-context '<the PR's URL>'` to paste to an agent, never host
   text. With two accounts of a host it names the account.
+- The main red badge on the top line pulses twice in 1.2 s when a default
+  branch turns red, then it is static (NEX-268). Not from the cache at the
+  start (the first sync after a start compares with the stored read), not
+  when the same commit fails again on a re-run, and not with `[ui] motion =
+  "reduced"` or `"none"` or with fewer colours.
 - The checks view (`C`) and the PR view's check rows say which checks are
   `required` before the merge and which runs ran again (`attempt 2`)
   (#676). The count line says how many failing checks block the merge:

@@ -23,6 +23,12 @@ pub const CONFIRM_FADE_MS: i64 = 600;
 /// full effect when that is shorter.
 pub const REDUCED_MS: i64 = 2_500;
 
+/// The main red badge's pulse (NEX-268): one cycle rises and falls in
+/// `PULSE_STEPS` eased steps. Then the badge is static.
+pub const PULSE_MS: i64 = 600;
+pub const PULSE_CYCLES: i64 = 2;
+pub const PULSE_STEPS: i64 = 8;
+
 /// The hue's share over the row's background: calm, not glaring.
 const ESCALATION_SHARE: f64 = 0.30;
 const UPDATE_SHARE: f64 = 0.22;
@@ -64,6 +70,28 @@ pub fn confirm(since_ms: i64, now_ms: i64, under: Option<Color>, t: &Theme) -> T
         under,
         t,
     )
+}
+
+/// The pulse of an escalation on the top line, from `since_ms`: only full
+/// motion in the full colour tier has it. Its peak is the escalation's
+/// share, or less where the body colour would not read on that.
+pub fn pulse(since_ms: i64, now_ms: i64, t: &Theme) -> Tint {
+    let step_ms = PULSE_MS / PULSE_STEPS;
+    let step = (now_ms - since_ms).max(0) / step_ms;
+    if t.motion != Motion::Full || step >= PULSE_STEPS * PULSE_CYCLES {
+        return OFF;
+    }
+    let x = (step % PULSE_STEPS) as f64 / PULSE_STEPS as f64;
+    let level = ease(1.0 - (2.0 * x - 1.0).abs());
+    let share = t.readable_share(t.alert, ESCALATION_SHARE);
+    match t.tint(t.alert, None, share * level) {
+        Some(colour) if share > 0.0 => Tint {
+            // Each cycle starts and ends on the badge's own style.
+            colour: (level > 0.0).then_some(colour),
+            next_ms: Some(since_ms + (step + 1) * step_ms),
+        },
+        _ => OFF,
+    }
 }
 
 /// `hue` over `under` at `share`, held `hold_ms`, then faded in `STEPS`
@@ -160,6 +188,37 @@ mod tests {
         // An escalation holds longer, in the alert hue.
         let red = tint(Change::Escalation, 0, UPDATE_HOLD_MS, None, &t);
         assert!(red.colour.is_some() && red.colour != held.colour);
+    }
+
+    /// NEX-268: the pulse rises and falls twice in 1.2 s, in steps that
+    /// each differ from the last, and asks for no frame after. Reduced
+    /// motion, none, and fewer colours have no pulse and no timer.
+    #[test]
+    fn the_pulse_runs_two_cycles_and_stops() {
+        let t = toned(Motion::Full);
+        let mut ms = 0;
+        let mut seen = vec![pulse(0, 0, &t).colour];
+        while let Some(next) = pulse(0, ms, &t).next_ms {
+            assert!(next > ms);
+            ms = next;
+            seen.push(pulse(0, ms, &t).colour);
+        }
+        assert_eq!(ms, PULSE_MS * PULSE_CYCLES);
+        assert_eq!(seen.len() as i64, PULSE_STEPS * PULSE_CYCLES + 1);
+        assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
+        let own: Vec<_> = (0..seen.len()).filter(|i| seen[*i].is_none()).collect();
+        assert_eq!(own, [0, 8, 16], "a cycle starts and ends on its own style");
+        assert_eq!(pulse(0, ms + 60_000, &t), OFF);
+        for t in [
+            toned(Motion::Reduced),
+            toned(Motion::None),
+            Theme::new(IconSet::Unicode, true),
+            Theme::new(IconSet::Unicode, false),
+        ] {
+            for ms in [0, 75, 300, 900] {
+                assert_eq!(pulse(0, ms, &t), OFF);
+            }
+        }
     }
 
     /// Reduced motion: still, then off; none: never; no tint without the

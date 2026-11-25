@@ -34,7 +34,7 @@ contract where the two differ; the table says where.
 | `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back`; moved code (D7) built, with the rule of the spike, not git's; Viewed writes (D3) built: the dialog opens after the diff left, so Esc keeps the marks, not `esc stay` |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
-| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
+| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label, the main red badge (NEX-292) and its pulse (NEX-268); count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line (since NEX-385 the Journey line) |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
@@ -349,6 +349,20 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   The tone is `alert`, the role of landed's red line; stale, `warn`.
   Without colour both are bold, and the glyph and words say what; ascii
   says `x main red` and `x main was red`.
+  It pulses once when a main turns red (NEX-268): two cycles of 600 ms,
+  each in 8 eased steps of the `alert` tint behind its words, then it is
+  static. The words are in the body colour while they have a tint: `alert`
+  does not read on its own tint. The peak is the escalation's 30%, or the
+  most at which the body colour keeps 4.5:1 in that theme. No text moves. A main turns red when it passed at the session's
+  last read and is red at this one: never from the cache at the start (the
+  first sync after a start compares with the stored read), at a repo's
+  first sync, when a scope shows a repo again, or at the commit it was
+  last red at: while that commit's CI runs again, the commit before it
+  decides the branch and can pass. The pulse starts at the
+  first frame that shows the badge; a badge with no room then does not
+  pulse later. A green main ends it. It draws 16 frames more than the
+  first, and the app asks for none after. Only `motion = "full"` with
+  24-bit colour and the terminal's own colours has it.
   The app draws it apart from the view's `status` line, so it never
   reads as a failed sync: only that line sets the wide room.
   Room on the top line, first served first:

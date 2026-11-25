@@ -212,6 +212,44 @@ impl RedMain {
     }
 }
 
+/// The default branches of my world whose CI settled: the red ones, as
+/// `branches` gives them, and the repos of the ones that pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Mains {
+    pub red: Vec<RedMain>,
+    pub passing: Vec<String>,
+    /// The last commit each repo's branch was red at: a read's own, and
+    /// those of the reads before it (`next`).
+    pub red_tips: std::collections::HashMap<String, String>,
+}
+
+impl Mains {
+    /// A branch that passes in `self` is red in `now`, a later read
+    /// (NEX-268). A branch `self` did not know, such as a repo's first
+    /// read or one a scope hid, did not turn red. Nor did one that is red
+    /// at the commit it was last red at: while that commit's CI runs
+    /// again, the commit before it decides the branch, and can pass.
+    pub fn turned_red(&self, now: &Self) -> bool {
+        let again = |repo: &String| {
+            let last = self.red_tips.get(repo);
+            last.is_some() && last == now.red_tips.get(repo)
+        };
+        now.red
+            .iter()
+            .any(|r| self.passing.contains(&r.repo) && !again(&r.repo))
+    }
+
+    /// `now` follows this read. Whether a main turned red.
+    pub fn next(&mut self, mut now: Self) -> bool {
+        let turned = self.turned_red(&now);
+        for (repo, oid) in std::mem::take(&mut self.red_tips) {
+            now.red_tips.entry(repo).or_insert(oid);
+        }
+        *self = now;
+        turned
+    }
+}
+
 /// Whether the front-end needs `now` after it got `sent`. What it says
 /// changed: always. Only the sync times moved: not at every sync, but
 /// once a time it holds is `every_ms` old. It judges staleness from those
@@ -371,6 +409,42 @@ mod board_tests {
 
     const NOW: i64 = 1_790_000_000_000;
     const HOUR: i64 = 3_600_000;
+
+    /// NEX-268: a re-run of the red commit. While it runs, the commit
+    /// before decides and the branch reads passing; that it fails again is
+    /// no news. Another commit's failure is.
+    #[test]
+    fn a_re_run_of_the_red_commit_does_not_turn_main_red_again() {
+        let red = |oid: &str| Mains {
+            red: vec![RedMain {
+                repo: "org/app".into(),
+                since_ms: None,
+                synced_at_ms: Some(NOW),
+            }],
+            passing: vec![],
+            red_tips: [("org/app".to_owned(), oid.to_owned())].into(),
+        };
+        let green = || Mains {
+            passing: vec!["org/app".into()],
+            ..Mains::default()
+        };
+        let mut seen = Mains::default();
+        assert!(!seen.next(green()));
+        assert!(seen.next(red("c2")), "it turned red");
+        assert!(!seen.next(green()), "c2 runs again");
+        assert!(!seen.next(red("c2")), "and fails again");
+        assert!(!seen.next(green()));
+        assert!(!seen.next(green()), "more reads while it runs");
+        assert!(!seen.next(red("c2")));
+        assert!(!seen.next(red("c3")), "red all along");
+        assert!(!seen.next(green()));
+        assert!(seen.next(red("c4")), "another commit");
+        // Red in the cache at the start, then the re-run.
+        let mut seen = Mains::default();
+        assert!(!seen.next(red("c2")));
+        assert!(!seen.next(green()));
+        assert!(!seen.next(red("c2")));
+    }
 
     fn pr(repo: &str, number: u64, ci: Option<CiState>, known: bool) -> PrSummary {
         PrSummary {

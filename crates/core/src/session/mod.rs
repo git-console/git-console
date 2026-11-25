@@ -403,6 +403,9 @@ pub enum Update {
     /// (NEX-292), when that changed: empty when none is. Every view's top
     /// line says it.
     RedMains(Vec<crate::ci::RedMain>),
+    /// A default branch that passed at the last read is red now (NEX-268),
+    /// after the `RedMains` that names it. Never at a first load.
+    MainTurnedRed,
     /// The overlap map of my world's open PRs (NEX-173).
     Overlap(std::sync::Arc<crate::overlap::Map>),
     OverlapFailed(String),
@@ -825,6 +828,7 @@ impl Update {
             Self::CiBoard(_) => "CiBoard",
             Self::CiBoardFailed(_) => "CiBoardFailed",
             Self::RedMains(_) => "RedMains",
+            Self::MainTurnedRed => "MainTurnedRed",
             Self::Overlap(_) => "Overlap",
             Self::OverlapFailed(_) => "OverlapFailed",
             Self::XrayPath { .. } => "XrayPath",
@@ -3159,6 +3163,8 @@ struct Session<P> {
     alert_seen: crate::alert::Seen,
     /// The red default branches the front-end last got (NEX-292).
     red_mains: Vec<crate::ci::RedMain>,
+    /// The last read of them (NEX-268).
+    mains: crate::ci::Mains,
     /// When `:next`'s last sync with details started, and whether one is
     /// wanted after the alert sync that runs (NEX-134).
     next_full_ms: Option<i64>,
@@ -3573,6 +3579,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.alert_seen = crate::alert::Seen::default();
             // The front-end drops the old account's red branches too.
             self.red_mains.clear();
+            self.mains = crate::ci::Mains::default();
         } else if !same {
             // A write prepared from the old cache's rows is not sent. The
             // open PR is fetched again now, with the current token, into
@@ -3846,10 +3853,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         .await;
         match red {
-            Ok(red) if !crate::ci::red_mains_news(&self.red_mains, &red, now, every) => true,
-            Ok(red) => {
+            Ok(mains) => {
+                let red = mains.red.clone();
+                let turned = self.mains.next(mains);
+                if !crate::ci::red_mains_news(&self.red_mains, &red, now, every) {
+                    return true;
+                }
                 self.red_mains.clone_from(&red);
                 self.send(Update::RedMains(red)).await
+                    && (!turned || self.send(Update::MainTurnedRed).await)
             }
             Err(Error::CacheReplaced) => true,
             Err(e) => {
@@ -8096,6 +8108,7 @@ pub async fn run<P, C, F>(
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
         red_mains: Vec::new(),
+        mains: crate::ci::Mains::default(),
         next_full_ms: None,
         next_held_ms: None,
         next_full_wanted: false,

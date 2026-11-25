@@ -9421,16 +9421,20 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         board.branch_synced_at_ms.get(&board.red[0].tip.repo),
         Some(&Some(at + 10))
     );
+    // NEX-268: with the commit it is red at.
+    let mains = cache.red_mains(vec![1, 2], at + 20).await.unwrap();
+    let repo = &board.red[0].tip.repo;
+    assert_eq!(mains.red_tips.get(repo), Some(&"b".repeat(40)));
     // NEX-292: the top line's read says what the board says.
     assert_eq!(
-        cache.red_mains(vec![1, 2], at + 20).await.unwrap(),
+        cache.red_mains(vec![1, 2], at + 20).await.unwrap().red,
         board
             .red
             .iter()
             .map(|b| crate::ci::RedMain::of(b, Some(at + 10)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap(), []);
+    assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap().red, []);
     // NEX-406: repo 2 never synced; no sync failed yet.
     assert_eq!((board.failing_repos, board.unsynced_repos), (0, 1));
     // Repo 1's next sync fails: the board counts it as failing, keeps its

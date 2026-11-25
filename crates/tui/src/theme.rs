@@ -651,6 +651,23 @@ impl Theme {
         Some(Color::Rgb(r, g, b))
     }
 
+    /// The largest share of `hue`, at most `most`, whose `tint` the body
+    /// colour still reads on (4.5:1). 0: none, or no tints here.
+    pub fn readable_share(&self, hue: Style, most: f64) -> f64 {
+        let Some(words) = self.scheme.map(|s| s.fg).or(self.colours.map(|c| c.fg)) else {
+            return 0.0;
+        };
+        let reads = |share: f64| match self.tint(hue, None, share) {
+            Some(Color::Rgb(r, g, b)) => contrast(words, [r, g, b]) >= 4.5,
+            _ => false,
+        };
+        (1..=(most * 100.0) as u32)
+            .rev()
+            .map(|percent| f64::from(percent) / 100.0)
+            .find(|share| reads(*share))
+            .unwrap_or(0.0)
+    }
+
     /// Every role from the facts: colour, 24-bit colour, the palette and
     /// the background. Hues stay the terminal's own named colours, so its
     /// theme applies; on a known background each takes the variant that
@@ -1670,6 +1687,35 @@ mod tests {
         t.set_background(None, None);
         t.set_mode(Mode::Auto);
         assert_eq!((t.background(), t.heard()), (None, Heard::NoAnswer));
+    }
+
+    /// NEX-268: while the main red badge pulses, its words are in the body
+    /// colour, and read at the peak: in every built-in theme, with both
+    /// palettes, and on vanilla terminals.
+    #[test]
+    fn the_badges_words_read_at_the_peak() {
+        let terminals = [
+            (Background::Dark, [0xdc; 3], [0x15, 0x19, 0x1f]),
+            (Background::Dark, [0xcc; 3], [0x0c; 3]),
+            (Background::Light, [0; 3], [0xff; 3]),
+            (Background::Light, [0x3b; 3], [0xfa, 0xfa, 0xfd]),
+        ];
+        for palette in [Palette::Default, Palette::Colorblind] {
+            for name in ThemeName::ALL {
+                for (kind, fg, bg) in terminals {
+                    let t = themed(name, Some(kind), false)
+                        .with_background(Some(kind), Some(Colours { fg, bg }))
+                        .palette(palette);
+                    // The peak: half of the first cycle.
+                    let peak = crate::fx::pulse(0, crate::fx::PULSE_MS / 2, &t).colour;
+                    let under = rgb_of(Style::new().bg(peak.expect("a tint")), true);
+                    let (words, own) = t.scheme.map_or((fg, bg), |s| (s.fg, s.bg));
+                    let ratio = contrast(words, under);
+                    assert!(ratio >= 4.5, "{name:?} {kind:?} {palette:?}: {ratio:.2}");
+                    assert!(contrast(own, under) > 1.05, "{name:?} {kind:?}: it shows");
+                }
+            }
+        }
     }
 
     /// NEX-286: a view's title is bold in every tier and theme, and has

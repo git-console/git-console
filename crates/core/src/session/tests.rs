@@ -12849,6 +12849,14 @@ mod landed {
             .collect()
     }
 
+    /// How often a main turned red, as the top line heard it (NEX-268).
+    fn turned_red(s: &Run) -> usize {
+        s.seen
+            .iter()
+            .filter(|u| matches!(u, Update::MainTurnedRed))
+            .count()
+    }
+
     /// NEX-292: a world sync that stores a red main tells the top line
     /// which repo and since when. A sync that changes nothing says
     /// nothing, also when it fails: the red branch stays. A green run on
@@ -12912,6 +12920,81 @@ mod landed {
         let said = red_said(&s);
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[1].is_empty(), "{said:?}");
+        assert_eq!(turned_red(&s), 0, "the first read is no change");
+
+        // NEX-268: the commit it was red at fails again: red, and no news.
+        let same = Ok(ActivityPage::NotModified);
+        state.activity.lock().unwrap().push_back(same);
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![run(16, 2, 'c', "failure", 30 * MIN)],
+                last: true,
+                etag: Some("R2".into()),
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: Some("S".into()),
+            }),
+        ]);
+        let red = landed_after_sync(&mut s).await;
+        assert_eq!(red.rows[0].ci, crate::landed::Ci::Fail);
+        assert_eq!(red_said(&s).len(), 3);
+        assert_eq!(turned_red(&s), 0);
+    }
+
+    /// NEX-268: main passed and a newer commit fails: the top line hears
+    /// that it turned red, once, after the branch. That commit's CI runs
+    /// again (the commit before it decides: passing) and fails again: no
+    /// news. The next commit that fails after a pass is news.
+    #[tokio::test(start_paused = true)]
+    async fn the_top_line_hears_once_that_a_commit_turned_main_red() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("main-turned-red").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        // Another process syncs the world.
+        let far = clock() + 600_000;
+        assert!(cache.claim_events(clock(), far, false).await.unwrap());
+        store_main(&cache, 7, "success").await;
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        assert!(red_said(&s).is_empty());
+        let half = HOUR_AGO / 2;
+        for (c, attempt, conclusion, red, turned) in [
+            ('c', 1, Some("failure"), 1, 1),
+            ('c', 2, None, 0, 1),
+            ('c', 2, Some("failure"), 1, 1),
+            ('c', 3, Some("success"), 0, 1),
+            ('d', 1, Some("failure"), 1, 2),
+        ] {
+            let (id, ago) = if c == 'c' { (30, half) } else { (31, half / 2) };
+            store_tip(&cache, (7, id), c, (attempt, conclusion), ago).await;
+            let said = red_said(&s).len();
+            s.send(Command::Active).await;
+            while red_said(&s).len() == said {
+                s.until(|u| matches!(u, Update::RedMains(_))).await;
+            }
+            assert_eq!(red_said(&s).last().unwrap().len(), red, "{c} {attempt}");
+            if turned > turned_red(&s) {
+                s.until(|u| matches!(u, Update::MainTurnedRed)).await;
+            }
+            assert_eq!(turned_red(&s), turned, "{c} {attempt} {conclusion:?}");
+        }
+        let news: Vec<_> = s
+            .seen
+            .iter()
+            .filter(|u| matches!(u, Update::RedMains(_) | Update::MainTurnedRed))
+            .collect();
+        for (i, u) in news.iter().enumerate() {
+            if matches!(u, Update::MainTurnedRed) {
+                assert!(
+                    matches!(news[i - 1], Update::RedMains(r) if r.len() == 1),
+                    "{news:?}"
+                );
+            }
+        }
+        assert!(clock() < far, "it waited for a world sync of its own");
     }
 
     /// NEX-321: the red badge and landed count only what the scope
@@ -12956,6 +13039,10 @@ mod landed {
         s.send(Command::Scope(None)).await;
         s.until(|u| matches!(u, Update::RedMains(r) if r.len() == 1))
             .await;
+        // NEX-268: a scope is no news about the branch.
+        s.send(Command::Active).await;
+        s.world_synced().await;
+        assert_eq!(turned_red(&s), 0);
     }
 
     /// NEX-292: CI that runs, or a commit with no run, says nothing about
@@ -13038,9 +13125,40 @@ mod landed {
 
     /// A red tip of `repo` in `cache`, as a world sync stores it.
     async fn store_red(cache: &Cache, repo: u64) {
-        let at = clock() - ms_of(HOUR_AGO);
-        let key = format!("activity:{repo}");
-        let mut event = ev(repo, "push", "refs/heads/main", 'a', 'b', HOUR_AGO);
+        store_main(cache, repo, "failure").await;
+    }
+
+    /// As `store_red`, with its run's conclusion.
+    async fn store_main(cache: &Cache, repo: u64, conclusion: &str) {
+        store_tip(cache, (repo, repo), 'b', (1, Some(conclusion)), HOUR_AGO).await;
+    }
+
+    /// Commit `c` of a repo's main, pushed `ago` as event and run `id`,
+    /// with its run's attempt and conclusion.
+    async fn store_tip(
+        cache: &Cache,
+        (repo, id): (u64, u64),
+        c: char,
+        (attempt, conclusion): (u32, Option<&str>),
+        ago: Duration,
+    ) {
+        let at = clock() - ms_of(ago);
+        let key = format!("activity:{id}");
+        let mut main_run = run(id, 1, c, conclusion.unwrap_or("success"), ago);
+        main_run.attempt = attempt;
+        if conclusion.is_none() {
+            main_run.status = "in_progress".into();
+            main_run.conclusion = None;
+        }
+        // A pass needs GitHub's own answer (NEX-333).
+        let rollups = crate::landed::RollupsRead {
+            states: vec![crate::landed::RollupRead::found(
+                o(c),
+                Some(conclusion.unwrap_or("pending").to_uppercase()),
+            )],
+            ..Default::default()
+        };
+        let mut event = ev(id, "push", "refs/heads/main", 'a', c, ago);
         event.repo_db_id = repo;
         cache
             .record_repo_events(
@@ -13063,7 +13181,7 @@ mod landed {
                     repo_db_id: repo,
                     branch: Some("main".into()),
                     commits: vec![crate::landed::LandedCommit {
-                        oid: o('b'),
+                        oid: o(c),
                         event_key: key.clone(),
                         position: 0,
                         headline: "Land".into(),
@@ -13073,7 +13191,7 @@ mod landed {
                         reverts: None,
                     }],
                     events: vec![(key, crate::landed::EventState::Done)],
-                    runs: vec![run(repo, 1, 'b', "failure", HOUR_AGO)],
+                    runs: vec![main_run],
                     push: None,
                     queue: None,
                     runs_full: false,
@@ -13084,7 +13202,7 @@ mod landed {
                     sizes: Vec::new(),
                     closes: Default::default(),
                     run_facts: Default::default(),
-                    rollups: Default::default(),
+                    rollups,
                 },
                 at,
                 at,
@@ -13113,7 +13231,7 @@ mod landed {
         store_red(&cache, 7).await;
         tokio::time::sleep(MIN).await;
         store_red(&cache, 8).await;
-        let red = cache.red_mains(vec![7, 8], clock()).await.unwrap();
+        let red = cache.red_mains(vec![7, 8], clock()).await.unwrap().red;
         let time_of = |repo: &str| {
             red.iter()
                 .find(|r| r.repo == repo)
@@ -13178,6 +13296,33 @@ mod landed {
             let said = two_accounts("red-mains-same", 7, 7).await;
             assert_eq!(said.len(), 2, "{said:?}");
             assert_eq!(said[0], said[1]);
+        })
+        .await;
+    }
+
+    /// NEX-268: a main that passes in one account's cache and is red in
+    /// the next account's did not turn red.
+    #[tokio::test(start_paused = true)]
+    async fn another_accounts_passing_main_is_no_read_before() {
+        local(async {
+            fresh_clock();
+            let dir = Dir::new("main-turned-red-accounts");
+            let a = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+            seed(&a, vec![in_repo(7)], 10 * MIN).await;
+            store_main(&a, 7, "success").await;
+            let mains = a.red_mains(vec![7], clock()).await.unwrap();
+            assert_eq!(mains.passing, ["org/repo7"]);
+            let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+            seed(&b, vec![in_repo(7)], 10 * MIN).await;
+            store_red(&b, 7).await;
+            let state = Arc::new(State::default());
+            let answer = found(vec![in_repo(7)]);
+            state.answers.lock().unwrap().push_back(answer);
+            let (connect, _) = connects(vec![ok(&state, &b, "bob@github.com")]);
+            let mut s = Run::start(Some((a, "alice@github.com".into())), connect);
+            s.sync_done().await;
+            assert_eq!(red_said(&s).len(), 1);
+            assert_eq!(turned_red(&s), 0);
         })
         .await;
     }

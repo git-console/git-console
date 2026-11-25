@@ -3476,6 +3476,49 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     fading("ci view: fading checks", &mut app, &mut term);
 }
 
+/// NEX-268: the badge pulses over the full list: each frame of the pulse,
+/// with a key, fits the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_badges_pulse_repaints_within_budget() {
+    use ngt_core::session::Update;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_background(
+        Some(ngt_tui::theme::Background::Dark),
+        Some(ngt_tui::theme::Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        }),
+    );
+    app.update(&Update::RedMains(vec![ngt_core::ci::RedMain {
+        repo: "org/api-gateway".into(),
+        since_ms: Some(queue::NOW - 60_000),
+        synced_at_ms: Some(queue::NOW),
+    }]));
+    // That it ends is asserted in `render.rs`: here the preview asks for
+    // frames too.
+    let keys = [KeyCode::Char('j'), KeyCode::Char('k')];
+    let steps = ngt_tui::fx::PULSE_STEPS * ngt_tui::fx::PULSE_CYCLES;
+    let step_ms = ngt_tui::fx::PULSE_MS / ngt_tui::fx::PULSE_STEPS;
+    let mut times = Vec::new();
+    for run in 0..4 {
+        app.update(&Update::MainTurnedRed);
+        for step in 0..=steps {
+            let now = queue::NOW + run * 10_000 + step * step_ms;
+            app.set_now(now);
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[step as usize % 2]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            times.push(start.elapsed());
+            let next = app.next_frame_ms();
+            let due = next.is_some_and(|at| at <= now + step_ms);
+            assert!(due || step == steps, "step {step}: the pulse runs");
+        }
+    }
+    within_budget("badge pulse: key to frame", times);
+}
+
 /// Frames every 100 ms through the hold and the fade of the tints a read
 /// started (NEX-409), with keys between: each fits the budget, and no
 /// frame is due after.

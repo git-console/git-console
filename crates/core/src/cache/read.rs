@@ -860,11 +860,7 @@ pub(super) fn ci_board(
 /// The default branches of `world` red now (NEX-292), red the longest
 /// first: `ci_board`'s `red`, from the same rows by the same rule, without
 /// the board's other parts, each with its own repo's last sync.
-pub(super) fn red_mains(
-    conn: &Connection,
-    world: &[u64],
-    now_ms: i64,
-) -> Result<Vec<crate::ci::RedMain>> {
+pub(super) fn red_mains(conn: &Connection, world: &[u64], now_ms: i64) -> Result<crate::ci::Mains> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
@@ -876,14 +872,29 @@ pub(super) fn red_mains(
         .zip(synced)
         .filter_map(|(rows, at)| Some((rows.first()?.repo.clone(), at)))
         .collect();
+    let passing = repos
+        .iter()
+        .filter_map(|rows| crate::ci::branch(rows, now_ms))
+        .filter(|b| b.tip.ci_at(now_ms) == crate::landed::Ci::Pass)
+        .map(|b| b.tip.repo)
+        .collect();
     let (red, _, _) = crate::ci::branches(repos, now_ms);
-    Ok(red
+    let red_tips = red
+        .iter()
+        .map(|b| (b.tip.repo.clone(), b.tip.oid.clone()))
+        .collect();
+    let red = red
         .iter()
         .map(|b| {
             let at = synced_at.get(&b.tip.repo).copied().flatten();
             crate::ci::RedMain::of(b, at)
         })
-        .collect())
+        .collect();
+    Ok(crate::ci::Mains {
+        red,
+        passing,
+        red_tips,
+    })
 }
 
 /// What the sync schedule needs from `sync_state`, shared by processes.

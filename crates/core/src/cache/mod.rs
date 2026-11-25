@@ -1777,7 +1777,7 @@ impl Cache {
     }
 
     /// `world`'s default branches red now. See [`read::red_mains`].
-    pub async fn red_mains(&self, world: Vec<u64>, now_ms: i64) -> Result<Vec<crate::ci::RedMain>> {
+    pub async fn red_mains(&self, world: Vec<u64>, now_ms: i64) -> Result<crate::ci::Mains> {
         self.read(move |conn| read::red_mains(conn, &world, now_ms))
             .await
     }

@@ -40123,6 +40123,7 @@ mod go_to_keys {
 mod red_badge {
     use super::*;
     use ngt_core::ci::RedMain;
+    use ngt_tui::theme::{Background, Colours};
     use ratatui::style::Modifier;
 
     const REPO: &str = "org/api-gateway";
@@ -40483,6 +40484,126 @@ mod red_badge {
             line.contains("✗ main was red · org/api-gateway · synced"),
             "{line}"
         );
+    }
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    /// The background and the text colour of the badge's cells in one
+    /// frame.
+    fn badge_cells(h: &Harness) -> Vec<[ratatui::style::Color; 2]> {
+        let backend = h.drawn(80, 24);
+        let buf = backend.buffer();
+        let at = (0..80)
+            .find(|x| buf[(*x, 0)].symbol() == "✗")
+            .expect("the badge");
+        (at..at + "✗ main red".chars().count() as u16)
+            .map(|x| [buf[(x, 0)].bg, buf[(x, 0)].fg])
+            .collect()
+    }
+
+    /// A frame for each step the app asks for, from `now` on: when it
+    /// was drawn, and whether the badge had a tint. Ends when the app asks
+    /// for none.
+    fn pulse_frames(h: &mut Harness, now: i64) -> Vec<(i64, bool)> {
+        let own = ratatui::style::Color::Reset;
+        let mut out = Vec::new();
+        let mut at = now;
+        loop {
+            h.app.set_now(at);
+            let cells = badge_cells(h);
+            assert!(cells.iter().all(|c| *c == cells[0]), "{cells:?}");
+            let [under, words] = cells[0];
+            // The body colour on a tint, its own colour without one.
+            if under != own {
+                assert_eq!(words, own);
+            }
+            out.push((at - now, under != own));
+            assert!(out.len() < 100, "it never goes idle");
+            match h.app.next_frame_ms() {
+                Some(next) => at = next,
+                None => return out,
+            }
+        }
+    }
+
+    /// NEX-268: the badge pulses when main turns red, for two cycles of
+    /// 600 ms from the first frame that shows it, then it is static and
+    /// the app asks for no more frames. A key, a newer read of the same
+    /// red and time start nothing again.
+    #[test]
+    fn the_badge_pulses_once_when_main_turns_red() {
+        let mut h = one(Harness::themed(toned()).with(normal()));
+        assert_eq!(pulse_frames(&mut h, NOW), [(0, false)], "a first load");
+        h.app.update(&Update::MainTurnedRed);
+        // The frame comes late: the pulse starts there.
+        let late = NOW + 5_000;
+        let frames = pulse_frames(&mut h, late);
+        assert_eq!(frames.len(), 17, "{frames:?}");
+        assert_eq!(frames.last(), Some(&(1_200, false)));
+        let tinted = frames.iter().filter(|(_, tinted)| *tinted).count();
+        assert_eq!(tinted, 14, "{frames:?}");
+        for after in [0, 60, 30_000] {
+            h = one(h);
+            h.press(KeyCode::Char('j'));
+            let frames = pulse_frames(&mut h, late + 1_200 + after);
+            assert_eq!(frames, [(0, false)]);
+        }
+        // It turns red again.
+        h.app.update(&Update::MainTurnedRed);
+        assert_eq!(pulse_frames(&mut h, late + 40_000).len(), 17);
+    }
+
+    /// Reduced motion, no motion, and a terminal with fewer colours: no
+    /// pulse, and no frame for one.
+    #[test]
+    fn the_badge_does_not_pulse_without_motion_or_colours() {
+        use ngt_core::config::Motion;
+        for theme in [
+            toned().motion(Motion::Reduced),
+            toned().motion(Motion::None),
+            Theme::new(IconSet::Unicode, true),
+            Theme::new(IconSet::Unicode, false),
+        ] {
+            let mut h = one(Harness::themed(theme).with(normal()));
+            h.app.update(&Update::MainTurnedRed);
+            assert_eq!(pulse_frames(&mut h, NOW), [(0, false)]);
+        }
+    }
+
+    /// Main turns green while the badge pulses: the pulse ends with the
+    /// badge, and the next badge is static.
+    #[test]
+    fn a_green_main_ends_the_pulse() {
+        let mut h = one(Harness::themed(toned()).with(normal()));
+        h.app.update(&Update::MainTurnedRed);
+        h.screen(80, 24);
+        assert!(h.app.next_frame_ms().is_some());
+        h.app.update(&Update::RedMains(vec![]));
+        h.screen(80, 24);
+        assert_eq!(h.app.next_frame_ms(), None);
+        let mut h = one(h);
+        assert_eq!(pulse_frames(&mut h, NOW + 100), [(0, false)]);
+    }
+
+    /// With no room for the badge there is no pulse, nor a later one.
+    #[test]
+    fn a_hidden_badge_does_not_pulse() {
+        let mut h = one(Harness::themed(toned()).with(normal()));
+        h.app.update(&Update::MainTurnedRed);
+        let narrow = h.screen(30, 24);
+        assert!(!narrow.contains("main red"), "{narrow}");
+        assert_eq!(h.app.next_frame_ms(), None);
+        assert_eq!(pulse_frames(&mut h, NOW + 60), [(0, false)]);
     }
 
     /// Several stale repos: the same words and the count, with no time.

@@ -102,7 +102,9 @@ you can see has a mark, the rows keep their place. A row that the `/`
 filter or Ctrl-D hides keeps its mark, and shows it when it shows again;
 until then it does not count in the chip and does not keep the rows in
 place. The chip goes when no row you can see has a mark. A change of
-account removes all marks. Nothing else moves:
+account removes all marks. The main red badge pulses twice in 1.2 s when
+a default branch turns red (NEX-268); with `"reduced"` and `"none"`, and
+without those colours, it does not. Nothing else moves:
 navigation, popups and tabs never animate.
 
 `cursor = "selection"` puts the terminal's cursor at the start of the

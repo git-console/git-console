@@ -347,6 +347,11 @@ actionable.
   Only marks on rows shown hold the order, count in the chip and keep
   a burst going (`marks_shown`, counted in `refilter`). The title row holds `sort updated`: a chip test
   looks for `✦`, not for the word.
+- The badge's pulse (NEX-268) is `fx::pulse`, from the first frame that
+  shows the badge (`App::pulse_ms`): the app's time at an update can be
+  as old as the last frame. The session says `MainTurnedRed`, after the
+  `RedMains` with that repo, only when its last read knew the branch as
+  passing; core keeps that (`ci::Mains`), the app compares nothing.
 - The PR view's tints (NEX-409) are drawn into its cached rows
   (`build_head`): `HeadKey::tint` holds the next tint step, so each
   step builds the rows again, also within one second. A `Paragraph`
