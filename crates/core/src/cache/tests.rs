@@ -31,9 +31,17 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 93 (#676): no unsent review. Run it first in a test that
-/// sets `user_version` to 92. The other `UNDO_` texts undo it too.
+/// Undoes step 94 (#766): no head of a closing PR. Run it first in a test
+/// that sets `user_version` to 93. The other `UNDO_` texts undo it too.
+const UNDO_94: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
+";
+
+/// Undoes steps 94 and 93 (#766, #676): no unsent review. Run it first in
+/// a test that sets `user_version` to 92. The other `UNDO_` texts undo
+/// them too.
 const UNDO_93: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ";
 
@@ -42,6 +50,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -51,6 +60,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -62,6 +72,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -74,6 +85,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -90,6 +102,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -107,6 +120,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -129,6 +143,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -148,6 +163,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -169,6 +185,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -192,6 +209,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -216,6 +234,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -240,6 +259,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -266,6 +286,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -293,6 +314,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -324,6 +346,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -381,6 +404,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -446,6 +470,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
 ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP COLUMN queue_read_ms;
@@ -3308,6 +3333,54 @@ async fn a_detail_from_before_step_93_does_not_know_the_unsent_review() {
         "no ID"
     );
     assert!(set("{}").is_err(), "not a list");
+}
+
+/// #766, step 94: a closing PR stored before the step has no head: it is
+/// not read, never a guess, and its CI says "not checked". The CHECK takes
+/// only a commit ID.
+#[tokio::test]
+async fn a_fix_from_before_step_94_has_no_head() {
+    let dir = Dir::new("fix-head-upgrade");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut i = issues::issue(1, 7, 100);
+    let fix = &mut i.fixes.as_mut().unwrap().prs[0];
+    (fix.state, fix.merged_at_ms, fix.merge_oid) = (PrState::Open, None, None);
+    (fix.ci_state, fix.ci_known) = (Some(CiState::Success), true);
+    fix.head_oid = Some("a".repeat(40));
+    cache
+        .record_issue_tab(issues::tab("t", 100, true, vec![i]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_94).unwrap();
+    conn.execute_batch("PRAGMA user_version = 93;").unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let tab = cache.issue_tab("t".into(), 10).await.unwrap();
+    let fix = &tab.issues[0].record.fixes.as_ref().unwrap().prs[0];
+    assert_eq!(fix.head_oid, None);
+    assert_eq!(
+        fix.ci_now(0),
+        crate::ci::CiNow::Unknown(crate::ci::Why::NotChecked)
+    );
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let set = |head: &str| conn.execute("UPDATE issue_fixes SET head_oid = ?1", [head]);
+    set(&"b".repeat(40)).unwrap();
+    set(&"c".repeat(64)).unwrap();
+    for bad in [
+        "B".repeat(40),
+        "b".repeat(39),
+        "g".repeat(40),
+        String::new(),
+    ] {
+        assert!(set(&bad).is_err(), "{bad:?}");
+    }
 }
 
 /// NEX-94: the prefetch takes the first wanted PR stored with no detail,
@@ -9272,6 +9345,7 @@ mod waiting {
                 review: None,
                 ci: rollup,
                 row: None,
+                head_oid: None,
             };
             let links = Links {
                 issues: vec![Issue {
@@ -9374,6 +9448,168 @@ mod waiting {
             .await
             .unwrap();
         assert_eq!(shown().await, CiNow::Known(failure));
+    }
+
+    /// #766: record PR_1_1 as the fix of issue o/r#7 in tab "t" and as a
+    /// link of PR_1_2 in "my world", at `at`, with GitHub's `rollup` and
+    /// `head`. PR_1_99, a PR with no row, is linked too.
+    async fn link(cache: &Cache, at: i64, rollup: Option<CiState>, head: Option<&str>) {
+        use crate::links::{Issue, LinkingPr, Links};
+        let mut i = issues::issue(1, 7, at);
+        let fix = &mut i.fixes.as_mut().unwrap().prs[0];
+        fix.node_id = "PR_1_1".into();
+        (fix.state, fix.merged_at_ms, fix.merge_oid) = (PrState::Open, None, None);
+        (fix.ci_state, fix.ci_known) = (rollup, true);
+        fix.head_oid = head.map(str::to_owned);
+        let tab = issues::tab("t", at, true, vec![i]);
+        cache.record_issue_tab(tab).await.unwrap();
+        let pr = LinkingPr {
+            node_id: "PR_1_1".into(),
+            repo: "o/r".into(),
+            number: 1,
+            title: "A fix".into(),
+            author: None,
+            author_kind: ngt_proto::AuthorKind::User,
+            draft: false,
+            created_at_ms: 1,
+            review: None,
+            ci: Some(rollup),
+            row: None,
+            head_oid: head.map(str::to_owned),
+        };
+        let mut other = pr.clone();
+        other.node_id = "PR_1_99".into();
+        let links = Links {
+            issues: vec![Issue {
+                repo: "o/r".into(),
+                number: 7,
+                prs: vec![other, pr],
+                more: false,
+            }],
+            more_issues: false,
+        };
+        let read = crate::provider::IssueLinks {
+            node_id: "PR_1_2".into(),
+            links,
+        };
+        cache.record_links(at, vec![(read, 10)]).await.unwrap();
+    }
+
+    /// #766: what the fix and the link of PR_1_1 show; one rule for both.
+    async fn linked_shows(cache: &Cache) -> CiNow {
+        let tab = cache.issue_tab("t".into(), 10).await.unwrap();
+        let fix = &tab.issues[0].record.fixes.as_ref().unwrap().prs[0];
+        let inputs = cache.next_inputs(10).await.unwrap();
+        let links = inputs.mine[0].details.as_ref().unwrap().links.as_ref();
+        let prs = &links.unwrap().0.issues[0].prs;
+        assert_eq!(
+            prs[0].ci_now(NOW),
+            crate::ci::linked(prs[0].ci, None, NOW),
+            "a PR with no row and no check"
+        );
+        assert_eq!(fix.ci_now(NOW), prs[1].ci_now(NOW), "one rule");
+        fix.ci_now(NOW)
+    }
+
+    /// #766: PR_1_2 in "my world" holds the links; PR_1_1 has a row read
+    /// at 50, updated at `updated`, of head A pushed at 40.
+    async fn linked_rows(cache: &Cache, updated: i64) {
+        cache
+            .record_section_fetch(fetch(
+                &crate::next::Source::Mine.section().key,
+                1,
+                true,
+                vec![with_ci(pr(1, 2, "b", 10), Some(CiState::Failure), None)],
+            ))
+            .await
+            .unwrap();
+        let mut own = with_ci(pr(1, 1, "a", updated), Some(CiState::Success), None);
+        own.details.as_mut().unwrap().head_at_ms = Some(40);
+        cache
+            .record_section_fetch(fetch("s", 50, true, vec![own]))
+            .await
+            .unwrap();
+    }
+
+    /// #766: the links name the PR's head. An approval check of that head
+    /// that found the links' rollup answers for it, as for the row's own
+    /// view; a check of another head, or links with no head, do not. Both
+    /// kinds of link, one rule.
+    #[tokio::test]
+    async fn a_linked_pr_takes_the_check_of_the_head_it_names() {
+        use crate::ci::Why;
+        const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const SETTLED: i64 = 10 + SETTLES_MS;
+        let dir = Dir::new("waiting-linked-head");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        let failure = Some(CiState::Failure);
+        let unchecked = CiNow::Unknown(Why::NotChecked);
+        linked_rows(&cache, 10).await;
+        let check = async |at, head: &str, ci, waiting| {
+            cache
+                .record_waiting(at, vec![read(head, ci, Some(waiting))])
+                .await
+                .unwrap();
+        };
+        let shown = async || linked_shows(&cache).await;
+        // The PR's own check, long before the links: head A.
+        check(60, A, success, 0).await;
+        // The head the check was of: it answers.
+        link(&cache, SETTLED + 100, success, Some(A)).await;
+        assert_eq!(shown().await, CiNow::Known(success));
+        check(70, A, success, 2).await;
+        assert_eq!(shown().await, CiNow::Known(Some(CiState::Expected)));
+        // The head moved: not checked.
+        link(&cache, SETTLED + 200, success, Some(B)).await;
+        assert_eq!(shown().await, unchecked);
+        // No head stored (links from before #766): not checked.
+        link(&cache, SETTLED + 300, success, None).await;
+        assert_eq!(shown().await, unchecked);
+        // A check of the head that found another rollup answers nothing.
+        check(80, A, Some(CiState::Pending), 0).await;
+        link(&cache, SETTLED + 400, success, Some(A)).await;
+        assert_eq!(shown().await, unchecked);
+        // Not "passing": no check is needed.
+        link(&cache, SETTLED + 500, failure, Some(B)).await;
+        assert_eq!(shown().await, CiNow::Known(failure));
+        // A check of B that found no checks: the row's head time is of A,
+        // so the time of B is not known, and its history may be gone.
+        check(SETTLED, B, None, 0).await;
+        link(&cache, SETTLED + 600, None, Some(B)).await;
+        assert_eq!(shown().await, CiNow::Unknown(Why::MayHaveExpired));
+        // A check of A that found no checks: none, as GitHub said, inside
+        // the retention window of A's push.
+        check(SETTLED + 10, A, None, 0).await;
+        link(&cache, SETTLED + 700, None, Some(A)).await;
+        assert_eq!(shown().await, CiNow::Known(None));
+    }
+
+    /// #766 review: a check that found no checks and none waiting less
+    /// than `SETTLES_MS` after the PR's update came perhaps before GitHub
+    /// made the suites (#713). Only a section member is checked again, so
+    /// for a link it answers nothing; a check after that time does.
+    #[tokio::test]
+    async fn a_linked_pr_takes_no_early_no_checks() {
+        const PUSH: i64 = 1_000;
+        let dir = Dir::new("waiting-linked-early");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        linked_rows(&cache, PUSH).await;
+        let check = async |at| {
+            cache
+                .record_waiting(at, vec![read(A, None, Some(0))])
+                .await
+                .unwrap();
+        };
+        let at = PUSH + 5 * SETTLES_MS;
+        check(PUSH + 20).await;
+        link(&cache, at, None, Some(A)).await;
+        assert_eq!(
+            linked_shows(&cache).await,
+            CiNow::Unknown(crate::ci::Why::NotChecked)
+        );
+        check(PUSH + SETTLES_MS).await;
+        assert_eq!(linked_shows(&cache).await, CiNow::Known(None));
     }
 
     /// #713: a check in the 2 minutes after the PR's update that found no
@@ -26484,6 +26720,7 @@ mod issues {
                     ci_state: Some(CiState::Success),
                     ci_known: true,
                     row: None,
+                    head_oid: None,
                     author_login: Some("alice".into()),
                     author_kind: AuthorKind::User,
                 }],
@@ -27670,6 +27907,7 @@ mod issue_model {
                     ci_state: None,
                     ci_known: false,
                     row: None,
+                    head_oid: None,
                     author_login: None,
                     author_kind: ngt_proto::AuthorKind::Unknown,
                 }],

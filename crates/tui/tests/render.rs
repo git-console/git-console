@@ -25301,6 +25301,7 @@ mod next_view {
             review: Some(Some(ReviewDecision::ReviewRequired)),
             ci: Some(ci),
             row: None,
+            head_oid: None,
         };
         let mut s = shown();
         let d = s.queue.rows[0].pr.details.as_mut().expect("details");
@@ -47351,6 +47352,7 @@ mod issues_view {
             ci_state: Some(CiState::Pending),
             ci_known: true,
             row: None,
+            head_oid: None,
             author_login: Some(by.into()),
             author_kind: AuthorKind::User,
         }

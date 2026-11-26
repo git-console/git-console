@@ -82,10 +82,9 @@ impl HeadCi {
 
 /// The CI of a PR that an issue links (#714), from GitHub's rollup at the
 /// links' read (`None`: not known) and the PR's own `row`, when its CI was
-/// read at or after that. The newer read decides. A rollup with no check
-/// for workflows that wait for approval is never "passing" or "no checks":
-/// the links do not say which head it is of, so an older row's check does
-/// not answer for it.
+/// read at or after that, or its approval check of the head the links
+/// name (#766). The newer read decides. A rollup with no such check for
+/// workflows that wait for approval is never "passing" or "no checks".
 pub fn linked(
     rollup: Option<Option<ngt_proto::CiState>>,
     row: Option<&HeadCi>,

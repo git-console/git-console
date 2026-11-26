@@ -135,8 +135,13 @@ pub struct FixPr {
     pub ci_state: Option<ngt_proto::CiState>,
     pub ci_known: bool,
     /// The CI of the PR's own row in the cache, read at or after the
-    /// closing PRs (#714). The cache's read fills it; no host answer does.
+    /// closing PRs (#714), or its approval check of `head_oid` that found
+    /// `ci_state` (#766). The cache's read fills it; no host answer does.
     pub row: Option<crate::ci::HeadCi>,
+    /// The PR's head commit at the read, from the same answer as
+    /// `ci_state` (#766). `None`: not read (a fix stored before schema
+    /// step 94).
+    pub head_oid: Option<String>,
     /// `None`: GitHub gave no account.
     pub author_login: Option<String>,
     pub author_kind: AuthorKind,
@@ -1464,6 +1469,7 @@ mod tests {
             ci_state: None,
             ci_known: false,
             row: None,
+            head_oid: None,
             author_login: Some("max".into()),
             author_kind: AuthorKind::User,
         }

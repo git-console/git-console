@@ -1284,12 +1284,15 @@ only when the stored field of its own direction is 0.
       what shows and for what is due. No schema step: an answer an older
       ngt stored still counts.
     - A linked PR (`issue_fixes`, and the PRs in `issue_links`) has GitHub's
-      rollup and no head (#714). Its CI is that of its own
-      `pull_requests` row (by node ID) when that row's CI was read
-      (`ci_at_ms`) at or after the links: the newer read decides. Else
-      the rollup shows, and "passing" and "no checks" are unknown, "not
-      checked" (`ci::linked`): an older row's check can be of another
-      head. Nothing is stored for it.
+      rollup and, from step 94, the head it is of (#714, #766). Its CI is
+      that of its own `pull_requests` row (by node ID) when that row's CI
+      was read (`ci_at_ms`) at or after the links: the newer read decides.
+      Else the approval check of the links' head answers when it found
+      the links' rollup (`waiting_head`, `waiting_rollup`;
+      `read::linked_ci`), as it does for the row's own view (step 94).
+      Else the rollup shows, and "passing" and "no checks" are unknown,
+      "not checked" (`ci::linked`): a check of another head, or links
+      with no head, say nothing of it.
     - A check can come before GitHub made a push's suites (#713): it finds
       no checks and none waiting, and the rollup stays so when every
       workflow waits. Such an answer of an open PR's head is due again,
@@ -3458,6 +3461,27 @@ No CLI or MCP command starts this optional work.
     - A CHECK refuses more than one review, a part that is missing or of
       another type, an empty ID, a count below 0 and a time not above 0.
     - ngt only reads it. It never sends, submits or drops it.
+94. The head of each closing PR (schema step 94, #766).
+    `issue_fixes.head_oid`: the PR's `headRefOid`, from the same answer as
+    its `statusCheckRollup`. In `issue_links.links_json` each PR has it as
+    `head`, from the rollups query (`commits(last: 1) { commit { oid } }`).
+    - NULL, or no `head`: not read (a row stored before this step, or an
+      answer without it). It is no commit, and no check answers for it.
+    - A CHECK takes only 40 or 64 lower-case hex digits; the links' read
+      (`links::from_stored`) refuses another `head`. The reads keep a
+      value ngt cannot read as NULL, never a guess.
+    - The check answers by the same rule as for the row's own view. Its
+      count of waiting workflows is of its own time: on an unchanged
+      head and rollup it can be stale, as in the row's view. A check
+      that found no checks and none waiting less than `SETTLES_MS` after
+      the PR's update (#713) answers nothing: only a section member is
+      checked again, and a linked PR may be none.
+    - `head` is the last of `commits(last: 1)`. GitHub lists at most 250
+      commits of a PR, so on a PR with more it may not be the head. It is
+      then another commit than the one the check read, and the PR stays
+      "not checked".
+    - It costs nothing: on cli/cli (2026-11-26) a dry run of both queries
+      costs 1 point with the field and without it.
 
 ## Tests the implementation must have
 

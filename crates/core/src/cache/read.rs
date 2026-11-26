@@ -621,24 +621,92 @@ macro_rules! linked_ci_columns {
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
     CASE WHEN ",
             approval_answered!(),
-            " THEN 1 ELSE 0 END, p.head_at_ms, r.ci_retention_days"
+            " THEN 1 ELSE 0 END, p.head_at_ms, r.ci_retention_days,
+    p.head_sha, p.waiting_head, p.waiting_rollup, p.waiting_count, p.waiting_at_ms,
+    p.updated_at_ms"
         )
     };
 }
 pub(super) const LINKED_CI: &str = linked_ci_columns!();
 
-/// `LINKED_CI` from column `at` on, when the row's CI was read at or after
-/// `since_ms`. `None`: no row, its CI not read, or read before that.
+/// What the links said of a PR's head (#766): the head commit, and the
+/// rollup in the words of `waiting_rollup`.
+pub(super) struct Linked {
+    head: Option<String>,
+    rollup: &'static str,
+}
+
+impl Linked {
+    /// From the head at column `head`, and the rollup's state and
+    /// `known` at `state` and `known`.
+    pub(super) fn of(
+        row: &Row<'_>,
+        head: usize,
+        state: usize,
+        known: usize,
+    ) -> rusqlite::Result<Self> {
+        let state: Option<String> = row.get(state)?;
+        let state = state.as_deref().and_then(CiState::parse);
+        Ok(Self {
+            head: row.get(head)?,
+            rollup: super::write::rollup_word(state, row.get(known)?),
+        })
+    }
+
+    pub(super) fn new(head: Option<String>, rollup: Option<Option<CiState>>) -> Self {
+        Self {
+            head,
+            rollup: super::write::rollup_word(rollup.flatten(), rollup.is_some()),
+        }
+    }
+}
+
+/// `LINKED_CI` from column `at` on (#714): the row, when its CI was read
+/// at or after `since_ms`: the newer read decides. Else the approval check
+/// of the head the links name, when it found the links' rollup (#766),
+/// as the row's own view takes it. A check that found no checks and none
+/// waiting less than `SETTLES_MS` after the PR's update came perhaps
+/// before GitHub made the suites (#713): it answers nothing, since no
+/// later check comes for a PR outside the sections. `None`: no row, its
+/// CI not read, or read before the links with no check of their head.
 pub(super) fn linked_ci(
     row: &Row<'_>,
     at: usize,
     since_ms: i64,
+    links: &Linked,
 ) -> rusqlite::Result<Option<LinkedRow>> {
-    if row
-        .get::<_, Option<i64>>(at)?
-        .is_none_or(|read| read < since_ms)
-    {
-        return Ok(None);
+    let read: Option<i64> = row.get(at)?;
+    if read.is_none_or(|read| read < since_ms) {
+        let head: Option<String> = row.get(at + 7)?;
+        let checked: Option<String> = row.get(at + 8)?;
+        let found: Option<String> = row.get(at + 9)?;
+        let same = links.head.is_some() && checked == links.head;
+        if !same || found.as_deref() != Some(links.rollup) {
+            return Ok(None);
+        }
+        let waiting: Option<i64> = row.get(at + 10)?;
+        let checked_at: Option<i64> = row.get(at + 11)?;
+        let updated: Option<i64> = row.get(at + 12)?;
+        let early =
+            matches!((checked_at, updated), (Some(c), Some(u)) if c < u + super::SETTLES_MS);
+        if links.rollup == "none" && waiting == Some(0) && early {
+            return Ok(None);
+        }
+        let state = match links.rollup {
+            "unknown" | "none" => None,
+            s => Some(s.to_owned()),
+        };
+        return Ok(Some(LinkedRow {
+            state,
+            known: links.rollup != "unknown",
+            waiting,
+            answered: true,
+            // The row's head time is of its own head.
+            head_at_ms: row
+                .get::<_, Option<i64>>(at + 5)?
+                .filter(|_| head == links.head),
+            retention_days: row.get(at + 6)?,
+        }));
     }
     Ok(Some(LinkedRow {
         state: row.get(at + 1)?,
@@ -714,14 +782,17 @@ fn link_rows<'a>(conn: &Connection, prs: impl Iterator<Item = &'a mut PrSummary>
     if linked.is_empty() {
         return Ok(());
     }
-    let keys: Vec<(&str, i64)> = linked
+    let keys: Vec<(&str, i64, Option<&str>, Option<&str>)> = linked
         .iter()
-        .map(|(p, read)| (p.node_id.as_str(), *read))
+        .map(|(p, read)| {
+            let rollup = p.ci.map(|c| c.map(CiState::as_str).unwrap_or("none"));
+            (p.node_id.as_str(), *read, p.head_oid.as_deref(), rollup)
+        })
         .collect();
     let keys = serde_json::to_string(&keys).expect("strings and integers serialize");
     let rows: Vec<(usize, Option<LinkedRow>)> = conn
         .prepare_cached(concat!(
-            "SELECT j.key, j.value ->> 1, ",
+            "SELECT j.key, j.value ->> 1, j.value ->> 2, j.value ->> 3, ",
             linked_ci_columns!(),
             " FROM json_each(?1) j
              CROSS JOIN pull_requests p ON p.node_id = j.value ->> 0
@@ -729,7 +800,13 @@ fn link_rows<'a>(conn: &Connection, prs: impl Iterator<Item = &'a mut PrSummary>
         ))
         .and_then(|mut s| {
             s.query_map([keys], |r| {
-                Ok((r.get::<_, i64>(0)? as usize, linked_ci(r, 2, r.get(1)?)?))
+                let rollup: Option<String> = r.get(3)?;
+                let rollup = rollup.map(|w| CiState::parse(&w));
+                let links = Linked::new(r.get(2)?, rollup);
+                Ok((
+                    r.get::<_, i64>(0)? as usize,
+                    linked_ci(r, 4, r.get(1)?, &links)?,
+                ))
             })?
             .collect()
         })

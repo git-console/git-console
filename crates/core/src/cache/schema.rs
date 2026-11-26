@@ -2630,6 +2630,16 @@ ALTER TABLE pr_detail_state ADD COLUMN pending_review_json TEXT CHECK (
       AND json_type(pending_review_json, '$[0].updated') IS 'integer'
       AND json_extract(pending_review_json, '$[0].updated') > 0))));
 "#,
+    // Step 94 (#766): the head commit of each closing PR, from the same
+    // answer as its rollup. An approval check of that head that found the
+    // same rollup then answers for it, however old (`read::linked_ci`).
+    // NULL: not read (a row stored before this step), never a guess. The
+    // links of `:next` (`issue_links.links_json`) keep it as `head` in each
+    // PR, checked when read (`links::from_stored`).
+    r#"
+ALTER TABLE issue_fixes ADD COLUMN head_oid TEXT CHECK (head_oid IS NULL
+  OR (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

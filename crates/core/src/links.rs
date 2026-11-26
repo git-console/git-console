@@ -90,9 +90,13 @@ pub struct LinkingPr {
     /// checks. Outer `None`: not read, or a word new to ngt. To show it:
     /// `ci_now`.
     pub ci: Option<Option<CiState>>,
-    /// The CI of the PR's own row, read at or after the links (#714). Not
-    /// stored with them: only `:next`'s read fills it.
+    /// The CI of the PR's own row, read at or after the links (#714), or
+    /// its approval check of `head_oid` that found `ci` (#766). Not stored
+    /// with them: only `:next`'s read fills it.
     pub row: Option<crate::ci::HeadCi>,
+    /// The PR's head commit, from the same answer as `ci` (#766). `None`:
+    /// not read (links stored before it was asked).
+    pub head_oid: Option<String>,
 }
 
 impl LinkingPr {
@@ -100,6 +104,11 @@ impl LinkingPr {
     pub fn ci_now(&self, now_ms: i64) -> crate::ci::CiNow {
         crate::ci::linked(self.ci, self.row.as_ref(), now_ms)
     }
+}
+
+/// A commit ID: 40 or 64 lower-case hex digits.
+fn is_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `links` as the cache stores it: a JSON object.
@@ -118,6 +127,7 @@ pub(crate) fn to_stored(links: &Links) -> String {
             "review": p.review.flatten().map(ReviewDecision::as_str),
             "ci_known": p.ci.is_some(),
             "ci": p.ci.flatten().map(CiState::as_str),
+            "head": p.head_oid,
         })
     };
     let issues: Vec<serde_json::Value> = links
@@ -173,6 +183,11 @@ pub(crate) fn from_stored(text: &str) -> Result<Links> {
             review,
             ci,
             row: None,
+            // Absent in links stored before #766: not read.
+            head_oid: match &p["head"] {
+                serde_json::Value::Null => None,
+                h => Some(h.as_str().filter(|h| is_oid(h)).ok_or_else(bad)?.to_owned()),
+            },
         })
     };
     let issues = v["issues"]
@@ -216,6 +231,7 @@ mod tests {
             review: Some(Some(ReviewDecision::ReviewRequired)),
             ci: Some(None),
             row: None,
+            head_oid: Some(format!("{number:040x}")),
         }
     }
 
@@ -230,6 +246,8 @@ mod tests {
         let mut unread = pr(4, AuthorKind::Bot);
         unread.review = Some(None);
         unread.ci = None;
+        // No head read (#766): none, not a guess.
+        unread.head_oid = None;
         let links = Links {
             issues: vec![
                 Issue {
@@ -248,6 +266,15 @@ mod tests {
             more_issues: true,
         };
         assert_eq!(from_stored(&to_stored(&links)).unwrap(), links);
+        // Links stored before #766 have no `head`: not read. A head that
+        // is no commit ID is a row ngt cannot read.
+        let text = to_stored(&links);
+        let old = text.replace(&format!(r#","head":"{:040x}""#, 1), "");
+        assert_ne!(old, text);
+        let read = from_stored(&old).unwrap();
+        assert_eq!(read.issues[0].prs[0].head_oid, None);
+        let odd = text.replace(&format!("{:040x}", 1), "ABC");
+        assert!(from_stored(&odd).is_err());
     }
 
     /// A stored word ngt does not know fails the read: never shown as

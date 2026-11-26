@@ -2380,6 +2380,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR that an issue links (an issue's closing PR, `:next`'s "open PRs
+  link issue") now shows its CI when ngt checked that PR's head before
+  (#766). The links store the head (schema step 94), so an older approval
+  check of the same head answers. A head that moved, or links stored
+  before this, still say "not checked".
 - A PR opened right after `p` or Esc shows its stored text at once, also
   while the disk is busy (#788): the session no longer waits for each
   save of the view choices, the history or the visit. A save takes 9 to

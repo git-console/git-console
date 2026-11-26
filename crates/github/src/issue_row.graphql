@@ -23,7 +23,7 @@ fragment IssueRow on Issue {
       mergeCommit { oid }
       author { login __typename }
       repository { databaseId nameWithOwner }
-      statusCheckRollup { state }
+      statusCheckRollup { state } headRefOid
     }
   }
   closeEvent: timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {

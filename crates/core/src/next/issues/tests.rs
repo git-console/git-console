@@ -110,6 +110,7 @@ fn fix(number: u64, by: &str) -> FixPr {
         ci_state: Some(CiState::Success),
         ci_known: true,
         row: None,
+        head_oid: None,
         author_login: Some(by.into()),
         author_kind: AuthorKind::User,
     }

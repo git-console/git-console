@@ -526,6 +526,7 @@ mod tests {
             ci_state: None,
             ci_known: true,
             row: None,
+            head_oid: None,
             author_login: Some("dev".into()),
             author_kind: AuthorKind::User,
         }

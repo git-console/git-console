@@ -36,7 +36,7 @@ pub(crate) const QUERY: &str = "query ($ids: [ID!]!) {
 pub(crate) const ROLLUPS: &str = "query ($ids: [ID!]!) {
   nodes(ids: $ids) { __typename ... on PullRequest {
     id
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
   } }
 }
 ";
@@ -114,6 +114,8 @@ struct CommitNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Commit {
+    /// Missing: an answer from before #766.
+    oid: Option<String>,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -241,6 +243,7 @@ pub fn links_from(host: &ngt_proto::Host, data: NodesData) -> Result<Vec<IssueLi
                     review: review(p.review_decision.as_deref()),
                     ci: None,
                     row: None,
+                    head_oid: None,
                 });
             }
             issues.push(Issue {
@@ -291,7 +294,8 @@ pub fn rollups_from(
             continue;
         }
         let pr: RollupPr = serde_json::from_value(node).map_err(shape)?;
-        let ci = pr.commits.nodes.into_iter().flatten().next().and_then(|c| {
+        let head = pr.commits.nodes.into_iter().flatten().next();
+        let ci = head.as_ref().and_then(|c| {
             let (state, known) = crate::search::rollup_state(
                 c.commit
                     .status_check_rollup
@@ -300,7 +304,11 @@ pub fn rollups_from(
             );
             known.then_some(state)
         });
-        out.push((pr.id, ci));
+        // The commit the rollup is of (#766); one ngt cannot read is none.
+        let head = head
+            .and_then(|c| c.commit.oid)
+            .filter(|o| crate::issues::is_oid(o));
+        out.push((pr.id, ci, head));
     }
     Ok(out)
 }
@@ -400,11 +408,19 @@ mod tests {
     fn rollups_read() {
         let mut v = fixture("issue_links_ci_cli_four_prs.json");
         let host = ngt_proto::Host::github_com();
-        let got: Vec<_> = rollups_from(&host, data(&v))
-            .unwrap()
-            .into_iter()
-            .map(|(_, ci)| ci)
-            .collect();
+        let read = rollups_from(&host, data(&v)).unwrap();
+        // The head each rollup is of (#766; cut live 2026-11-26).
+        let heads: Vec<_> = read.iter().map(|(_, _, h)| h.as_deref()).collect();
+        assert_eq!(
+            heads,
+            [
+                Some("2cd48dc3741585389ca1a788cb5969720ce2d2a7"),
+                Some("71a6960b240de0550584ad60f27d26df59ddb3cf"),
+                Some("ce08f095a8f75b3835479d0cc1b7b593404070e3"),
+                Some("2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda"),
+            ]
+        );
+        let got: Vec<_> = read.into_iter().map(|(_, ci, _)| ci).collect();
         assert_eq!(
             got,
             [
@@ -417,7 +433,10 @@ mod tests {
         v["data"]["nodes"][0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] =
             "SOON".into();
         v["data"]["nodes"][1]["commits"]["nodes"] = serde_json::json!([]);
+        // A head ngt cannot read is none, never a guess.
+        v["data"]["nodes"][2]["commits"]["nodes"][0]["commit"]["oid"] = "CE08F095".into();
         let got = rollups_from(&host, data(&v)).unwrap();
         assert_eq!((got[0].1, got[1].1), (None, None));
+        assert_eq!((got[1].2.as_deref(), got[2].2.as_deref()), (None, None));
     }
 }

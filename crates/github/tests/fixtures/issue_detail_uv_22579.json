@@ -78,7 +78,8 @@
        },
        "statusCheckRollup": {
         "state": "FAILURE"
-       }
+       },
+       "headRefOid": "468943d51d01d0277a4b9a9557ef0be7896d4e37"
       }
      ]
     },

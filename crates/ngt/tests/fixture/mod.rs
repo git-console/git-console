@@ -1078,6 +1078,7 @@ impl Events {
                         ci_state: Some(CiState::Success),
                         ci_known: true,
                         row: None,
+                        head_oid: None,
                         author_login: Some("alice".into()),
                         author_kind: AuthorKind::User,
                     }],

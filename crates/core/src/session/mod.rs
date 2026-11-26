@@ -2137,12 +2137,15 @@ async fn read_links<P: Provider>(
         }
         let mut rollups = std::collections::HashMap::new();
         for ids in grouped.chunks(ROLLUPS_CHUNK) {
-            rollups.extend(provider.pr_rollups(ids).await?);
+            let read = provider.pr_rollups(ids).await?;
+            rollups.extend(read.into_iter().map(|(id, ci, head)| (id, (ci, head))));
         }
         for r in &mut reads {
             for issue in &mut r.links.issues {
                 for p in &mut issue.prs {
-                    p.ci = rollups.get(&p.node_id).copied().flatten();
+                    // The rollup and the head of one answer (#766).
+                    let (ci, head) = rollups.get(&p.node_id).cloned().unwrap_or_default();
+                    (p.ci, p.head_oid) = (ci, head);
                 }
             }
         }

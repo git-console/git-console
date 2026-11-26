@@ -484,6 +484,8 @@ struct GqlFix {
     author: Option<GqlActor>,
     repository: ShortRepo,
     status_check_rollup: Option<State>,
+    /// Missing: an answer from before #766.
+    head_ref_oid: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -850,6 +852,13 @@ fn fits(what: &str, part: u64, total: u64) -> bool {
     fits
 }
 
+/// A commit ID: 40 or 64 lower-case hex digits.
+pub(crate) fn is_oid(o: &str) -> bool {
+    matches!(o.len(), 40 | 64)
+        && o.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
     let bad = |what: &str| bad(host, what);
     let mut prs = Vec::with_capacity(list.nodes.len());
@@ -870,11 +879,7 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             .merge_commit
             .map(|c| c.oid)
             .filter(|_| state == PrState::Merged)
-            .filter(|o| {
-                matches!(o.len(), 40 | 64)
-                    && o.bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            });
+            .filter(|o| is_oid(o));
         // A value new to ngt is unknown, never "no review required".
         let (review_decision, review_known) = match f.review_decision.as_deref() {
             None => (None, true),
@@ -910,6 +915,8 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             ci_state,
             ci_known,
             row: None,
+            // The head the rollup is of (#766); one ngt cannot read is none.
+            head_oid: f.head_ref_oid.filter(|o| is_oid(o)),
             author_kind: author_kind(f.author.as_ref().map(|a| a.typename.as_str())),
             author_login: f.author.map(|a| a.login),
         });
@@ -1528,12 +1535,33 @@ mod tests {
 
         // A commit closed it (uv#22579).
         let (d, _) = by_number(include_str!("../tests/fixtures/issue_detail_uv_22579.json"));
+        // The head its closing PR's rollup is of (#766): uv#22581 is
+        // merged, so its head then is its head now (read 2026-11-26).
+        let fix = &d.issue.fixes.as_ref().unwrap().prs[0];
+        assert_eq!(
+            (fix.ci_state, fix.head_oid.as_deref()),
+            (
+                Some(CiState::Failure),
+                Some("468943d51d01d0277a4b9a9557ef0be7896d4e37")
+            )
+        );
         assert_eq!(
             d.issue.closer.unwrap().by,
             ClosedBy::Commit {
                 oid: "e26c375d44cdec8039b1ee11e6eac84f0574a623".into()
             }
         );
+        // An answer with no head (from before #766) says none, never a
+        // guess; nor does a head ngt cannot read.
+        let fix = &by_hand.fixes.as_ref().unwrap().prs[0];
+        assert_eq!(fix.head_oid, None);
+        let mut odd: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/issue_detail_uv_22579.json"))
+                .unwrap();
+        odd["data"]["repository"]["issue"]["closedByPullRequestsReferences"]["nodes"][0]["headRefOid"] =
+            "468943D5".into();
+        let (d, _) = by_number(&odd.to_string());
+        assert_eq!(d.issue.fixes.as_ref().unwrap().prs[0].head_oid, None);
     }
 
     /// An access error on the parent or the duplicate (an organization

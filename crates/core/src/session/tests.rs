@@ -17745,6 +17745,7 @@ async fn a_sync_reads_the_issues_its_rows_close() {
         review: Some(None),
         ci: None,
         row: None,
+        head_oid: None,
     };
     let issue = |number: u64, prs: Vec<LinkingPr>| Issue {
         repo: "o/r".into(),
@@ -17776,8 +17777,12 @@ async fn a_sync_reads_the_issues_its_rows_close() {
         .unwrap()
         .extend([Ok(first), Err(Error::Internal("the read failed".into()))]);
     state.rollups.lock().unwrap().push_back(Ok(vec![
-        ("PR_30".into(), Some(Some(CiState::Failure))),
-        ("PR_99".into(), Some(None)),
+        (
+            "PR_30".into(),
+            Some(Some(CiState::Failure)),
+            Some("3".repeat(40)),
+        ),
+        ("PR_99".into(), Some(None), None),
     ]));
     sync_section(&fake, &cache, &queue, &keys, clock, 0)
         .await
@@ -28342,6 +28347,7 @@ async fn the_fixes_line_follows_the_prs_own_links() {
             ci_state: None,
             ci_known: false,
             row: None,
+            head_oid: None,
             author_login: None,
             author_kind: ngt_proto::AuthorKind::Unknown,
         }],

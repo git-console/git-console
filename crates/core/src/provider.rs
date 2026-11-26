@@ -245,9 +245,10 @@ pub struct IssueLinks {
     pub links: crate::links::Links,
 }
 
-/// GitHub's rollup of some PRs' head checks, by node ID (NEX-261). Inner
-/// `None`: no checks; `None`: a word new to ngt.
-pub type Rollups = Vec<(String, Option<Option<ngt_proto::CiState>>)>;
+/// GitHub's rollup of some PRs' head checks, by node ID (NEX-261), and the
+/// head commit it is of (#766; `None`: not given). Inner `None`: no
+/// checks; `None`: a word new to ngt.
+pub type Rollups = Vec<(String, Option<Option<ngt_proto::CiState>>, Option<String>)>;
 
 /// Told the new PRs of each search page as it comes (NEX-169).
 pub type OnPage<'a, T = PrRecord> = &'a (dyn Fn(&[T]) + Sync);

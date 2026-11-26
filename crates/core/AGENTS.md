@@ -370,11 +370,13 @@ actionable.
   and PENDING. `ci_at_ms` is a walk's start for every page, so it dates
   no page's own read.
 - A linked PR (`FixPr`, `LinkingPr`) is shown through `ci_now` (#714),
-  never from its raw rollup: the links hold no head, so only the PR's own
-  row, read at or after them, answers for "passing" and "no checks". An
-  issue tab on screen is read every 30 s and the PR's section is not, so
-  these PRs mostly say "not checked"; a stored head (a schema step) would
-  let an older check of the same head answer.
+  never from its raw rollup. The PR's own row answers when read at or
+  after the links; else the approval check of the head the links name
+  (`head_oid`, step 94, #766) when it found the links' rollup, but not an
+  early "no checks" (#713: no later check comes for a PR outside the
+  sections). Links with no head (stored before step 94) say "not
+  checked". Both kinds of link build their `Linked` from the same answer
+  as their rollup.
 - An approval check that found no checks and none waiting is final only
   from `SETTLES_MS` after the PR's update (#713): GitHub makes a push's
   suites some seconds later. Until then nothing asks again: one later

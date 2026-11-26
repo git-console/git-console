@@ -8,6 +8,7 @@
           "nodes": [
             {
               "commit": {
+                "oid": "2cd48dc3741585389ca1a788cb5969720ce2d2a7",
                 "statusCheckRollup": {
                   "state": "SUCCESS"
                 }
@@ -23,6 +24,7 @@
           "nodes": [
             {
               "commit": {
+                "oid": "71a6960b240de0550584ad60f27d26df59ddb3cf",
                 "statusCheckRollup": null
               }
             }
@@ -36,6 +38,7 @@
           "nodes": [
             {
               "commit": {
+                "oid": "ce08f095a8f75b3835479d0cc1b7b593404070e3",
                 "statusCheckRollup": {
                   "state": "SUCCESS"
                 }
@@ -51,6 +54,7 @@
           "nodes": [
             {
               "commit": {
+                "oid": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
                 "statusCheckRollup": {
                   "state": "FAILURE"
                 }

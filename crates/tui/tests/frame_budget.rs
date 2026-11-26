@@ -4707,6 +4707,7 @@ fn with_groups(mut pr: ngt_core::cache::PrSummary) -> ngt_core::cache::PrSummary
         review: Some(None),
         ci: Some(Some(ngt_proto::CiState::Pending)),
         row: None,
+        head_oid: None,
     };
     if let Some(d) = pr.details.as_mut() {
         d.links = Some((
@@ -6340,6 +6341,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
         }),
         ci_known: true,
         row: None,
+        head_oid: None,
         author_login: Some(format!("author-{}", n % 40)),
         author_kind: if n.is_multiple_of(11) {
             AuthorKind::Bot
