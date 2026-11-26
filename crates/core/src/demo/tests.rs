@@ -549,6 +549,29 @@ fn a_snooze_holds_until_it_is_taken_back() {
     assert!(rows.contains(&id) && !snoozed.contains(&id.number));
 }
 
+/// A first look at `:next` reads no `?` in WAIT: every row that waits
+/// on me says since when (NEX-227). #1204 is asked again after its
+/// pushes; #4812 stays the oldest, the row the films open.
+#[test]
+fn every_row_that_waits_on_me_says_since_when() {
+    let mut demo = Demo::film(THEN);
+    let Update::Next { shown, .. } = held(&mut demo, Command::Next { sync: false }, THEN) else {
+        panic!("no queue");
+    };
+    let rows = &shown.queue.rows;
+    for r in rows
+        .iter()
+        .filter(|r| r.lane() == crate::next::Lane::WaitingOnMe)
+    {
+        assert!(
+            r.waits_since_ms().is_some(),
+            "#{} waits since ?",
+            r.pr.id.number
+        );
+    }
+    assert_eq!(rows[0].pr.id.number, 4812);
+}
+
 /// The session answers through the channel, in order, and ends when
 /// the front-end goes.
 #[tokio::test]

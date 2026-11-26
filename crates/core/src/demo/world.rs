@@ -265,7 +265,8 @@ const PRS: &[Pr] = &[
         1204,
         "Handle Stripe webhook retries idempotently",
         AKIRA,
-        (6 * DAY, 23 * HOUR, 22 * HOUR),
+        // Three pushes after my review, then Akira asked me again.
+        (6 * DAY, 23 * HOUR, 19 * HOUR),
         Success,
         ReviewRequired,
         Some((143, 37, 7)),
@@ -515,7 +516,7 @@ fn branch(p: &Pr) -> String {
 }
 
 /// When my review was asked, for the PRs that ask for it. #4812's is
-/// a request again, after its force push.
+/// a request again, after its force push; #1204's after three pushes.
 fn asked(now: Time, number: u64) -> Option<i64> {
     Some(
         now - match number {
@@ -525,6 +526,7 @@ fn asked(now: Time, number: u64) -> Option<i64> {
             311 => 6 * HOUR,
             2214 => 2 * DAY,
             2210 => 2 * HOUR,
+            1204 => 19 * HOUR,
             _ => return None,
         },
     )
@@ -540,7 +542,7 @@ fn my_review(now: Time, number: u64) -> Option<crate::review::ReviewedAt> {
 }
 
 /// The review queue: PRs that ask for my review.
-const ASKING: [u64; 6] = [4812, 9921, 4807, 311, 2214, 2210];
+const ASKING: [u64; 7] = [4812, 9921, 4807, 311, 2214, 2210, 1204];
 /// Others' PRs I reviewed, and mine.
 const REVIEWED: [u64; 2] = [4812, 1204];
 const MINE: [u64; 4] = [9935, 4815, 1212, 318];

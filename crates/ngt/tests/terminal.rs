@@ -2265,7 +2265,7 @@ fn ngt_demo_runs_with_no_token_and_leaves_nothing_behind() {
     let secs = Duration::from_secs(10);
     assert!(
         pty.until(secs, |s| marked(s)
-            && s.contents().contains("Needs my review 6")),
+            && s.contents().contains("Needs my review 7")),
         "no list:\n{}",
         pty.screen.screen().contents()
     );
@@ -2434,7 +2434,7 @@ fn ngt_demo_paints_its_list_within_the_cold_start_budget() {
         assert!(
             pty.until(Duration::from_secs(5), |s| s
                 .contents()
-                .contains("Needs my review 6")),
+                .contains("Needs my review 7")),
             "run {run}: no list within 5 s:\n{}",
             pty.screen.screen().contents()
         );

@@ -232,7 +232,15 @@ actionable.
   (`torben`, `github.com/`). Each world fact has one source (sizes from
   the patches, CI times from the runs, the queue from `next::derive`):
   derive a new fact, never type a second copy. A header message goes
-  with `Take::wait`, not with extra keys.
+  with `Take::wait`, not with extra keys. A take starts from
+  `Demo::start()`, as `ngt demo` does: with a section alone, the other
+  tabs showed `?` in the hero's first frame (NEX-227). The hand-drawn
+  shell screen in `films.js` prints `:next` in its order (by WAIT): a
+  world change that moves a wait can move its rows.
+- `preview::fact` wraps at plain spaces only. A phrase that must stay
+  on one row (a time: `when`, "just now") joins its words with
+  `GLUE` (U+00A0); `fact` shows it as plain spaces after the wrap
+  (NEX-227). Host text never holds U+00A0 (`clean`, NEX-242).
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from

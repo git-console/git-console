@@ -1488,10 +1488,7 @@ impl Preview {
                 ));
             }
         }
-        spans.push(Span::styled(
-            format!(" · {}", ago(now, d.ci_at_ms)),
-            t.muted,
-        ));
+        spans.push(Span::styled(when(now, d.ci_at_ms), t.muted));
         spans
     }
 
@@ -1985,8 +1982,19 @@ pub(crate) fn padded_to(line: &Line<'_>, cols: usize, most: usize) -> (Vec<Line<
     (rows, more)
 }
 
+/// Joins the words of a phrase that `fact` keeps on one row. Host text
+/// never holds it: `clean` makes it a plain space (NEX-242).
+const GLUE: &str = "\u{a0}";
+
+/// ` · ` and a time, "just now" or "12m ago", that a `fact` keeps on
+/// one row: the separator moves with the time.
+fn when(now_ms: i64, then_ms: i64) -> String {
+    format!(" ·{GLUE}{}", ago(now_ms, then_ms).replace(' ', GLUE))
+}
+
 /// `label` in its column, then `value`, wrapped under the value. An
-/// empty label continues the fact above.
+/// empty label continues the fact above. A phrase joined with `GLUE`
+/// stays on one row, and shows plain spaces.
 pub(crate) fn fact(
     label: &str,
     value: Vec<Span<'static>>,
@@ -1999,6 +2007,11 @@ pub(crate) fn fact(
         .into_iter()
         .enumerate()
         .map(|(i, mut row)| {
+            for span in &mut row.spans {
+                if span.content.contains(GLUE) {
+                    span.content = span.content.replace(GLUE, " ").into();
+                }
+            }
             let head = if i == 0 {
                 Span::styled(format!(" {label:<LABEL$}"), t.faint)
             } else {
@@ -2149,10 +2162,7 @@ fn merge(
         )),
     ];
     if let (false, Some(d)) = (matches!(verdict, Verdict::NotRead), detail) {
-        spans.push(Span::styled(
-            format!(" · {}", ago(ctx.now_ms, d.fetched_at_ms)),
-            t.muted,
-        ));
+        spans.push(Span::styled(when(ctx.now_ms, d.fetched_at_ms), t.muted));
     }
     spans
 }

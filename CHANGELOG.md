@@ -2384,6 +2384,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The preview keeps a time on one row: a long Merge or CI line no
+  longer ends in "just" with "now" alone on the next row (NEX-227).
 - The search indexes no longer grow to 5 times their size while titles
   change and no pull request or issue leaves: the daily prune merges them a part at
   a time. The text an edit replaced leaves the index on such a day too.

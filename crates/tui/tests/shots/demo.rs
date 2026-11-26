@@ -43,15 +43,17 @@ struct Take {
 }
 
 impl Take {
-    /// The review queue, the first frame: `start`.
+    /// The review queue, the first frame: `start`. The app starts as
+    /// `ngt demo` does: with what the session sends before any request
+    /// (the account, the first section, every tab's count).
     fn new(p: &'static Palette, w: u16, rows: u16) -> Self {
         let mut h = Harness::themed(themed(p));
-        h.app.update(&Update::Account {
-            label: demo::account(),
-            previous: None,
-        });
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let demo = demo::Demo::film(NOW);
+        for update in demo.start() {
+            h.app.update(&update);
+        }
         h.app
             .update(&Update::History(vec!["landed --since 3d".into()]));
         let mut take = Self {
@@ -59,18 +61,18 @@ impl Take {
             p,
             w,
             rows,
-            demo: demo::Demo::film(NOW),
+            demo,
             now: NOW,
             keys: Vec::new(),
             styles: Vec::new(),
             index: HashMap::new(),
             frames: Vec::new(),
         };
-        take.h
-            .app
-            .update(&Update::Section(world::section(world::Time::film(NOW))));
         take.settle();
-        take.shot("start", &[" ngt    ", "Needs my review 6"]);
+        take.shot(
+            "start",
+            &[" ngt    ", "Needs my review 7", "My PRs 4", "Involved 7"],
+        );
         take
     }
 
@@ -332,7 +334,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         .typed("search lock")
         .key(Enter, "search", &["ngt · search ", "search lock"]);
     t.step(Esc)
-        .key(Esc, "end", &[" ngt    ", "Needs my review 6"]);
+        .key(Esc, "end", &[" ngt    ", "Needs my review 7"]);
     t.write(dir, &format!("hero{end}"));
 
     // Why a PR waits, and its history: commits, versions, threads.
@@ -399,7 +401,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char(':'))
         .typed("theme")
         .key(Enter, "theme", &["┌ theme "]);
-    t.key(Esc, "back", &[" ngt    ", "Needs my review 6"]);
+    t.key(Esc, "back", &[" ngt    ", "Needs my review 7"]);
     t.write(dir, &format!("tour{end}"));
 
     // How it feels: from view to view, one key each.
@@ -528,6 +530,22 @@ fn the_demo_s_list_says_demo_data() {
         "demo_list_ascii_80x24",
         Live::new(IconSet::Ascii, 80, 24).h.screen(80, 24)
     );
+}
+
+/// The hero's width: the preview's Merge line wraps, and its time
+/// stays on one row with its separator ("· just now", never "·" or
+/// "just" at a row's end).
+#[test]
+fn the_demo_s_preview_keeps_a_time_on_one_row() {
+    let screen = Live::new(IconSet::Unicode, 120, 35).h.screen(120, 35);
+    assert!(
+        !screen.lines().any(|l| {
+            let l = l.trim_end_matches('"').trim_end();
+            l.ends_with(" just") || l.ends_with(" ·")
+        }),
+        "{screen}"
+    );
+    insta::assert_snapshot!("demo_list_120x35", screen);
 }
 
 /// A write key at 80x24: the mark stays beside the answer.
