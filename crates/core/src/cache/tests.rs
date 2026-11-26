@@ -18339,68 +18339,470 @@ mod flow_rows {
         assert_eq!(from().await, (Some(T - 5 * D), false, times));
     }
 
+    /// #704: the feed reads each landing and each run once. Its window must
+    /// say what its rows say, which are read apart: times, counts and red
+    /// streaks, in three windows, over each kind of commit: on the chain and
+    /// off it, before the reach and in it, inside a push, of a merge queue;
+    /// with runs that were run again, cut, cancelled, skipped, renamed, of
+    /// the queue, of a word that ngt does not know; and with none.
+    #[tokio::test]
+    async fn the_one_read_says_what_the_rows_say() {
+        use crate::landed::{
+            AttemptJobs, ChainUpdate, Ci, FEED_LIMIT, Filter, ReleasesRead, RollupChecks, RunFacts,
+            StoredTag, Tag, TagSource, Took,
+        };
+        const D: i64 = 86_400_000;
+        const DAY: u64 = 1_440;
+        // Read 20 days before `T`: what is 10 days in the reach then is 30
+        // days old now.
+        let synced = T - 20 * D;
+        let main = "refs/heads/main";
+        // Days before `T`, and the commits of the landing, its tip first.
+        let pushes = [
+            (45, "a"),
+            (44, "b"),
+            // Off the chain, before the reach.
+            (40, "s"),
+            (31, "c"),
+            (29, "d"),
+            (28, "e"),
+            (27, "f"),
+            (26, "g"),
+            (25, "h"),
+            (24, "i"),
+            (23, "jk"),
+            (22, "lm"),
+            (21, "n"),
+        ];
+        let events = pushes.iter().map(|(days, commits)| {
+            let kind = match *days {
+                22 => "merge_queue_merge",
+                _ => "push",
+            };
+            ev(days * DAY, kind, main, commits.chars().next().unwrap())
+        });
+        let events = events
+            .chain([(33, 'o'), (32, 'p')].map(|(d, c)| ev(d * DAY, "push", main, c)))
+            .chain([(120, 'q'), (60, 'r')].map(|(m, c)| ev(20 * DAY + m, "push", main, c)))
+            .collect();
+        let (_dir, cache) = setup("one-read", events).await;
+        let mut commits: Vec<LandedCommit> = pushes
+            .iter()
+            .flat_map(|(days, of)| {
+                (0..)
+                    .zip(of.chars())
+                    .map(move |(at, c)| commit(days * DAY, c, at, PrLink::None, None))
+            })
+            .collect();
+        let mut ids: Vec<u64> = pushes.iter().map(|(d, _)| d * DAY).collect();
+        for (id, c) in [
+            (33 * DAY, 'o'),
+            (32 * DAY, 'p'),
+            (20 * DAY + 120, 'q'),
+            (20 * DAY + 60, 'r'),
+        ] {
+            // Sam wrote these PRs; Lena pushed the rest.
+            commits.push(commit(id, c, 0, PrLink::Pr(id), Some("By Sam")));
+            ids.push(id);
+        }
+        let landed_ms = |c: char| {
+            let of = commits.iter().find(|l| l.oid == oid(c)).unwrap();
+            let id: i64 = of.event_key[9..].parse().unwrap();
+            T - id * 60_000
+        };
+        let mut next_id = 100;
+        let mut ran = |c: char, workflow: u64, end: &str, from: i64, to: i64| {
+            next_id += 1;
+            let mut r = run(next_id, workflow, "CI", c, end, 1);
+            r.created_at_ms = landed_ms(c) + from * 60_000;
+            r.started_at_ms = None;
+            r.updated_at_ms = Some(landed_ms(c) + to * 60_000);
+            r
+        };
+        let mut runs = vec![
+            ran('a', 1, "success", 1, 5),
+            // The same workflow twice: the newest counts, read first or not.
+            ran('b', 1, "success", 9, 14),
+            ran('b', 1, "failure", 1, 4),
+            // Cut, and a small workflow that passed.
+            ran('c', 1, "cancelled", 1, 2),
+            ran('c', 2, "success", 1, 3),
+            // Each of the queue's too.
+            ran('d', 1, "success", 1, 8),
+            ran('d', 2, "success", -20, -3),
+            ran('e', 1, "success", -20, -3),
+            ran('f', 1, "success", 1, 9),
+            ran('g', 1, "half_done", 1, 9),
+            ran('h', 1, "success", 1, 900),
+            ran('i', 1, "failure", 1, 9),
+            ran('j', 1, "failure", 1, 9),
+            ran('l', 1, "success", 1, 6),
+            ran('m', 1, "failure", 1, 7),
+            // Off the chain, one of them cut.
+            ran('n', 1, "cancelled", 1, 2),
+            ran('n', 2, "success", 1, 12),
+            ran('o', 1, "cancelled", 1, 2),
+            ran('p', 1, "cancelled", 1, 2),
+            ran('q', 1, "skipped", 1, 2),
+            ran('s', 1, "success", 1, 4),
+            // Run again in the queue: the newest is 'e's result.
+            ran('e', 1, "failure", -60, -50),
+        ];
+        let (cut, whole) = (
+            (runs[3].run_id, runs[15].run_id),
+            (runs[17].run_id, runs[18].run_id),
+        );
+        for at in [6, 7, 21] {
+            runs[at].event = "merge_group".into();
+        }
+        (runs[8].status, runs[8].conclusion) = ("requested".into(), None);
+        runs[10].attempt = 2;
+        runs[19].name = "CI renamed".into();
+        let jobs = [(cut.0, 0), (cut.1, 0), (whole.0, 2), (whole.1, 2)];
+        let seqs = "aobpcdefgijklm".chars().zip(1..);
+        // 'h' landed on the chain above 'z', which has no landing.
+        let chain = seqs.map(|(c, seq)| (oid(c), seq)).chain([
+            (oid('z'), 20),
+            (oid('h'), 21),
+            (oid('q'), 22),
+            (oid('r'), 23),
+        ]);
+        let mut l = listed(landed(commits.clone(), &ids, runs), T - 60 * D);
+        l.run_facts = RunFacts {
+            jobs: jobs
+                .map(|(run_id, jobs)| AttemptJobs {
+                    run_id,
+                    attempt: 1,
+                    jobs,
+                })
+                .into(),
+            ..Default::default()
+        };
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: chain.collect(),
+        });
+        // Not read: the tip's failed run alone says it, also of 'k'.
+        l.rollups
+            .states
+            .retain(|s| s.oid != oid('j') && s.oid != oid('k'));
+        // A cancelled run explains a failed rollup of 'p', not of 'o'.
+        l.rollups.checks = vec![RollupChecks {
+            oid: oid('o'),
+            failed: vec![failed_check("buildkite/app")],
+            push: vec![],
+        }];
+        let tag = |name: &str, c: char, seq: i64, days: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(c),
+                at_ms: T - days * D,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(seq),
+        };
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![tag("v1", 'p', 4, 30), tag("v2", 'r', 23, 19)],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(l, synced, synced).await.unwrap();
+        // Repo 2 holds the commit `d` too, off its chain and failed; and a
+        // push `xy` off the chain: `x`, its tip, failed, and `y` came inside
+        // it (review of #800). `y` is mapped after `x`.
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 2,
+                    node_id: "R_2".into(),
+                    full_name: "org/repo2".into(),
+                    is_private: false,
+                },
+                synced,
+            )
+            .await
+            .unwrap();
+        let two = |id: u64, c: char| EventRecord {
+            repo_db_id: 2,
+            key: format!("activity:{}", 900_000 + id),
+            ..ev(id, "push", main, c)
+        };
+        let events = vec![two(29 * DAY, 'd'), two(24 * DAY, 'x')];
+        let read = crate::events::RepoEvents {
+            repo_db_id: 2,
+            events,
+            etag: None,
+            complete_since_ms: Some(T - 60 * D),
+            not_modified: false,
+            older_cursor: None,
+        };
+        cache
+            .record_repo_events(read, synced, synced)
+            .await
+            .unwrap();
+        let in_two = |id: u64, c: char, at: u32| LandedCommit {
+            event_key: format!("activity:{}", 900_000 + id),
+            ..commit(id, c, at, PrLink::None, None)
+        };
+        let two_commits = vec![
+            in_two(29 * DAY, 'd', 0),
+            in_two(24 * DAY, 'x', 0),
+            in_two(24 * DAY, 'y', 1),
+        ];
+        let failed = |c: char, id: u64| {
+            let mut r = run(id, 1, "CI", c, "failure", 1);
+            r.created_at_ms = T - 24 * D + 60_000;
+            r.updated_at_ms = Some(r.created_at_ms + 60_000);
+            r
+        };
+        let runs = vec![failed('d', 901), failed('x', 902)];
+        let mut l = listed(
+            landed(two_commits, &[900_000 + 29 * DAY, 900_000 + 24 * DAY], runs),
+            T - 60 * D,
+        );
+        l.repo_db_id = 2;
+        l.rollups = Default::default();
+        cache.record_landed(l, synced, synced).await.unwrap();
+        let all = cache
+            .landed_feed(Filter::default(), T - 60 * D, T, vec![1, 2], true)
+            .await
+            .unwrap();
+        let mark = |repo: &str, c: char| {
+            let row = all.rows.iter().find(|r| r.repo == repo && r.oid == oid(c));
+            row.unwrap().mapped_seq
+        };
+        let (x, mid) = (mark("org/repo2", 'x'), mark("org/repo1", 'h'));
+        let y = all.rows.iter().find(|r| r.oid == oid('y')).unwrap();
+        assert_eq!((y.ci_on.as_deref(), y.ci), (Some(&*oid('x')), Ci::Fail));
+        let scope = |people: &str| {
+            Some(std::sync::Arc::new(
+                crate::scope::Scope::parse(None, people).unwrap(),
+            ))
+        };
+        // Days back, a mark, and the people.
+        let windows: Vec<(i64, Option<i64>, Option<&str>)> = vec![
+            (60 * D, None, None),
+            (30 * D, None, None),
+            (25 * D, None, None),
+            // The window starts at `e`'s landing, to the millisecond.
+            (28 * D, None, None),
+            (60 * D, None, Some("-@sam")),
+            (30 * D, None, Some("-@lena")),
+            (60 * D, Some(mid), None),
+            // Since `x`: its tip is outside, `y` is in.
+            (60 * D, Some(x), None),
+            (60 * D, Some(x), Some("-@sam")),
+        ];
+        for (back, after, people) in windows {
+            let name = format!("{} days, after {after:?}, {people:?}", back / D);
+            let window = || read::Window {
+                since_ms: Some(T - back),
+                after,
+                marks: [(1, mid), (2, x)].into(),
+                now_ms: T,
+                people: people.and_then(scope),
+            };
+            let feed = async |facts| {
+                cache
+                    .landed_feed_in(Filter::default(), window(), vec![1, 2], facts)
+                    .await
+                    .unwrap()
+            };
+            let (one, apart) = (feed(true).await, feed(false).await);
+            assert!(one.rows.len() < FEED_LIMIT);
+            assert!(!one.rows.is_empty(), "{name}");
+            assert_eq!(one.rows, apart.rows, "{name}: the red streaks");
+            let count = |of: &crate::landed::Feed| (of.total, of.failed, of.new_count);
+            assert_eq!(count(&one), count(&apart), "{name}");
+            let by_rows = one.rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64;
+            assert_eq!(one.failed, by_rows, "{name}");
+            let facts = one.facts.as_ref().unwrap();
+            for repo in ["org/repo1", "org/repo2"] {
+                // The host runs nothing on a commit inside a push.
+                let timings: Vec<_> = (one.rows.iter())
+                    .filter(|r| r.repo == repo && r.ci_on.is_none())
+                    .map(|r| r.timing_at(T))
+                    .collect();
+                let want = Took::of(&timings);
+                let took = facts.took.get(repo).cloned().unwrap_or_default();
+                assert_eq!(
+                    (took.n, took.median_ms, &took.excluded),
+                    (want.n, want.median_ms, &want.excluded),
+                    "{name}: {repo}"
+                );
+            }
+            let names: Vec<&str> = (facts.health.checks.iter())
+                .map(|c| c.name.as_str())
+                .collect();
+            assert!(names.contains(&"CI renamed"), "{name}: {names:?}");
+            if (back, after, people) == (60 * D, None, None) {
+                let took = &facts.took["org/repo1"];
+                let kinds: Vec<&str> = took.excluded.keys().copied().collect();
+                let all = [
+                    "cancelled",
+                    "expired",
+                    "failed",
+                    "not_known",
+                    "queue",
+                    "rerun",
+                    "running",
+                    "skipped",
+                ];
+                assert_eq!(kinds, all, "each kind is in the test");
+                assert!(one.rows.iter().any(|r| !r.red.is_empty()), "and a streak");
+                let fixed = &facts.releases[0].fixed;
+                assert!(fixed.iter().any(Option::is_some), "{:?}", facts.releases);
+            }
+        }
+    }
+
     /// Review of #711, finding 4: SQLite promises no order, so the window is
-    /// the same in any: a commit's runs are put together by its row.
+    /// the same in any: a commit's runs are put together by its place, on the
+    /// chain and off it (#704).
     #[test]
-    fn the_window_takes_its_rows_in_any_order() {
+    fn the_window_takes_its_runs_in_any_order() {
         use crate::landed::RunList;
+        use read::{ChainRun, ChainRuns, OffChain, Reach, Reached, RepoReach};
         const M: i64 = 60_000;
         let list = RunList {
             start_ms: Some(T - 1_000 * M),
             read_ms: Some(T),
         };
-        // 20 commits of two repos, each with three workflows: one slow, one
-        // cut on every third, one that failed on every seventh.
-        let mut rows = Vec::new();
-        for n in 0..20i64 {
-            let landed_ms = T - (900 - n * 20) * M;
-            let of = read::Landing {
+        // 24 commits of two repos, each fourth off the chain, each with three
+        // workflows: one slow, one cut on every third, one that failed on
+        // every seventh. The places of the two repos are the same.
+        let mut reach = Reach {
+            repos: Default::default(),
+        };
+        let (mut on, mut off) = (Vec::new(), Vec::new());
+        let mut commits: Vec<(i64, String)> = Vec::new();
+        for n in 0..24i64 {
+            let (repo, seq) = (n % 2 + 1, (n % 8 != 6).then_some(n / 2 + 1));
+            let at_ms = T - (900 - n * 20) * M;
+            let place = seq.unwrap_or(commits.len() as i64);
+            if seq.is_none() {
+                commits.push((repo, format!("off-{n}")));
+            }
+            let landing = Reached {
                 rowid: n,
-                repo: format!("org/repo{}", n % 2 + 1),
-                landed_ms,
-                repo_db_id: n % 2 + 1,
-                retention_days: Some(90),
+                oid: format!("off-{n}"),
+                seq,
+                pr_state: "none".into(),
+                pr_number: None,
+                at_ms,
+                event_order: n,
+                position: 0,
+                rollup_read: false,
+                rollup_state: None,
+                rollup_failed: None,
+                rollup_failed_push: None,
+                fetched_at_ms: T,
                 has_runs: true,
+                in_base: true,
+                shown: Some(true),
+                mapped_seq: n,
+                tip: None,
             };
+            let of = reach.repos.entry(repo).or_insert_with(|| RepoReach {
+                name: format!("org/repo{repo}"),
+                runs_from_ms: None,
+                retention_days: Some(90),
+                landings: Vec::new(),
+                older: Vec::new(),
+            });
+            of.landings.push(landing);
             for w in 0..3i64 {
                 let end = match w {
                     1 if n % 3 == 0 => "cancelled",
                     2 if n % 7 == 0 => "failure",
                     _ => "success",
                 };
-                let mut r = run((n * 10 + w) as u64, w as u64, "CI", 'a', end, 1);
-                r.created_at_ms = landed_ms + 1_000;
-                r.updated_at_ms = Some(landed_ms + (w + 1) * n.max(1) * M / 4 + 2_000);
-                rows.push((of.clone(), Some((r, end == "cancelled"))));
+                let run = ChainRun {
+                    seq: place,
+                    workflow_id: w as u64,
+                    name: "CI".into(),
+                    queue: false,
+                    status: "completed".into(),
+                    conclusion: Some(end.into()),
+                    created_at_ms: at_ms + 1_000,
+                    updated_at_ms: Some(at_ms + (w + 1) * n.max(1) * M / 4 + 2_000),
+                    run_id: (n * 10 + w) as u64,
+                    attempt: 1,
+                    failed_attempt: false,
+                };
+                match seq {
+                    Some(_) => on.push((repo, run)),
+                    None => off.push(run),
+                }
             }
         }
         // One with no run.
-        let mut none = rows[0].0.clone();
-        (none.rowid, none.landed_ms) = (99, T - 950 * M);
-        rows.push((none, None));
-        let window = |rows: &[read::WindowRow]| {
-            let rows = rows.iter().cloned().map(Ok);
-            let since = T - 999 * M;
-            read::window_tooks(rows, |_| Ok((list, list)), (since, T)).unwrap()
+        let mut none = reach.repos[&1].landings[0].clone();
+        (none.rowid, none.seq, none.at_ms) = (99, Some(99), T - 950 * M);
+        reach.repos.get_mut(&1).unwrap().landings.push(none);
+        let place: std::collections::HashMap<_, _> = commits.into_iter().zip(0..).collect();
+        assert!(place.len() >= 3, "{place:?}");
+        let off_first = off[0].clone();
+        // Each run's key in an order of its own.
+        let window = |key: &dyn Fn(&ChainRun) -> u64| {
+            let mut mixed: Vec<(i64, ChainRun)> = on.clone();
+            mixed.sort_by_key(|(_, r)| key(r));
+            let cut = |r: &ChainRun| r.conclusion.as_deref() == Some("cancelled");
+            let mut chain = ChainRuns {
+                runs: Default::default(),
+                cut: Default::default(),
+            };
+            for (repo, run) in mixed {
+                let list = match cut(&run) {
+                    true => &mut chain.cut,
+                    false => &mut chain.runs,
+                };
+                list.entry(repo).or_default().push(run);
+            }
+            let mut mixed = off.clone();
+            mixed.sort_by_key(key);
+            let (runs, cut) = mixed.into_iter().partition(|r| !cut(r));
+            let off = OffChain {
+                place: place.clone(),
+                runs,
+                cut,
+            };
+            let mut reach_mixed = Reach {
+                repos: Default::default(),
+            };
+            for (id, r) in &reach.repos {
+                let mut landings = r.landings.clone();
+                let mix = key(&off_first) | 1;
+                landings.sort_by_key(|l| (l.rowid as u64 + 1).wrapping_mul(mix));
+                let repo = RepoReach {
+                    name: r.name.clone(),
+                    runs_from_ms: None,
+                    retention_days: r.retention_days,
+                    landings,
+                    older: Vec::new(),
+                };
+                reach_mixed.repos.insert(*id, repo);
+            }
+            let window = (T - 999 * M, T);
+            read::window_tooks(&reach_mixed, &chain, &off, |_| Ok((list, list)), window).unwrap()
         };
-        let want = window(&rows);
+        let want = window(&|r| r.run_id);
         assert_eq!(want.len(), 2);
-        assert!(want["org/repo1"].median_ms.is_some(), "{want:?}");
-        assert!(!want["org/repo1"].excluded.is_empty(), "{want:?}");
-        let mut back = rows.clone();
-        back.reverse();
-        assert_eq!(window(&back), want, "reversed");
-        // Each commit's runs far apart: all first ones, then all second ones.
-        let mut mixed = rows.clone();
-        mixed.sort_by_key(|(of, run)| (run.as_ref().map(|r| r.0.workflow_id), of.rowid));
-        assert_eq!(window(&mixed), want, "interleaved");
+        // Each commit once: green, or with its reason.
+        for (repo, took) in &want {
+            let counted = took.n + took.excluded.values().sum::<u64>();
+            assert_eq!(counted, 12, "{repo}: {took:?}");
+            assert!(took.n >= 3, "{repo}: {took:?}");
+        }
+        assert_eq!(window(&|r| 1_000 - r.run_id), want, "reversed");
+        assert_eq!(window(&|r| r.workflow_id * 1_000 + r.run_id), want, "mixed");
         for seed in 1..=20u64 {
-            let mut any = rows.clone();
-            any.sort_by_key(|(of, run)| {
-                let id = run.as_ref().map_or(0, |r| r.0.run_id) + of.rowid as u64 * 1_000;
-                (id + 1).wrapping_mul(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 7
-            });
-            assert_eq!(window(&any), want, "seed {seed}");
+            let key = |r: &ChainRun| {
+                (r.run_id + 1).wrapping_mul(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 7
+            };
+            assert_eq!(window(&key), want, "seed {seed}");
         }
     }
 
@@ -19994,19 +20396,19 @@ mod flow_rows {
                     Ok((
                         plan(&read::landed_counts_sql(&base, "1"), 4),
                         plan(&read::landing_events_sql(), 4),
-                        plan(&read::window_took_sql(&base), 3),
+                        plan(&read::reach_sql(&base, "1", 3), 5),
                     ))
                 })
                 .await
                 .unwrap()
         }
-        let check = |(counts, events, took): (Vec<String>, Vec<String>, Vec<String>)| {
-            // Review of #711: in order, SQLite scans every landed commit, or
-            // sorts. `repos` (r) has few rows: a scan of it costs nothing.
+        let check = |(counts, events, reach): (Vec<String>, Vec<String>, Vec<String>)| {
+            // Review of #711, #704: the landings of the feed's repos, by
+            // their key, with no scan of every landing and no sort.
             let costs = |l: &&String| {
-                ["SCAN c", "SCAN e", "SCAN w"].contains(&l.as_str()) || l.contains("ORDER BY")
+                ["SCAN c", "SCAN e", "SCAN m"].contains(&l.as_str()) || l.contains("ORDER BY")
             };
-            assert_eq!(took.iter().find(costs), None, "{took:?}");
+            assert_eq!(reach.iter().find(costs), None, "{reach:?}");
             assert!(
                 counts.iter().any(|l| l.contains("USING INDEX runs_failed")),
                 "{counts:?}"

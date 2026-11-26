@@ -2538,8 +2538,8 @@ only when the stored field of its own direction is 0.
       each): a check can fail later under the same state. Every rollup
       read sets it to NULL first, so names past the cap, or of a commit
       whose next page failed, are read in the next syncs.
-    - A row's CI (`landed::ci_with`, and `failed_ci` in SQL for the
-      window's count): a failing rollup is a failure, unless a cancelled
+    - A row's CI (`landed::ci_with`, also for the window's count, #704; and
+      `failed_ci` in SQL for a read without the window's facts): a failing rollup is a failure, unless a cancelled
       newest Actions run alone explains it (it stays "cancelled",
       NEX-335); a pending one is running; a pass needs a read: a rollup
       not read yet and Actions passed is "not known". A commit inside a

@@ -1015,6 +1015,26 @@ actionable.
     a repo's tip read (`Streaks::Branch`).
   - With a limit, `landed_rows` picks its rows from `c`, `e` and `r`
     first and joins the other tables for those rows only.
+- The same read again (#704): it grew to 1,730 M instructions for 30 days
+  (the Actions times, releases' fixes and placements). Now 1,110 M, and 1 day
+  915 to 775 M. The window's Actions times, its counts by hour and the
+  releases' commits come from `Reach` and `ChainRuns` too; `OffChain` reads
+  the runs of the feed's commits that are not on the chain. How to keep it:
+  - A rule of a run works on the rows' `WorkflowRun` and on the lean
+    `ChainRun` by one trait (`landed::Ran`): `ci_of`, `CiTiming::of`,
+    `failed`. Never copy a rule for speed.
+  - In test builds each feed read compares its counts with
+    `landed_counts_sql`, and its chain with the chain's own statement, so
+    every test with a feed holds them equal;
+    `the_one_read_says_what_the_rows_say` compares times, streaks and
+    counts with the rows, which are read apart.
+  - Wall time means nothing at a load over 10 (the same build gave 87 and
+    450 ms): compare instructions (`/usr/bin/time -l`, with and without
+    the reads).
+  - What is left of 30 days is SQLite: `landing_events_sql` 7 ms, the rows
+    and their joins, `red_workflow`'s changes; 17% was `pread` (the page
+    cache is 2 MB, #722 point 5: 16 MB showed no clear gain at a load of
+    16 to 45).
   - Step 84's partial indexes (failed runs, landing events): a partial
     index works only for a query with its condition word for word.
   - A time bound on the runs would cut nothing: the landed sync prunes

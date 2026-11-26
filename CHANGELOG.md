@@ -1521,6 +1521,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Landed over many days opens faster (#704): the window's counts, Actions
+  times, releases, Health and red streaks come from one read (36% fewer
+  instructions for 30 days of 30 repos, 15% for one day).
 - `:next` shows WAIT in place of AGE (NEX-441): since when a row waits on
   you, `2d` with no word before it, and `?` when GitHub gave no time. Your
   own PRs count too: in YOUR MOVE from the oldest change request that stands

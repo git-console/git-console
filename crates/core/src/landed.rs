@@ -618,39 +618,38 @@ impl Ci {
 
 /// The state of a commit from its runs. Each workflow counts once, by its
 /// newest run; `complete`: the runs list reaches back to the landing.
-pub fn ci_of(runs: &[&WorkflowRun], complete: bool) -> Ci {
-    let newest = newest_runs(runs);
+pub fn ci_of<R: Ran>(runs: &[&R], complete: bool) -> Ci {
+    let newest = newest_of(runs.iter().copied());
     if newest.is_empty() {
         return if complete { Ci::NoRuns } else { Ci::Unknown };
     }
-    let failed = |r: &&WorkflowRun| {
-        matches!(
-            r.conclusion.as_deref(),
-            Some("failure" | "timed_out" | "startup_failure")
-        )
-    };
-    let runs = newest;
-    if runs.iter().any(failed) {
+    let ended = |r: &&R, words: &[&str]| r.conclusion().is_some_and(|c| words.contains(&c));
+    if (newest.iter()).any(|r| ended(r, &["failure", "timed_out", "startup_failure"])) {
         Ci::Fail
-    } else if runs.iter().any(|r| r.status != "completed") {
+    } else if newest.iter().any(|r| r.status() != "completed") {
         Ci::Running
-    } else if runs
-        .iter()
-        .any(|r| r.conclusion.as_deref() == Some("cancelled"))
-    {
+    } else if newest.iter().any(|r| ended(r, &["cancelled"])) {
         Ci::Cancelled
-    } else if runs.iter().all(|r| {
-        matches!(
-            r.conclusion.as_deref(),
-            Some("success" | "neutral" | "skipped")
-        )
-    }) {
+    } else if (newest.iter()).all(|r| ended(r, &["success", "neutral", "skipped"])) {
         Ci::Pass
     } else {
-        // A conclusion we do not know, such as `action_required` or
-        // `stale`: say so rather than guess.
         Ci::Unknown
     }
+}
+
+/// Whether a commit's CI failed, by the rows' rule (`ci_of`, `ci_with`), from
+/// the runs that count and its rollup. `others`: whether checks beyond its
+/// runs failed, read only for a failed rollup.
+pub fn failed<R: Ran, E>(
+    runs: &[&R],
+    rollup: Rollup,
+    others: impl FnOnce() -> std::result::Result<bool, E>,
+) -> std::result::Result<bool, E> {
+    let cancelled = newest_of(runs.iter().copied())
+        .iter()
+        .any(|r| r.conclusion() == Some("cancelled"));
+    let others = rollup == Rollup::Failure && others()?;
+    Ok(ci_with(ci_of(runs, false), cancelled, rollup, others) == Ci::Fail)
 }
 
 /// GitHub's rollup of all checks on a commit, as stored (NEX-333): check
@@ -867,8 +866,9 @@ fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
 ///
 /// A failing rollup is a failure, unless a cancelled Actions run alone
 /// explains it: that stays as the runs say (NEX-335). A pass needs a
-/// rollup read; not read yet, it is unknown. `failed_ci` in the cache is
-/// the same rule in SQL.
+/// rollup read; not read yet, it is unknown. The window's count asks it too
+/// (`failed`); `failed_ci` in the cache is the same rule in SQL, for a feed
+/// read without the window's facts.
 pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci {
     match rollup {
         Rollup::Failure if others || actions == Ci::Fail => Ci::Fail,
@@ -892,8 +892,8 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci
 /// A commit inside a push or rebase merge takes its tip's CI (NEX-335):
 /// GitHub runs push workflows, and other CI apps, only on a push's tip.
 /// So when it has no run and no check of its own, and the tip has one.
-/// `landed_rows` and `landing_runs` both decide by it; `failed_ci` in
-/// the cache is the same rule in SQL.
+/// `landed_rows`, `landing_runs` and `window_counts` decide by it;
+/// `failed_ci` in the cache is the same rule in SQL.
 pub fn takes_tip(own_runs: bool, own: Rollup, tip_runs: bool, tip: Rollup) -> bool {
     !own_runs && !own.has_checks() && (tip_runs || tip.has_checks())
 }
@@ -1374,41 +1374,31 @@ impl CiTiming {
     /// they are all of its runs. `cut`: its runs cancelled before a job
     /// started. They are no result (NEX-335) and have no time, but its CI
     /// did not run whole: such a commit is never green.
-    pub fn of(
-        runs: &[&WorkflowRun],
-        cut: &[&WorkflowRun],
-        landed_ms: i64,
-        covered: Covered,
-    ) -> Self {
+    pub fn of<R: Ran>(runs: &[&R], cut: &[&R], landed_ms: i64, covered: Covered) -> Self {
         if !covered.push {
             return Self {
                 actions: Actions::NotReached,
                 ..Self::default()
             };
         }
-        let pushed: Vec<&WorkflowRun> = runs
-            .iter()
-            .filter(|r| r.event != "merge_group")
-            .copied()
-            .collect();
-        let newest = newest_runs(&pushed);
-        let cut_push = || cut.iter().filter(|r| r.event != "merge_group");
+        let newest = newest_of(runs.iter().copied().filter(|r| !r.queue()));
+        let cut_push = || cut.iter().filter(|r| !r.queue());
         let queued_ms = newest
             .iter()
-            .filter(|r| r.attempt == 1)
+            .filter(|r| r.attempt() == 1)
             .filter_map(|r| {
-                let waited = r.started_at_ms? - r.created_at_ms;
+                let waited = r.started_at_ms()? - r.created_at_ms();
                 (waited >= 0).then_some(waited)
             })
             .max();
         let ended = |words: &[&str]| {
             newest
                 .iter()
-                .any(|r| r.conclusion.as_deref().is_some_and(|c| words.contains(&c)))
+                .any(|r| r.conclusion().is_some_and(|c| words.contains(&c)))
         };
         let known = newest.iter().all(|r| {
             matches!(
-                r.conclusion.as_deref(),
+                r.conclusion(),
                 Some(
                     "success"
                         | "neutral"
@@ -1421,9 +1411,15 @@ impl CiTiming {
             )
         });
         let span = || {
-            let start = newest.iter().map(|r| r.created_at_ms).min()?.max(landed_ms);
-            let ends: Option<Vec<i64>> = newest.iter().map(|r| r.updated_at_ms).collect();
-            let end = ends?.into_iter().max()?;
+            let start = newest
+                .iter()
+                .map(|r| r.created_at_ms())
+                .min()?
+                .max(landed_ms);
+            let mut end = i64::MIN;
+            for r in &newest {
+                end = end.max(r.updated_at_ms()?);
+            }
             (end >= start).then_some((start, end))
         };
         let actions = if newest.is_empty() && cut_push().next().is_none() {
@@ -1435,9 +1431,9 @@ impl CiTiming {
                 true => Actions::None,
                 false => Actions::Queue,
             }
-        } else if newest.iter().any(|r| r.status != "completed") {
+        } else if newest.iter().any(|r| r.status() != "completed") {
             Actions::Running
-        } else if (newest.iter().copied().chain(cut_push().copied())).any(|r| r.attempt > 1) {
+        } else if (newest.iter().copied().chain(cut_push().copied())).any(|r| r.attempt() > 1) {
             Actions::ReRun
         } else if ended(&["cancelled"]) || cut_push().next().is_some() {
             Actions::Cancelled
@@ -1484,16 +1480,70 @@ impl CiTiming {
     }
 }
 
-/// The newest run of each workflow, by name.
-pub fn newest_runs<'a>(runs: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
-    let mut newest: HashMap<u64, &WorkflowRun> = HashMap::new();
+/// A stored run, as the rules of a commit's Actions time read it: the rows'
+/// `WorkflowRun` and the lean one a feed reads of a whole chain (#704), by
+/// one rule.
+pub trait Ran {
+    fn workflow_id(&self) -> u64;
+    /// Newer is greater: creation, run, attempt.
+    fn order(&self) -> (i64, u64, u32);
+    /// A merge queue's, before the merge.
+    fn queue(&self) -> bool;
+    fn status(&self) -> &str;
+    fn conclusion(&self) -> Option<&str>;
+    fn started_at_ms(&self) -> Option<i64>;
+    fn updated_at_ms(&self) -> Option<i64>;
+
+    fn created_at_ms(&self) -> i64 {
+        self.order().0
+    }
+
+    fn attempt(&self) -> u32 {
+        self.order().2
+    }
+}
+
+impl Ran for WorkflowRun {
+    fn workflow_id(&self) -> u64 {
+        self.workflow_id
+    }
+    fn order(&self) -> (i64, u64, u32) {
+        (self.created_at_ms, self.run_id, self.attempt)
+    }
+    fn queue(&self) -> bool {
+        self.event == "merge_group"
+    }
+    fn status(&self) -> &str {
+        &self.status
+    }
+    fn conclusion(&self) -> Option<&str> {
+        self.conclusion.as_deref()
+    }
+    fn started_at_ms(&self) -> Option<i64> {
+        self.started_at_ms
+    }
+    fn updated_at_ms(&self) -> Option<i64> {
+        self.updated_at_ms
+    }
+}
+
+/// The newest run of each workflow of one commit, in the order of each
+/// workflow's first. A commit has few workflows: no map.
+fn newest_of<'a, R: Ran>(runs: impl Iterator<Item = &'a R>) -> Vec<&'a R> {
+    let mut newest: Vec<&R> = Vec::new();
     for r in runs {
-        let e = newest.entry(r.workflow_id).or_insert(r);
-        if (r.created_at_ms, r.run_id, r.attempt) > (e.created_at_ms, e.run_id, e.attempt) {
-            *e = r;
+        match (newest.iter_mut()).find(|n| n.workflow_id() == r.workflow_id()) {
+            Some(n) if r.order() > n.order() => *n = r,
+            Some(_) => {}
+            None => newest.push(r),
         }
     }
-    let mut out: Vec<&WorkflowRun> = newest.into_values().collect();
+    newest
+}
+
+/// The newest run of each workflow, by name.
+pub fn newest_runs<'a>(runs: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
+    let mut out = newest_of(runs.iter().copied());
     out.sort_by(|a, b| a.name.cmp(&b.name).then(a.workflow_id.cmp(&b.workflow_id)));
     out
 }
@@ -4400,8 +4450,8 @@ mod tests {
         assert_eq!(ci_of(&[&fail, &busy], true), Ci::Fail);
         assert_eq!(ci_of(&[&pass, &cancelled], true), Ci::Cancelled);
         assert_eq!(ci_of(&[&pass, &odd], true), Ci::Unknown);
-        assert_eq!(ci_of(&[], true), Ci::NoRuns);
-        assert_eq!(ci_of(&[], false), Ci::Unknown);
+        assert_eq!(ci_of::<WorkflowRun>(&[], true), Ci::NoRuns);
+        assert_eq!(ci_of::<WorkflowRun>(&[], false), Ci::Unknown);
         // A re-run keeps the run ID; the later attempt wins.
         let mut again = fail.clone();
         again.attempt = 2;
