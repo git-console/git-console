@@ -403,12 +403,17 @@ fn add_member(tx: &Connection, tab_key: &str, pk: i64, started: i64) -> Result<(
         "INSERT INTO issue_members (tab_key, issue_pk, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (tab_key, issue_pk) DO UPDATE SET
-           last_seen_ms = excluded.last_seen_ms,
+           last_seen_ms = CASE WHEN excluded.last_seen_ms > last_seen_ms
+                                 OR last_seen_ms - excluded.last_seen_ms > ?4
+                               THEN excluded.last_seen_ms ELSE last_seen_ms END,
            first_seen_ms = min(first_seen_ms, excluded.last_seen_ms)
          -- Also after the clock went back: else the row says for ever that
-         -- the last read returned it (review of #655).
+         -- the last read returned it (review of #655). And for an earlier
+         -- read that ends after a later read's page (review of #799): the
+         -- row was in the earlier list too.
          WHERE excluded.last_seen_ms > last_seen_ms
-            OR last_seen_ms - excluded.last_seen_ms > ?4",
+            OR last_seen_ms - excluded.last_seen_ms > ?4
+            OR excluded.last_seen_ms < first_seen_ms",
         params![tab_key, pk, started, crate::time::CLOCK_STEP_MS],
     )
     .map_err(|e| Error::cache("record issue tab member", e))?;

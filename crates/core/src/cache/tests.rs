@@ -815,7 +815,46 @@ async fn a_page_shows_rows_unless_a_newer_sync_is_stored() {
         [4, 2],
         "the page prunes nothing"
     );
-    assert_eq!(view.sync, synced, "a page does not sync");
+    // Review of #799: the list holds #4, which the stored sync did not
+    // see. Its time and total stay; the list is not whole until the walk
+    // that read #4 is stored.
+    let mut grown = synced.clone().unwrap();
+    (grown.complete, grown.read_all) = (Some(false), Some(false));
+    assert_eq!(view.sync, Some(grown), "a page does not sync");
+    cache
+        .record_section_fetch(fetch("s", 3_000, true, vec![pr(1, 4, "d", 3_000)]))
+        .await
+        .unwrap();
+    let view = cache.section("s".into(), 100).await.unwrap();
+    assert_eq!(view.sync.unwrap().complete, Some(true));
+}
+
+/// Review of #799: two walks of one list can overlap (the TUI and `ngt
+/// sync`). A page of the later walk stores #2 first; the earlier walk then
+/// stores its whole list, with #2. That list is whole: #2 was in it.
+#[tokio::test]
+async fn an_earlier_walk_with_a_later_page_row_is_whole() {
+    let dir = Dir::new("overlapping-walks");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 1_000, true, vec![pr(1, 1, "a", 1_000)]))
+        .await
+        .unwrap();
+    let later = cache
+        .record_section_page("s".into(), 3_000, vec![pr(1, 2, "b", 3_000)])
+        .await
+        .unwrap();
+    assert!(later);
+    let both = vec![pr(1, 1, "a", 2_000), pr(1, 2, "b", 2_000)];
+    cache
+        .record_section_fetch(fetch("s", 2_000, true, both))
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 100).await.unwrap().sync.unwrap();
+    assert_eq!(
+        (sync.last_synced_at_ms, sync.complete),
+        (Some(2_000), Some(true))
+    );
 }
 
 /// NEX-169 review: a first walk that stopped after a page (a failure, or
@@ -26996,6 +27035,10 @@ mod issues {
             .unwrap();
         assert_eq!(numbers(&cache, "t").await, [1, 3]);
         assert_eq!(counted().await, 1, "the count of the last whole read");
+        // Review of #799: #3 came after the whole read; the tab is not
+        // whole, and keeps that read's total.
+        let sync = cache.issue_tab("t".into(), 10).await.unwrap().sync.unwrap();
+        assert_eq!((sync.complete, sync.total), (Some(false), Some(1)));
         // Third review: so does a page of a walk that starts long after the
         // whole read, past the clock-step window.
         let late = 300 + 2 * crate::time::CLOCK_STEP_MS;
@@ -27034,6 +27077,32 @@ mod issues {
         assert_eq!(
             (one.record.title.as_str(), one.record.updated_at_ms),
             ("issue 1", 7_000)
+        );
+    }
+
+    /// Review of #799: a read that ends after a later read's page, with
+    /// that page's issue, is whole: the issue was in its list too.
+    #[tokio::test]
+    async fn an_earlier_read_with_a_later_page_row_is_whole() {
+        let (_dir, cache) = open("issues-overlap");
+        cache
+            .record_issue_tab(tab("t", 100, true, vec![issue(1, 1, 5_000)]))
+            .await
+            .unwrap();
+        let later = cache
+            .record_issue_tab_page("t".into(), 300, vec![issue(1, 2, 5_000)])
+            .await
+            .unwrap();
+        assert!(later);
+        let both = vec![issue(1, 1, 5_000), issue(1, 2, 5_000)];
+        cache
+            .record_issue_tab(tab("t", 200, true, both))
+            .await
+            .unwrap();
+        let sync = cache.issue_tab("t".into(), 10).await.unwrap().sync.unwrap();
+        assert_eq!(
+            (sync.last_synced_at_ms, sync.complete),
+            (Some(200), Some(true))
         );
     }
 

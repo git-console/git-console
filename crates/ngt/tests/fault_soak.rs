@@ -932,7 +932,13 @@ impl Rig {
                 wait_for("the stored error", || stored(&cache).error.is_some());
                 let now = stored(&cache);
                 assert_eq!(now.error.as_deref(), Some(code), "{step}: the TUI's error");
-                assert_eq!(now.synced, good.synced, "{step}: no false sync");
+                // A first page with PRs the old list did not hold leaves
+                // the list not complete, with the old time and total (#799).
+                let mut synced = good.synced;
+                if now.rows.keys().any(|n| !old_world.contains_key(n)) {
+                    synced.2 = Some(false);
+                }
+                assert_eq!(now.synced, synced, "{step}: no false sync");
                 if let Fault::TooMany(secs) = fault {
                     let held = hold_ms(&cache);
                     assert!(held >= secs * 1_000, "{step}: holds for {held} ms");
@@ -1019,7 +1025,11 @@ impl Rig {
         }
         let now = stored(&cache);
         assert_eq!(now.rows, before.rows, "{step}: the CLI's failure");
-        assert_eq!(now.synced, good.synced, "{step}: no false sync");
+        // What the TUI's fault left (a page can leave the list not
+        // complete, #799), with the last good sync's time and total.
+        assert_eq!(now.synced, before.synced, "{step}: no false sync");
+        let facts = |s: &Stored| (s.synced.0, s.synced.1, s.synced.3);
+        assert_eq!(facts(&now), facts(good), "{step}: no false sync");
         assert_eq!(now.error.as_deref(), Some(code), "{step}");
         let list = self.sb.offline(&ANNA);
         assert_eq!(

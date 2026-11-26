@@ -1384,6 +1384,19 @@ pub(super) fn sync_status_of(conn: &Connection, scope: &str) -> Result<Option<Sy
         (None, None, None) => return Ok(None),
         _ => return Err(corrupt("section state", "no attempt time")),
     };
+    // A walk that stopped after some pages (review of #799) left rows the
+    // stored sync did not see, under that sync's time and total: the rows
+    // are no longer one whole read.
+    let (complete, read_all) = match synced {
+        Some(at) if complete == Some(true) || read_all == Some(true) => {
+            if grown_since(conn, scope, at)? {
+                (complete.map(|_| false), read_all.map(|_| false))
+            } else {
+                (complete, read_all)
+            }
+        }
+        _ => (complete, read_all),
+    };
     Ok(Some(SyncStatus {
         last_attempt_at_ms: attempt,
         last_synced_at_ms: synced,
@@ -1405,6 +1418,29 @@ pub(super) fn sync_status_of(conn: &Connection, scope: &str) -> Result<Option<Sy
         since_error,
         links_error,
     }))
+}
+
+/// Whether a list holds a row that came after its stored sync at
+/// `synced_ms`: a page of a later walk that did not end.
+fn grown_since(conn: &Connection, scope: &str, synced_ms: i64) -> Result<bool> {
+    let (sql, key) = if let Some(key) = scope.strip_prefix("section:") {
+        (
+            "SELECT EXISTS (SELECT 1 FROM section_members
+                            WHERE section_key = ?1 AND first_seen_ms > ?2)",
+            key,
+        )
+    } else if let Some(key) = scope.strip_prefix("issues:") {
+        (
+            "SELECT EXISTS (SELECT 1 FROM issue_members
+                            WHERE tab_key = ?1 AND first_seen_ms > ?2)",
+            key,
+        )
+    } else {
+        return Ok(false);
+    };
+    conn.prepare_cached(sql)
+        .and_then(|mut s| s.query_row(rusqlite::params![key, synced_ms], |r| r.get(0)))
+        .map_err(|e| Error::cache("read a list's new rows", e))
 }
 
 /// A section's sync status and rows.

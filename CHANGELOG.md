@@ -2380,6 +2380,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A command that syncs a big list, and `:next`'s searches, store it in
+  pages of 25 PRs (#781). Before, 900 changed PRs kept every other write,
+  such as a staged decision or a Viewed mark, waiting for 4 to 8 s on a
+  busy machine; now for 0.1 s, at most 0.75 s. A list whose sync stopped
+  after some pages shows as incomplete, never as complete with the old
+  total.
 - An issue read no longer fails when the host refuses the issue fields
   alone (#614): ngt reads the issue without them, and shows them as not
   known. Only a lasting refusal counts (no permission, or no such field);

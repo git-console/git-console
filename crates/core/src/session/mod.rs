@@ -1512,6 +1512,9 @@ async fn sync_section_showing<P: Provider>(
     };
     match found {
         Ok(found) => {
+            if rows.is_none() {
+                store_pages(cache, &section.key, started_ms, &found.prs).await;
+            }
             let (complete, read_all) = (found.complete, found.read_all);
             cache
                 .record_section_fetch(SectionFetch {
@@ -2177,6 +2180,39 @@ const WAITING_CHUNK: usize = 10;
 /// Queries of one sync that go before other background requests, as the
 /// first pages of its walk do (NEX-310): 30 heads, a screen.
 const WAITING_FIRST: usize = 3;
+
+/// PRs that one transaction of a whole list stores (#781), as a page of
+/// the TUI's walk.
+const STORE_PAGE: usize = 25;
+/// How long the cache's write lock is free between two of them: other
+/// processes look for it every 2 ms.
+const STORE_GAP: Duration = Duration::from_millis(5);
+
+/// Store the PRs of a whole list in pages before the list is stored whole,
+/// as a walk does: 900 changed PRs in one transaction keep every other
+/// write waiting for seconds. A page prunes nothing and marks nothing
+/// synced (`record_section_page`); the last transaction finds the rows
+/// stored, and only it says that the list is whole.
+async fn store_pages(cache: &Cache, section_key: &str, started_ms: i64, prs: &[PrRecord]) {
+    if prs.len() <= STORE_PAGE {
+        return;
+    }
+    for page in prs.chunks(STORE_PAGE) {
+        match cache
+            .record_section_page(section_key.to_owned(), started_ms, page.to_vec())
+            .await
+        {
+            Ok(true) => tokio::time::sleep(STORE_GAP).await,
+            // A newer sync of the section is stored.
+            Ok(false) => return,
+            // The last transaction stores the rows, or says why not.
+            Err(e) => {
+                tracing::warn!("cannot store a page of a list: {}", e.log_text());
+                return;
+            }
+        }
+    }
+}
 
 /// PRs on the first search page of a section's sync (NEX-169): one
 /// GraphQL point more per sync at most.

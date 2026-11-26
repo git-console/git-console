@@ -590,7 +590,9 @@ actionable.
   job holds the lock, time `f` in `Cache::run` and log
   `std::any::type_name::<F>()`: it names the method. A whole list in one
   transaction (`record_section_fetch` of 900 changed PRs) holds the lock
-  for 3 s, and up to 20 s at load 28. A truncating checkpoint of 37 MB
+  for 3 s, and up to 20 s at load 28: `store_pages` stores its rows first,
+  25 a transaction. `record_issue_tab` is still one transaction. A
+  truncating checkpoint of 37 MB
   held it for up to 12.6 s with six writers that sync (F_FULLFSYNC), 2 s
   after a passive one.
 - The cache has a writer and a reader thread (ADR 0029, NEX-187). A

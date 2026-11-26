@@ -5408,8 +5408,16 @@ async fn synced_session(name: &str) -> (Run, Arc<State>, Cache, Dir) {
     (run, state, cache, dir)
 }
 
+type Facts = (Option<i64>, Option<i64>, Option<bool>, Option<u64>);
+
+/// The facts of a stored sync while rows of a later walk wait beside its
+/// rows (review of #799): its time and total, and not complete.
+fn grown(facts: Facts) -> Facts {
+    (facts.0, facts.1, Some(false), facts.3)
+}
+
 /// The sync facts of a section view that a failed walk must keep.
-fn sync_facts(view: &SectionView) -> (Option<i64>, Option<i64>, Option<bool>, Option<u64>) {
+fn sync_facts(view: &SectionView) -> Facts {
     let s = view.sync.as_ref().expect("synced before");
     (
         s.last_synced_at_ms,
@@ -5456,7 +5464,7 @@ async fn a_later_sync_shows_each_page_as_it_comes() {
     );
     assert_eq!(
         sync_facts(&first),
-        sync_facts(&before),
+        grown(sync_facts(&before)),
         "a page does not sync"
     );
     run.sync_done().await;
@@ -5496,7 +5504,8 @@ async fn a_long_walk_goes_first_only_for_its_first_pages() {
 
 /// NEX-220: a walk that fails after its first page keeps that page's rows
 /// (true host rows, each with its read time), prunes nothing, and leaves
-/// the section's sync facts as they were: no false "synced".
+/// the section's sync time and total as they were: no false "synced".
+/// The page's new rows make the list not complete (review of #799).
 #[tokio::test(start_paused = true)]
 async fn a_failed_page_keeps_the_rows_and_the_sync_state() {
     fresh_clock();
@@ -5518,10 +5527,14 @@ async fn a_failed_page_keeps_the_rows_and_the_sync_state() {
     else {
         unreachable!()
     };
-    assert_eq!(sync_facts(&page), sync_facts(&before));
+    assert_eq!(sync_facts(&page), grown(sync_facts(&before)));
     run.sync_done().await;
     let after = cache.section(key, LIST_LIMIT).await.unwrap();
-    assert_eq!(sync_facts(&after), sync_facts(&before), "no false sync");
+    assert_eq!(
+        sync_facts(&after),
+        grown(sync_facts(&before)),
+        "no false sync"
+    );
     assert!(
         after.sync.as_ref().unwrap().last_error.is_some(),
         "the failure shows"
@@ -17807,6 +17820,96 @@ async fn a_sync_reads_what_changed_since_my_reviews() {
         .await
         .unwrap();
     assert_eq!(shown(&cache, 59).await, None, "another head");
+}
+
+/// #781: a whole list is stored in pages, so no write waits for all of it:
+/// another process's write comes in between. No reader sees a list as
+/// whole that is not: until the last transaction the sync's age, count and
+/// members are the old list's (with the new rows beside them, and then
+/// not complete: review of #799); then they are the new list's. A list that cannot end keeps the old ones.
+#[tokio::test(start_paused = true)]
+async fn a_list_is_stored_in_pages_and_whole_only_at_the_end() {
+    fresh_clock();
+    let dir = Dir::new("list-pages");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let reader = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    let keys = vec![queue.key.clone()];
+    // #500 leaves with the new list.
+    seed(&cache, vec![pr(500), pr(1)], 10 * MIN).await;
+    let before = cache.section(queue.key.clone(), 200).await.unwrap().sync;
+    let before = before.expect("synced");
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    let list: Vec<PrRecord> = (1..=110).map(pr).collect();
+    state.answers.lock().unwrap().push_back(found(list));
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let sync = async {
+        let out = sync_section(&fake, &cache, &queue, &keys, clock, 0).await;
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        out.unwrap();
+    };
+    // What each read saw: how many rows of the new list, and whether the
+    // list was the old one's.
+    let read = async {
+        let mut seen: Vec<(usize, bool)> = Vec::new();
+        let mut between = 0;
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            let view = reader.section(queue.key.clone(), 200).await.unwrap();
+            let now = view.sync.clone().unwrap();
+            let mut n: Vec<u64> = view.prs.iter().map(|p| p.id.number).collect();
+            n.sort_unstable();
+            let old = now.last_synced_at_ms == before.last_synced_at_ms;
+            if old {
+                // Rows of the new list beside the old: not whole (#799).
+                let whole = n.len() == 2;
+                assert_eq!((now.total, now.complete), (Some(2), Some(whole)));
+                assert_eq!(*n.last().unwrap(), 500, "nothing left");
+                // Another process's write, while the list is not whole.
+                if n.len() > 2 {
+                    seed_in(
+                        &reader,
+                        &Section::new("O", "is:pr o").unwrap(),
+                        vec![],
+                        5 * MIN,
+                    )
+                    .await;
+                    let view = reader.section(queue.key.clone(), 200).await.unwrap();
+                    let still = view.sync.unwrap().last_synced_at_ms;
+                    between += usize::from(still == before.last_synced_at_ms);
+                }
+            } else {
+                assert_eq!((now.total, now.complete), (Some(110), Some(true)));
+                assert_eq!(n, (1..=110).collect::<Vec<u64>>(), "whole");
+            }
+            seen.push((n.len(), old));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        (seen, between)
+    };
+    let ((), (seen, between)) = tokio::join!(sync, read);
+    let part = seen.iter().filter(|(n, old)| *old && (3..110).contains(n));
+    assert!(part.count() > 0, "{seen:?}");
+    assert!(between > 0, "a write came in between: {seen:?}");
+    let last = cache.section(queue.key.clone(), 200).await.unwrap();
+    assert_eq!(last.prs.len(), 110);
+}
+
+/// #781: a small list is one transaction, and a page of a list older than
+/// the stored one stores nothing.
+#[tokio::test(start_paused = true)]
+async fn an_older_list_stores_no_page() {
+    fresh_clock();
+    let dir = Dir::new("list-pages-old");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    seed(&cache, vec![pr(1)], Duration::ZERO).await;
+    let before = cache.section(queue.key.clone(), 200).await.unwrap();
+    let list: Vec<PrRecord> = (1..=110).map(pr).collect();
+    store_pages(&cache, &queue.key, clock() - 1_000, &list).await;
+    assert_eq!(cache.section(queue.key.clone(), 200).await.unwrap(), before);
+    store_pages(&cache, &queue.key, clock() + 1, &list[..STORE_PAGE]).await;
+    assert_eq!(cache.section(queue.key.clone(), 200).await.unwrap(), before);
 }
 
 /// NEX-261 (founder 2026-11-02): a sync of any of `:next`'s searches

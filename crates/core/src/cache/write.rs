@@ -665,8 +665,12 @@ fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Resu
         "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (section_key, pr_pk) DO UPDATE SET
-           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)
-         WHERE excluded.last_seen_ms > last_seen_ms",
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms),
+           first_seen_ms = min(first_seen_ms, excluded.first_seen_ms)
+         -- An earlier walk that ends after a later walk's page (review of
+         -- #799): the row was in the earlier list too.
+         WHERE excluded.last_seen_ms > last_seen_ms
+            OR excluded.first_seen_ms < first_seen_ms",
         params![section_key, pk, started],
     )
     .map_err(|e| Error::cache("record section member", e))?;

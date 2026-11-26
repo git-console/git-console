@@ -821,10 +821,21 @@ only when the stored field of its own direction is 0.
    stored row stays (rules 2 and 3). A page of a walk that started before the
    section's last stored sync changes nothing: that sync pruned what left.
    Before the first good sync the list shows the rows with no count. A
-   walk that
+   sync that shows no pages (the CLI, MCP, `:next`'s searches) stores its
+   whole list the same way once it has it (#781): pages of 25 with 5 ms
+   between them, then the transaction that prunes and sets the sync facts.
+   In one transaction, 900 changed PRs held the write lock for 4 to 8 s at
+   load 18 to 36; a page holds it for 0.1 s, at most 0.75 s.
+   A walk that
    fails keeps the pages it stored, prunes nothing and leaves the sync
    facts as they were (time, completeness, total); only the error is
-   stored, as for any failure. While the walk runs, the due heads of its
+   stored, as for any failure. A walk that stops (a failure, Ctrl-C in
+   the CLI, a failed last transaction) can leave rows the stored sync did
+   not see: a member whose `first_seen_ms` is after `last_synced_at_ms`.
+   The reader then calls the list not complete and not read whole, with
+   the stored sync's time and total, so it never shows "2 of 2" beside
+   252 rows (review of #799). An issue tab's pages (NEX-422) read the
+   same way, through `issue_members`. While the walk runs, the due heads of its
    pages are read, 10 per query and only whole queries, so a sync sends
    no query more (NEX-310). The rest are read after the sync is stored.
    No head is read twice in a sync. Each answer shows at once; until
