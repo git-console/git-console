@@ -2352,6 +2352,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The Triage tab with no repo to triage said that GitHub gives less than
+  triage permission in every repo it looked at, also where ngt does not
+  know the permission (an organization's single sign-on). It now counts
+  each as it is (#776). `:next`'s long error lines keep their margin,
+  `ngt doctor` with no cache names `ngt sync` too, an invalid TOML config
+  has no blank line before its hint, and `ngt ci` says to run again with
+  `--sync` while repos are not synced.
 - A `[changes] repos` name whose lookup failed (a 502, no network) was
   called "not found or not visible" (#775). ngt now says that it was not
   read and why, and that the next sync tries again. `ngt sync` says it too:

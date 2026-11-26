@@ -391,7 +391,7 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     if report.accounts.is_empty() {
         checks.push(Check::ok(
             "cache",
-            "no cached accounts yet; the first TUI start creates one",
+            "no cached accounts yet; `ngt` or `ngt sync` creates one",
         ));
     }
     for a in &report.accounts {

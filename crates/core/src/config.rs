@@ -815,9 +815,11 @@ fn with_theme(text: &str, set: ThemeSettings) -> std::result::Result<String, Str
 
 fn parse(text: &str) -> std::result::Result<Loaded, String> {
     let mut unknown_keys = Vec::new();
-    let de = toml::Deserializer::parse(text).map_err(|e| e.to_string())?;
-    let config: Config = serde_ignored::deserialize(de, |path| unknown_keys.push(path.to_string()))
-        .map_err(|e: toml::de::Error| e.to_string())?;
+    // The parser's text ends with a line break: the hint follows at once.
+    let said = |e: toml::de::Error| e.to_string().trim_end().to_owned();
+    let de = toml::Deserializer::parse(text).map_err(said)?;
+    let config: Config =
+        serde_ignored::deserialize(de, |path| unknown_keys.push(path.to_string())).map_err(said)?;
     // An alert this ngt does not know: a warning, as an unknown key is.
     let (_, unknown_alerts) = config.alerts.kinds();
     unknown_keys.extend(unknown_alerts.iter().map(|n| format!("alerts.on.{n}")));
@@ -894,6 +896,19 @@ mod tests {
         let loaded = parse("[alerts]\non = [\"review_requested\", \"pager\"]\n").unwrap();
         assert_eq!(loaded.config.alerts.kinds().0, [Kind::ReviewRequested]);
         assert_eq!(loaded.unknown_keys, ["alerts.on.pager"]);
+    }
+
+    /// #776: the parser's text ends with a line break, and the CLI put a
+    /// blank line between it and its hint.
+    #[test]
+    fn a_parse_error_ends_with_its_text() {
+        for text in ["[changes\nrepos = []\n", "[ui]\nkitty_keyboard = \"no\"\n"] {
+            let Err(said) = parse(text) else {
+                panic!("{text:?} parsed")
+            };
+            assert!(said.contains("line"), "{said:?}");
+            assert_eq!(said.trim_end(), said, "{text:?}");
+        }
     }
 
     #[test]

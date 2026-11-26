@@ -27,7 +27,7 @@ expression: "doctor_json(&sb, &out)"
     },
     {
       "id": "cache",
-      "message": "no cached accounts yet; the first TUI start creates one",
+      "message": "no cached accounts yet; `ngt` or `ngt sync` creates one",
       "status": "ok"
     }
   ],

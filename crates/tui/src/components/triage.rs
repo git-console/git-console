@@ -2809,15 +2809,43 @@ impl TriageTab {
                     out.push(super::form::loading("which repos you can triage", t));
                 }
                 _ => {
-                    out.push(says("No repo here that you can triage", &[]));
-                    let looked = q.repos.len();
-                    out.push(line(
-                        format!(
-                            "ngt looked at {}: GitHub gives you less than triage permission there.",
-                            count(looked as u64, "repo", "repos")
-                        ),
-                        t.muted,
+                    // What ngt knows of each repo, never more (#776): a
+                    // permission it did not read is not known.
+                    let known = q.repos.iter().filter_map(|r| r.permission.as_deref());
+                    let low = (known.clone())
+                        .filter(|p| !ngt_core::triage::can_triage(p))
+                        .count();
+                    let off = known.filter(|p| ngt_core::triage::can_triage(p)).count();
+                    let mut parts = Vec::new();
+                    if low > 0 {
+                        parts.push(format!(
+                            "{} less than triage permission",
+                            count(low as u64, "gives you", "give you")
+                        ));
+                    }
+                    if off > 0 {
+                        parts.push(format!(
+                            "{} no issues (archived, or issues off)",
+                            count(off as u64, "takes", "take")
+                        ));
+                    }
+                    if q.unknown_repos > 0 {
+                        parts.push(format!("{} not known", q.unknown_repos));
+                    }
+                    out.push(says(
+                        if q.unknown_repos > 0 {
+                            "No repo that ngt knows you can triage"
+                        } else {
+                            "No repo here that you can triage"
+                        },
+                        &[],
                     ));
+                    let looked = count(q.repos.len() as u64, "repo", "repos");
+                    let said = match parts.is_empty() {
+                        true => format!("ngt looked at {looked}."),
+                        false => format!("ngt looked at {looked}: {}.", parts.join(", ")),
+                    };
+                    out.push(line(said, t.muted));
                     out.push(Line::raw(""));
                     out.push(line(
                         "Add a repo you triage to config.toml:".into(),

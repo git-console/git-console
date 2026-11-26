@@ -42,8 +42,8 @@ Until the first release, build from source. You need
 [rustup](https://rustup.rs/) (it gets the Rust version that
 `rust-toolchain.toml` pins; open a new terminal after you install it),
 a C compiler (on macOS: `xcode-select --install`) and the
-[GitHub CLI](https://cli.github.com/). The first build takes about
-5 minutes.
+[GitHub CLI](https://cli.github.com/). The first build takes
+several minutes.
 
 ```sh
 git clone https://github.com/torbenlabs97/next-gen-tui && cd next-gen-tui

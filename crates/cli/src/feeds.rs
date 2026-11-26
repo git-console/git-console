@@ -1822,7 +1822,12 @@ pub async fn ci_board(out: OutputMode, src: &Source) -> Result<String> {
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
-    Ok(ci_board_human(&records, src.now_ms, &src.account))
+    Ok(ci_board_human(
+        &records,
+        src.now_ms,
+        &src.account,
+        src.synced,
+    ))
 }
 
 /// A check for people: `failing  name · workflow`.
@@ -1849,7 +1854,8 @@ fn check_human(c: &Value) -> String {
 }
 
 /// `ngt ci` for people: one line per row, the checks under each PR.
-fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
+/// `synced`: `--sync` ran, so another one now helps no more.
+fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -> String {
     let ago = |v: &Value| v.as_i64().map(|at| ngt_core::time::ago(now_ms, at));
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let mut lines = Vec::new();
@@ -1952,7 +1958,13 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str) -> String {
     }
     if n("unsynced_repos") > 0 {
         let repos = count(n("unsynced_repos"), "repo", "repos");
-        stale.push_str(&format!(" · {repos} not synced yet"));
+        // What helps (#776), unless it ran just now.
+        let next = if synced {
+            ""
+        } else {
+            " (run again with --sync)"
+        };
+        stale.push_str(&format!(" · {repos} not synced yet{next}"));
     }
     lines.push(format!(
         "{} of {} open PRs of mine fail, run or wait ({} not known) · {red} of {} default branches red ({} not known){stale} · my PRs {} · branches {} · from the cache · {account}",
@@ -2806,7 +2818,7 @@ mod tests {
             serde_json::json!({ "type": "pr", "repo": "o/r", "number": 8, "title": "Fix",
                 "ci": "expected", "checks": [], "checks_at_ms": NOW - HOUR }),
         ];
-        let out = ci_board_human(&records, NOW, "me@github.com");
+        let out = ci_board_human(&records, NOW, "me@github.com", false);
         assert!(
             out.starts_with("o/r#8  Fix  [waiting · checks read 1h ago]"),
             "{out}"
@@ -2835,7 +2847,7 @@ mod tests {
             serde_json::json!({ "type": "end", "count": 2 }),
         ];
         assert_eq!(
-            ci_board_human(&records, NOW, "me@github.com"),
+            ci_board_human(&records, NOW, "me@github.com", false),
             "o/r#8  Fix  [failing · checks read 1h ago]\n\
              \x20   failing  test (1) · pull\n\
              \x20   failing  test (2) · pull\n\
@@ -2857,9 +2869,12 @@ mod tests {
             serde_json::json!({ "type": "end", "count": 0 }),
         ];
         assert_eq!(
-            ci_board_human(&records, NOW, "me@github.com"),
-            "0 of 0 open PRs of mine fail, run or wait (0 not known) · 0 of 3 default branches red (0 not known) · 1 repo failed to sync · 2 repos not synced yet · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
+            ci_board_human(&records, NOW, "me@github.com", false),
+            "0 of 0 open PRs of mine fail, run or wait (0 not known) · 0 of 3 default branches red (0 not known) · 1 repo failed to sync · 2 repos not synced yet (run again with --sync) · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
         );
+        // #776: after a `--sync` another one is not the answer.
+        let after = ci_board_human(&records, NOW, "me@github.com", true);
+        assert!(after.contains(" · 2 repos not synced yet · "), "{after}");
     }
 
     /// NEX-311: an author GitHub gave no account for reads `(unknown)`,

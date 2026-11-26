@@ -1104,6 +1104,27 @@ fn a_blocked_view_still_says_its_own_failures() {
     assert!(!screen.contains("gh is not logged"), "{screen}");
 }
 
+/// #776: a long error of `:next` goes on under its margin, as its rows.
+#[test]
+fn a_long_next_error_keeps_its_margin() {
+    let mut h = Harness::new(IconSet::Unicode);
+    h.press(KeyCode::Char('Q'));
+    h.app.update(&Update::NextFailed {
+        problem: "review request times not read: github.com returned an error: review \
+                  requests answer is missing or has an invalid PR"
+            .into(),
+    });
+    let screen = h.screen(80, 24);
+    let rows: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
+    let first = rows
+        .iter()
+        .position(|l| l.contains("review request times"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    let next = rows[first + 1];
+    assert!(next.contains("invalid PR"), "{screen}");
+    assert!(next.starts_with(' '), "no margin\n{screen}");
+}
+
 /// NEX-52: error text can hold host text; bidi and invisible marks never
 /// reach the status line or the empty-list text.
 #[test]
@@ -50572,6 +50593,43 @@ mod triage_view {
             "{screen}"
         );
         insta::assert_snapshot!(screen);
+    }
+
+    /// #776: a whole sync can leave a repo's permission not known (an
+    /// organization's single sign-on; `triage_lost` in the GitHub client's
+    /// tests). The tab never says that GitHub gives less than triage there.
+    #[test]
+    fn a_permission_not_known_is_not_less_than_triage() {
+        let mut q = queue(&[]);
+        q.lanes.clear();
+        q.on_reporter.clear();
+        q.snoozed.clear();
+        for r in &mut q.repos {
+            r.permission = None;
+            r.triaged = false;
+        }
+        q.unknown_repos = q.repos.len();
+        let screen = open_with(Harness::new(IconSet::Unicode), q.clone()).screen(100, 16);
+        assert!(!screen.contains("less than triage"), "{screen}");
+        assert!(!screen.contains("you can triage\""), "{screen}");
+        assert!(
+            screen.contains("No repo that ngt knows you can triage"),
+            "{screen}"
+        );
+        let n = q.repos.len();
+        assert!(
+            screen.contains(&format!("ngt looked at {n} repo"))
+                && screen.contains(&format!("{n} not known.")),
+            "{screen}"
+        );
+        // One READ, the rest not known: each said as it is.
+        q.repos[0].permission = Some("READ".into());
+        q.unknown_repos = n - 1;
+        let screen = open_with(Harness::new(IconSet::Unicode), q).screen(100, 16);
+        assert!(
+            screen.contains("1 gives you less than triage permission"),
+            "{screen}"
+        );
     }
 
     /// `u` takes back the last decision: the one it replaced comes back.

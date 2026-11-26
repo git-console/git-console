@@ -35,7 +35,7 @@ use super::form;
 use super::landed::TITLE_CAP;
 use super::rows::{Gone, Kind, Places, Rows};
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
-use super::text::{clean, fit, width, wrap_line};
+use super::text::{clean, fit, width};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -2944,7 +2944,8 @@ impl Component for NextView {
         let head: Vec<Line<'static>> = pack(first.spans, cols)
             .iter()
             .chain(lines.iter())
-            .flat_map(|l| wrap_line(l, cols))
+            // A line that goes on keeps its margin (#776).
+            .flat_map(|l| super::text::wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =

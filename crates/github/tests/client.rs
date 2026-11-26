@@ -13842,6 +13842,48 @@ mod triage_lost {
 
     const DAY: i64 = 86_400_000;
 
+    /// #776: a sync can end whole while it knows no permission of a repo
+    /// (an organization's single sign-on, a node GitHub does not give).
+    /// The queue then counts it not known, never as less than triage.
+    #[tokio::test]
+    async fn a_whole_sync_can_leave_a_permission_not_known() {
+        // A repo the cache holds and the triage never read: cli/cli's
+        // answer is its answer.
+        const NEW: (u64, &str, &str) = (5, "R_new", "org/new");
+        for (name, cli) in [("sso", Cli::Sso), ("gone", Cli::Gone)] {
+            let b = Bench::new(&format!("unknown-{name}")).await;
+            b.cache
+                .record_repo(
+                    ngt_core::cache::RepoRecord {
+                        db_id: NEW.0,
+                        node_id: NEW.1.into(),
+                        full_name: NEW.2.into(),
+                        is_private: false,
+                    },
+                    clock(),
+                )
+                .await
+                .unwrap();
+            *b.cli.lock().unwrap() = cli;
+            b.sync(&[NEW.2]).await.unwrap();
+            let q = b
+                .cache
+                .triage_queue(ngt_core::cache::QueueAsk {
+                    repos: vec![NEW.0],
+                    unknown: 0,
+                    config: TriageConfig::default(),
+                    viewer: Some("torben".into()),
+                    now_ms: clock(),
+                })
+                .await
+                .unwrap();
+            let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+            assert!(synced.is_some(), "{name}: the tab synced");
+            assert_eq!((q.triaged(), q.unknown_repos), (0, 1), "{name}");
+            assert_eq!(q.repos[0].permission, None, "{name}");
+        }
+    }
+
     /// A repo of my world that the read says is READ only, archived or
     /// without issues is read, not unknown: its permission stays, and the
     /// queue hides its rows (review of #679).
