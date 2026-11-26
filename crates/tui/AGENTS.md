@@ -968,6 +968,15 @@ actionable.
   `thread_text_that_waits_moves_no_row_on_screen` plays keys in a view
   with a share of one byte and in one with no limit, and compares the
   screens: a new key that moves the diff goes into it.
+  One thread also wraps over frames, comment by comment (#744,
+  `text_step`): a thread near the screen takes `NEAR_SHARE` a frame
+  (`near_left`), the others `WRAP_SHARE`. A near thread shows the lines
+  that wrapped, then one more row (`Item::Text(k, len)`) that says the
+  rest wraps; a far one shows no text until it is whole. Each call to
+  `frame_at` in a test is a frame, with a new share: a test of the
+  partial row reads one screen per frame. A test that sets
+  `wrap_share` or `near_share` also sets `wrap_left` and `near_left`:
+  the first frame uses them.
 - Viewed marks that wait (NEX-297) live in the app's `WaitingMarks`, not
   in the diff view: a diff that left and comes back shows them. They are
   drawn per frame from that store, only at the head they were set on.

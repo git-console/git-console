@@ -61,7 +61,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::cache::{PrSummary, ThreadRecord};
+use ngt_core::cache::{CommentRecord, PrSummary, ThreadRecord};
 use ngt_core::diff::find::{self, Found, Mark};
 use ngt_core::diff::moves::Checked;
 use ngt_core::diff::order::Order;
@@ -633,7 +633,8 @@ enum Item {
     Row(usize),
     /// A review thread's own row, by its index into the view's threads.
     Thread(usize),
-    /// Line `k` of an unfolded thread's text.
+    /// Line `k` of an unfolded thread's text. While the rest of the text
+    /// wraps (#744), the row after the last line says so.
     Text(usize, usize),
     /// Before the first line of a block that moved (NEX-300), by that
     /// line's row: where it came from, or where it went.
@@ -814,6 +815,12 @@ const WRAP_ROWS: usize = 100;
 /// wrapped 17 MB in one frame of 235 ms.
 const WRAP_SHARE: usize = 64 * 1024;
 
+/// The comment text that the threads near the screen wrap in one frame,
+/// in bytes (#744): at least one comment of a thread with no text on the
+/// screen yet. A thread at GitHub's limit (50 comments of 65,536
+/// characters) took 54 ms in one frame; this share of it takes about 1 ms.
+const NEAR_SHARE: usize = 64 * 1024;
+
 /// The files pane's last chosen row (a file's path) for each of the newest
 /// `PRS_KEPT` PRs (NEX-246, NEX-298). The app owns it and shares it with
 /// each diff it opens: the diff of the same PR, opened again in the same
@@ -921,8 +928,44 @@ enum TextLine {
     Cut(String),
 }
 
-/// A thread's lines and the width they are wrapped to.
-type Wrapped = (usize, Rc<Vec<TextLine>>);
+/// A thread's lines as far as they wrapped (#744): one piece for each
+/// time it wrapped more, each the lines of one or more comments.
+#[derive(Debug, Clone, Default)]
+struct Lines {
+    pieces: Vec<Rc<[TextLine]>>,
+    /// The count of lines up to the end of each piece.
+    ends: Vec<usize>,
+    /// Every comment, and the note on comments not read, wrapped.
+    whole: bool,
+}
+
+impl Lines {
+    fn len(&self) -> usize {
+        self.ends.last().copied().unwrap_or(0)
+    }
+
+    fn get(&self, j: usize) -> Option<&TextLine> {
+        let p = self.ends.partition_point(|&end| end <= j);
+        let start = p.checked_sub(1).map_or(0, |q| self.ends[q]);
+        self.pieces.get(p)?.get(j - start)
+    }
+
+    /// The rows the lines take on screen: one more while the rest wraps.
+    fn rows(&self) -> usize {
+        self.len() + usize::from(!self.whole)
+    }
+}
+
+/// A thread's lines, the width they are wrapped to, and how far (#744).
+#[derive(Debug, Default)]
+struct Wrapped {
+    room: usize,
+    lines: Lines,
+    /// The next step of `text_step`.
+    next: usize,
+    /// It was near the screen: its lines show while the rest wraps.
+    shows: bool,
+}
 
 /// The rows on screen, in order: the layout's rows with each thread's row
 /// after its line, and an unfolded thread's text after its row.
@@ -934,9 +977,10 @@ struct Shown {
     /// The places in `items` of the hunk headers, in order.
     hunks: Vec<usize>,
     /// The text of each unfolded thread, by thread index.
-    texts: HashMap<usize, Rc<Vec<TextLine>>>,
-    /// Unfolded threads whose text is not wrapped yet (#657), by thread
-    /// index, in the rows' order: each shows its row and no text.
+    texts: HashMap<usize, Lines>,
+    /// Unfolded threads whose text is not all wrapped yet (#657), by
+    /// thread index, in the rows' order: each shows its row and no text,
+    /// or near the screen the lines that wrapped (#744).
     waiting: Vec<usize>,
     /// The width the threads' text wraps to.
     room: usize,
@@ -1126,6 +1170,10 @@ pub struct DiffView {
     wrap_left: Cell<usize>,
     /// What a frame may wrap: `WRAP_SHARE`.
     wrap_share: usize,
+    /// The same for the threads near the screen (#744): `near_share`
+    /// again after each frame, `NEAR_SHARE`.
+    near_left: Cell<usize>,
+    near_share: usize,
     /// Threads waited for their lines after the last frame: the next
     /// frame comes at once and wraps more.
     wrapping: Cell<bool>,
@@ -1310,6 +1358,8 @@ impl DiffView {
             wrapped: RefCell::default(),
             wrap_left: Cell::new(WRAP_SHARE),
             wrap_share: WRAP_SHARE,
+            near_left: Cell::new(NEAR_SHARE),
+            near_share: NEAR_SHARE,
             wrapping: Cell::new(false),
             after_row: HashMap::new(),
             on_lines: Vec::new(),
@@ -2089,7 +2139,8 @@ impl DiffView {
     /// on both sides; a file that only adds or only removes stays unified.
     ///
     /// #657: thread text wraps while this frame's share lasts, and the
-    /// text of thread `on_top` always; the other threads wait.
+    /// text of thread `on_top` always; the other threads wait. #744: the
+    /// text of a thread near the screen shows as far as it wrapped.
     fn build_shown(&self, cols: usize, on_top: Option<usize>) -> Shown {
         let split = self.splits(cols);
         let mut s = Shown {
@@ -2215,11 +2266,14 @@ impl DiffView {
                 if self.unfolded.contains(&th.node_id) {
                     // #657: past this frame's share of text, a thread
                     // waits for its lines (`wrap_near`).
-                    let Some(text) = self.lines_of(k, room, on_top == Some(k)) else {
+                    let (text, _) = self.lines_of(k, room, on_top == Some(k));
+                    if text.as_ref().is_none_or(|t| !t.whole) {
                         s.waiting.push(k);
+                    }
+                    let Some(text) = text else {
                         continue;
                     };
-                    s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
+                    s.items.extend((0..text.rows()).map(|j| Item::Text(k, j)));
                     s.texts.insert(k, text);
                 }
             }
@@ -2391,27 +2445,46 @@ impl DiffView {
         s
     }
 
-    /// Thread `k`'s lines at `room` cells (#657): the kept ones, else
-    /// wrapped now when they `must` show or while this frame's share of
-    /// text lasts. A comment counts 64 bytes more than its text, for the
-    /// lines it has with no text.
-    fn lines_of(&self, k: usize, room: usize, must: bool) -> Option<Rc<Vec<TextLine>>> {
+    /// Thread `k`'s lines at `room` cells (#657, #744): the kept ones, and
+    /// more comments while this frame's share of text lasts. A thread near
+    /// the screen (`must`) takes them from its own share, and at least one
+    /// comment when none of its text shows yet; its lines then show while
+    /// the rest wraps. The others show their lines only when all wrapped.
+    /// A comment counts 64 bytes more than its text, for the lines it has
+    /// with no text. Gives the lines that show, and whether more wrapped.
+    fn lines_of(&self, k: usize, room: usize, must: bool) -> (Option<Lines>, bool) {
         let th = &self.list[k];
         let mut wrapped = self.wrapped.borrow_mut();
-        if let Some((r, text)) = wrapped.get(&th.node_id)
-            && *r == room
-        {
-            return Some(Rc::clone(text));
+        if !wrapped.get(&th.node_id).is_some_and(|w| w.room == room) {
+            let w = Wrapped {
+                room,
+                ..Wrapped::default()
+            };
+            wrapped.insert(th.node_id.clone(), w);
         }
-        let left = self.wrap_left.get();
-        if left == 0 && !must {
-            return None;
+        let w = wrapped
+            .get_mut(&th.node_id)
+            .expect("the thread's lines were just put in");
+        let left = if must {
+            &self.near_left
+        } else {
+            &self.wrap_left
+        };
+        let (start, steps) = (w.next, steps(th));
+        let mut more = Vec::new();
+        while w.next < steps && (left.get() > 0 || (must && !w.shows && w.next == start)) {
+            let bytes = text_step(th, w.next, room, &mut more);
+            left.set(left.get().saturating_sub(bytes));
+            w.next += 1;
         }
-        let bytes: usize = th.comments.iter().map(|c| c.body.len() + 64).sum();
-        self.wrap_left.set(left.saturating_sub(bytes));
-        let text = Rc::new(thread_text(th, room));
-        wrapped.insert(th.node_id.clone(), (room, Rc::clone(&text)));
-        Some(text)
+        if !more.is_empty() {
+            w.lines.ends.push(w.lines.len() + more.len());
+            w.lines.pieces.push(more.into());
+        }
+        w.lines.whole = w.next == steps;
+        w.shows |= must;
+        let shown = (w.lines.whole || w.shows).then(|| w.lines.clone());
+        (shown, w.next > start)
     }
 
     /// #657: the text of every thread wraps in one frame only while it is
@@ -2419,12 +2492,15 @@ impl DiffView {
     /// at once: those on it, on the page under it and on the page over
     /// it, so a scroll or a page moves over true rows. The others wait
     /// with their row alone; each frame wraps its share of them, and they
-    /// show when all have their lines.
+    /// show when all have their lines. #744: a thread near the screen
+    /// with more text than `NEAR_SHARE` wraps it over frames, and shows
+    /// what wrapped.
     ///
     /// Text that comes in moves no row on the screen that it is not
     /// under. `keep` names the row that stays where it is; with none, or
     /// when it is not on screen, the first row from the top that is not a
     /// waiting thread's: that thread's text is above the row after it.
+    /// The text of a thread that shows in part comes under its last row.
     fn wrap_near(&self, keep: Option<Item>) {
         let page = self.page.get().max(1);
         let (kept, changed) = {
@@ -2434,9 +2510,16 @@ impl DiffView {
             }
             let n = s.items.len();
             let top = self.top.get().min(n.saturating_sub(1));
+            let unfolded = |k: usize| self.unfolded.contains(&self.list[k].node_id);
+            // A thread with no text on screen.
             let waits = |p: usize| match s.items[p] {
-                Item::Thread(k) if !s.texts.contains_key(&k) => {
-                    self.unfolded.contains(&self.list[k].node_id).then_some(k)
+                Item::Thread(k) if !s.texts.contains_key(&k) => unfolded(k).then_some(k),
+                _ => None,
+            };
+            // A thread whose text is not all on screen (#744).
+            let short = |p: usize| match s.items[p] {
+                Item::Thread(k) if s.texts.get(&k).is_none_or(|t| !t.whole) => {
+                    unfolded(k).then_some(k)
                 }
                 _ => None,
             };
@@ -2446,10 +2529,13 @@ impl DiffView {
                 .or_else(|| screen.clone().find(|&p| waits(p).is_none()));
             let from = kept.unwrap_or(top);
             let mut near = false;
-            let mut lines = |p: usize| match waits(p) {
+            // The rows the thread at `p` takes more than on screen now.
+            let mut lines = |p: usize| match short(p) {
                 Some(k) => {
-                    near = true;
-                    self.lines_of(k, s.room, true).map_or(0, |t| t.len())
+                    let had = s.texts.get(&k).map_or(0, Lines::rows);
+                    let now = self.lines_of(k, s.room, true).0.map_or(0, |t| t.rows());
+                    near |= now != had;
+                    now.saturating_sub(had)
                 }
                 None => 0,
             };
@@ -2469,7 +2555,7 @@ impl DiffView {
             let left = s
                 .waiting
                 .iter()
-                .filter(|&&k| self.lines_of(k, s.room, false).is_none())
+                .filter(|&&k| !self.lines_of(k, s.room, false).0.is_some_and(|t| t.whole))
                 .count();
             (kept.map(|p| (p - top, s.items[p])), near || left == 0)
         };
@@ -5822,6 +5908,7 @@ impl DiffView {
         // The next frame has its own share of thread text (#657), and
         // comes at once while threads wait.
         self.wrap_left.set(self.wrap_share);
+        self.near_left.set(self.near_share);
         self.wrapping.set(!shown.waiting.is_empty());
         let top = self.top.get();
         if rail_on {
@@ -5907,11 +5994,13 @@ impl DiffView {
                 Item::Text(k, j) => railed(
                     q,
                     t.muted,
-                    shown
-                        .texts
-                        .get(&k)
-                        .and_then(|t| t.get(j))
-                        .map_or_else(Line::default, |l| self.text_row(k, l, ctx, num_w)),
+                    match shown.texts.get(&k) {
+                        Some(text) => text.get(j).map_or_else(
+                            || wrapping_row(num_w, t),
+                            |l| self.text_row(k, l, ctx, num_w),
+                        ),
+                        None => Line::default(),
+                    },
                 ),
                 Item::Wrap(r, k) => railed(
                     q,
@@ -6921,44 +7010,23 @@ fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
     at
 }
 
-/// An unfolded thread's lines (NEX-205): for each comment who wrote it,
-/// then its text wrapped to `room`, cleaned. A comment GitHub hid says so,
-/// without its text. When ngt read fewer comments than the thread has, the
-/// last line says how many.
-fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
+/// Step `i` of an unfolded thread's lines (NEX-205, #744), put after
+/// `out`: who wrote comment `i`, then its text wrapped to `room`, cleaned;
+/// a comment GitHub hid says so, without its text. When ngt read fewer
+/// comments than the thread has, the last step adds a line that says how
+/// many. The steps `0..steps(th)` in order are the thread's lines. Gives
+/// the bytes it counts toward a frame's share: the comment's, and 64 for
+/// the lines it has with no text.
+fn text_step(th: &ThreadRecord, i: usize, room: usize, out: &mut Vec<TextLine>) -> usize {
     let room = room.max(10);
-    let mut out = Vec::new();
-    for (c, comment) in th.comments.iter().enumerate() {
-        if comment.minimized == Some(true) {
-            out.push(TextLine::Hidden(c));
-            continue;
-        }
-        out.push(TextLine::Author(c));
-        // NEX-243: code blocks that hold hidden characters say so.
-        let blocks = ngt_core::markdown::hidden_code(&comment.body);
-        let mut next = 0;
-        for (i, line) in comment.body.trim_end().lines().enumerate() {
-            while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
-                out.push(TextLine::Note(b.words(), b.suggestion));
-                next += 1;
-            }
-            let line = clean(line);
-            if line.trim().is_empty() {
-                out.push(TextLine::Body(String::new()));
-                continue;
-            }
-            let marked = blocks.iter().any(|b| b.on(i) > 0);
-            for (p, piece) in wrap(&line, room).into_iter().enumerate() {
-                out.push(if marked && p == 0 {
-                    TextLine::Marked(piece)
-                } else {
-                    TextLine::Body(piece)
-                });
-            }
-        }
+    let bytes = th.comments.get(i).map_or(0, |c| c.body.len()) + 64;
+    match th.comments.get(i) {
+        Some(comment) if comment.minimized == Some(true) => out.push(TextLine::Hidden(i)),
+        Some(comment) => comment_lines(comment, i, room, out),
+        None => {}
     }
     let read = th.comments.len() as u64;
-    if th.comments_total > read {
+    if i + 1 >= steps(th) && th.comments_total > read {
         // NEX-332: `o` opens the PR's files on GitHub, with the whole
         // thread. A versions diff, whose `o` opens a range, has no threads.
         // A thread reads its first comments (NEX-393).
@@ -6968,7 +7036,52 @@ fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
         );
         out.extend(wrap(&text, room).into_iter().map(TextLine::Cut));
     }
-    out
+    bytes
+}
+
+/// The steps of `text_step` for thread `th`: one per comment, at least one.
+fn steps(th: &ThreadRecord) -> usize {
+    th.comments.len().max(1)
+}
+
+/// Comment `c`'s lines: who wrote it, then its text wrapped to `room`.
+fn comment_lines(comment: &CommentRecord, c: usize, room: usize, out: &mut Vec<TextLine>) {
+    out.push(TextLine::Author(c));
+    // NEX-243: code blocks that hold hidden characters say so.
+    let blocks = ngt_core::markdown::hidden_code(&comment.body);
+    let mut next = 0;
+    for (i, line) in comment.body.trim_end().lines().enumerate() {
+        while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
+            out.push(TextLine::Note(b.words(), b.suggestion));
+            next += 1;
+        }
+        let line = clean(line);
+        if line.trim().is_empty() {
+            out.push(TextLine::Body(String::new()));
+            continue;
+        }
+        let marked = blocks.iter().any(|b| b.on(i) > 0);
+        for (p, piece) in wrap(&line, room).into_iter().enumerate() {
+            out.push(if marked && p == 0 {
+                TextLine::Marked(piece)
+            } else {
+                TextLine::Body(piece)
+            });
+        }
+    }
+}
+
+/// The row under a thread's lines while the rest of them wraps (#744),
+/// in the words of a file that is read (`status::reading`).
+fn wrapping_row(num_w: usize, t: &crate::theme::Theme) -> Line<'static> {
+    let indent = " ".repeat(text_indent(num_w) + 2);
+    Line::styled(
+        format!(
+            "{indent}Wrapping the rest of this thread{}",
+            t.icons.ellipsis
+        ),
+        t.muted,
+    )
 }
 
 impl Component for DiffView {
@@ -8104,6 +8217,12 @@ impl Component for DiffView {
 mod tests {
     use super::*;
     use ngt_core::config::IconSet;
+
+    impl Lines {
+        fn to_vec(&self) -> Vec<TextLine> {
+            self.pieces.iter().flat_map(|p| p.iter().cloned()).collect()
+        }
+    }
     use ngt_core::diff::{FileStatus, PrDiff};
     use ngt_proto::{Host, PrRef, PrState};
 
@@ -11134,5 +11253,286 @@ mod tests {
             frame_at(&lazy, 90, 20, 0, IconSet::Unicode),
             frame_at(&whole, 90, 20, 0, IconSet::Unicode)
         );
+    }
+
+    /// The thread's lines as `thread_text` built them in one go before
+    /// #744: the steps of a build over frames, joined, must be the same.
+    fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
+        let room = room.max(10);
+        let mut out = Vec::new();
+        for (c, comment) in th.comments.iter().enumerate() {
+            if comment.minimized == Some(true) {
+                out.push(TextLine::Hidden(c));
+                continue;
+            }
+            out.push(TextLine::Author(c));
+            // NEX-243: code blocks that hold hidden characters say so.
+            let blocks = ngt_core::markdown::hidden_code(&comment.body);
+            let mut next = 0;
+            for (i, line) in comment.body.trim_end().lines().enumerate() {
+                while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
+                    out.push(TextLine::Note(b.words(), b.suggestion));
+                    next += 1;
+                }
+                let line = clean(line);
+                if line.trim().is_empty() {
+                    out.push(TextLine::Body(String::new()));
+                    continue;
+                }
+                let marked = blocks.iter().any(|b| b.on(i) > 0);
+                for (p, piece) in wrap(&line, room).into_iter().enumerate() {
+                    out.push(if marked && p == 0 {
+                        TextLine::Marked(piece)
+                    } else {
+                        TextLine::Body(piece)
+                    });
+                }
+            }
+        }
+        let read = th.comments.len() as u64;
+        if th.comments_total > read {
+            // NEX-332: `o` opens the PR's files on GitHub, with the whole
+            // thread. A versions diff, whose `o` opens a range, has no threads.
+            // A thread reads its first comments (NEX-393).
+            let text = format!(
+                "the first {read} of {} comments · {} opens the PR on GitHub",
+                th.comments_total, KEYS[BROWSE].hint
+            );
+            out.extend(wrap(&text, room).into_iter().map(TextLine::Cut));
+        }
+        out
+    }
+
+    /// A view of `threads` on a file of 30 added lines (rows: 0 the
+    /// header, 1 the hunk's head, 1 + n line n), where a frame wraps
+    /// `near` bytes of thread text near the screen and `far` bytes of the
+    /// rest.
+    fn wrap_view(threads: &[ThreadRecord], far: usize, near: usize) -> DiffView {
+        let lines: String = (1..=30).map(|n| format!("\n+line {n}")).collect();
+        let mut v = DiffView::new(pr(), threads);
+        v.wrap_share = far;
+        v.near_share = near;
+        v.wrap_left.set(far);
+        v.near_left.set(near);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("a.rs", &format!("@@ -0,0 +1,30 @@{lines}"))],
+                files_total: 1,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        v
+    }
+
+    /// A thread on line 5 of `n` comments of five rows each at 80 columns.
+    fn comments(n: usize) -> ThreadRecord {
+        let texts: Vec<String> = (0..n)
+            .map(|c| format!("Comment {c} starts here.\n{}", "word ".repeat(30)))
+            .collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        thread_on("T1", "a.rs", Some(5), false, &texts)
+    }
+
+    /// One frame at 80x20: its rows without the overview rail, which
+    /// shows the rows known so far.
+    fn wrap_screen(v: &DiffView) -> Vec<String> {
+        frame_at(v, 80, 20, 0, IconSet::Unicode)
+            .into_iter()
+            .map(|row| row.chars().take(79).collect())
+            .collect()
+    }
+
+    /// #744: a thread's lines built step by step, a share in each frame,
+    /// are the lines `thread_text` built at once: for hostile text, long
+    /// and short comments, one GitHub hid, code blocks with hidden
+    /// characters, a thread with comments not read and one with none, at
+    /// many widths and shares.
+    #[test]
+    fn lines_wrapped_over_frames_are_the_thread_text() {
+        let long = format!(
+            "{}\n\n{}",
+            "A long line of prose für Größe, a naïve one. ".repeat(60),
+            "x".repeat(500)
+        );
+        let hidden = "Look:\n```rust\nlet a\u{202e} = 1;\nlet b = 2;\n```\n```suggestion\nlet c\u{200b} = 3;\n```\nAfter.";
+        let mut texts: Vec<&str> = crate::components::text::HOSTILE.to_vec();
+        texts.extend([long.as_str(), "short", hidden, "", "\n\n", "the end"]);
+        let mut th = thread_on("T", "a.rs", Some(1), false, &texts);
+        th.comments[3].minimized = Some(true);
+        let n = th.comments.len();
+        let mut threads = vec![thread_on("T0", "a.rs", Some(1), false, &[])];
+        for total in [n as u64, n as u64 + 7] {
+            th.comments_total = total;
+            threads.push(th.clone());
+        }
+        threads[0].comments_total = 2;
+        for th in &threads {
+            for room in [0, 12, 40, 80, 190] {
+                let want = thread_text(th, room);
+                for share in [1, 300, 5_000, usize::MAX] {
+                    for must in [true, false] {
+                        let v = DiffView::new(pr(), std::slice::from_ref(th));
+                        v.wrap_left.set(share);
+                        v.near_left.set(share);
+                        let mut frames = 0;
+                        let lines = loop {
+                            if let (Some(l), _) = v.lines_of(0, room, must)
+                                && l.whole
+                            {
+                                break l;
+                            }
+                            v.wrap_left.set(share);
+                            v.near_left.set(share);
+                            frames += 1;
+                            assert!(frames < 1_000, "it never ends");
+                        };
+                        let got: Vec<TextLine> = (0..lines.len())
+                            .filter_map(|j| lines.get(j).cloned())
+                            .collect();
+                        assert_eq!(got, want, "{} at {room}, {share}", th.node_id);
+                        assert_eq!(lines.get(lines.len()), None);
+                        if share == 1 {
+                            assert_eq!(frames + 1, n.max(1).min(th.comments.len().max(1)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// #744: a long thread unfolded near the screen shows the comments
+    /// that wrapped in the frame's share, and under them one row that says
+    /// the rest wraps. The rows above the thread stay on their lines;
+    /// those under it move down as the text comes. When all of it came,
+    /// the screen is that of a view that wrapped it at once.
+    #[test]
+    fn a_long_thread_wraps_over_frames_under_its_row() {
+        let th = comments(6);
+        let mut lazy = wrap_view(std::slice::from_ref(&th), 0, 1);
+        let mut whole = wrap_view(&[th], usize::MAX, usize::MAX);
+        assert_eq!(wrap_screen(&lazy), wrap_screen(&whole));
+        press(&mut lazy, KeyCode::Enter);
+        press(&mut whole, KeyCode::Enter);
+        let (shown, all) = (wrap_screen(&lazy), wrap_screen(&whole));
+        let at = |rows: &[String], text: &str| rows.iter().position(|r| r.contains(text));
+        // The first comment, then the row that says the rest wraps.
+        let first = at(&shown, "Comment 0 starts here").expect("the first comment shows");
+        let wrapping = at(&shown, "Wrapping").expect("the rest wraps");
+        assert_eq!(
+            shown[wrapping].trim_end(),
+            "▌           Wrapping the rest of this thread⋯"
+        );
+        assert_eq!(at(&shown, "Comment 1 starts"), None);
+        assert_eq!(at(&all, "Wrapping"), None);
+        // Each frame: the rows above the thread's text stay; the row
+        // that says it wraps, and line 6 under it, move down.
+        let above = first - 1;
+        assert_eq!(shown[..above], all[..above]);
+        let mut under = wrapping;
+        let mut frames = 0;
+        loop {
+            let shown = wrap_screen(&lazy);
+            assert_eq!(shown[..above], all[..above], "frame {frames}");
+            let next = at(&shown, "Wrapping")
+                .or_else(|| at(&shown, "line 6"))
+                .unwrap_or(20);
+            assert!(next >= under, "the rows under it went up at frame {frames}");
+            under = next;
+            frames += 1;
+            if !lazy.wrapping.get() {
+                break;
+            }
+            assert!(frames < 50, "the text never ends wrapping");
+        }
+        assert_eq!(frames, 5, "a comment a frame");
+        assert!(under > wrapping, "the rows under it moved down");
+        assert_eq!(lazy.shown().items, whole.shown().items);
+        assert_eq!(wrap_screen(&lazy), wrap_screen(&whole));
+    }
+
+    /// #744: while a thread's text wraps, a row on top stays on top: in
+    /// the thread's text, and on a line under the thread whose text comes
+    /// in over it.
+    #[test]
+    fn a_row_on_top_stays_while_a_thread_wraps() {
+        let on_top = |v: &DiffView| v.shown().items[v.top.get()];
+        // A line of the thread's text on top: the comments come under it.
+        let mut v = wrap_view(&[comments(40)], 0, 1);
+        wrap_screen(&v);
+        press(&mut v, KeyCode::Enter);
+        while on_top(&v) != Item::Text(0, 2) {
+            press(&mut v, KeyCode::Char('j'));
+            assert!(v.top.get() < 20, "the text never comes on top");
+        }
+        let first = wrap_screen(&v);
+        assert!(v.wrapping.get(), "it still wraps");
+        let mut frames = 0;
+        while v.wrapping.get() {
+            assert_eq!(on_top(&v), Item::Text(0, 2));
+            assert_eq!(wrap_screen(&v)[..3], first[..3], "frame {frames}");
+            frames += 1;
+        }
+        assert!(frames > 20, "{frames}");
+        // Line 6 on top, under the thread whose text is still to come
+        // over it: no row on screen moves.
+        let mut v = wrap_view(&[comments(40)], 1, 1);
+        wrap_screen(&v);
+        press(&mut v, KeyCode::Enter);
+        let at = v.shown().items.iter().position(|it| *it == Item::Row(7));
+        v.top.set(at.expect("line 6 shows"));
+        let first = wrap_screen(&v);
+        assert!(v.wrapping.get(), "it still wraps");
+        let mut frames = 0;
+        while v.wrapping.get() {
+            assert_eq!(on_top(&v), Item::Row(7));
+            assert_eq!(wrap_screen(&v), first, "frame {frames}");
+            frames += 1;
+            assert!(frames < 100, "the text never ends wrapping");
+        }
+        assert!(frames > 20, "{frames}");
+        assert_eq!(on_top(&v), Item::Row(7));
+    }
+
+    /// #744: `/` searches the comments' text, not the rows that wrapped:
+    /// a word in a thread's last comment is a match while the thread
+    /// still wraps, never "no match", and it shows once all came.
+    #[test]
+    fn a_search_finds_a_word_in_a_thread_that_still_wraps() {
+        let texts: Vec<String> = (0..6)
+            .map(|c| format!("Comment {c}.\n{}", "word ".repeat(30)))
+            .chain(["The last one says zebra.".to_owned()])
+            .collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let mut v = search_view(&[thread_on("T1", "lock.rs", Some(1), false, &texts)]);
+        (v.wrap_share, v.near_share) = (0, 1);
+        v.wrap_left.set(0);
+        v.near_left.set(1);
+        search_for(&mut v, "zebra");
+        let screen = |v: &DiffView| frame_at(v, 100, 60, 0, IconSet::Unicode).join("\n");
+        let shown = screen(&v);
+        assert!(shown.contains("/zebra (1 match in "), "{shown}");
+        assert!(
+            shown.contains("Wrapping the rest of this thread"),
+            "{shown}"
+        );
+        assert!(!shown.contains("says zebra"), "{shown}");
+        let mut frames = 0;
+        while v.wrapping.get() {
+            let shown = screen(&v);
+            assert!(
+                shown.contains("/zebra (1 match in "),
+                "frame {frames}: {shown}"
+            );
+            frames += 1;
+            assert!(frames < 50, "the text never ends wrapping");
+        }
+        let shown = screen(&v);
+        assert!(shown.contains("The last one says zebra."), "{shown}");
+        assert!(!shown.contains("Wrapping"), "{shown}");
     }
 }

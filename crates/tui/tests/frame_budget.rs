@@ -1586,6 +1586,103 @@ fn the_first_b_on_long_thread_text_repaints_within_budget() {
     within_budget("diff with long thread text: a new width", widths);
 }
 
+/// #744: one thread at GitHub's limit: 50 comments of 65 KB of prose with
+/// some accents (3.2 MB). Its text wraps over several frames, comment by
+/// comment. In a fresh view, `b` with the thread on screen and the frames
+/// after it; in another, Enter on the thread, then the keys that page
+/// through its text to its end, with the frames that wrap the rest
+/// between them. Each fits one frame. Before, `b` or Enter wrapped all
+/// of it in one frame: 60 ms.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_thread_at_the_limit_unfolds_within_budget() {
+    let _serial = serial();
+    let words = "The refresh needs a lock für Größe, and a naïve retry does not help. ";
+    let paragraph = format!("\n\n{}", words.repeat(13));
+    let mut more = String::new();
+    while more.len() + paragraph.len() < 65_536 - 200 {
+        more.push_str(&paragraph);
+    }
+    assert!((64_000..65_336).contains(&more.len()), "{}", more.len());
+    let diff = every_thread_diff();
+    // A frame that is due now: the view asks for it while text waits.
+    let due = |app: &ngt_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
+    let screen = |app: &ngt_tui::app::App| {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        t.draw(|f| app.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    // The diff with the thread chosen, on screen.
+    let open = || {
+        let (mut app, mut term) = queue::app_with_one_long_thread(&more);
+        app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+        app.update(&ngt_core::session::Update::Diff {
+            id: queue::pr(0).id,
+            diff: std::sync::Arc::clone(&diff),
+            current: true,
+        });
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        assert!(!due(&app), "nothing waits before the key");
+        (app, term)
+    };
+    let timed = |app: &mut ngt_tui::app::App, term: &mut queue::Sink, key: KeyCode| {
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(key));
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        start.elapsed()
+    };
+    let (mut frames, mut pages) = (Vec::new(), Vec::new());
+    let ((app, _term), [b, enter]) = timed_in_fresh_views(|| {
+        let b = {
+            let (mut app, mut term) = open();
+            let b = timed(&mut app, &mut term, KeyCode::Char('b'));
+            let mut n = 0;
+            while due(&app) {
+                let start = Instant::now();
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                frames.push(start.elapsed());
+                n += 1;
+                assert!(n < 1_000, "the text never ends wrapping");
+            }
+            b
+        };
+        let (mut app, mut term) = open();
+        let enter = timed(&mut app, &mut term, KeyCode::Enter);
+        // Page to the line under the thread; a frame that is due comes
+        // between two keys.
+        let (mut last, mut n) = (false, 0);
+        loop {
+            pages.push(timed(&mut app, &mut term, KeyCode::PageDown));
+            if due(&app) {
+                let start = Instant::now();
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                frames.push(start.elapsed());
+            } else {
+                let shown = screen(&app);
+                last |= shown.contains("Comment 49 on thread 0");
+                if shown.contains("value_11 = compute") {
+                    break;
+                }
+            }
+            n += 1;
+            assert!(n < 2_000, "the thread's end never comes");
+        }
+        assert!(last, "the last comment showed");
+        ((app, term), [b, enter])
+    });
+    assert!(!due(&app), "all of the text wrapped");
+    eprintln!(
+        "thread at the limit: {} frames while it wrapped, {} pages",
+        frames.len(),
+        pages.len()
+    );
+    within_budget("thread at the limit: b", b);
+    within_budget("thread at the limit: Enter", enter);
+    within_budget("thread at the limit: a frame while it wraps", frames);
+    within_budget("thread at the limit: a page through it", pages);
+}
+
 /// NEX-109: a 20,000-line diff (100 files of 100 changed line pairs,
 /// about 640 KB, a size GitHub's `pulls/{n}/files` returns) arrives, then
 /// a key: both fit one frame. Building its rows takes longer than a frame,

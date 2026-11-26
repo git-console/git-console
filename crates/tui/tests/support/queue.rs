@@ -379,6 +379,16 @@ pub fn app_with_every_thread_longer(more: &str) -> (App, Sink) {
     (app, term)
 }
 
+/// The PR view with one thread of 50 comments, each with `more` after
+/// its text (#744): one thread at GitHub's limit, which the diff wraps
+/// over several frames.
+#[allow(dead_code)]
+pub fn app_with_one_long_thread(more: &str) -> (App, Sink) {
+    let (app, mut term) = every_thread_of(1, "A body.", None, None, more);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
+}
+
 fn every_thread_of(
     count: u64,
     body: &str,

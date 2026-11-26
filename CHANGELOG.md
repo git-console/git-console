@@ -1521,6 +1521,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A long review thread in the diff wraps over several frames, comment by
+  comment (#744): Enter or `b` on a thread at GitHub's limit (50
+  comments of 65 KB) took 55 ms in one frame. Now the comments that
+  wrapped show at once, with the row `Wrapping the rest of this thread…`
+  under them, and the next frames add the rest. The rows under the
+  thread move down as its text comes; the rows over it stay.
 - Text with Latin letters such as `é`, `ß` or `ñ` is measured and
   wrapped nearly as fast as plain ASCII (#744): a 65 KB comment of prose
   with some accents wrapped in 1.8 ms, now 0.7 ms; a review thread at
