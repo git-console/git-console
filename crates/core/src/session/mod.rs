@@ -3322,7 +3322,7 @@ struct Session<P> {
     seen: files::StateFiles,
     /// Answers that wait for a state file's read, and the cache they are
     /// of (#788): `answer_later`.
-    later: tokio::task::JoinSet<(Option<PathBuf>, Vec<Update>)>,
+    later: std::collections::VecDeque<Later>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
@@ -5584,7 +5584,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     fn seen_entry(
         &self,
         id: &PrId,
-    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + 'static {
+    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + Sync + 'static {
         self.seen_entry_of(id.to_string())
     }
 
@@ -5593,7 +5593,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     fn seen_entry_of(
         &self,
         key: String,
-    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + 'static {
+    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + Sync + 'static {
         let read = self.seen_file().map(|path| {
             self.seen
                 .read(move || crate::seen::load(&path).remove(&key).unwrap_or_default())
@@ -5602,14 +5602,18 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Send what `read` answers, once it does, without holding the loop
-    /// (#788): reads of state files that wait for saves before them. Not
-    /// sent if the account on screen changed meanwhile.
-    fn answer_later(&mut self, read: impl Future<Output = Vec<Update>> + Send + 'static) {
+    /// (#788): reads of state files that wait for saves before them. The
+    /// answers go in the order they were asked for, so an older `:next`
+    /// never comes after a newer one. Not sent if the account on screen
+    /// changed meanwhile. The answer runs in the loop: a panic in it ends
+    /// the session, so it must not panic.
+    fn answer_later(&mut self, read: impl Future<Output = Vec<Update>> + Send + Sync + 'static) {
         let path = self
             .shown
             .as_ref()
             .map(|(cache, _)| cache.path().to_owned());
-        self.later.spawn(async move { (path, read.await) });
+        self.later
+            .push_back(Box::pin(async move { (path, read.await) }));
     }
 
     /// A diff's seen hunks into the local state (NEX-258), off the loop.
@@ -5689,10 +5693,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                 // The view keeps what it showed, and says why it did not
                 // change (NEX-126). A read error is not a sync's problem:
                 // the next good read shows the stored ones again.
-                self.send(Update::NextFailed {
-                    problem: e.to_string(),
-                })
-                .await;
+                // After any `:next` still waiting for its read (#806).
+                let problem = e.to_string();
+                self.answer_later(async move { vec![Update::NextFailed { problem }] });
                 return false;
             }
         };
@@ -5735,14 +5738,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             None => Default::default(),
         };
         let (mut shown, woken) = crate::next::split(queue, &snoozes);
-        // "Since you looked" (NEX-261): the heads of the diffs opened.
-        if let Some(p) = self.seen_file() {
-            let seen = self.seen.read(move || crate::seen::load(&p)).await;
-            crate::next::looked_at(
-                shown.queue.rows.iter_mut().chain(shown.snoozed.iter_mut()),
-                &seen,
-            );
-        }
+        // "Since you looked" (NEX-261): the heads of the diffs opened. The
+        // read waits for the seen file's saves before it; the loop does
+        // not (#806). The queue is sent once it is there.
+        let seen = (self.seen_file()).map(|p| self.seen.read(move || crate::seen::load(&p)));
         if !woken.is_empty()
             && let Some(p) = path
         {
@@ -5768,7 +5767,6 @@ impl<P: Provider + Send + Sync> Session<P> {
             let new = self.alert_seen.new_prs(now_set, &complete);
             self.alert(new, Some(&shown)).await;
         }
-        let shown = std::sync::Arc::new(shown);
         // This session's own sync problem first; a stored search failure
         // with the same text is the same one.
         let mut problems: Vec<String> = self.next_problem.iter().cloned().collect();
@@ -5778,12 +5776,20 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         problems.extend(self.snooze_problem.clone());
-        self.send(Update::Next {
-            shown,
-            syncing,
-            problem: (!problems.is_empty()).then(|| problems.join("; ")),
-        })
-        .await;
+        let problem = (!problems.is_empty()).then(|| problems.join("; "));
+        self.answer_later(async move {
+            if let Some(seen) = seen {
+                crate::next::looked_at(
+                    shown.queue.rows.iter_mut().chain(shown.snoozed.iter_mut()),
+                    &seen.await,
+                );
+            }
+            vec![Update::Next {
+                shown: std::sync::Arc::new(shown),
+                syncing,
+                problem,
+            }]
+        });
         stale
     }
 
@@ -8350,6 +8356,10 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 }
 
+/// An answer that waits for a state file's read (`answer_later`), and
+/// the cache it is of.
+type Later = Pin<Box<dyn Future<Output = (Option<PathBuf>, Vec<Update>)> + Send + Sync>>;
+
 /// Run a session until the front-end closes its command channel.
 ///
 /// `preload` is the last session's account and cache, if known: it paints
@@ -8508,7 +8518,7 @@ async fn run_loop<P, C, F>(
         choices,
         looks,
         seen,
-        later: tokio::task::JoinSet::new(),
+        later: std::collections::VecDeque::new(),
     };
     if let Some((cache, label)) = s.shown.clone()
         && (!s
@@ -9938,22 +9948,18 @@ async fn run_loop<P, C, F>(
                     _ => unreachable!("only diff searches run here"),
                 }
             },
-            Some(later) = s.later.join_next(), if !s.later.is_empty() => {
+            (path, updates) = async { s.later.front_mut().expect("guarded").await }, if !s.later.is_empty() => {
+                s.later.pop_front();
                 refresh_due = false;
-                match later {
-                    // Of an account no longer on screen: nothing.
-                    Ok((path, _)) if path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path()) => true,
-                    Ok((_, updates)) => {
-                        let mut alive = true;
-                        for u in updates {
-                            alive = alive && s.send(u).await;
-                        }
-                        alive
+                // Of an account no longer on screen: nothing.
+                if path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path()) {
+                    true
+                } else {
+                    let mut alive = true;
+                    for u in updates {
+                        alive = alive && s.send(u).await;
                     }
-                    Err(e) => {
-                        tracing::warn!("a state file's read stopped: {e}");
-                        true
-                    }
+                    alive
                 }
             },
             next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {

@@ -2380,6 +2380,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next` no longer holds the session while the seen file is saved
+  (#806): a PR opened or a search asked for after `:next` comes at once,
+  and `:next` shows when the save before it is done.
 - A PR that an issue links (an issue's closing PR, `:next`'s "open PRs
   link issue") now shows its CI when ngt checked that PR's head before
   (#766). The links store the head (schema step 94), so an older approval

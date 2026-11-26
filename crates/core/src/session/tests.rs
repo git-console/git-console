@@ -5119,6 +5119,36 @@ async fn a_visit_of_another_account_is_dropped() {
     .await;
 }
 
+/// #806: `:next` reads the seen file after the saves before it, and the
+/// loop does not wait for that read: a held save holds no other command.
+#[tokio::test(start_paused = true)]
+async fn next_never_holds_the_loop_for_the_seen_file() {
+    fresh_clock();
+    let state_dir = Dir::new("next-slow-seen-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, _dir) = open_session("next-slow-seen").await;
+    let lock = hold_saves(&crate::seen::file(&state_dir.0, &owner().account));
+    run.send(Command::LeftPr {
+        id: pr_id(1),
+        data_ms: 1,
+        head: Some("abc".into()),
+    })
+    .await;
+    run.send(Command::Next { sync: false }).await;
+    run.send(Command::Find(target("org/app", 1))).await;
+    let from = run.seen.len();
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    assert!(
+        !run.seen[from..]
+            .iter()
+            .any(|u| matches!(u, Update::Next { .. })),
+        "the queue waits for the read"
+    );
+    drop(lock);
+    run.until(|u| matches!(u, Update::Next { .. })).await;
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// Holds `file`'s write lock, as another ngt that saves it, until dropped:
 /// a save of it waits.
 fn hold_saves(file: &std::path::Path) -> std::fs::File {
@@ -8674,6 +8704,92 @@ mod diffs {
             Some(HEAD.to_owned()),
             "then this one"
         );
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// #806: `:next`'s looked heads are the ones saved before `:next`
+    /// was asked for, never one saved after it, even when its read waits
+    /// for a save and for another answer ahead of it.
+    #[tokio::test(start_paused = true)]
+    async fn next_shows_the_head_looked_at_before_it_was_asked() {
+        fresh_clock();
+        let state_dir = Dir::new("next-looked-order-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, state, dir) = open_session("next-looked-order").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        let next = async |run: &mut Run| loop {
+            let Update::Next { shown, syncing, .. } =
+                run.until(|u| matches!(u, Update::Next { .. })).await
+            else {
+                unreachable!()
+            };
+            if !syncing && !shown.queue.rows.is_empty() {
+                break shown;
+            }
+        };
+        run.send(Command::Next { sync: false }).await;
+        next(&mut run).await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let shown_diff = async |run: &mut Run, head: &str| {
+            cache
+                .record_pr_detail(clock(), with_head(head))
+                .await
+                .unwrap();
+            cache
+                .record_pr_diff(pr_id(1), clock(), diff(head))
+                .await
+                .unwrap();
+            run.send(Command::OpenDiff(pr_id(1))).await;
+            run.until(|u| got(u).is_some_and(|(h, _)| h == head)).await;
+        };
+        // The diff shown before `:next`: its head is the one looked at.
+        let old = "1".repeat(40);
+        shown_diff(&mut run, &old).await;
+        let file = crate::seen::file(&state_dir.0, &owner().account);
+        saved(|| {
+            crate::seen::load(&file)
+                .get(&pr_id(1).to_string())
+                .and_then(|e| e.looked.as_ref())
+                .is_some_and(|l| l.head == old)
+        })
+        .await;
+        // Another ngt holds the seen file: the visit's save and its read
+        // wait, and `:next` waits behind that answer.
+        let lock = hold_saves(&file);
+        run.send(Command::LeftPr {
+            id: pr_id(1),
+            data_ms: 1,
+            head: None,
+        })
+        .await;
+        run.send(Command::Open(pr_id(1))).await;
+        let from = run.seen.len();
+        run.send(Command::Next { sync: false }).await;
+        // A new head shown after `:next` was asked for.
+        shown_diff(&mut run, HEAD).await;
+        drop(lock);
+        // The first `:next` after the ask is its answer; one after a sync
+        // that ends later may show the new head, rightly.
+        if !run.seen[from..]
+            .iter()
+            .any(|u| matches!(u, Update::Next { .. }))
+        {
+            run.until(|u| matches!(u, Update::Next { .. })).await;
+        }
+        let Some(Update::Next { shown, .. }) = run.seen[from..]
+            .iter()
+            .find(|u| matches!(u, Update::Next { .. }))
+        else {
+            unreachable!()
+        };
+        let looked = shown
+            .queue
+            .rows
+            .iter()
+            .find(|r| r.pr.id == pr_id(1))
+            .and_then(|r| r.looked.clone())
+            .map(|l| l.head);
+        assert_eq!(looked, Some(old), "the head looked at before `:next`");
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
 

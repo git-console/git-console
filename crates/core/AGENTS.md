@@ -154,7 +154,8 @@ actionable.
   Never await a save in the loop: one takes 9 to 17 ms at the median,
   and 0.7 s, up to 2.3 s, on a busy disk (report 75). Read such a file
   through the same queue, so the read comes after the saves, and send
-  the answer with `answer_later`. A test waits for a save with
+  the answer with `answer_later`: answers go in the order asked for
+  (`:next` too, #806). A test waits for a save with
   `saved(..)`, or ends the session (`Run::quit`): an answer to a later
   command proves nothing.
   Two processes lose them too: read, change and write a state file only

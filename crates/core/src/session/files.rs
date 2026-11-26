@@ -54,10 +54,10 @@ impl StateFiles {
 
     /// Read after the saves before it. The read is in the queue when this
     /// returns; the future only waits for it.
-    pub(super) fn read<T: Default + Send + 'static>(
+    pub(super) fn read<T: Default + Send + Sync + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
-    ) -> impl Future<Output = T> + Send + 'static {
+    ) -> impl Future<Output = T> + Send + Sync + 'static {
         let (reply, answer) = oneshot::channel();
         let _ = self.jobs.send(Box::new(move || {
             let _ = reply.send(job());
