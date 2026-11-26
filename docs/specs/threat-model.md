@@ -101,6 +101,20 @@ Controls:
   `Error::Usage`, whose words are the command's own.
 - Error lines in the log use `Error::log_text`, which keeps only the
   host and the HTTP status of a host error (`crates/core/src/error.rs`).
+- GitHub's notices of API changes (the `Deprecation`, `Sunset` and
+  `Warning` headers, and GraphQL `extensions.warnings` and `warnings`)
+  are the one host text the log holds (NEX-277, `crates/github/src/notices.rs`).
+  They are GitHub's words about its API, not repo content. Each is
+  cleaned and cut as other host text (`host_text`, 200 characters). No
+  ID is logged: a warning's `data` is left out, the IDs it names become
+  `<id>` in the message (GitHub's ID-migration warning names the legacy
+  ID of a repo there), and so does any other token that reads as an ID
+  (12 or more base64 characters with a letter and a digit). Each
+  distinct notice is logged once a run for each host, and a run logs at
+  most 32. They never reach the screen or the JSON output. Tests
+  `each_notice_is_logged_once_a_run`,
+  `id_migration_warnings_are_one_notice_with_no_id`,
+  `a_notice_logs_no_id`.
   A request's log line holds its method, host, status and time
   (`Client::send_raw`). Test
   `a_host_error_reaches_the_terminal_but_not_the_log`.

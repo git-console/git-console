@@ -624,6 +624,7 @@ impl Client {
             "{what}"
         );
         let headers = resp.headers().clone();
+        crate::notices::from_headers(&self.host, &headers);
         if let Some(seen) = graphql_budget_of(&headers) {
             let mut budget = self
                 .graphql_budget
@@ -1087,6 +1088,11 @@ struct Envelope<T> {
     data: Option<T>,
     #[serde(default)]
     errors: Vec<GqlError>,
+    /// GitHub's warnings are in `extensions.warnings` (`notices`).
+    #[serde(default)]
+    extensions: Option<serde_json::Value>,
+    #[serde(default)]
+    warnings: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1193,6 +1199,7 @@ fn decode_each(
             host: host.to_string(),
             message: format!("unexpected answer: {e}"),
         })?;
+    crate::notices::from_graphql(host, env.extensions.as_ref(), env.warnings.as_ref());
     let error = |e: &GqlError| {
         let saml = e
             .extensions
@@ -1300,6 +1307,7 @@ fn decode<T: DeserializeOwned>(
             return Err(bad(format!("unexpected answer: {e}")));
         }
     };
+    crate::notices::from_graphql(host, env.extensions.as_ref(), env.warnings.as_ref());
     // A rate limit anywhere in a read's answer binds the account: never
     // hidden behind a gone node or a denial before it (review of #655). A
     // mutation's first error says what happened to it.

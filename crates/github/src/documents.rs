@@ -318,6 +318,8 @@ mod tests {
         ("lib.rs", "document", "search"),
         ("lib.rs", "&search::basic_query(document)", "search_basic"),
         ("lib.rs", "VIEWER", "viewer"),
+        // The test of the API notices (NEX-277).
+        ("notices.rs", "crate::VIEWER", "viewer"),
         ("lib.rs", "self.queries.detail", "detail"),
         ("lib.rs", "self.queries.detail_batch", "detail_batch"),
         ("lib.rs", "self.queries.by_number", "detail_by_number"),

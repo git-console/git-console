@@ -24,6 +24,7 @@ pub mod issue_write;
 pub mod issues;
 pub mod landed;
 pub mod links;
+mod notices;
 pub mod paths;
 pub mod review_since;
 pub mod rollups;

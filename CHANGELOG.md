@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The log names GitHub's notices of API changes (NEX-277): the
+  `Deprecation`, `Sunset` and `Warning` headers and GraphQL warnings,
+  each once a run, at warn level. A change GitHub announces then shows
+  in the log before it breaks a read.
 - The PR view says when you have an unsent review on the PR (#676):
   GitHub shows a pending review to its writer alone, and it is easy to
   forget. A line under Review gives its comment count and when you

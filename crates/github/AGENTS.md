@@ -675,3 +675,14 @@ actionable.
   []`, and the tests change its values. A fixture recorded by another
   account can hold that account's pending review: check it before you
   keep the file.
+- API notices (NEX-277): `notices` logs GitHub's `Deprecation`,
+  `Sunset` and `Warning` headers (every response, through `send_raw`)
+  and GraphQL `extensions.warnings` and `warnings` (through `decode` and
+  `decode_each`), each distinct one once a process for each host, at
+  most 32. GitHub's ID-migration warning (in every fixture with
+  warnings) names a repo's legacy ID in `message` as well as in `data`:
+  the IDs of `data` become `<id>`, so they are one notice, and
+  `hide_ids` replaces any other token that reads as an ID. Test the
+  rules on a `Seen` of the test's own (`Seen::admit`); a test through
+  the client reads `LOGGED`, which all tests of the crate share: give
+  each notice a token no other test uses.
