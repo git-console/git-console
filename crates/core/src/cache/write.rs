@@ -3988,6 +3988,9 @@ pub(super) fn prune(
     let (deleted, others) = prune_in(&tx, now_ms, sections, tabs)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted + others);
+    if deleted == 0 {
+        merge_after_prune(conn);
+    }
     Ok(deleted)
 }
 
@@ -4002,6 +4005,50 @@ fn rewrite_indexes(tx: &Connection, indexes: &[&str]) -> Result<()> {
         .map_err(|e| Error::cache("rewrite the search index", e))?;
     }
     Ok(())
+}
+
+/// Pages one step merges in an index, at most: `rewrite_indexes` in
+/// bounded steps, one a day.
+const MERGE_PAGES: i64 = 1_000;
+
+/// Merge a part of full-text indexes (FTS5 `merge` with a negative count:
+/// an `optimize` in steps), after a prune that deleted no PR or issue. A
+/// changed title indexes its body again, and the old copy stays in older
+/// segments until they are merged: with nothing to delete, an index grew
+/// to 1.5 to 5 times its live size. An index in one segment is left as it
+/// is. Each index in a transaction of its own: the write lock is held for
+/// one index's step, not for all twelve (review of #801). An index that
+/// fails does not stop the others; the first error is returned.
+fn merge_indexes(conn: &mut Connection, indexes: &[&str]) -> Result<()> {
+    let mut first = None;
+    for index in indexes {
+        if let Err(e) = merge_index(conn, index) {
+            tracing::warn!("cannot merge the search index {index}: {e}");
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+fn merge_index(conn: &mut Connection, index: &str) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin a merge", e))?;
+    tx.execute(
+        &format!("INSERT INTO {index} ({index}, rank) VALUES ('merge', ?1)"),
+        [-MERGE_PAGES],
+    )
+    .map_err(|e| Error::cache("merge the search index", e))?;
+    tx.commit().map_err(|e| Error::cache("commit a merge", e))
+}
+
+/// The merge after a committed prune. The prune stands when a merge fails
+/// (another process can hold the write lock): its count is returned, and
+/// the next day's prune merges again.
+fn merge_after_prune(conn: &mut Connection) {
+    if merge_indexes(conn, super::schema::SEARCH_INDEXES).is_err() {
+        tracing::warn!("the daily merge of the search indexes did not finish");
+    }
 }
 
 /// After a prune that deleted rows, empty the WAL: until then it still
@@ -4087,6 +4134,9 @@ pub(super) fn prune_if_due(
     .map_err(|e| Error::cache("store the last prune", e))?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted + others);
+    if deleted == 0 {
+        merge_after_prune(conn);
+    }
     Ok(Some(deleted))
 }
 

@@ -2380,6 +2380,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The search indexes no longer grow to 5 times their size while titles
+  change and no pull request or issue leaves: the daily prune merges them a part at
+  a time. The text an edit replaced leaves the index on such a day too.
 - A command that syncs a big list, and `:next`'s searches, store it in
   pages of 25 PRs (#781). Before, 900 changed PRs kept every other write,
   such as a staged decision or a Viewed mark, waiting for 4 to 8 s on a

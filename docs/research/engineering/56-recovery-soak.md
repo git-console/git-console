@@ -280,6 +280,11 @@ its largest size. Copies after each burst, with `dbstat`:
 | `optimize` on the last | 139.0 | 105.0 | 7.5 | 19.1 |
 | and `VACUUM` | 33.9 | 0 | 7.5 | 19.1 |
 
+(Follow-up the same day: the daily prune now merges each index a part at a
+time when it deletes no PR or issue, `cache-schema.md`, "Retention". Titles in
+indexes of their own would make 900 changed titles 7 ms instead of 1.9 s,
+but change the ranking and need a schema step.)
+
 A changed title indexes the body again: a delete marker and a new copy.
 FTS5 drops them when it merges the segments, so the size is a sawtooth.
 A second measure rewrote titles in a copy 72,000 times in a whole list

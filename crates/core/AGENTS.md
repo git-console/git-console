@@ -300,6 +300,12 @@ actionable.
   writes before any noise (NEX-307). Take enough writes for a whole
   merge cycle (15), and count pages (`wal_checkpoint(PASSIVE)` before
   the truncate) to see merges: they are the same in each run.
+- A changed title costs its body in both indexes: FTS5 has no update of
+  one column, and the triggers fire only on a changed title or body. The
+  old copies go at a merge: `merge_indexes` in the daily prune (a negative
+  `merge`; a positive one merges only levels of 4 segments and did
+  nothing for this: 5.2 times the live size, `automerge=2` 3.4, the
+  negative one 1.0 to 1.7).
 - FTS5 `secure-delete` makes a changed body cost a page write per term:
   50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
   30 ms without. Remove deleted text with `optimize` after a prune.

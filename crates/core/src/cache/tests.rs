@@ -2648,6 +2648,140 @@ async fn a_sync_copies_the_wal_before_it_takes_the_lock() {
     assert!(!done, "the truncation waited for the read");
 }
 
+/// Review of #801: each index merges in a transaction of its own, so the
+/// write lock is held for one index's step. An index that fails stops no
+/// other index, and the prune stands with its count.
+#[tokio::test]
+async fn each_index_merges_in_its_own_transaction() {
+    let dir = Dir::new("merge-each");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let body = |n: u64| -> String {
+        (0..300)
+            .map(|i| format!("w{:x} ", (n * 1_000 + i).wrapping_mul(2_654_435_761)))
+            .collect()
+    };
+    for version in 1..=6 {
+        let rows: Vec<PrRecord> = (1..=40)
+            .map(|n| {
+                let mut p = pr(1, n, &format!("change {n} version{version}"), version);
+                p.body = body(n);
+                p
+            })
+            .collect();
+        for page in rows.chunks(10) {
+            cache
+                .record_section_fetch(fetch("s", version, false, page.to_vec()))
+                .await
+                .unwrap();
+        }
+    }
+    let bytes = |index: &str| -> i64 {
+        let conn = Connection::open(cache.path()).unwrap();
+        let sql = format!("SELECT sum(length(block)) FROM {index}_data");
+        conn.query_row(&sql, [], |r| r.get(0)).unwrap()
+    };
+    let before = bytes("pr_trigram");
+    // The first index lost its pages: its step fails, and only its step.
+    let first = schema::SEARCH_INDEXES[0];
+    Connection::open(cache.path())
+        .unwrap()
+        .execute_batch(&format!("DELETE FROM {first}_data"))
+        .unwrap();
+    let pruned = cache.prune_if_due(86_400_000, vec!["s".into()]).await;
+    assert_eq!(pruned.unwrap(), Some(0), "the prune stands");
+    let after = bytes("pr_trigram");
+    assert!(after < before, "pr_trigram merged: {before} -> {after}");
+}
+
+/// A changed title indexes its body again, and the old copies stay. The
+/// daily prune merges the search indexes a part at a time when it deletes
+/// nothing: they go back to their live size, every search answers the same
+/// and each index agrees with its rows. The next prune changes neither.
+#[tokio::test]
+async fn the_daily_prune_merges_the_search_indexes() {
+    const DAY: i64 = 86_400_000;
+    let dir = Dir::new("merge-indexes");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let body = |n: u64| -> String {
+        (0..300)
+            .map(|i| format!("w{:x} ", (n * 1_000 + i).wrapping_mul(2_654_435_761)))
+            .collect()
+    };
+    let store = async |version: i64| {
+        let rows: Vec<PrRecord> = (1..=60)
+            .map(|n| {
+                let mut p = pr(1, n, &format!("change {n} version{version}"), version);
+                p.body = body(n);
+                p
+            })
+            .collect();
+        for page in rows.chunks(10) {
+            cache
+                .record_section_fetch(fetch("s", version, false, page.to_vec()))
+                .await
+                .unwrap();
+        }
+    };
+    let blocks = || -> Vec<(String, i64, i64)> {
+        let conn = Connection::open(cache.path()).unwrap();
+        ["pr_fts", "pr_trigram"]
+            .map(|i| {
+                let sql = format!("SELECT count(*), sum(length(block)) FROM {i}_data");
+                let row = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
+                let (n, bytes): (i64, i64) = conn.query_row(&sql, [], row).unwrap();
+                (i.to_owned(), n, bytes)
+            })
+            .into()
+    };
+    let hits = async |q: &str| {
+        let found = cache.search(q.into(), 100).await.unwrap();
+        let hits: Vec<(u64, String)> = (found.hits.iter())
+            .map(|h| (h.pr.id.number, format!("{:?}", h.snippet)))
+            .collect();
+        (found.total, hits)
+    };
+    store(1).await;
+    let prune = async |day: i64| {
+        cache
+            .prune_if_due(day * DAY, vec!["s".into()])
+            .await
+            .unwrap()
+    };
+    assert_eq!(prune(1).await, Some(0));
+    let live: i64 = blocks().iter().map(|b| b.2).sum();
+    for version in 2..=8 {
+        store(version).await;
+    }
+    let grown: i64 = blocks().iter().map(|b| b.2).sum();
+    assert!(grown > live * 3 / 2, "{live} -> {grown}");
+    let asked = ["version8", "version7", "change 12", "w7d2b", "versio"];
+    let mut before = Vec::new();
+    for q in asked {
+        before.push(hits(q).await);
+    }
+    assert_eq!(before[0].0, 60);
+    assert_eq!(before[1].0, 0, "an old title finds nothing");
+    assert_eq!(prune(2).await, Some(0));
+    let merged: i64 = blocks().iter().map(|b| b.2).sum();
+    assert!(merged <= live * 11 / 10, "{live} -> {grown} -> {merged}");
+    for (q, before) in asked.iter().zip(before) {
+        assert_eq!(hits(q).await, before, "{q}");
+    }
+    let check = || {
+        let conn = Connection::open(cache.path()).unwrap();
+        for i in schema::SEARCH_INDEXES {
+            let sql = format!("INSERT INTO {i} ({i}, rank) VALUES ('integrity-check', 1)");
+            conn.execute(&sql, [])
+                .unwrap_or_else(|e| panic!("{i}: {e}"));
+        }
+    };
+    check();
+    let still = blocks();
+    assert_eq!(prune(3).await, Some(0));
+    assert_eq!(blocks(), still, "nothing to merge");
+    check();
+}
+
 /// #781: the pages of a burst leave the lock free for some milliseconds:
 /// a wait looks often enough to find one such gap, and ends in the end.
 #[test]

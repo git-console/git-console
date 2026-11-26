@@ -1537,7 +1537,19 @@ only when the stored field of its own direction is 0.
       once a day. Schema step 22 used FTS5 `secure-delete` instead; step
       25 turned it off: it made a sync that changes 50 bodies in a
       10,000-PR cache take 0.5 s, and 2 s with the trigram index (NEX-32).
-      Text an edit replaced stays in the index until the next prune.
+      Text an edit replaced stays in the index until the next prune. A
+      prune that deleted no PR or issue row merges at most 1,000 pages of
+      each index, each in a transaction of its own after the prune's (FTS5
+      `merge`, negative: an `optimize` in steps), so the daily
+      one brings an index of some thousand PRs back to its live size in one
+      or a few days: a changed title indexes the body again, and the old
+      copies made two indexes of 900 PRs 5 times as large. The file keeps
+      its largest size (no `VACUUM`): after 80 rewrites of 900 titles, one
+      a day, 66 MB, and 147 MB without the merge; the step took a median of
+      0.2 s, at most 0.8 s. An index whose merge fails (another process
+      holds the write lock, a broken index) stops no other index; the
+      failure is logged, and the prune stands with its count. The next
+      day's prune merges again.
     - The bundled SQLite must be 3.51.3 or later: older ones can corrupt a
       WAL database when two connections write or checkpoint at once
       (`the_bundled_sqlite_is_safe`).
