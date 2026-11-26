@@ -4988,6 +4988,191 @@ async fn a_pr_visit_is_kept_and_follows_the_pr() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// Waits until a state file is saved: the session saves it off its loop
+/// (#788). Real time, which paused tokio time does not pass.
+async fn saved(mut is: impl FnMut() -> bool) {
+    for _ in 0..6_000 {
+        if is() {
+            return;
+        }
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(5)))
+            .await
+            .unwrap();
+    }
+    panic!("not saved");
+}
+
+/// #788: a save that fails says so on the status line, and the loop goes
+/// on.
+#[tokio::test(start_paused = true)]
+async fn a_failed_save_says_so() {
+    fresh_clock();
+    let state_dir = Dir::new("failed-save-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let prefs = crate::prefs::file(&state_dir.0, &owner().account);
+    let (mut run, _state, _dir) = open_session("failed-save").await;
+    // A folder where the file goes: no save can replace it.
+    std::fs::create_dir_all(prefs.join("in-the-way")).unwrap();
+    run.send(Command::HidePreview(true)).await;
+    let u = run.until(|u| matches!(u, Update::NotSaved { .. })).await;
+    assert!(
+        matches!(&u, Update::NotSaved { message } if message.starts_with("cannot save the view choices: ")),
+        "{u:?}"
+    );
+    run.send(Command::Find(target("org/app", 1))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #788: a visit read while the account changes is not sent: it is of
+/// the other account's seen file. Each open's visit comes, in order.
+#[tokio::test(start_paused = true)]
+async fn a_visit_of_another_account_is_dropped() {
+    local(async {
+        fresh_clock();
+        let state_dir = Dir::new("visit-switch-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let dir = Dir::new("visit-switch");
+        let alice = owner_of(1, "alice");
+        let a = Cache::open(&dir.0, &alice).unwrap();
+        seed(&a, vec![pr(1), pr(2)], 10 * MIN).await;
+        let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        seed(&b, vec![pr(3)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(3)]);
+        let (gate, wait) = oneshot::channel::<()>();
+        let wait = Arc::new(Mutex::new(Some(wait)));
+        let connect = {
+            let (state, b) = (state.clone(), b.clone());
+            move || {
+                let (wait, state, b) = (wait.clone(), state.clone(), b.clone());
+                async move {
+                    let w = wait.lock().unwrap().take();
+                    if let Some(w) = w {
+                        let _ = w.await;
+                    }
+                    Ok(Connected {
+                        provider: Fake(state),
+                        cache: b,
+                        label: "bob@github.com".to_owned(),
+                    })
+                }
+            }
+        };
+        let mut run = Run::start_with(Some((a, "alice@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Section(_))).await;
+        let seen = crate::seen::file(&state_dir.0, &alice.account);
+        let lock = hold_saves(&seen);
+        run.send(Command::LeftPr {
+            id: pr_id(1),
+            data_ms: 1,
+            head: None,
+        })
+        .await;
+        run.send(Command::Open(pr_id(1))).await;
+        run.send(Command::Open(pr_id(2))).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.id == pr_id(2)))
+            .await;
+        drop(lock);
+        // Both opens are answered, in order, the first visit included.
+        let first = run.until(|u| matches!(u, Update::PrOpened { .. })).await;
+        assert!(
+            matches!(&first, Update::PrOpened { id, opened: Some(_), left: 1 } if *id == pr_id(1)),
+            "{first:?}"
+        );
+        let second = run.until(|u| matches!(u, Update::PrOpened { .. })).await;
+        assert!(matches!(&second, Update::PrOpened { id, .. } if *id == pr_id(2)));
+        // Alice's file held again, an open, and the switch to Bob.
+        let lock = hold_saves(&seen);
+        run.send(Command::LeftPr {
+            id: pr_id(2),
+            data_ms: 1,
+            head: None,
+        })
+        .await;
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.id == pr_id(1)))
+            .await;
+        gate.send(()).unwrap();
+        run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+            .await;
+        drop(lock);
+        // Bob's open reads after Alice's: by then her answer was there.
+        run.send(Command::Open(pr_id(3))).await;
+        let u = run.until(|u| matches!(u, Update::PrOpened { .. })).await;
+        assert!(
+            matches!(&u, Update::PrOpened { id, .. } if *id == pr_id(3)),
+            "{u:?}"
+        );
+        run.send(Command::Find(target("org/app", 3))).await;
+        run.until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+            .await;
+        run.drain();
+        let late = run
+            .seen
+            .iter()
+            .filter(|u| matches!(u, Update::PrOpened { id, .. } if *id == pr_id(1)))
+            .count();
+        assert_eq!(late, 1, "only the first visit of #1, before the switch");
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    })
+    .await;
+}
+
+/// Holds `file`'s write lock, as another ngt that saves it, until dropped:
+/// a save of it waits.
+fn hold_saves(file: &std::path::Path) -> std::fs::File {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut lock = file.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = std::fs::File::create(lock).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// #788: a save of a state file flushes the disk, and can wait for another
+/// ngt. The stored PR does not wait for a save the user's keys started
+/// before it, and its visit still comes after the one they left. What the
+/// user did last is saved before the session ends.
+#[tokio::test(start_paused = true)]
+async fn a_stored_pr_never_waits_for_a_state_file() {
+    fresh_clock();
+    let state_dir = Dir::new("slow-saves-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let seen = crate::seen::file(&state_dir.0, &owner().account);
+    let prefs = crate::prefs::file(&state_dir.0, &owner().account);
+    let (mut run, _state, _dir) = open_session("slow-saves").await;
+    let (seen_lock, prefs_lock) = (hold_saves(&seen), hold_saves(&prefs));
+    run.send(Command::HidePreview(true)).await;
+    run.send(Command::Remember("open".into())).await;
+    run.send(Command::LeftPr {
+        id: pr_id(1),
+        data_ms: 123,
+        head: None,
+    })
+    .await;
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(_) | Update::PrOpened { .. }))
+        .await;
+    assert!(matches!(run.seen.last(), Some(Update::Pr(_))));
+    assert!(!prefs.exists() && !seen.exists(), "the saves wait");
+    // The loop takes the next command too.
+    run.send(Command::Find(target("org/app", 1))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    drop(seen_lock);
+    let opened = run.until(|u| matches!(u, Update::PrOpened { .. })).await;
+    assert!(
+        matches!(&opened, Update::PrOpened { left: 1, opened: Some(o), .. } if o.data_ms == 123),
+        "{opened:?}"
+    );
+    drop(prefs_lock);
+    run.quit().await;
+    assert!(crate::prefs::load(&prefs).hide_preview);
+    let history = crate::history::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::history::load(&history), ["open"]);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-169: a section's first sync shows each search page as it comes,
 /// the first one small, with CI "not checked" until the waiting workflows are
 /// read. The section counts as synced only once the walk is stored. A
@@ -7147,7 +7332,7 @@ async fn history_survives_a_restart() {
     fresh_clock();
     let state_dir = Dir::new("history-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
-    let (mut run, _state, dir) = open_session("history").await;
+    let (run, _state, dir) = open_session("history").await;
     assert!(
         run.seen
             .iter()
@@ -7158,10 +7343,8 @@ async fn history_survives_a_restart() {
     run.send(Command::Remember("pr show org/app#1".into()))
         .await;
     run.send(Command::Remember("sync".into())).await;
-    // Commands run in order: once this answers, both lines are saved.
-    run.send(Command::Find(target("org/app", 1))).await;
-    run.until(|u| matches!(u, Update::Found { .. })).await;
-    drop(run);
+    // The session saves every choice before it ends.
+    run.quit().await;
 
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     let (connect, _) = connects(vec![]);
@@ -7181,7 +7364,7 @@ async fn the_draft_switch_survives_a_restart() {
     fresh_clock();
     let state_dir = Dir::new("prefs-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
-    let (mut run, _state, dir) = open_session("prefs").await;
+    let (run, _state, dir) = open_session("prefs").await;
     assert!(
         run.seen
             .iter()
@@ -7207,10 +7390,8 @@ async fn the_draft_switch_survives_a_restart() {
         order: size,
     })
     .await;
-    // Commands run in order: once this answers, the choice is saved.
-    run.send(Command::Find(target("org/app", 1))).await;
-    run.until(|u| matches!(u, Update::Found { .. })).await;
-    drop(run);
+    // The session saves every choice before it ends.
+    run.quit().await;
 
     let mut want = Prefs {
         hide_drafts: true,
@@ -7246,7 +7427,7 @@ async fn the_scope_survives_a_restart() {
     fresh_clock();
     let state_dir = Dir::new("scope-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
-    let (mut run, _state, dir) = open_session("scope").await;
+    let (run, _state, dir) = open_session("scope").await;
     assert!(
         run.seen
             .iter()
@@ -7256,10 +7437,8 @@ async fn the_scope_survives_a_restart() {
     );
     let typed = Saved::Typed("org:org -repo:org/app".into());
     run.send(Command::Scope(Some(typed.clone()))).await;
-    // Commands run in order: once this answers, the choice is saved.
-    run.send(Command::Find(target("org/app", 1))).await;
-    run.until(|u| matches!(u, Update::Found { .. })).await;
-    drop(run);
+    // The session saves every choice before it ends.
+    run.quit().await;
 
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     let (connect, _) = connects(vec![]);
@@ -8340,7 +8519,7 @@ mod diffs {
         assert_eq!(got(&fetched), Some((HEAD.to_owned(), true)));
         assert_eq!(paths(&fetched), ["big.rs", "a.rs"], "fetched during `O`");
         assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
-        drop(run);
+        run.quit().await;
 
         let file = crate::prefs::file(&state_dir.0, &owner().account);
         assert_eq!(crate::prefs::load(&file).diff_order(), Order::Largest);
@@ -8419,7 +8598,7 @@ mod diffs {
                 .and_then(|e| e.looked)
                 .map(|l| l.head)
         };
-        assert_eq!(looked(), Some(old.clone()));
+        saved(|| looked().as_ref() == Some(&old)).await;
         // A push: the stored diff shows first, then the new one.
         cache
             .record_pr_detail(clock(), with_head(HEAD))
@@ -8428,7 +8607,7 @@ mod diffs {
         state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
         run.send(Command::OpenDiff(pr_id(1))).await;
         run.until(|u| got(u).is_some_and(|(h, _)| h == HEAD)).await;
-        assert_eq!(looked(), Some(HEAD.to_owned()));
+        saved(|| looked().as_deref() == Some(HEAD)).await;
         // Another push whose fetch fails: the head on screen stays.
         cache
             .record_pr_detail(clock(), with_head(&"3".repeat(40)))
@@ -8440,6 +8619,7 @@ mod diffs {
         }));
         run.send(Command::OpenDiff(pr_id(1))).await;
         run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        run.quit().await;
         assert_eq!(looked(), Some(HEAD.to_owned()));
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
@@ -8459,15 +8639,20 @@ mod diffs {
             .await
             .unwrap();
         state.diffs.lock().unwrap().push_back(Ok(diff(&old)));
+        // #788: the head comes after the saves before it, and the diff
+        // does not wait for it: either can come first.
         let opened = async |run: &mut Run| {
-            let looked = run
-                .until(|u| matches!(u, Update::DiffLooked { .. } | Update::Diff { .. }))
-                .await;
-            let Update::DiffLooked { looked, .. } = looked else {
-                panic!("the diff came first: {looked:?}")
-            };
-            run.until(|u| matches!(u, Update::Diff { .. })).await;
-            looked.map(|l| l.head)
+            let (mut looked, mut diff) = (None, false);
+            while looked.is_none() || !diff {
+                match run
+                    .until(|u| matches!(u, Update::DiffLooked { .. } | Update::Diff { .. }))
+                    .await
+                {
+                    Update::DiffLooked { looked: l, .. } => looked = Some(l),
+                    _ => diff = true,
+                }
+            }
+            looked.flatten().map(|l| l.head)
         };
         run.send(Command::OpenDiff(pr_id(1))).await;
         assert_eq!(opened(&mut run).await, None, "never looked");
@@ -8489,6 +8674,39 @@ mod diffs {
             Some(HEAD.to_owned()),
             "then this one"
         );
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// #788: the stored diff does not wait for a seen-file save before
+    /// it (Esc on the PR, then `d`); the head looked at comes after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_stored_diff_never_waits_for_the_seen_file() {
+        fresh_clock();
+        let state_dir = Dir::new("diff-slow-seen-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("diff-slow-seen").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(HEAD))
+            .await
+            .unwrap();
+        let lock = hold_saves(&crate::seen::file(&state_dir.0, &owner().account));
+        run.send(Command::LeftPr {
+            id: pr_id(1),
+            data_ms: 1,
+            head: None,
+        })
+        .await;
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| got(u).is_some() || matches!(u, Update::DiffLooked { .. }))
+            .await;
+        assert!(got(run.seen.last().unwrap()).is_some(), "the diff waits");
+        drop(lock);
+        run.until(|u| matches!(u, Update::DiffLooked { .. })).await;
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
 
@@ -8526,14 +8744,13 @@ mod diffs {
         run.until(|u| got(u).is_some()).await;
         // The fetch starts once the shown head is saved.
         diff_calls_reach(&state, 1, Duration::from_secs(5)).await;
-        assert_eq!(looked(), Some(old.clone()));
+        saved(|| looked().as_ref() == Some(&old)).await;
         run.send(Command::DiffLeft(pr_id(1))).await;
         // Commands run in order: once `:next` answers, the leave is done.
         run.send(Command::Next { sync: false }).await;
         run.until(|u| matches!(u, Update::Next { .. })).await;
         answer.send(()).unwrap();
         run.until(|u| got(u).is_some_and(|(h, _)| h == HEAD)).await;
-        assert_eq!(looked(), Some(old.clone()), "left before it came");
 
         // Open again with a new head on its way, and press `O` meanwhile.
         cache
@@ -8548,7 +8765,21 @@ mod diffs {
             .unwrap()
             .push_back(Ok(diff(&"3".repeat(40))));
         run.send(Command::OpenDiff(pr_id(1))).await;
-        run.until(|u| got(u).is_some()).await;
+        // #788: the head looked at and the stored diff, in either order.
+        let from = run.seen.len();
+        run.until(|u| matches!(u, Update::DiffLooked { .. })).await;
+        if !run.seen[from..].iter().any(|u| got(u).is_some()) {
+            run.until(|u| got(u).is_some()).await;
+        }
+        let before = run.seen[from..].iter().find_map(|u| match u {
+            Update::DiffLooked { looked, .. } => Some(looked.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            before.flatten().map(|l| l.head),
+            Some(old.clone()),
+            "left before it came"
+        );
         diff_calls_reach(&state, 2, Duration::from_secs(5)).await;
         run.send(Command::DiffOrder {
             id: pr_id(1),
@@ -8559,7 +8790,7 @@ mod diffs {
         answer.send(()).unwrap();
         run.until(|u| got(u).is_some_and(|(h, _)| h == "3".repeat(40)))
             .await;
-        assert_eq!(looked(), Some("3".repeat(40)), "shown during `O`");
+        saved(|| looked() == Some("3".repeat(40))).await;
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
 
@@ -27351,12 +27582,14 @@ async fn the_issue_view_reads_its_issue_and_keeps_it_on_a_failure() {
     .await;
     let first = run.until(|u| page(u).is_some()).await;
     assert!(page(&first).unwrap().detail.is_none(), "as stored first");
-    let Update::IssueOpened { opened, left, .. } =
-        run.until(|u| matches!(u, Update::IssueOpened { .. })).await
-    else {
-        unreachable!()
+    // #788: the visit comes once the seen file's saves before it ran, and
+    // the read does not wait for it.
+    let visit = |run: &Run| {
+        run.seen.iter().find_map(|u| match u {
+            Update::IssueOpened { opened, left, .. } => Some((opened.clone(), *left)),
+            _ => None,
+        })
     };
-    assert_eq!((opened, left), (None, 0), "a first visit");
     run.until(|u| matches!(u, Update::IssueRead { reading: true, .. }))
         .await;
     let reading_at = run.seen.len();
@@ -27376,6 +27609,10 @@ async fn the_issue_view_reads_its_issue_and_keeps_it_on_a_failure() {
         unreachable!()
     };
     assert_eq!(failed, None);
+    if visit(&run).is_none() {
+        run.until(|u| matches!(u, Update::IssueOpened { .. })).await;
+    }
+    assert_eq!(visit(&run), Some((None, 0)), "a first visit");
     assert_eq!(
         state.lanes_of("issue_detail"),
         [crate::provider::Lane::User],

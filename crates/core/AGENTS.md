@@ -149,7 +149,14 @@ actionable.
   `Error::log_text()`, never `{e}`: host messages must not reach the
   log file (ADR 0008).
 - Two `spawn_blocking` tasks that read, change and write one file lose
-  updates. Await such writes in order (the session's history save does).
+  updates. The session saves its state files through `StateFiles`
+  (`session/files.rs`, #788): a queue per file, in order, off the loop.
+  Never await a save in the loop: one takes 9 to 17 ms at the median,
+  and 0.7 s, up to 2.3 s, on a busy disk (report 75). Read such a file
+  through the same queue, so the read comes after the saves, and send
+  the answer with `answer_later`. A test waits for a save with
+  `saved(..)`, or ends the session (`Run::quit`): an answer to a later
+  command proves nothing.
   Two processes lose them too: read, change and write a state file only
   inside `paths::locked`, through its module's `update` (seen, prefs,
   snoozes). Change only the keys of this change; never save a map you
@@ -158,7 +165,7 @@ actionable.
   other entry. A set the view holds whole (seen hunks) is merged, not
   saved over another window's. Name a new state file with
   `paths::account_name`, never `host.domain()`. `write_private` flushes
-  to the disk: on macOS that costs about 7 ms per write. A test fills a
+  to the disk: on macOS that costs 7 to 12 ms per write on a quiet disk. A test fills a
   big file in one plain write, not with a loop of saves (NEX-360).
 - Read-only mode (NEX-82): the binary wraps every provider in
   `provider::Guarded`, which refuses `write`, `issue_write`,

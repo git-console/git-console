@@ -206,7 +206,10 @@ pub async fn run(
         .await
         .is_err()
     {
-        tracing::info!("the session did not end in time; its sync claims run out");
+        tracing::info!(
+            "the session did not end in time; its sync claims run out, and view choices \
+             or visits still queued for saving can be lost"
+        );
     }
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }

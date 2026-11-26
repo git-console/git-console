@@ -4504,7 +4504,9 @@ impl App {
                     home_short(path)
                 )));
             }
-            Update::ThemeNotSaved { message } => self.say(Message::failure(message.clone())),
+            Update::ThemeNotSaved { message } | Update::NotSaved { message } => {
+                self.say(Message::failure(message.clone()));
+            }
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
             Update::RedMains(red) => self.set_badge(RedBadge::of(red)),

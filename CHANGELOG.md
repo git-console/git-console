@@ -2358,6 +2358,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR opened right after `p` or Esc shows its stored text at once, also
+  while the disk is busy (#788): the session no longer waits for each
+  save of the view choices, the history or the visit. A save takes 9 to
+  17 ms at the median, and 0.7 s, up to 2.3 s, on a busy disk; the PR
+  waited for each (report 75). A save that fails now says so on the
+  status line.
 - The Triage tab with no repo to triage said that GitHub gives less than
   triage permission in every repo it looked at, also where ngt does not
   know the permission (an organization's single sign-on). It now counts

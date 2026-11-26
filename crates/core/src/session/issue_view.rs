@@ -70,18 +70,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         if let Some(id) = &id {
             // Read the visit after the stored issue, in order, as `Open`
             // does for a PR (NEX-315): a `LeftIssue` sent before is in it.
-            let opened = self
-                .seen_entry_of(id.to_string())
-                .await
-                .and_then(|e| e.opened);
-            let left = self.left_count;
-            alive = self
-                .send(Update::IssueOpened {
-                    target: target.clone(),
-                    opened,
-                    left,
-                })
-                .await;
+            self.issue_visit(&target, id);
         }
         // The Triage tab's queue as stored: the view's triage keys act on
         // this issue when the queue lists it (NEX-424).
@@ -104,6 +93,21 @@ impl<P: Provider + Send + Sync> Session<P> {
             by_user: refresh || !fresh,
         });
         alive
+    }
+
+    /// The issue's last visit, once the seen file's saves before it ran
+    /// (#788): the loop does not wait for them.
+    fn issue_visit(&mut self, target: &IssueTarget, id: &ngt_proto::IssueId) {
+        let (entry, left) = (self.seen_entry_of(id.to_string()), self.left_count);
+        let target = target.clone();
+        self.answer_later(async move {
+            let opened = entry.await.and_then(|e| e.opened);
+            vec![Update::IssueOpened {
+                target,
+                opened,
+                left,
+            }]
+        });
     }
 
     /// Send the issue `target` names as stored (`id`: its row; `None`:
@@ -283,19 +287,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let mut alive = self.send_issue_page(&target, id.as_ref()).await.is_some();
         // Stored now for the first time: its visit, as on an open.
         if first && let Some(id) = &id {
-            let opened = self
-                .seen_entry_of(id.to_string())
-                .await
-                .and_then(|e| e.opened);
-            let left = self.left_count;
-            alive = alive
-                && self
-                    .send(Update::IssueOpened {
-                        target: target.clone(),
-                        opened,
-                        left,
-                    })
-                    .await;
+            self.issue_visit(&target, id);
         }
         // The Triage tab's queue as stored now: a decision staged in the
         // view keeps the issue's newest update, not the one from before

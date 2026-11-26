@@ -32,6 +32,7 @@ use crate::provider::{Provider, as_user};
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
+mod files;
 mod issue_tabs;
 mod issue_view;
 pub mod schedule;
@@ -745,6 +746,11 @@ pub enum Update {
     ThemeNotSaved {
         message: String,
     },
+    /// A state file (view choices, history, looks, visits, seen marks)
+    /// was not saved (#788): why. The status line says it.
+    NotSaved {
+        message: String,
+    },
     /// Something needs the user, who is away (NEX-132): the TUI rings the
     /// terminal. ngt's own words and refs only.
     Alert {
@@ -899,6 +905,7 @@ impl Update {
             Self::CopyFailed { .. } => "CopyFailed",
             Self::ThemeSaved { .. } => "ThemeSaved",
             Self::ThemeNotSaved { .. } => "ThemeNotSaved",
+            Self::NotSaved { .. } => "NotSaved",
             Self::Alert { .. } => "Alert",
             Self::Doctor(_) => "Doctor",
             Self::DoctorFailed(_) => "DoctorFailed",
@@ -3304,6 +3311,15 @@ struct Session<P> {
     /// reads, edits and writes the file, and two at once could lose a
     /// key (review of #422).
     theme_writes: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// The view choices and the history, the feeds' looks, and the seen
+    /// file (#788): a queue each, so a read waits only for saves of its
+    /// own file.
+    choices: files::StateFiles,
+    looks: files::StateFiles,
+    seen: files::StateFiles,
+    /// Answers that wait for a state file's read, and the cache they are
+    /// of (#788): `answer_later`.
+    later: tokio::task::JoinSet<(Option<PathBuf>, Vec<Update>)>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
@@ -4011,9 +4027,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some(path) = self.history_file() else {
             return true;
         };
-        let lines = tokio::task::spawn_blocking(move || history::load(&path))
-            .await
-            .unwrap_or_default();
+        let lines = self.choices.read(move || history::load(&path)).await;
         self.send(Update::History(lines)).await
     }
 
@@ -4150,9 +4164,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.scope = crate::scope::Active::Off;
             return true;
         };
-        let prefs = tokio::task::spawn_blocking(move || crate::prefs::load(&path))
-            .await
-            .unwrap_or_default();
+        let prefs = self.choices.read(move || crate::prefs::load(&path)).await;
         self.diff_order = prefs.diff_order();
         let scope = crate::scope::Active::of(prefs.scope.as_ref(), &self.scopes);
         self.scope = scope.clone();
@@ -4173,27 +4185,21 @@ impl<P: Provider + Send + Sync> Session<P> {
         n < 2 || self.send(Update::AccountsOnHost(n)).await
     }
 
-    /// Change and save the view choices. Awaited, so two saves never
-    /// read the file at the same time and lose a change; the file's lock
-    /// does the same for another ngt.
-    async fn save_prefs(&self, change: impl FnOnce(&mut crate::prefs::Prefs) + Send + 'static) {
-        let Some(path) = self.prefs_file() else {
-            return;
-        };
-        let saved = tokio::task::spawn_blocking(move || crate::prefs::update(&path, change)).await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!("cannot save the view choices: {}", e.log_text());
+    /// Change and save the view choices, in the order of the commands and
+    /// off the loop (#788). The file's lock keeps another ngt's changes.
+    fn save_prefs(&self, change: impl FnOnce(&mut crate::prefs::Prefs) + Send + 'static) {
+        if let Some(path) = self.prefs_file() {
+            self.choices.save("the view choices", move || {
+                crate::prefs::update(&path, change)
+            });
         }
     }
 
-    /// Save one line. Awaited, so two saves never read the file at the
-    /// same time and lose a line.
-    async fn remember(&self, line: String) {
+    /// Save one line, as `save_prefs` does.
+    fn remember(&self, line: String) {
         if let Some(path) = self.history_file() {
-            let saved = tokio::task::spawn_blocking(move || history::add(&path, &line)).await;
-            if let Ok(Err(e)) = saved {
-                tracing::warn!("cannot save the command history: {}", e.log_text());
-            }
+            self.choices
+                .save("the command history", move || history::add(&path, &line));
         }
     }
 
@@ -4841,9 +4847,11 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> Result<crate::events::FeedLooks> {
         let loaded = match (pinned, file) {
             (Some(p), _) => p,
-            (None, Some(f)) => tokio::task::spawn_blocking(move || crate::events::looked::load(&f))
-                .await
-                .unwrap_or_default(),
+            (None, Some(f)) => {
+                self.looks
+                    .read(move || crate::events::looked::load(&f))
+                    .await
+            }
             (None, None) => None,
         };
         let cache_id = cache.cache_id().await?;
@@ -4969,13 +4977,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         let at_ms = (self.clock)();
-        let saved = tokio::task::spawn_blocking(move || {
+        self.looks.save("when I last looked", move || {
             crate::events::looked::save(&file, &cache_id, at_ms, &marks)
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!("cannot save when I last looked: {}", e.log_text());
-        }
+        });
     }
 
     /// What landed in my world, over the window the filter asks for.
@@ -5519,7 +5523,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 if !self.send(u).await {
                     return (false, None);
                 }
-                self.save_looked(&id, &head).await;
+                self.save_looked(&id, &head);
                 if current {
                     return (true, None);
                 }
@@ -5574,94 +5578,84 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// hunks and the head the user looked at last. `None`: no state
     /// directory. A file that cannot be read is an empty entry: every
     /// hunk shows as not seen.
-    async fn seen_entry(&self, id: &PrId) -> Option<crate::seen::Entry> {
-        self.seen_entry_of(id.to_string()).await
+    fn seen_entry(
+        &self,
+        id: &PrId,
+    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + 'static {
+        self.seen_entry_of(id.to_string())
     }
 
     /// The seen file's entry under `key`: a PR's or an issue's stable ID.
-    async fn seen_entry_of(&self, key: String) -> Option<crate::seen::Entry> {
-        let path = self.seen_file()?;
-        Some(
-            tokio::task::spawn_blocking(move || {
-                crate::seen::load(&path).remove(&key).unwrap_or_default()
-            })
-            .await
-            .unwrap_or_default(),
-        )
+    /// With every save before it (`StateFiles::read`).
+    fn seen_entry_of(
+        &self,
+        key: String,
+    ) -> impl Future<Output = Option<crate::seen::Entry>> + Send + 'static {
+        let read = self.seen_file().map(|path| {
+            self.seen
+                .read(move || crate::seen::load(&path).remove(&key).unwrap_or_default())
+        });
+        async move { Some(read?.await) }
     }
 
-    /// The diff's seen hunks (NEX-258) from its stored `entry`. None
-    /// known (no state directory) sends none.
-    async fn send_seen(&self, id: &PrId, entry: Option<crate::seen::Entry>) -> bool {
-        let Some(entry) = entry else {
-            return true;
-        };
-        self.send(Update::DiffSeen {
-            id: id.clone(),
-            hunks: entry.hunks.into_iter().collect(),
-        })
-        .await
+    /// Send what `read` answers, once it does, without holding the loop
+    /// (#788): reads of state files that wait for saves before them. Not
+    /// sent if the account on screen changed meanwhile.
+    fn answer_later(&mut self, read: impl Future<Output = Vec<Update>> + Send + 'static) {
+        let path = self
+            .shown
+            .as_ref()
+            .map(|(cache, _)| cache.path().to_owned());
+        self.later.spawn(async move { (path, read.await) });
     }
 
     /// A diff's seen hunks into the local state (NEX-258), off the loop.
     /// They join the PR's stored ones (`seen::put`). A save that fails
     /// is logged; the marks stay on screen until the diff leaves.
-    async fn save_seen(&self, id: PrId, head: String, shown: Vec<u64>, hunks: Vec<u64>) {
+    fn save_seen(&self, id: PrId, head: String, shown: Vec<u64>, hunks: Vec<u64>) {
         let Some(path) = self.seen_file() else {
             return;
         };
         let now = (self.clock)();
-        let saved = tokio::task::spawn_blocking(move || {
+        self.seen.save("the seen hunks", move || {
             crate::seen::update(&path, |seen| {
                 crate::seen::put(seen, &id.to_string(), &head, &shown, &hunks, now);
             })
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!("cannot save the seen hunks: {}", e.log_text());
-        }
+        });
     }
 
     /// The user sees the diff of PR `id` at `head` (NEX-261): keep the
     /// head for "since you looked", off the loop. A save that fails is
     /// logged; `:next` then compares with the head kept before.
-    async fn save_looked(&self, id: &PrId, head: &str) {
+    fn save_looked(&self, id: &PrId, head: &str) {
         let Some(path) = self.seen_file() else {
             return;
         };
         let (key, head, now) = (id.to_string(), head.to_owned(), (self.clock)());
-        let saved = tokio::task::spawn_blocking(move || {
+        self.seen.save("the looked head", move || {
             crate::seen::update(&path, |seen| crate::seen::look(seen, &key, &head, now))
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!("cannot save the looked head: {}", e.log_text());
-        }
+        });
     }
 
     /// The user left PR `id`'s view (NEX-315): keep the visit, off the
     /// loop. A save that fails is logged; the next visit then marks from
     /// the visit kept before, so it may mark more, never less.
-    async fn save_opened(&self, id: PrId, data_ms: i64, head: Option<String>) {
-        self.save_opened_of(id.to_string(), data_ms, head).await;
+    fn save_opened(&self, id: PrId, data_ms: i64, head: Option<String>) {
+        self.save_opened_of(id.to_string(), data_ms, head);
     }
 
     /// The view of `key` (a PR's or an issue's stable ID) left (NEX-315,
     /// NEX-423): keep the visit.
-    async fn save_opened_of(&self, key: String, data_ms: i64, head: Option<String>) {
+    fn save_opened_of(&self, key: String, data_ms: i64, head: Option<String>) {
         let Some(path) = self.seen_file() else {
             return;
         };
         let now = (self.clock)();
-        let saved = tokio::task::spawn_blocking(move || {
+        self.seen.save("the PR's visit", move || {
             crate::seen::update(&path, |seen| {
                 crate::seen::open(seen, &key, now, data_ms, head.as_deref());
             })
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!("cannot save the PR's visit: {}", e.log_text());
-        }
+        });
     }
 
     /// The snooze file of the account on screen.
@@ -5740,7 +5734,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (mut shown, woken) = crate::next::split(queue, &snoozes);
         // "Since you looked" (NEX-261): the heads of the diffs opened.
         if let Some(p) = self.seen_file() {
-            let seen = crate::seen::load_async(p).await;
+            let seen = self.seen.read(move || crate::seen::load(&p)).await;
             crate::next::looked_at(
                 shown.queue.rows.iter_mut().chain(shown.snoozed.iter_mut()),
                 &seen,
@@ -6000,7 +5994,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let u = match result {
             Ok((rows, current)) => {
                 if self.diff_shown.as_ref() == Some(&id) {
-                    self.save_looked(&id, &rows.diff.head_oid).await;
+                    self.save_looked(&id, &rows.diff.head_oid);
                 }
                 Update::Diff {
                     id,
@@ -6049,7 +6043,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         // `O` while a fetch ran sends its head here (review of #367).
         if self.diff_shown.as_ref() == Some(&id) {
-            self.save_looked(&id, &diff.head_oid).await;
+            self.save_looked(&id, &diff.head_oid);
         }
         match rows_of(diff, self.diff_order).await {
             Ok(rows) => {
@@ -8362,10 +8356,35 @@ impl<P: Provider + Send + Sync> Session<P> {
 pub async fn run<P, C, F>(
     preload: Option<(Cache, String)>,
     setup: Setup,
+    connect: C,
+    commands: mpsc::Receiver<Command>,
+    updates: mpsc::Sender<Update>,
+    clock: Clock,
+) where
+    P: Provider + Send + Sync,
+    C: FnMut(crate::cache::Rebuild) -> F,
+    F: Future<Output = Result<Connected<P>>> + Send,
+{
+    let (choices, choices_saved) = files::StateFiles::start(updates.clone());
+    let (looks, looks_saved) = files::StateFiles::start(updates.clone());
+    let (seen, seen_saved) = files::StateFiles::start(updates.clone());
+    let files = (choices, looks, seen);
+    run_loop(preload, setup, connect, commands, updates, clock, files).await;
+    // The loop dropped the queues: what the user did last is on the disk
+    // before the session ends.
+    for saved in [choices_saved, looks_saved, seen_saved] {
+        let _ = saved.await;
+    }
+}
+
+async fn run_loop<P, C, F>(
+    preload: Option<(Cache, String)>,
+    setup: Setup,
     mut connect: C,
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
+    (choices, looks, seen): (files::StateFiles, files::StateFiles, files::StateFiles),
 ) where
     P: Provider + Send + Sync,
     C: FnMut(crate::cache::Rebuild) -> F,
@@ -8483,6 +8502,10 @@ pub async fn run<P, C, F>(
         doctor,
         config_file,
         theme_writes: std::sync::Arc::default(),
+        choices,
+        looks,
+        seen,
+        later: tokio::task::JoinSet::new(),
     };
     if let Some((cache, label)) = s.shown.clone()
         && (!s
@@ -8838,11 +8861,15 @@ pub async fn run<P, C, F>(
                     // The last visit, after the stored PR (NEX-315): the
                     // read parses the whole seen file, 20 ms with 2,000
                     // seen hunks in each of 200 PRs (review of #468), and
-                    // the PR must not wait for it. Read here, in order, so
-                    // a `LeftPr` sent before is in it.
-                    let opened = s.seen_entry(&id).await.and_then(|e| e.opened);
-                    let left = s.left_count;
-                    alive && s.send(Update::PrOpened { id, opened, left }).await
+                    // the PR must not wait for it. Asked for here, in order,
+                    // so a `LeftPr` sent before is in it; its answer waits
+                    // for that save and the loop does not (#788).
+                    let (entry, left) = (s.seen_entry(&id), s.left_count);
+                    s.answer_later(async move {
+                        let opened = entry.await.and_then(|e| e.opened);
+                        vec![Update::PrOpened { id, opened, left }]
+                    });
+                    alive
                 }
                 Some(Command::Xray { id, refresh }) => {
                     let alive = open_pr!(id.clone());
@@ -8995,11 +9022,11 @@ pub async fn run<P, C, F>(
                     alive && s.activity(None).await
                 }
                 Some(Command::Remember(line)) => {
-                    s.remember(line).await;
+                    s.remember(line);
                     true
                 }
                 Some(Command::HideDrafts(hide)) => {
-                    s.save_prefs(move |p| p.hide_drafts = hide).await;
+                    s.save_prefs(move |p| p.hide_drafts = hide);
                     true
                 }
                 Some(Command::Scope(saved)) => {
@@ -9009,36 +9036,35 @@ pub async fn run<P, C, F>(
                             crate::scope::remember(&mut p.recent_scopes, filter);
                         }
                         p.scope = saved;
-                    })
-                    .await;
+                    });
                     // The badge counts the branches in the scope.
                     s.send_red_mains(false).await
                 }
                 Some(Command::DiffWrap(wrap)) => {
-                    s.save_prefs(move |p| p.diff_no_wrap = !wrap).await;
+                    s.save_prefs(move |p| p.diff_no_wrap = !wrap);
                     true
                 }
                 Some(Command::DiffOrder { id, order }) => {
                     s.diff_order = order;
-                    s.save_prefs(move |p| p.set_diff_order(order)).await;
+                    s.save_prefs(move |p| p.set_diff_order(order));
                     // Not by `diff_pr`: back from another PR's diff, the
                     // diff on top asked for no read (review of #347).
                     s.reorder_diff(id, None).await
                 }
                 Some(Command::SmallHeader(small)) => {
-                    s.save_prefs(move |p| p.small_header = small).await;
+                    s.save_prefs(move |p| p.small_header = small);
                     true
                 }
                 Some(Command::HidePreview(hide)) => {
-                    s.save_prefs(move |p| p.hide_preview = hide).await;
+                    s.save_prefs(move |p| p.hide_preview = hide);
                     true
                 }
                 Some(Command::HideDiffFiles(hide)) => {
-                    s.save_prefs(move |p| p.hide_diff_files = hide).await;
+                    s.save_prefs(move |p| p.hide_diff_files = hide);
                     true
                 }
                 Some(Command::DiffHideSpace(hide)) => {
-                    s.save_prefs(move |p| p.diff_hide_space = hide).await;
+                    s.save_prefs(move |p| p.diff_hide_space = hide);
                     true
                 }
                 Some(Command::Preview(id)) => {
@@ -9111,7 +9137,7 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Sort { section, order }) => {
-                    s.save_prefs(move |p| p.set_sort(&section, order)).await;
+                    s.save_prefs(move |p| p.set_sort(&section, order));
                     true
                 }
                 // A feed read is no sign of the user: the TUI sends one after
@@ -9274,7 +9300,7 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::LeftIssue { id, data_ms }) => {
                     s.left_count += 1;
-                    s.save_opened_of(id.to_string(), data_ms, None).await;
+                    s.save_opened_of(id.to_string(), data_ms, None);
                     true
                 }
                 Some(Command::IssueLeft { target }) => {
@@ -9374,16 +9400,28 @@ pub async fn run<P, C, F>(
                     s.diff_pr = Some(id.clone());
                     s.diff_shown = Some(id.clone());
                     // Read before the diff shows: showing it keeps its
-                    // head as the one looked at (NEX-299).
-                    let entry = s.seen_entry(&id).await;
-                    let looked = s
-                        .send(Update::DiffLooked {
-                            id: id.clone(),
-                            looked: entry.as_ref().and_then(|e| e.looked.clone()),
-                        })
-                        .await;
+                    // head as the one looked at (NEX-299). Queued here, in
+                    // order; the answer waits for the saves before it, and
+                    // the loop and the diff do not (#788). The view keeps
+                    // the first answer, and reads it only on `i`.
+                    let entry = s.seen_entry(&id);
+                    let looked_of = id.clone();
+                    s.answer_later(async move {
+                        let Some(entry) = entry.await else {
+                            return Vec::new();
+                        };
+                        vec![
+                            Update::DiffLooked {
+                                id: looked_of.clone(),
+                                looked: entry.looked.clone(),
+                            },
+                            Update::DiffSeen {
+                                id: looked_of,
+                                hunks: entry.hunks.into_iter().collect(),
+                            },
+                        ]
+                    });
                     let (alive, fetch) = s.open_diff(id.clone()).await;
-                    let alive = alive && looked;
                     if fetch.is_some() {
                         // A newer request replaces one still running. The
                         // Viewed marks are read after it (NEX-156).
@@ -9398,7 +9436,6 @@ pub async fn run<P, C, F>(
                         viewed_pending = s.read_viewed(id.clone());
                     }
                     alive
-                        && s.send_seen(&id, entry).await
                         && s.stored_viewed(&id).await
                         && s.activity(None).await
                 }
@@ -9408,12 +9445,12 @@ pub async fn run<P, C, F>(
                     shown,
                     hunks,
                 }) => {
-                    s.save_seen(id, head, shown, hunks).await;
+                    s.save_seen(id, head, shown, hunks);
                     true
                 }
                 Some(Command::LeftPr { id, data_ms, head }) => {
                     s.left_count += 1;
-                    s.save_opened(id, data_ms, head).await;
+                    s.save_opened(id, data_ms, head);
                     true
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,
@@ -9896,6 +9933,24 @@ pub async fn run<P, C, F>(
                         .await
                     }
                     _ => unreachable!("only diff searches run here"),
+                }
+            },
+            Some(later) = s.later.join_next(), if !s.later.is_empty() => {
+                refresh_due = false;
+                match later {
+                    // Of an account no longer on screen: nothing.
+                    Ok((path, _)) if path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path()) => true,
+                    Ok((_, updates)) => {
+                        let mut alive = true;
+                        for u in updates {
+                            alive = alive && s.send(u).await;
+                        }
+                        alive
+                    }
+                    Err(e) => {
+                        tracing::warn!("a state file's read stopped: {e}");
+                        true
+                    }
                 }
             },
             next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {
