@@ -1139,7 +1139,9 @@ pub struct NextIssue {
     pub asked_by: Vec<Option<String>>,
     /// Of `asked_by`, the bots, by the host's account type.
     pub asked_by_bots: usize,
-    /// When the first word that asked me was written: how long it waits.
+    /// Since when it waits on me: the first word that asked me, or when a
+    /// closing PR's own row began to wait, the oldest (NEX-441). `null`:
+    /// one of them is not known.
     pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
     /// When ngt read the issue.
@@ -1367,12 +1369,16 @@ pub struct NextPr {
     pub changes_requested_by_bots: Option<u64>,
     /// When its CI and review were read (NEX-345); `null`: never.
     pub checked_at_ms: Option<i64>,
-    /// Since when the row waits on me, the TUI's `waits` (NEX-345): when
-    /// my review was asked; in `returned_to_you`, when GitHub sent the
+    /// Since when the row waits on me, the TUI's WAIT (NEX-345): when
+    /// my review was asked; in `returned_to_you` when GitHub sent the
     /// oldest reply that waits on me or the first word that asks me was
-    /// written, the older of the two (NEX-372). `null`: neither, or not
-    /// known (a
-    /// re-review, my own PR, or the request's time was not read).
+    /// written, the older of the two (NEX-372); in `your_move` and
+    /// `ready_to_merge` when the fact that made it my move came to be:
+    /// the oldest change request whose reviewer is not asked again, the
+    /// end of the first check that failed, the last of approval, checks,
+    /// leaving draft and a dismissed review, or that reply or word, the
+    /// oldest (NEX-441). `null`: one of them is not known (a re-review, a
+    /// blocker, a time not read), and always in `working` and `merging`.
     pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,

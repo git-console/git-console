@@ -4885,6 +4885,7 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
         repo_db_id: 1,
         repo: "org/repo-1".into(),
         number: n,
+        since_ms: None,
     };
     shown.queue.issues = (0..2 * ngt_core::session::LIST_LIMIT)
         .map(|i| IssueRow {
@@ -4992,6 +4993,7 @@ fn open_full_next(
             stale: false,
             reply_mark: None,
             ask_mark: None,
+            move_since_ms: None,
         })
         .collect();
     std::sync::Arc::new(Shown {

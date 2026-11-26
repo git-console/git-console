@@ -7,32 +7,32 @@ ccccc
  1 Waiting on me 10   2 Snoozed 2 · 1 not known (merge, CI or review) · 1 issue not known (fix or asks) · r syncs   ───
 ................ccc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
-       PR                              TITLE                                     WHY IT IS HERE                     AGE
+       PR                              TITLE                                     WHY IT IS HERE                    WAIT
   WAITING ON ME  2
 ...............ccc
-› ✗ ◦  org/api-gateway#4812            [new activity] Fix token refresh race i⋯  2 workflows wait for appro⋯        12m
-c.r..............................................................................yyyyyyyyyyyyyyyyyyyyyyyyyyy
-  ! ◦  org/billing#1204                Handle Stripe webhook retries idempoten⋯  3 commits since your review        23h
+› ✗ ◦  org/api-gateway#4812            [new activity] Fix token refresh race i⋯  2 workflows wait for approval ·      ?
+c.r..............................................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+  ! ◦  org/billing#1204                Handle Stripe webhook retries idempoten⋯  3 commits since your review          ?
 c.r
   YOUR ISSUES  4 · oldest waits 2d
-  ◦    ochre-labs/billing#1219         Tax ID missing on PDF invoices            lena-ochre and 1 more ment⋯   waits 2d
+  ◦    ochre-labs/billing#1219         Tax ID missing on PDF invoices            lena-ochre and 1 more mentioned⋯    2d
 c
-  ◦    ochre-labs/web-app#9902         Settings page loses unsaved changes on ⋯  lena-ochre mentioned you      waits 1h
+  ◦    ochre-labs/web-app#9902         Settings page loses unsaved changes on ⋯  lena-ochre mentioned you            1h
 c
-  ◦ ✗  ochre-labs/api-gateway#4788     Sessions drop after token refresh under⋯  assigned · your PR #4812 f⋯         6d
-c...r.......................................................................................rrrrrrrrrrrrrrrr
-  ◦ ◉  ochre-labs/web-app#9944         Router breaks deep links with a hash      assigned · PR #9950 asks y⋯         8d
+  ◦ ✗  ochre-labs/api-gateway#4788     Sessions drop after token refresh under⋯  assigned · your PR #4812 fails ⋯     ?
+c...r.......................................................................................rrrrrrrrrrrrrrrrrrrrr
+  ◦ ◉  ochre-labs/web-app#9944         Router breaks deep links with a hash      assigned · PR #9950 asks your r⋯     ?
 c...c
   YOUR MOVE  2
-  ◉ ◦  org/web-app#9921                [draft] Migrate settings page to the ne⋯  changes requested · CI fai⋯         1h
-c.c..............................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrr
-  ✓ ✓  org/api-gateway#4807            Add rate-limit headers to public endpoi⋯  blocked: conflicts, behind⋯         3h
-c.g.g............................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmm
+  ◉ ◦  org/web-app#9921                [draft] Migrate settings page to the ne⋯  changes requested · CI failing      7h
+c.c..............................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+  ✓ ✓  org/api-gateway#4807            Add rate-limit headers to public endpoi⋯  blocked: conflicts, behind base      ?
+c.g.g............................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
   MERGING  1
-  ✓ ◦  o⋯/infra-terraform-modules#311  Bump aws provider to 6.14                 in merge queue #2                   5h
+  ✓ ◦  o⋯/infra-terraform-modules#311  Bump aws provider to 6.14                 in merge queue #2
 c.g
   READY TO MERGE  1
-  ✓ ✓  org/mobile-ios#2210             Cache avatar images on disk               ready to merge                      2w
+  ✓ ✓  org/mobile-ios#2210             Cache avatar images on disk               ready to merge                      5h
 c.g.g............................................................................gggggggggggggg
 
 

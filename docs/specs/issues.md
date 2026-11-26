@@ -388,11 +388,12 @@ account: `asked_by` says `null`, the TUI `(unknown)`, never the user
 **The row.** S and FIX as in the issues view, the ref, the title, WHY
 (`assigned · your PR #4812 fails CI`, `assigned · changes asked on your
 PR #4812`, `assigned · PR #4812 asks your review`, `lena mentioned
-you`, `lena and 1 more mentioned you`, `(github-actions) mentioned
-you`), WHO (the reporter, from 120 columns) and AGE: `waits 2d` from
-the first word that asked me, else the issue's last update. The lane's
-order: rows that asked me first, the oldest ask first; then by the
-issue's last update, the oldest first; ties by the issue's ID. Enter
+you`, `lena and 1 more mentioned you`, `github-actions (bot)
+mentioned you`), WHO (the reporter, from 120 columns) and WAIT: since the
+first word that asked me or since the row of a closing PR waits on me, the
+oldest; `?` when one of them is not known (NEX-441). The lane's order: as
+WAIT reads, the oldest first; then by the issue's last update, the oldest
+first; ties by the issue's ID. Enter
 opens the issue view, `o` the issue on GitHub, `y` copies the ref.
 
 **Snooze.** `z` snoozes an issue row in the snooze file of `:next`,

@@ -9,7 +9,7 @@ expression: screen
 "     +    let _guard = lock.lock();                                             "
 "     +    if token.expired() {                                                  "
 "     lena-s · 1h ago: This lock is held across the await.                       "
-"     torben · 50m ago: Why does it matter?                                      "
+"     you · 50m ago: Why does it matter?                                         "
 "     lena-s · 40m ago: Two requests can both refresh.                           "
 "   ◉ src/old.rs:7 (outdated) · hidden (outdated)                                "
 "          let token = cache.get();                                              "

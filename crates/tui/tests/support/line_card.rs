@@ -156,6 +156,47 @@ fn the_card() {
     });
 }
 
+/// NEX-441: a commit's author can be a git name, who the viewer never is;
+/// a long bot's name that is cut keeps its mark.
+#[test]
+fn a_git_name_is_never_you_and_a_cut_bot_stays_one() {
+    let (mut h, ask) = pressed(diff_view::diff_open(IconSet::Unicode), 100, 30);
+    let mut o = whole(ask);
+    o.prs = Part::Known(
+        CommitPrs {
+            prs: vec![],
+            more: false,
+        },
+        READ,
+    );
+    let Part::Known(Blamed::Commit(c), _) = &mut o.blamed else {
+        panic!("a commit");
+    };
+    c.author = Some("Torben".into());
+    send(&mut h, o);
+    let screen = h.screen(100, 30);
+    assert!(screen.contains("by Torben, committed"), "{screen}");
+
+    for w in 40..=120 {
+        let (mut h, ask) = pressed(diff_view::diff_open(IconSet::Unicode), w, 30);
+        let mut o = whole(ask);
+        let bot = || Some("copilot-pull-request-reviewer-of-org".to_owned());
+        if let Part::Known(prs, _) = &mut o.prs {
+            prs.prs[0].author = bot();
+            prs.prs[0].author_kind = ngt_proto::AuthorKind::Bot;
+        }
+        if let Part::Known(t, _) = &mut o.threads {
+            t.on_path[0].author = bot();
+            t.on_path[0].author_kind = ngt_proto::AuthorKind::Bot;
+        }
+        send(&mut h, o);
+        let screen = h.screen(w, 30);
+        for row in screen.lines().filter(|l| l.contains("copilo")) {
+            assert!(row.contains("(bot)"), "{w}: {screen}");
+        }
+    }
+}
+
 /// The row on top is the line; a context line and a removed line are
 /// asked by their old number, at the diff's base and head.
 #[test]

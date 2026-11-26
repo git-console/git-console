@@ -333,14 +333,14 @@ struct Widest {
 }
 
 impl Widest {
-    fn of(feed: &Feed) -> Self {
+    fn of(feed: &Feed, me: Option<&str>) -> Self {
         let mut w = Self {
             repos: Repos::of(feed.rows.iter().map(|r| r.repo.as_str())),
             ..Self::default()
         };
         for r in &feed.rows {
             let (who, kind) = author_of(r);
-            w.author = w.author.max(columns::author_width(who, kind));
+            w.author = w.author.max(columns::author_width(who, kind, me));
             w.pr = w.pr.max(match r.pr {
                 PrLink::Pr(n) => columns::number(n),
                 PrLink::None => "no PR".len(),
@@ -484,6 +484,8 @@ pub struct LandedView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
     scope: ngt_core::scope::Active,
+    /// The viewer's login, once the account is known (NEX-441).
+    me: Option<String>,
     /// The scope the feed on screen was read under.
     read_under: ngt_core::scope::Active,
     passing: usize,
@@ -826,6 +828,7 @@ impl LandedView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
+            me: None,
             read_under: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
@@ -1834,9 +1837,9 @@ impl LandedView {
             }
         }];
         let (who, kind) = author_of(row);
-        head.push(super::text::author_in_text(who, kind));
+        head.push(super::text::author(who, kind, ctx.me));
         if let Some(actor) = self.merged_by(row, who) {
-            head.push(format!("merged by {}", clean(actor)));
+            head.push(format!("merged by {}", merger(actor, ctx.me)));
         }
         head.push(super::feed::when(row.landed_at_ms, ctx.now_ms, &self.tz));
         let mut ref_line = vec![Span::styled(head.join(" · "), t.muted)];
@@ -2071,14 +2074,14 @@ impl LandedView {
         let mut details = vec![when, clean(&row.repo), short(&row.oid)];
         let (who, kind) = author_of(row);
         let (by, bare) = (
-            super::text::author_in_text(who, kind),
-            super::text::author(who),
+            super::text::author(who, kind, ctx.me),
+            super::text::author(who, ngt_proto::AuthorKind::Unknown, None),
         );
         let at = details.len();
         details.push(format!("by {by}"));
         // Who merged it, when not the author.
         if let Some(actor) = self.merged_by(row, who) {
-            details.push(format!("merged by {}", clean(actor)));
+            details.push(format!("merged by {}", merger(actor, ctx.me)));
         }
         let (release, _) = placement_label(&row.placement(), 80, t);
         let mut release = release.trim_end().to_owned();
@@ -2451,8 +2454,8 @@ impl LandedView {
         }
         if c.author > 0 {
             let (who, kind) = author_of(r);
-            let (who, style) = super::text::author_cell(who, kind, t);
-            spans.push(Span::styled(cell(&who, c.author, ell), style));
+            spans.extend(super::text::author_cell(who, kind, ctx.me, c.author - 1, t));
+            spans.push(Span::raw(" "));
         }
         if c.release > 0 {
             let (release, _) = placement_label(&r.placement(), c.release - 1, t);
@@ -2513,6 +2516,12 @@ pub(crate) fn fixes_words(
         out.push_str(", more not known");
     }
     Some(out)
+}
+
+/// Who merged a landing: the feed gives a login alone, with GitHub's own
+/// `[bot]` for an app.
+fn merger(login: &str, me: Option<&str>) -> String {
+    super::text::author(Some(login), ngt_proto::AuthorKind::Unknown, me)
 }
 
 /// `closes #1190`, `closes cli/go-gh#12`, `closes #1190 +2` (NEX-422):
@@ -3284,6 +3293,9 @@ impl Component for LandedView {
             self.values = values.clone();
         }
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             // Only the answer to this view's own request (NEX-149).
             Update::Landed(feed) if feed.filter == self.filter => {
                 self.preview.refresh();
@@ -3293,7 +3305,7 @@ impl Component for LandedView {
                 self.note_changes(feed);
                 self.feed = Some((**feed).clone());
                 self.read_under = self.scope.clone();
-                self.widest = Widest::of(feed);
+                self.widest = Widest::of(feed, self.me.as_deref());
                 let checks = self.checks();
                 let widest = health::Widest::of(checks);
                 // NEX-316: the Health cursor stays on its check.

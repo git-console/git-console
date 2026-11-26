@@ -165,7 +165,7 @@ struct Widest {
 }
 
 impl Widest {
-    fn of(map: &Map) -> Self {
+    fn of(map: &Map, me: Option<&str>) -> Self {
         let grouped = map.groups.iter().flat_map(|g| g.prs.iter().map(|m| &m.pr));
         let prs = grouped.chain(map.not_known.iter().map(|n| &n.pr));
         let mut w = Self {
@@ -174,7 +174,7 @@ impl Widest {
         };
         for p in prs {
             w.number = w.number.max(columns::number(p.pr_ref.number));
-            let author = columns::author_width(p.author_login.as_deref(), p.author_kind);
+            let author = columns::author_width(p.author_login.as_deref(), p.author_kind, me);
             w.author = w.author.max(author);
         }
         w
@@ -293,6 +293,8 @@ pub struct OverlapView {
     syncing: bool,
     /// The scope (NEX-321): the session reads the map under it.
     scope: ngt_core::scope::Active,
+    /// The viewer's login, once the account is known (NEX-441).
+    me: Option<String>,
     /// Every row, built once per map; only the rows on screen are drawn.
     rows: Vec<Row>,
     /// The chosen PR and its group, and the scroll (NEX-441).
@@ -327,6 +329,7 @@ impl OverlapView {
             error: None,
             syncing: false,
             scope: ngt_core::scope::Active::Off,
+            me: None,
             rows: Vec::new(),
             list: Rows::default(),
             now_ms: Cell::new(0),
@@ -710,8 +713,6 @@ impl OverlapView {
         };
         let number = format!("#{}", pr.pr_ref.number);
         let draft = if pr.is_draft { "[draft] " } else { "" };
-        let (author, author_style) =
-            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let note = note.unwrap_or_default();
         let title_w = c.title.saturating_sub(width(&note));
@@ -730,9 +731,14 @@ impl OverlapView {
             Span::styled(note, t.warn),
         ];
         if c.author > 0 {
-            let author = fit(&author, cell(c.author), t.icons.ellipsis);
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(author, author_style));
+            spans.extend(super::text::author_cell(
+                pr.author_login.as_deref(),
+                pr.author_kind,
+                ctx.me,
+                cell(c.author),
+                t,
+            ));
         }
         if c.age > 0 {
             spans.push(Span::styled(format!("  {age}"), t.muted));
@@ -1061,8 +1067,11 @@ impl Component for OverlapView {
             self.values = values.clone();
         }
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             Update::Overlap(map) => {
-                self.widest = Widest::of(map);
+                self.widest = Widest::of(map, self.me.as_deref());
                 self.map = Some(Arc::clone(map));
                 self.error = None;
                 // Once per map, not on each key of `/` (NEX-389).

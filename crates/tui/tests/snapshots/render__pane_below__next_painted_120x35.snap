@@ -14,23 +14,23 @@ ccccc
  1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
 ................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
-       PR                           TITLE                                     WHY IT IS HERE                        AGE
+       PR                           TITLE                                     WHY IT IS HERE                       WAIT
   WAITING ON ME  2
 ...............ccc
-› ✗ ◦  api-gateway#4812             [new activity] Fix token refresh race i⋯  2 workflows wait for approval · re-⋯  12m
+› ✗ ◦  api-gateway#4812             [new activity] Fix token refresh race i⋯  2 workflows wait for approval · re⋯     ?
 c.r...........................................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-  ! ◦  billing#1204                 Handle Stripe webhook retries idempoten⋯  3 commits since your review           23h
+  ! ◦  billing#1204                 Handle Stripe webhook retries idempoten⋯  3 commits since your review             ?
 c.r
   YOUR MOVE  2
-  ◉ ◦  web-app#9921                 [draft] Migrate settings page to the ne⋯  changes requested · CI failing         1h
+  ◉ ◦  web-app#9921                 [draft] Migrate settings page to the ne⋯  changes requested · CI failing         7h
 c.c...........................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-  ✓ ✓  api-gateway#4807             Add rate-limit headers to public endpoi⋯  blocked: conflicts, behind base        3h
+  ✓ ✓  api-gateway#4807             Add rate-limit headers to public endpoi⋯  blocked: conflicts, behind base         ?
 c.g.g.........................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
   MERGING  1
-  ✓ ◦  infra-terraform-modules#311  Bump aws provider to 6.14                 in merge queue #2                      5h
+  ✓ ◦  infra-terraform-modules#311  Bump aws provider to 6.14                 in merge queue #2
 c.g
   READY TO MERGE  1
-  ✓ ✓  mobile-ios#2210              Cache avatar images on disk               ready to merge                         2w
+  ✓ ✓  mobile-ios#2210              Cache avatar images on disk               ready to merge                         5h
 c.g.g.........................................................................gggggggggggggg
 
 

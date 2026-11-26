@@ -7,26 +7,26 @@ ccccc
  1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
 ................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
-       PR                           TITLE                                     WHY IT IS HERE                        AGE
+       PR                           TITLE                                     WHY IT IS HERE                       WAIT
   WAITING ON ME  2
 ...............ccc
-  ✗ ◦  api-gateway#4812             [new activity] Fix token refresh race i⋯  2 workflows wait for approval · re-⋯  12m
+  ✗ ◦  api-gateway#4812             [new activity] Fix token refresh race i⋯  2 workflows wait for approval · re⋯     ?
 c.r...........................................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 ›      ≃ 3 open PRs link issue #4402 · 1 by bots
 c......c
-  ! ◦  billing#1204                 Handle Stripe webhook retries idempoten⋯  3 commits since your review           23h
+  ! ◦  billing#1204                 Handle Stripe webhook retries idempoten⋯  3 commits since your review             ?
 c.r
   YOUR MOVE  2
-  ◉ ◦  web┌ 3 open PRs link org/api-gateway#4402 · read 5m ago ──────────────────────────────────────────────┐       1h
+  ◉ ◦  web┌ 3 open PRs link org/api-gateway#4402 · read 5m ago ──────────────────────────────────────────────┐       7h
 c.c
-  ✓ ✓  api│›✗ ◦  org/api-gateway#4812  [this PR] Fix token refresh race in sessio⋯  mkoenig                2d│       3h
+  ✓ ✓  api│›✗ ◦  org/api-gateway#4812  [this PR] Fix token refresh race in sessio⋯  mkoenig                2d│        ?
 c.g.g......cr
-  MERGING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           (copilot-swe-agent)    2d│
+  MERGING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           copilot-swe-agent b    2d│
 ............c
-  ✓ ◦  inf│ ? ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
+  ✓ ◦  inf│ ? ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│
 c.g
   READY TO└ j/k move · g/G ends · enter open · esc/q close ──────────────────────────────────────────────────┘
-  ✓ ✓  mobile-ios#2210              Cache avatar images on disk               ready to merge                         2w
+  ✓ ✓  mobile-ios#2210              Cache avatar images on disk               ready to merge                         5h
 c.g.g.........................................................................gggggggggggggg
 
 

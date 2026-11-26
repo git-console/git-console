@@ -71,6 +71,18 @@ pub fn outcome(c: &CheckRecord) -> Outcome {
     }
 }
 
+/// When a check took its outcome (NEX-441): a run's end; a commit status
+/// is done when it is made. `None`: not done, or GitHub gave no time.
+pub fn ended_ms(c: &CheckRecord) -> Option<i64> {
+    if outcome(c) == Outcome::Running {
+        return None;
+    }
+    match c.kind {
+        CheckKind::Run => c.completed_at_ms,
+        CheckKind::Status => c.started_at_ms,
+    }
+}
+
 /// The raw values, for an `Unknown` outcome: "COMPLETED/SOMETHING_NEW".
 pub fn raw(c: &CheckRecord) -> String {
     match (c.status.as_deref(), c.conclusion.as_deref()) {

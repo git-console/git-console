@@ -1338,6 +1338,11 @@ pub struct DiffView {
     search_failed: Option<Asked>,
 }
 
+/// Who wrote a thread's comment, as its row says it.
+fn comment_author(c: &ngt_core::cache::CommentRecord, me: Option<&str>) -> String {
+    super::text::author(c.author_login.as_deref(), c.author_kind, me)
+}
+
 impl DiffView {
     /// `threads`: the PR's review threads, to mark their lines. The PR's
     /// detail can bring them later (NEX-158: `d` in the list).
@@ -4415,7 +4420,12 @@ impl DiffView {
                 t.muted,
             ));
         } else {
-            let who = super::text::author(step.author.as_deref());
+            let who = super::text::author(
+                step.author.as_deref(),
+                ngt_proto::AuthorKind::Unknown,
+                // It can be a git name, who the viewer never is.
+                None,
+            );
             spans.push(Span::styled(
                 format!(
                     " · {who} · {} ago · {files} ",
@@ -5196,14 +5206,14 @@ impl DiffView {
 
     /// The author of comment `c` of thread `k`, as its row says it, and
     /// the comment on GitHub (NEX-301).
-    fn comment_link(&self, k: usize, c: usize) -> Option<(String, Page)> {
+    fn comment_link(&self, k: usize, c: usize, me: Option<&str>) -> Option<(String, Page)> {
         let comment = self.list.get(k)?.comments.get(c)?;
         let page = Page::Comment {
             repo: self.pr.pr_ref.full_name.clone(),
             number: self.pr.pr_ref.number,
             comment: comment.db_id,
         };
-        Some((super::text::author(comment.author_login.as_deref()), page))
+        Some((comment_author(comment, me), page))
     }
 
     /// Diff row `r`.
@@ -5610,7 +5620,10 @@ impl DiffView {
             (t.icons.pending, t.pending)
         };
         let first = th.comments.first();
-        let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
+        let who = first.map_or_else(
+            || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+            |c| comment_author(c, ctx.me),
+        );
         let age = first.map_or(String::new(), |c| {
             format!(" · {}", ago(ctx.now_ms, c.sent_at_ms()))
         });
@@ -5682,8 +5695,12 @@ impl DiffView {
         let t = ctx.theme;
         let indent = " ".repeat(text_indent(num_w) + 2);
         let comment = |c: &usize| self.list[k].comments.get(*c);
-        let who =
-            |c: &usize| super::text::author(comment(c).and_then(|c| c.author_login.as_deref()));
+        let who = |c: &usize| {
+            comment(c).map_or_else(
+                || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+                |c| comment_author(c, ctx.me),
+            )
+        };
         let age = |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.sent_at_ms()));
         let bold = Style::new().add_modifier(Modifier::BOLD);
         match line {
@@ -6098,10 +6115,10 @@ impl DiffView {
             }
             match *item {
                 Item::Row(r) if matches!(d.rows[r], Row::Hunk(_)) => link(n, self.lines_link(r)),
-                Item::Thread(k) => link(n, self.comment_link(k, 0)),
+                Item::Thread(k) => link(n, self.comment_link(k, 0, ctx.me)),
                 Item::Text(k, j) => {
                     if let Some(TextLine::Author(c)) = shown.texts.get(&k).and_then(|t| t.get(j)) {
-                        link(n, self.comment_link(k, *c));
+                        link(n, self.comment_link(k, *c, ctx.me));
                     }
                 }
                 _ => {}
@@ -8346,6 +8363,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -8583,6 +8601,7 @@ mod tests {
             let selection = Cell::new(None);
             for _ in 0..2 {
                 let ctx = Ctx {
+                    me: None,
                     theme: &theme,
                     now_ms: clock.get(),
                     account: None,
@@ -8664,6 +8683,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -8702,6 +8722,7 @@ mod tests {
             let selection = Cell::new(None);
             for _ in 0..2 {
                 let ctx = Ctx {
+                    me: None,
                     theme: &theme,
                     now_ms: clock.get(),
                     account: None,
@@ -8765,6 +8786,7 @@ mod tests {
             let links = crate::components::Links::default();
             let selection = Cell::new(None);
             let ctx = Ctx {
+                me: None,
                 theme: &theme,
                 now_ms: 0,
                 account: None,
@@ -8838,6 +8860,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -9031,6 +9054,7 @@ mod tests {
         let links = super::super::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -9265,6 +9289,7 @@ mod tests {
             let links = super::super::Links::default();
             let selection = Cell::new(None);
             let ctx = Ctx {
+                me: None,
                 theme: &theme,
                 now_ms: 0,
                 account: None,
@@ -9970,6 +9995,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -10009,6 +10035,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: now,
             account: None,
@@ -10437,6 +10464,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,
@@ -10787,6 +10815,7 @@ mod tests {
             let links = crate::components::Links::default();
             let selection = Cell::new(None);
             let ctx = Ctx {
+                me: None,
                 theme: &theme,
                 now_ms: 0,
                 account: None,
@@ -11032,6 +11061,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,

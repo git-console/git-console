@@ -15,7 +15,7 @@ use ngt_core::landed::{Placement, Release, RevertLink};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::path::{Ask, PathKind, State, Verdict, View};
-use ngt_proto::Mergeable;
+use ngt_proto::{AuthorKind, Mergeable};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -273,6 +273,8 @@ impl Row {
 
 pub struct PathView {
     ask: Ask,
+    /// The viewer's login, once the account is known (NEX-441).
+    me: Option<String>,
     view: Option<Arc<View>>,
     error: Option<String>,
     /// The first read on its way (NEX-255).
@@ -295,6 +297,7 @@ impl PathView {
     pub fn new(ask: Ask) -> Self {
         Self {
             ask,
+            me: None,
             view: None,
             error: None,
             wait: super::status::Wait::default(),
@@ -319,7 +322,8 @@ impl PathView {
     /// The texts row `row` shows, cleaned, for the filter: numbers,
     /// titles, people and paths.
     fn texts(v: &View, row: Row) -> Vec<String> {
-        let author = |a: Option<&str>| super::text::author(a);
+        // The login, also where the row says "you".
+        let author = |a: Option<&str>| super::text::author(a, AuthorKind::Unknown, None);
         let pr = |p: &PrSummary| {
             vec![
                 format!("#{}", p.pr_ref.number),
@@ -493,7 +497,7 @@ impl PathView {
                     .collect()
             })
             .collect();
-        self.widest = Self::widest(&v);
+        self.widest = Self::widest(&v, self.me.as_deref());
     }
 
     /// Lay out the rows; the cursor keeps its row while it shows, else
@@ -754,9 +758,9 @@ impl PathView {
     /// The PR rows' widest values. The facts' words can change with the
     /// clock (CI that waits too long); a row whose facts grew since
     /// gives way in its title.
-    fn widest(v: &View) -> Widest {
+    fn widest(v: &View, me: Option<&str>) -> Widest {
         let now = v.read_at_ms;
-        let author = |login: Option<&str>, kind| width(&super::text::author_label(login, kind).0);
+        let author = |login: Option<&str>, kind| super::columns::author_width(login, kind, me);
         let icons = Icons::for_set(ngt_core::config::IconSet::Unicode);
         let mut w = Widest::default();
         let mut take = |number: u64, facts: String, author: usize| {
@@ -798,7 +802,7 @@ impl PathView {
         number: u64,
         title: &str,
         facts: (String, ratatui::style::Style),
-        author: (String, ratatui::style::Style),
+        author: (Option<&str>, AuthorKind),
         age: String,
         cols: usize,
         ctx: &Ctx<'_>,
@@ -820,7 +824,8 @@ impl PathView {
         ];
         if c.author > 0 {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(fit(&author.0, c.author, ell), author.1));
+            let (login, kind) = author;
+            spans.extend(super::text::author_cell(login, kind, ctx.me, c.author, t));
         }
         spans.push(Span::styled(format!("  {age}"), t.muted));
         Line::from(spans)
@@ -846,7 +851,7 @@ impl PathView {
             pr.pr_ref.number,
             &format!("{draft}{}", clean(&pr.title)),
             (facts, t.muted),
-            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t),
+            (pr.author_login.as_deref(), pr.author_kind),
             ago(ctx.now_ms, pr.updated_at_ms),
             cols,
             ctx,
@@ -960,7 +965,7 @@ impl PathView {
                     &clean(&r.pr.title),
                     (facts, if reverted { t.warn } else { t.muted }),
                     // As the list shows it (NEX-259, NEX-311).
-                    super::text::author_cell(r.pr.author.as_deref(), r.pr.author_kind, t),
+                    (r.pr.author.as_deref(), r.pr.author_kind),
                     ago(ctx.now_ms, r.pr.merged_at_ms),
                     cols,
                     ctx,
@@ -1008,20 +1013,13 @@ impl PathView {
                         .collect();
                     parts.push(format!("reviewed {}", w.join(", ")));
                 }
+                let [mut name, bot] =
+                    super::text::author_cell(Some(&h.login), h.kind, ctx.me, AUTHOR_CELLS, t);
+                name.style = t.body;
                 Line::from(vec![
                     Span::raw("     "),
-                    Span::styled(
-                        fit(
-                            &if h.kind == ngt_proto::AuthorKind::Bot {
-                                format!("({})", clean(&h.login))
-                            } else {
-                                clean(&h.login)
-                            },
-                            AUTHOR_CELLS,
-                            t.icons.ellipsis,
-                        ),
-                        t.body,
-                    ),
+                    name,
+                    bot,
                     Span::raw("  "),
                     Span::styled(
                         fit(
@@ -1360,6 +1358,9 @@ impl Component for PathView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             Update::XrayPath { view, reading } if view.ask == self.ask => {
                 self.view = Some(Arc::clone(view));
                 self.prepare();

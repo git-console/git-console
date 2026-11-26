@@ -491,6 +491,12 @@ impl Lane {
         }
     }
 
+    /// Its rows wait on me (NEX-441): WAIT says since when, or `?`. In
+    /// the others nobody waits on me.
+    pub fn waits_on_me(self) -> bool {
+        !matches!(self, Self::Working | Self::Merging)
+    }
+
     /// The stable code, for records.
     pub fn code(self) -> &'static str {
         match self {
@@ -615,6 +621,10 @@ pub struct NextRow {
     /// newest_ms`, 0 for none), for the snooze (NEX-372). `None`: not
     /// known whether a word asks me.
     pub ask_mark: Option<i64>,
+    /// My PR in YOUR MOVE or READY TO MERGE: when the fact that gave me
+    /// the move came to be (NEX-441, `my_move_ms`). `None`: not such a
+    /// row, or its time is not stored.
+    pub move_since_ms: Option<i64>,
 }
 
 impl NextRow {
@@ -659,16 +669,29 @@ impl NextRow {
         self.pr.details.as_ref()?.asked_at_ms
     }
 
-    /// How long the row waits on me (NEX-343): when my review was asked;
+    /// Since when the row waits on me (NEX-343): when my review was asked;
     /// in RETURNED TO YOU, when the oldest reply that waits was written,
-    /// or the first word that asks me (NEX-372), the older of the two.
+    /// or the first word that asks me (NEX-372), the older of the two; in
+    /// YOUR MOVE and READY TO MERGE, the fact that made it my move, or
+    /// the reply, the oldest of them (NEX-441). `None`: one of them is not
+    /// known, or the lane does not wait on me (`Lane::waits_on_me`).
     pub fn waits_since_ms(&self) -> Option<i64> {
-        if self.lane() == Lane::Returned {
-            let replies = self.replies().map(|r| r.since_ms);
-            let asked = self.asked().map(|a| a.first_ms);
-            return replies.into_iter().chain(asked).min();
+        let lane = self.lane();
+        match lane {
+            Lane::WaitingOnMe => self.asked_at_ms(),
+            Lane::YourMove | Lane::Returned | Lane::ReadyToMerge => {
+                let replies = self.replies().map(|r| r.since_ms);
+                let asked = self.asked().map(|a| a.first_ms);
+                let moved = match lane {
+                    Lane::Returned => None,
+                    // The oldest of all, so not without this one.
+                    _ => Some(self.move_since_ms?),
+                };
+                [replies, asked, moved].into_iter().flatten().min()
+            }
+            // YOUR ISSUES holds no PR row.
+            Lane::YourIssues | Lane::Working | Lane::Merging => None,
         }
-        self.asked_at_ms()
     }
 
     /// The words that ask me, if a reason says so (NEX-372).
@@ -869,6 +892,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             });
             rows.len() - 1
         }
@@ -1070,8 +1094,10 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             // The threads' or words' read time, when they give a reason
             // (NEX-343, NEX-372).
             .or(replies_at);
+        let move_since_ms = my_move_ms(&own, detail, pr);
         for reason in own {
             let i = add(pr, reason, &mut rows);
+            rows[i].move_since_ms = move_since_ms;
             if facts_at_ms.is_some() {
                 rows[i].facts_at_ms = facts_at_ms;
             }
@@ -1107,17 +1133,96 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     }
 }
 
+/// When the fact that made my PR my move came to be (NEX-441), from its
+/// stored detail: the oldest change request that stands, the first check
+/// that failed on this head, or for a ready PR what made it ready last.
+/// Of several, the oldest; with one of them not known, `None`: it can be
+/// the oldest. `None` too when GitHub gave no time, a list is cut, or the
+/// PR moved since the detail was read. Never a guess.
+fn my_move_ms(own: &[Reason], detail: Option<&PrDetailView>, pr: &PrSummary) -> Option<i64> {
+    let d = detail?;
+    let row = pr.details.as_ref()?;
+    // A sync of the list sees CI more often than the detail is read: the
+    // checks count while they are as old as `old_facts` takes for fresh
+    // and gave the state that the row shows.
+    let checks = (row.head_sha.is_some()
+        && d.head_sha == row.head_sha
+        && d.ci_state == Some(row.ci_state)
+        && row.ci_at_ms - d.checks_at_ms <= STALE_MS
+        && d.checks_total == d.checks.len() as u64)
+        .then(|| crate::checks::newest(&d.checks, d.events_known).0);
+    let d = Some(d).filter(|d| read_since_update(d, pr));
+    let opinions = (d.and_then(|d| d.opinions.as_ref()))
+        .filter(|o| o.total == o.reviews.len() as u64)
+        .map(|o| &o.reviews);
+    let cause = |r: &Reason| match r {
+        Reason::ChangesRequestedOnMine => {
+            // Each reviewer's latest opinion, but of those asked again:
+            // it is their move now.
+            let d = d?;
+            let again = |login: Option<&str>| {
+                let mut asked = d.requested_reviewers.iter();
+                login.is_some_and(|l| asked.any(|a| a.eq_ignore_ascii_case(l)))
+            };
+            let whole = d.requested_total == d.requested_reviewers.len() as u64;
+            (opinions.filter(|_| whole)?.iter())
+                .filter(|r| r.state == "CHANGES_REQUESTED" && !again(r.author_login.as_deref()))
+                .map(|r| r.submitted_at_ms)
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .min()
+        }
+        Reason::CiFailedOnMine => (checks.as_ref()?.iter())
+            .filter(|c| crate::checks::outcome(c) == crate::checks::Outcome::Failed)
+            .map(|c| crate::checks::ended_ms(c))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .min(),
+        Reason::ReadyToMerge => {
+            let approved = (opinions?.iter())
+                .filter(|r| r.state == "APPROVED" && r.author_kind != ngt_proto::AuthorKind::Bot)
+                .map(|r| r.submitted_at_ms)
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .max()?;
+            let green = (checks.as_ref()?.iter())
+                .map(|c| crate::checks::ended_ms(c))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .max()?;
+            // It left draft, or a change request was dismissed. A conflict
+            // and a thread that went away have no stored time.
+            let journey = d?.life.as_ref()?.journey.as_ref()?;
+            if journey.items_total != journey.items.len() as u64 {
+                return None;
+            }
+            use crate::life::ItemKind;
+            let freed = (journey.items.iter())
+                .filter(|i| matches!(i.kind, ItemKind::Ready | ItemKind::Dismissed { .. }))
+                .map(|i| i.at_ms);
+            freed.chain([approved, green]).max()
+        }
+        // A blocker has no time.
+        _ => None,
+    };
+    (own.iter())
+        .filter(|r| !matches!(r, Reason::Replies(_) | Reason::Asked(_)))
+        .map(cause)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min()
+}
+
 /// The queue's order (NEX-341, founder 2026-11-10), for the TUI and the
 /// CLI alike: by lane; in WAITING ON ME the stale rows last; in YOUR
 /// MOVE failed CI and changes requested before a blocker alone (NEX-355,
-/// founder 2026-11-11). Then as the AGE column reads, the oldest first:
-/// a known ask time first, by when my review was asked; then the rows
-/// without one (a re-review, an ask time not known), by their last
-/// update. Ties by the PR's ID. Never a guessed ask time. In RETURNED TO
-/// YOU, by when the oldest reply that waits was written (NEX-343).
+/// founder 2026-11-11). Then as the WAIT column reads, the oldest first:
+/// a known time first (`NextRow::waits_since_ms`); then the rows without
+/// one (a re-review, a time not known), by their last update. Ties by
+/// the PR's ID. Never a guessed time.
 fn order(rows: &mut [NextRow]) {
     rows.sort_by_cached_key(|r| {
-        let asked = r.waits_since_ms();
+        let waits = r.waits_since_ms();
         let lane = r.lane();
         (
             lane,
@@ -1125,8 +1230,8 @@ fn order(rows: &mut [NextRow]) {
             // Only YOUR MOVE holds two groups whose order matters: 3
             // (red CI, changes requested) and 4 (a blocker alone).
             if lane == Lane::YourMove { r.group() } else { 0 },
-            asked.is_none(),
-            asked.unwrap_or(r.pr.updated_at_ms),
+            waits.is_none(),
+            waits.unwrap_or(r.pr.updated_at_ms),
             r.pr.id.to_string(),
         )
     });
@@ -1700,6 +1805,7 @@ mod tests {
                     stale: false,
                     reply_mark: None,
                     ask_mark: None,
+                    move_since_ms: None,
                 })
                 .collect(),
             unknown: Unknown::default(),
@@ -1859,6 +1965,7 @@ mod tests {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             }
         };
         let queue = Reason::InMergeQueue(QueueEntry {
@@ -1918,6 +2025,7 @@ mod tests {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             }
         };
         let mut rows = vec![
@@ -2248,6 +2356,15 @@ mod tests {
         ];
         assert_eq!(row.waits_since_ms(), Some(40));
         assert_eq!(row.group(), 6);
+        // NEX-441: in YOUR MOVE the fact that made it my move counts too;
+        // not known, the reply alone would be a shorter wait.
+        row.reasons.insert(0, Reason::CiFailedOnMine);
+        assert_eq!(row.lane(), Lane::YourMove);
+        assert_eq!(row.waits_since_ms(), None);
+        row.move_since_ms = Some(30);
+        assert_eq!(row.waits_since_ms(), Some(30));
+        row.move_since_ms = Some(90);
+        assert_eq!(row.waits_since_ms(), Some(40));
     }
 
     /// NEX-372: a snooze wakes when a word newer than the newest one that

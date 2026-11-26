@@ -3134,6 +3134,7 @@ mod tests {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             }
         };
         let rows = vec![

@@ -2944,6 +2944,17 @@ impl App {
         self.swap = true;
     }
 
+    /// The account, for a view that was not on the stack when it came:
+    /// it says "you" (NEX-441).
+    fn tell_account(&self, view: &mut dyn Component) {
+        if let Some(label) = &self.account {
+            view.update(&Update::Account {
+                label: label.clone(),
+                previous: None,
+            });
+        }
+    }
+
     /// A view back on the stack (`]`, or `-` after a top-level view). Its
     /// data may be old: it asks for it again, and shows what it had, with
     /// its age, until the answer comes.
@@ -2959,6 +2970,7 @@ impl App {
         if let Some(prefs) = &self.prefs {
             view.update(&Update::Prefs(prefs.clone()));
         }
+        self.tell_account(view.as_mut());
         view.update(&Update::Scope(self.scope.clone()));
         if let Some(followed) = &self.followed {
             view.update(&Update::Followed(followed.clone()));
@@ -3699,6 +3711,7 @@ impl App {
                 if let Some(prefs) = &self.prefs {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
+                self.tell_account(view.as_mut());
                 view.update(&Update::Scope(self.scope.clone()));
                 if let Some(followed) = &self.followed {
                     view.update(&Update::Followed(followed.clone()));
@@ -4611,6 +4624,10 @@ impl App {
         let ctx = Ctx {
             theme: &self.theme,
             now_ms: self.now_ms,
+            me: self
+                .account
+                .as_deref()
+                .map(crate::components::text::login_of),
             account: self
                 .account
                 .as_deref()
@@ -6455,6 +6472,7 @@ mod tests {
                                     stale: false,
                                     reply_mark: None,
                                     ask_mark: None,
+                                    move_since_ms: None,
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],
@@ -6828,6 +6846,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = std::cell::Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 0,
             account: None,

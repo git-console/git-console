@@ -13,7 +13,7 @@ cr
 .c
  ✓ ✓  api-gateway             │ PR LIST · NAVIGATE                                       │              jdoe         3h
 .g.g
- ✓ ◦  infra-terraform-modules │›  enter      open                                        │              (renovate)   5h
+ ✓ ◦  infra-terraform-modules │›  enter      open                                        │              renovate b   5h
 .g.............................c
  ! ◦  billing                 │   j/k        move                                        │              akira       23h
 .r

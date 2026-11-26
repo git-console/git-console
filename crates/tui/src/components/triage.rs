@@ -825,8 +825,10 @@ impl TriageTab {
                 let name = &r.issue.record.repo.full_name;
                 w.repo = w.repo.max(width(name.rsplit('/').next().unwrap_or(name)));
                 w.number = w.number.max(1 + digits(r.issue.record.number));
-                w.reporter = w.reporter.max(width(
-                    r.issue.record.author_login.as_deref().unwrap_or("ghost"),
+                w.reporter = w.reporter.max(super::columns::author_width(
+                    r.issue.record.author_login.as_deref(),
+                    r.issue.record.author_kind,
+                    self.viewer.as_deref(),
                 ));
                 w.why = w.why.max(super::columns::cells(&why_text(r).0));
             }
@@ -2476,7 +2478,7 @@ fn pane_text(row: &Row, ctx: &Ctx<'_>, cols: usize) -> (Vec<Line<'static>>, i64)
                 &Line::styled(
                     format!(
                         "{} ({who}) \u{b7} {}",
-                        clean(s.login.as_deref().unwrap_or("ghost")),
+                        super::text::author(s.login.as_deref(), s.kind, ctx.me),
                         ago(now, s.at_ms)
                     ),
                     t.muted,
@@ -2968,7 +2970,7 @@ impl TriageTab {
         let r = &row.issue.record;
         let j = &row.judged;
         let mut lines = Vec::new();
-        let reporter = clean(r.author_login.as_deref().unwrap_or("ghost"));
+        let reporter = super::text::author(r.author_login.as_deref(), r.author_kind, ctx.me);
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
             match row.known {
@@ -3021,12 +3023,16 @@ impl TriageTab {
                 let after = if below { "" } else { " after it opened" };
                 let mut s = vec![Span::raw(format!(
                     "first {} +{}{after}",
-                    clean(login),
+                    super::text::author(Some(login), ngt_proto::AuthorKind::Unknown, ctx.me),
                     age(*at_ms, r.created_at_ms)
                 ))];
                 if let Some((Some(l), at)) = &j.last_member {
                     s.push(Span::styled(
-                        format!(" \u{b7} last {} {}", clean(l), ago(now, *at)),
+                        format!(
+                            " \u{b7} last {} {}",
+                            super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me),
+                            ago(now, *at)
+                        ),
                         t.muted,
                     ));
                 }
@@ -3053,7 +3059,11 @@ impl TriageTab {
                 )];
                 if let Some((Some(l), at)) = &j.last_member {
                     s.push(Span::styled(
-                        format!(" \u{b7} last {} {}", clean(l), ago(now, *at)),
+                        format!(
+                            " \u{b7} last {} {}",
+                            super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me),
+                            ago(now, *at)
+                        ),
                         t.muted,
                     ));
                 }
@@ -3105,7 +3115,7 @@ impl TriageTab {
             Span::raw(
                 r.assignees
                     .iter()
-                    .map(|a| clean(&a.login))
+                    .map(|a| super::text::author(Some(&a.login), a.kind, ctx.me))
                     .collect::<Vec<_>>()
                     .join(" \u{b7} "),
             )
@@ -3703,13 +3713,12 @@ fn row_line(
     spans.push(Span::styled(fit(&clean(&r.title), c.title, ell), t.body));
     spans.push(Span::raw(" "));
     if c.reporter > 0 {
-        spans.push(Span::styled(
-            fit(
-                &clean(r.author_login.as_deref().unwrap_or("ghost")),
-                c.reporter,
-                ell,
-            ),
-            t.muted,
+        spans.extend(super::text::author_cell(
+            r.author_login.as_deref(),
+            r.author_kind,
+            ctx.me,
+            c.reporter,
+            t,
         ));
         spans.push(Span::raw(" "));
     }

@@ -27,7 +27,7 @@ ccccc
      #31  Session change 31                                  CI running · not released            mkoenig       2h ago
      #32  Session change 32                                  CI failing · reverted by #99         lena-s        1d ago
 ...........................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-     #33  Session change 33                                  CI not known                         (dependabot)  3d ago
+     #33  Session change 33                                  CI not known                         dependabot b  3d ago
      #34  Session change 34                                  CI not known                         lena-s        9d ago
      1 PR with more than 100 files may touch it too
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
@@ -40,7 +40,7 @@ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
      mkoenig             wrote #31 2h ago
      sam                 reviewed #31 approved 3h ago, #32 approved 1d ago, #33 approved 3d ago, #34 approved 9d ago
      lena-s              wrote #32 1d ago, #34 9d ago
-     (dependabot)        wrote #33 3d ago
+     dependabot b        wrote #33 3d ago
 
  ▾ Files that change with it  needs 3 PRs; 4 read in 30d · read 20m ago · cut
 ........................................................yyyyyyyyyyyyyyyyyyyyy

@@ -133,6 +133,7 @@ fn pr_row(number: u64, reasons: Vec<Reason>) -> NextRow {
         stale: false,
         reply_mark: None,
         ask_mark: None,
+        move_since_ms: None,
     }
 }
 
@@ -207,6 +208,49 @@ fn my_reply_hidden_words_and_my_own_mentions_ask_nothing() {
         asked(&i, Some(&detail(noise, false, Some(100))), ME),
         AskState::No
     );
+}
+
+/// NEX-441: an issue waits since the PR that fixes it began to wait on me,
+/// as that PR's own row says, or since the first word that asked me; the
+/// oldest. One of them not known makes it not known.
+#[test]
+fn an_issue_waits_as_its_fix_does() {
+    let mut red = pr_row(11, vec![Reason::CiFailedOnMine]);
+    red.move_since_ms = Some(60);
+    let blind = pr_row(12, vec![Reason::CiFailedOnMine]);
+    let failed = |n| {
+        let mut f = fix(n, ME);
+        f.ci_state = Some(CiState::Failure);
+        f
+    };
+    let words = |at| detail(vec![comment(1, "lena", at, "@torben?")], false, Some(100));
+    let wait = |fixes: Vec<FixPr>, asked: Option<i64>| {
+        let i = with_fixes(issue(1, 100), fixes.len() as u64, fixes);
+        let mentioned = asked.map(|at| (i.clone(), Some(words(at))));
+        let rows = [red.clone(), blind.clone()];
+        let (rows, _) = lane(vec![i], mentioned.into_iter().collect(), &rows, &[11, 12]);
+        assert_eq!(rows.len(), 1);
+        rows[0].waits_since_ms()
+    };
+    assert_eq!(wait(vec![failed(11)], None), Some(60));
+    assert_eq!(wait(vec![failed(11)], Some(40)), Some(40));
+    assert_eq!(wait(vec![failed(11)], Some(80)), Some(60));
+    assert_eq!(wait(vec![failed(11), failed(12)], None), None);
+    assert_eq!(
+        wait(vec![failed(12)], Some(40)),
+        None,
+        "the fix may be older"
+    );
+    assert_eq!(wait(vec![failed(13)], None), None, "no row of it");
+    // The words of the preview and the CLI read the same.
+    let row = |fixes: Vec<FixPr>| {
+        let i = with_fixes(issue(1, 100), fixes.len() as u64, fixes);
+        let rows = [red.clone(), blind.clone()];
+        lane(vec![i], vec![], &rows, &[11, 12]).0.remove(0)
+    };
+    let now = 60 + 2 * 24 * 3_600_000;
+    assert_eq!(row(vec![failed(11)]).wait_words(now), "waits since 2d ago");
+    assert_eq!(row(vec![failed(12)]).wait_words(now), "wait not known");
 }
 
 /// The description counts as the reporter's word at the opening: it asks
@@ -370,12 +414,14 @@ fn a_fix_not_read_is_not_known() {
 }
 
 /// One row per issue with both rules; the unknowns count each issue
-/// once; the order: asked rows by their oldest ask, then by update.
+/// once; the order: as WAIT reads, then by update.
 #[test]
 fn rows_merge_count_once_and_keep_their_order() {
     let mut failing = fix(31, ME);
     failing.ci_state = Some(CiState::Failure);
     let both = with_fixes(issue(1, 300), 1, vec![failing.clone()]);
+    let mut since = pr_row(31, vec![Reason::CiFailedOnMine]);
+    since.move_since_ms = Some(260);
     let mut fix_only = with_fixes(issue(2, 200), 1, vec![failing.clone()]);
     fix_only.record.fixes.as_mut().unwrap().prs[0].number = 32;
     let late_ask = issue(3, 400);
@@ -401,8 +447,8 @@ fn rows_merge_count_once_and_keep_their_order() {
             (early_ask, Some(current(ask(150), 500))),
             (unknown_both, None),
         ],
-        &[],
-        &[],
+        &[since],
+        &[31],
     );
     let order: Vec<u64> = out.iter().map(|r| r.issue.record.number).collect();
     assert_eq!(order, [4, 1, 3, 2]);
@@ -426,6 +472,7 @@ fn an_issue_snooze_wakes_on_a_new_rule_or_a_newer_ask() {
                 repo_db_id: 1,
                 repo: "o/r".into(),
                 number,
+                since_ms: None,
             })
             .collect(),
         asked: asked.map(|at| Asked {
@@ -523,6 +570,7 @@ fn split_wakes_an_issue_only_by_the_issue_searches() {
             repo_db_id: 1,
             repo: "o/r".into(),
             number: 11,
+            since_ms: None,
         }],
         asked: None,
     };

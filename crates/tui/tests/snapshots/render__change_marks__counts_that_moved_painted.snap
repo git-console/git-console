@@ -13,7 +13,7 @@ cr
 .c
 ✦✓ ✓  ? api-gateway             #4807 Add rate-limit headers to public endpoints                                            jdoe          ?  4⇡   5d   3h
 cg.g........................................................................................................................................ccc
- ✓ ◦  ? infra-terraform-modules  #311 Bump aws provider to 6.14                                                dependencies (renovate)    ? 11⇣   5d   5h
+ ✓ ◦  ? infra-terraform-modules  #311 Bump aws provider to 6.14                                                dependencies renovate b    ? 11⇣   5d   5h
 .g..........................................................................................................................................ccc
  ! ◦  ? billing                 #1204 Handle Stripe webhook retries idempotently                                            akira         ?  3    5d  23h
 .r

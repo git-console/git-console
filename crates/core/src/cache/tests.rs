@@ -11972,6 +11972,344 @@ mod next {
         assert_eq!(q.old_facts(NOW), 1);
     }
 
+    /// NEX-441: my PR in YOUR MOVE or READY TO MERGE waits since the
+    /// stored fact that made it my move: the oldest change request that
+    /// stands with its reviewer, the first check that failed, what made it
+    /// ready last. One that is not known or not stored whole makes it not
+    /// known, never a guess or a shorter wait; a PR that waits in the
+    /// merge queue has none.
+    #[tokio::test]
+    async fn my_prs_wait_since_the_fact_that_made_it_my_move() {
+        use crate::life::{Item, ItemKind, JourneyFacts, Life};
+        use crate::next::Lane;
+        use ngt_proto::AuthorKind::{Bot, User};
+        type Edit = Box<dyn Fn(&mut PrDetailRecord)>;
+        let dir = Dir::new("next-move-since");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mine = |n: u64, ci, review| {
+            let mut p = row(n, 10, Some(ci), review);
+            p.details.as_mut().unwrap().head_sha = Some(format!("{n:040x}"));
+            p
+        };
+        let done = |key: &str, conclusion: &str, at| CheckRecord {
+            completed_at_ms: at,
+            ..check(key, conclusion)
+        };
+        let red = move || {
+            vec![
+                done("run:1", "FAILURE", Some(90)),
+                done("run:2", "FAILURE", Some(80)),
+                done("run:3", "SUCCESS", Some(5)),
+            ]
+        };
+        let said = |login: &str, kind, state: &str, at| ReviewRecord {
+            author_login: Some(login.into()),
+            author_kind: kind,
+            state: state.into(),
+            submitted_at_ms: Some(at),
+            body: None,
+        };
+        let opinions = |reviews: Vec<ReviewRecord>| crate::cache::Opinionated {
+            total: reviews.len() as u64,
+            reviews,
+        };
+        let asks = move |d: &mut PrDetailRecord| {
+            d.opinions = Some(opinions(vec![
+                said("a", User, "CHANGES_REQUESTED", 70),
+                said("b", User, "CHANGES_REQUESTED", 60),
+                said("c", User, "APPROVED", 20),
+            ]));
+        };
+        // Approved at 50, green at `green`, with these events after it.
+        let ready = move |green, events: Vec<(ItemKind, i64)>| {
+            move |d: &mut PrDetailRecord| {
+                d.opinions = Some(opinions(vec![
+                    said("a", User, "APPROVED", 40),
+                    said("b", User, "APPROVED", 50),
+                    said("bot", Bot, "APPROVED", 5_000),
+                ]));
+                d.checks = vec![done("run:1", "SUCCESS", Some(green))];
+                let items: Vec<Item> = (events.iter().cloned())
+                    .map(|(kind, at_ms)| Item { kind, at_ms })
+                    .collect();
+                d.life = Some(Life {
+                    journey: Some(JourneyFacts {
+                        items_total: items.len() as u64,
+                        items,
+                        ..JourneyFacts::default()
+                    }),
+                    ..Life::default()
+                });
+            }
+        };
+        let dismissed = ItemKind::Dismissed {
+            previous: Some("CHANGES_REQUESTED".into()),
+            review: None,
+        };
+        let unqueued = ItemKind::Unqueued { reason: None };
+        let (no, ok) = (
+            Some(ReviewDecision::ChangesRequested),
+            Some(ReviewDecision::Approved),
+        );
+        let (f, s) = (CiState::Failure, CiState::Success);
+        let cases: Vec<(u64, CiState, _, Edit, Option<i64>, &str)> = vec![
+            (
+                1,
+                f,
+                ok,
+                Box::new(move |d| d.checks = red()),
+                Some(80),
+                "red CI",
+            ),
+            (
+                2,
+                f,
+                ok,
+                Box::new(move |d| {
+                    d.checks = vec![red().remove(0), done("run:4", "FAILURE", None)];
+                }),
+                None,
+                "a failed check with no end",
+            ),
+            (3, s, no, Box::new(asks), Some(60), "the oldest request"),
+            (
+                4,
+                s,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.opinions.as_mut().unwrap().total = 9;
+                }),
+                None,
+                "a cut list",
+            ),
+            (
+                5,
+                f,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.checks = red();
+                }),
+                Some(60),
+                "the older of two",
+            ),
+            (6, s, ok, Box::new(ready(5, vec![])), Some(50), "approved"),
+            (
+                7,
+                s,
+                ok,
+                Box::new(ready(99, vec![])),
+                Some(99),
+                "green last",
+            ),
+            (
+                8,
+                s,
+                ok,
+                Box::new(move |d| {
+                    ready(5, vec![])(d);
+                    d.merge = Some(facts("CLEAN", Some(1)));
+                }),
+                None,
+                "in the merge queue",
+            ),
+            (
+                9,
+                s,
+                ok,
+                Box::new(ready(5, vec![(ItemKind::Ready, 1_000)])),
+                Some(1_000),
+                "left draft last",
+            ),
+            (
+                10,
+                s,
+                ok,
+                Box::new(ready(5, vec![(dismissed, 700), (unqueued, 2_000)])),
+                Some(700),
+                "a change request dismissed last",
+            ),
+            (
+                11,
+                s,
+                ok,
+                Box::new(move |d| {
+                    ready(5, vec![(ItemKind::Ready, 20)])(d);
+                    let life = d.life.as_mut().unwrap();
+                    life.journey.as_mut().unwrap().items_total = 2;
+                }),
+                None,
+                "events cut",
+            ),
+            (
+                12,
+                s,
+                ok,
+                Box::new(move |d| {
+                    ready(5, vec![])(d);
+                    d.life.as_mut().unwrap().journey = None;
+                }),
+                None,
+                "events not read",
+            ),
+            (
+                13,
+                s,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.requested_reviewers = vec!["org/team".into(), "B".into()];
+                    d.requested_total = 2;
+                }),
+                Some(70),
+                "b is asked again: its move",
+            ),
+            (
+                14,
+                s,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.requested_reviewers = vec!["a".into(), "b".into()];
+                    d.requested_total = 2;
+                }),
+                None,
+                "all are asked again",
+            ),
+            (
+                15,
+                s,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.requested_total = 5;
+                }),
+                None,
+                "the requested reviewers cut",
+            ),
+            (
+                16,
+                f,
+                no,
+                Box::new(move |d| {
+                    asks(d);
+                    d.opinions.as_mut().unwrap().total = 9;
+                    d.checks = red();
+                }),
+                None,
+                "one of two not known",
+            ),
+            (
+                17,
+                f,
+                ok,
+                Box::new(move |d| {
+                    d.checks = red();
+                    let mut conflict = facts("DIRTY", None);
+                    conflict.mergeable = Some("CONFLICTING".into());
+                    d.merge = Some(conflict);
+                }),
+                None,
+                "a blocker with no time",
+            ),
+            (
+                18,
+                f,
+                ok,
+                Box::new(move |d| {
+                    d.checks = red();
+                    d.checks_total = 9;
+                }),
+                None,
+                "checks cut",
+            ),
+            (
+                19,
+                f,
+                ok,
+                Box::new(move |d| {
+                    d.checks = vec![CheckRecord {
+                        kind: CheckKind::Status,
+                        started_at_ms: Some(75),
+                        ..done("status:1", "FAILURE", None)
+                    }];
+                }),
+                Some(75),
+                "a commit status is done when it is made",
+            ),
+        ];
+        let at = |n: u64| cases.iter().find(|c| c.0 == n).unwrap();
+        let rows = cases.iter().map(|c| mine(c.0, c.1, c.2)).collect();
+        store(&cache, Source::Mine, rows).await;
+        for (n, ci, review, edit, ..) in &cases {
+            let mut d = detail(vec![], vec![]);
+            d.pr = mine(*n, *ci, *review);
+            d.merge = Some(facts("CLEAN", None));
+            edit(&mut d);
+            d.checks_total = d.checks_total.max(d.checks.len() as u64);
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(q.rows.len(), cases.len(), "each has a row");
+        for r in &q.rows {
+            let (.., since, why) = at(r.pr.id.number);
+            assert_eq!(r.waits_since_ms(), *since, "{}: {why}", r.pr.id.number);
+            let lane = r.lane();
+            assert_eq!(lane.waits_on_me(), lane != Lane::Merging, "{lane:?}");
+        }
+        let of = |lane, wait: bool| -> Vec<u64> {
+            (q.rows.iter())
+                .filter(|r| r.lane() == lane && r.waits_since_ms().is_some() == wait)
+                .map(|r| r.pr.id.number)
+                .collect()
+        };
+        assert_eq!(of(Lane::Merging, false), [8]);
+        // The order is as WAIT reads: the oldest, then a time not known.
+        assert_eq!(of(Lane::YourMove, true), [3, 5, 13, 19, 1]);
+        assert_eq!(of(Lane::ReadyToMerge, true), [6, 7, 10, 9]);
+        let first_not_known = |lane| {
+            let of_lane = |r: &&crate::next::NextRow| r.lane() == lane;
+            (q.rows.iter().filter(of_lane)).position(|r| r.waits_since_ms().is_none())
+        };
+        assert_eq!(first_not_known(Lane::YourMove), Some(5));
+        assert_eq!(first_not_known(Lane::ReadyToMerge), Some(4));
+
+        // The PR moved on: its stored requests, and what made it ready,
+        // may be old; so may the checks of another head, of another CI
+        // state, or much older ones than the row's.
+        let key = Source::Mine.section().key;
+        let stale = 200 + crate::next::STALE_MS;
+        let mut moved = mine(3, s, no);
+        moved.updated_at_ms = 20;
+        let mut left = mine(6, s, ok);
+        left.updated_at_ms = 20;
+        let mut pushed = mine(1, f, ok);
+        pushed.details.as_mut().unwrap().head_sha = Some("f".repeat(40));
+        let again = mine(19, CiState::Error, ok);
+        let later = fetch(&key, stale, true, vec![moved, left, pushed, again]);
+        let mut with = vec![mine(5, f, no)];
+        with.extend(later.prs.iter().cloned());
+        let later = fetch(&key, stale, true, with);
+        cache.record_section_fetch(later).await.unwrap();
+        let waits = |q: &crate::next::NextQueue| -> Vec<(u64, Option<i64>)> {
+            let mut out: Vec<_> = (q.rows.iter())
+                .map(|r| (r.pr.id.number, r.waits_since_ms()))
+                .collect();
+            out.sort();
+            out
+        };
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(
+            waits(&q),
+            [(1, None), (3, None), (5, Some(60)), (6, None), (19, None)]
+        );
+        let later = fetch(&key, stale + 1, true, vec![mine(5, f, no)]);
+        cache.record_section_fetch(later).await.unwrap();
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(waits(&q), [(5, None)], "checks too old");
+    }
+
     /// NEX-140: a row the last sync of its search did not see (it was
     /// incomplete, so it removed nothing) says so, with when a sync last
     /// saw it there: its reason may be gone. Each reason is judged by its

@@ -422,7 +422,8 @@ impl SearchView {
                     .oid
                     .as_deref()
                     .map(|o| o.chars().take(7).collect::<String>());
-                let by = h.by.as_deref().or(short.as_deref());
+                let who = Self::said_by(h.by.as_deref(), ctx);
+                let by = who.as_deref().or(short.as_deref());
                 lines.extend(fact(
                     "Match",
                     Self::snippet_spans(label, by, &h.snippet, t),
@@ -440,8 +441,12 @@ impl SearchView {
                 let mut head = vec![Self::commit_ref(c)];
                 // Its PR's author when read, as landed names it (NEX-376).
                 head.push(match &c.pr_author {
-                    Some((who, kind)) => super::text::author_in_text(who.as_deref(), *kind),
-                    None => super::text::author(c.author.as_deref()),
+                    Some((who, kind)) => super::text::author(who.as_deref(), *kind, ctx.me),
+                    None => super::text::author(
+                        c.author.as_deref(),
+                        ngt_proto::AuthorKind::Unknown,
+                        ctx.me,
+                    ),
                 });
                 head.push(format!("landed {}", ago(ctx.now_ms, c.landed_at_ms)));
                 head.push(Self::commit_pr(c));
@@ -793,8 +798,14 @@ impl SearchView {
             .oid
             .as_deref()
             .map(|o| o.chars().take(7).collect::<String>());
-        let by = hit.by.as_deref().or(short.as_deref());
+        let who = Self::said_by(hit.by.as_deref(), ctx);
+        let by = who.as_deref().or(short.as_deref());
         Self::snippet_line(label, by, &hit.snippet, cols, ctx)
+    }
+
+    /// Who wrote the comment: the search keeps the login alone.
+    fn said_by(login: Option<&str>, ctx: &Ctx<'_>) -> Option<String> {
+        login.map(|l| super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me))
     }
 
     /// `label`, the author when there is one, then the snippet, marked and

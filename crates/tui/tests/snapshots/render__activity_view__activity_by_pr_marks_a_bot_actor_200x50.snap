@@ -22,7 +22,7 @@ expression: screen
 " Yesterday                                                                                                             │ ── COMMIT ─────────────────────────────────────────────────────────────────────"
 "   org/web-app      ?       main · PR not known                       mkoenig · 1 push · merged (queue) 18:11         ?│                                                                                "
 " Tue 22 Sep                                                                                                            │                                                                                "
-"›  org/infra        ?       tag v1.4.0 · PR not known                 (github-actions) · 1 push                       ?│                                                                                "
+"›  org/infra        ?       tag v1.4.0 · PR not known                 github-actions (bot) · 1 push                   ?│                                                                                "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "

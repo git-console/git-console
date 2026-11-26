@@ -1455,10 +1455,8 @@ pub(super) fn review_words(pr: &FixPr) -> &'static str {
     }
 }
 
-/// `alice`, or `(dependabot)` for a bot, or `(unknown)`.
-pub(super) fn who(login: Option<&str>, kind: AuthorKind) -> String {
-    clean(&super::text::author_in_text(login, kind))
-}
+/// `alice`, `you`, `dependabot (bot)`, or `(unknown)`.
+pub(super) use super::text::author as who;
 
 /// The pane's facts of `issue`, from its row and the pane's read
 /// (docs/specs/issues.md: The preview).
@@ -1474,10 +1472,7 @@ fn pane_facts(
     let r = &issue.record;
     let mut out = Vec::new();
     // The ref line: ref, reporter, how it stands, type.
-    let reporter = match r.author_login.as_deref() {
-        Some(a) if Some(a) == me => "you".to_owned(),
-        login => who(login, r.author_kind),
-    };
+    let reporter = who(r.author_login.as_deref(), r.author_kind, me);
     let mut parts = vec![
         format!("{}#{}", clean(&r.repo.full_name), r.number),
         reporter,
@@ -1503,7 +1498,7 @@ fn pane_facts(
         out.extend(padded(&Line::styled(words, t.notable), widths.whole));
     }
     out.push(Line::raw(""));
-    out.extend(fix_facts(issue, ctx.now_ms, t, cols));
+    out.extend(fix_facts(issue, ctx, cols));
     if let Some(ship) = ship_words(issue, t) {
         out.extend(fact("Ship", ship, cols, t));
     }
@@ -1533,7 +1528,7 @@ fn pane_facts(
         let mut names: Vec<String> = r
             .assignees
             .iter()
-            .map(|a| who(Some(&a.login), a.kind))
+            .map(|a| who(Some(&a.login), a.kind, ctx.me))
             .collect();
         let more = r.assignees_total.saturating_sub(r.assignees.len() as u64);
         if more > 0 {
@@ -1554,7 +1549,7 @@ fn pane_facts(
             } => vec![Span::raw(format!(
                 "first +{} ({}, {})",
                 age(*wait_ms, 0),
-                clean(login),
+                who(Some(login), AuthorKind::Unknown, me),
                 association.to_lowercase()
             ))],
             Reply::None => vec![Span::styled("no member reply yet", t.notable)],
@@ -1606,12 +1601,8 @@ fn age_words(issue: &StoredIssue, now: i64) -> String {
 
 /// The Fix fact: each closing PR read, the one the row shows first, or
 /// what closed the issue when no PR links it.
-pub(super) fn fix_facts(
-    issue: &StoredIssue,
-    now: i64,
-    t: &Theme,
-    cols: usize,
-) -> Vec<Line<'static>> {
+pub(super) fn fix_facts(issue: &StoredIssue, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    let (t, now) = (ctx.theme, ctx.now_ms);
     let r = &issue.record;
     let mut out = Vec::new();
     let Some(fixes) = r.fixes.as_ref() else {
@@ -1642,14 +1633,14 @@ pub(super) fn fix_facts(
         let mut words = format!(
             " #{} by {}",
             pr.number,
-            who(pr.author_login.as_deref(), pr.author_kind)
+            who(pr.author_login.as_deref(), pr.author_kind, ctx.me)
         );
         if pr.repo.full_name != r.repo.full_name {
             words = format!(
                 " {}#{} by {}",
                 clean(&pr.repo.full_name),
                 pr.number,
-                who(pr.author_login.as_deref(), pr.author_kind)
+                who(pr.author_login.as_deref(), pr.author_kind, ctx.me)
             );
         }
         words.push_str(&format!(" · {}", state.word()));
@@ -1706,7 +1697,10 @@ pub(super) fn fix_facts(
                 oid.chars().take(7).collect::<String>()
             ),
             Some((ClosedBy::NoCloser, Some(a))) => {
-                format!("closed by {}, no PR links it", who(Some(&a.login), a.kind))
+                format!(
+                    "closed by {}, no PR links it",
+                    who(Some(&a.login), a.kind, ctx.me)
+                )
             }
             Some((ClosedBy::NoCloser, None)) => "no PR links it".to_owned(),
             Some((ClosedBy::Project, _)) => {

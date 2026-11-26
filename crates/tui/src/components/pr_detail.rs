@@ -323,10 +323,7 @@ fn fixed_issue(
     if let Some(n) = r.thumbs_up.filter(|n| *n > 0) {
         more.push(format!("{n} +1"));
     }
-    let reporter = match r.author_login.as_deref() {
-        Some(a) if Some(a) == me => "you".to_owned(),
-        login => clean(&super::text::author_in_text(login, r.author_kind)),
-    };
+    let reporter = super::text::author(r.author_login.as_deref(), r.author_kind, me);
     more.push(format!("reported by {reporter}"));
     vec![
         Span::styled(glyph, style),
@@ -891,13 +888,9 @@ pub(crate) fn review_word(r: ReviewDecision) -> &'static str {
     }
 }
 
-/// A reviewer's login, cleaned.
-fn reviewer(r: &ReviewRecord) -> String {
-    let who = super::text::author(r.author_login.as_deref());
-    match r.author_kind {
-        ngt_proto::AuthorKind::Bot => format!("({who})"),
-        _ => who,
-    }
+/// A reviewer, as a line of text names them.
+fn reviewer(r: &ReviewRecord, me: Option<&str>) -> String {
+    super::text::author(r.author_login.as_deref(), r.author_kind, me)
 }
 
 /// Glyphs for one group of opinions at most; the rest as `+N`.
@@ -985,7 +978,12 @@ pub(crate) fn by_kind(o: Option<Opinions>) -> String {
 
 /// What reviewers said when GitHub gives no decision (NEX-151): names
 /// from the detail when it counts the same, else counts.
-pub(crate) fn no_decision(pr: &PrSummary, detail: Option<&Detail>, o: Opinions) -> String {
+pub(crate) fn no_decision(
+    pr: &PrSummary,
+    detail: Option<&Detail>,
+    o: Opinions,
+    me: Option<&str>,
+) -> String {
     let rules = detail
         .and_then(|d| d.merge.as_ref())
         .and_then(|m| m.rules.as_ref());
@@ -999,7 +997,7 @@ pub(crate) fn no_decision(pr: &PrSummary, detail: Option<&Detail>, o: Opinions) 
                 o.reviews
                     .iter()
                     .filter(|r| r.state == state)
-                    .map(reviewer)
+                    .map(|r| reviewer(r, me))
                     .collect()
             })
             .unwrap_or_default();
@@ -1542,12 +1540,8 @@ impl PrDetailView {
         let now = ctx.now_ms;
         let p = &self.pr;
         let state = state_words(p);
-        let author = match (&p.author_login, p.author_kind) {
-            (None, _) => ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
-            // A bot as the list shows it (NEX-259).
-            (Some(a), ngt_proto::AuthorKind::Bot) => format!("({a})"),
-            (Some(a), _) => a.clone(),
-        };
+        let author =
+            super::text::author(p.author_login.as_deref(), p.author_kind, self.me.as_deref());
         // Messages and how fresh the detail is are in the app's header
         // (NEX-157): nothing above the title comes and goes.
         let title_cols = if c.two() { c.both() } else { width };
@@ -1558,7 +1552,7 @@ impl PrDetailView {
             format!(
                 " {} · {state} · by {}{}",
                 p.pr_ref,
-                clean(&author),
+                author,
                 p.details
                     .as_ref()
                     .and_then(|d| d.head_sha.as_deref())
@@ -1845,8 +1839,12 @@ impl PrDetailView {
             // (NEX-409): the word says so also without colour.
             let new = self.is_new(Some(comment.created_at_ms), comment.author_login.as_deref())
                 || self.came(&changes::Fact::Comment(comment.db_id));
-            let head =
-                |when: &str| wrap_all(&comment_head(comment, code, self.full, when, new, t), cols);
+            let head = |when: &str| {
+                wrap_all(
+                    &comment_head(comment, code, self.full, when, new, ctx.me, t),
+                    cols,
+                )
+            };
             let built = match slot.take().filter(|s| s.key == key) {
                 Some(s) if s.when == when => s,
                 Some(s) => CommentRows {
@@ -1876,7 +1874,7 @@ impl PrDetailView {
     /// also seen on a PR whose ruleset asks for one. Only for an open PR:
     /// a closed PR's base may have changed since.
     fn no_decision(&self, o: Opinions) -> String {
-        no_decision(&self.pr, self.detail.as_ref(), o)
+        no_decision(&self.pr, self.detail.as_ref(), o, self.me.as_deref())
     }
 
     /// Its layer in a native stack (NEX-39); nothing when it is in none.
@@ -2163,10 +2161,7 @@ impl PrDetailView {
             (PrState::Merged, _) => {
                 let mut s = stage("merged", merged.wait);
                 if let Some(by) = &j.merged_by {
-                    let who = match by.kind {
-                        ngt_proto::AuthorKind::Bot => format!("({})", clean(&by.login)),
-                        _ => clean(&by.login),
-                    };
+                    let who = super::text::author(Some(&by.login), by.kind, ctx.me);
                     s.push(Span::styled(format!(" by {who}"), t.muted));
                 }
                 unreviewed(&mut s);
@@ -2750,7 +2745,7 @@ impl PrDetailView {
         let rows: Vec<ReviewRow> = shown
             .iter()
             .map(|r| ReviewRow {
-                who: reviewer(r),
+                who: reviewer(r, ctx.me),
                 state: clean(&r.state).to_lowercase().replace('_', " "),
                 mark: review_mark(&r.state, t),
                 when: r.submitted_at_ms.map_or(String::new(), |at| ago(now, at)),
@@ -2760,8 +2755,13 @@ impl PrDetailView {
                         .is_some_and(|login| self.came(&changes::Fact::Reviewer(login.clone()))),
             })
             .chain(d.requested_reviewers.iter().map(|n| ReviewRow {
-                who: clean(n),
-                state: "requested".to_owned(),
+                who: super::text::author(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me),
+                // "you requested" reads as if the viewer asked.
+                state: if super::text::is_me(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me) {
+                    "asked of you".to_owned()
+                } else {
+                    "requested".to_owned()
+                },
                 mark: t.review(ReviewNow::Decision(ReviewDecision::ReviewRequired)),
                 when: String::new(),
                 new: false,
@@ -2931,7 +2931,12 @@ impl PrDetailView {
             .outlined(o.query())
             .into_iter()
             .enumerate()
-            .map(|(n, i)| (outline_row(threads[i], self.waits(threads[i]), t), Some(n)))
+            .map(|(n, i)| {
+                (
+                    outline_row(threads[i], self.waits(threads[i]), ctx.me, t),
+                    Some(n),
+                )
+            })
             .collect();
         let look = Look {
             title: "threads",
@@ -3054,7 +3059,7 @@ impl PrDetailView {
         // The chosen thread shows its comments whole; others show the
         // first line and say how much more there is (NEX-55).
         for c in &th.comments {
-            let who = super::text::author(c.author_login.as_deref());
+            let who = super::text::author(c.author_login.as_deref(), c.author_kind, ctx.me);
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
             // When GitHub sent it (NEX-318): its age and whether it is new.
@@ -3399,17 +3404,13 @@ fn comment_head(
     full: bool,
     when: &str,
     new: bool,
+    me: Option<&str>,
     t: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
-    let who = super::text::author(c.author_login.as_deref());
-    let bot = if c.author_kind == ngt_proto::AuthorKind::Bot {
-        " (bot)"
-    } else {
-        ""
-    };
+    let who = super::text::author(c.author_login.as_deref(), c.author_kind, me);
     let lines = comment_lines(c);
     if c.minimized && !full {
-        let mut head = vec![Span::styled(format!("   {who}{bot} · {when}"), t.muted)];
+        let mut head = vec![Span::styled(format!("   {who} · {when}"), t.muted)];
         head.extend(new_mark(new, t));
         head.push(Span::styled(
             format!(": {}", hidden_words(c.minimized_reason.as_deref())),
@@ -3421,7 +3422,7 @@ fn comment_head(
     let code = if full { code } else { &[] };
     let mut next = 0;
     let mut out = count_rows(code, &mut next, at, 5, t);
-    let mut head = vec![Span::raw(format!("   {who}{bot} · {when}"))];
+    let mut head = vec![Span::raw(format!("   {who} · {when}"))];
     head.extend(new_mark(new, t));
     head.push(Span::raw(": "));
     if c.minimized {
@@ -3573,9 +3574,17 @@ pub(super) fn prepare(
 
 /// A thread in the outline: its place, who started it, how many replies,
 /// and what state it is in.
-fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
+fn outline_row(
+    th: &ThreadRecord,
+    waits: Option<bool>,
+    me: Option<&str>,
+    t: &crate::theme::Theme,
+) -> Line<'static> {
     let first = th.comments.first();
-    let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
+    let who = first.map_or_else(
+        || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+        |c| super::text::author(c.author_login.as_deref(), c.author_kind, me),
+    );
     let replies = th.comments_total.saturating_sub(1) as usize;
     let mut badges = Vec::new();
     if th.is_outdated {
@@ -3955,6 +3964,9 @@ impl Component for PrDetailView {
     fn update(&mut self, event: &AppEvent) {
         self.changed();
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             Update::PrFixes { id, issues } if *id == self.pr.id => {
                 self.fixes = Some(issues.clone());
             }
@@ -4356,6 +4368,7 @@ mod tests {
         let links = super::super::Links::default();
         let selection = std::cell::Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: t,
             now_ms,
             account: None,

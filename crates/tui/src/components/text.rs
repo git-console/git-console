@@ -200,45 +200,72 @@ pub fn clean(s: &str) -> String {
     same_on_every_terminal(&ngt_core::text::clean(s))
 }
 
-/// Who wrote something, for the screen: the cleaned login, or
-/// `(unknown)` when GitHub gave no account (NEX-311). Never `ghost`:
-/// that is GitHub's real user for a deleted account.
-pub fn author(login: Option<&str>) -> String {
-    login.map_or_else(|| UNKNOWN_AUTHOR.to_owned(), clean)
+/// The viewer, wherever a list or a line names them (NEX-441).
+pub const YOU: &str = "you";
+
+/// A bot's mark after its name, in a column (NEX-441): muted, never cut.
+pub const BOT: &str = " b";
+
+/// A bot's mark after its name, in a line of text.
+const IN_TEXT: &str = " (bot)";
+
+/// The login of an account label, `login@host`.
+pub fn login_of(label: &str) -> &str {
+    label.split_once('@').map_or(label, |(login, _)| login)
 }
 
-/// The PR list's author text (NEX-259, NEX-311), and whether a person
-/// wrote it: a person's login; a bot `(name)`; an author not known
-/// `(unknown)`.
-pub fn author_label(login: Option<&str>, kind: AuthorKind) -> (String, bool) {
-    match (login, kind) {
-        (None, _) => (UNKNOWN_AUTHOR.to_owned(), false),
-        (Some(a), AuthorKind::Bot) => (format!("({})", clean(a)), false),
-        (Some(a), _) => (clean(a), true),
+/// Whether `login` is the viewer `me`. A bot never is: an app can have
+/// the name of a person.
+pub fn is_me(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> bool {
+    match (login, me) {
+        (Some(a), Some(me)) => kind != AuthorKind::Bot && a.eq_ignore_ascii_case(me),
+        _ => false,
     }
 }
 
-/// Who wrote something, in a line of text such as a preview's head
-/// (NEX-376): a person's login; a bot `name (bot)`; an author not known
-/// `(unknown)`. A kind not known adds nothing: it is not "person".
-pub fn author_in_text(login: Option<&str>, kind: AuthorKind) -> String {
+/// Who wrote something, in a line of text (NEX-376, NEX-441): the viewer
+/// `me` is `you`; a person's login; a bot `name (bot)`; `(unknown)` when
+/// GitHub gave no account (NEX-311), never `ghost`: that is GitHub's real
+/// user for a deleted account. A kind not known adds nothing: it is not
+/// "person".
+pub fn author(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> String {
     match (login, kind) {
-        (Some(a), AuthorKind::Bot) => format!("{} (bot)", clean(a)),
-        (login, _) => author(login),
+        (None, _) => UNKNOWN_AUTHOR.to_owned(),
+        _ if is_me(login, kind, me) => YOU.to_owned(),
+        (Some(a), AuthorKind::Bot) => format!("{}{IN_TEXT}", clean(a)),
+        (Some(a), _) => clean(a),
     }
 }
 
-/// The PR list's author cell: `author_label`, a person muted, a bot or
-/// an author not known faint and italic. Every author column draws
-/// through it.
-pub fn author_cell(login: Option<&str>, kind: AuthorKind, t: &Theme) -> (String, Style) {
-    let (who, person) = author_label(login, kind);
-    let style = if person {
-        t.muted
-    } else {
-        t.faint.add_modifier(Modifier::ITALIC)
-    };
-    (who, style)
+/// An author column's cell, `w` cells: `author`, but a bot's name with a
+/// muted `b` after it, which a cut name keeps. A person is muted; a bot's
+/// name and an author not known faint and italic. Every author column
+/// draws through it (NEX-259, NEX-441).
+pub fn author_cell(
+    login: Option<&str>,
+    kind: AuthorKind,
+    me: Option<&str>,
+    w: usize,
+    t: &Theme,
+) -> [Span<'static>; 2] {
+    let ell = t.icons.ellipsis;
+    let aside = t.faint.add_modifier(Modifier::ITALIC);
+    match (login, kind) {
+        (Some(a), AuthorKind::Bot) => {
+            let room = w.saturating_sub(BOT.len());
+            let name = fit(a, room.min(width(&clean(a))), ell);
+            let rest = w.saturating_sub(width(&name));
+            [
+                Span::styled(name, aside),
+                Span::styled(fit(BOT, rest, ell), t.muted),
+            ]
+        }
+        _ => {
+            let style = if login.is_some() { t.muted } else { aside };
+            let who = fit(&author(login, kind, me), w, ell);
+            [Span::styled(who, style), Span::raw("")]
+        }
+    }
 }
 
 /// The part of `text` from char `left` that `fit(…, room, …)` needs: it
@@ -283,13 +310,44 @@ pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
         out.push_str(&s);
         used = width(&s);
     } else if max > 0 {
-        let (kept, cells) = prefix(&s, max.saturating_sub(width(ellipsis)));
-        out.push_str(kept);
-        out.push_str(ellipsis);
-        used = cells + width(ellipsis);
+        let (kept, _) = prefix(&s, max.saturating_sub(width(ellipsis)));
+        match bot_at(&s, kept.len()) {
+            Some((name, mark)) => {
+                let before = &s[..name];
+                let room = max.saturating_sub(width(before) + width(ellipsis) + IN_TEXT.len());
+                if room > 0 {
+                    out.push_str(before);
+                    out.push_str(prefix(&s[name..mark], room).0);
+                    out.push_str(ellipsis);
+                    out.push_str(IN_TEXT);
+                } else {
+                    out.push_str(prefix(before, max.saturating_sub(width(ellipsis))).0);
+                    out.push_str(ellipsis);
+                }
+            }
+            None => {
+                out.push_str(kept);
+                out.push_str(ellipsis);
+            }
+        }
+        used = width(&out);
     }
     out.push_str(&" ".repeat(max.saturating_sub(used)));
     out
+}
+
+/// A cut of `s` at byte `cut` would leave a part of a bot's `name (bot)`:
+/// where the name and its mark start. A bot never reads as a person
+/// (NEX-441): `fit` cuts the name and keeps the mark, or leaves both out.
+fn bot_at(s: &str, cut: usize) -> Option<(usize, usize)> {
+    // The mark can start this much before the cut, and a login that the
+    // cut is in ends at most `LOGIN` after it.
+    const LOGIN: usize = 64;
+    let from = s.floor_char_boundary(cut.saturating_sub(IN_TEXT.len() - 1));
+    let to = s.floor_char_boundary((cut + LOGIN + IN_TEXT.len()).min(s.len()));
+    let mark = from + s[from..to].find(IN_TEXT)?;
+    let name = s[..mark].rfind(' ').map_or(0, |at| at + 1);
+    (name < cut).then_some((name, mark))
 }
 
 /// `text` in a column of `w` cells, cut to leave a space before the
@@ -723,6 +781,74 @@ pub(crate) const HOSTILE: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-441: one form for who wrote something. The viewer is `you`,
+    /// whatever the case of the login; a bot of their name is not. A
+    /// column cuts a bot's name, never its mark.
+    #[test]
+    fn an_author_has_one_form() {
+        use AuthorKind::{Bot, Unknown, User};
+        let me = Some("torben");
+        for (login, kind, text) in [
+            (Some("Torben"), User, "you"),
+            (Some("torben"), Unknown, "you"),
+            (Some("torben"), Bot, "torben (bot)"),
+            (Some("lena"), User, "lena"),
+            (None, Unknown, "(unknown)"),
+        ] {
+            assert_eq!(author(login, kind, me), text);
+        }
+        assert_eq!(author(Some("torben"), User, None), "torben");
+        assert_eq!(login_of("torben@ghe.example.com"), "torben");
+
+        let t = Theme::new(ngt_core::config::IconSet::Unicode, true);
+        let cell = |login, kind, w| {
+            author_cell(login, kind, me, w, &t).map(|s| (s.content.into_owned(), s.style))
+        };
+        let aside = t.faint.add_modifier(Modifier::ITALIC);
+        assert_eq!(
+            cell(Some("renovate"), Bot, 12),
+            [("renovate".into(), aside), (" b  ".into(), t.muted)]
+        );
+        assert_eq!(
+            cell(Some("copilot-swe-agent"), Bot, 10),
+            [("copilot⋯".into(), aside), (" b".into(), t.muted)]
+        );
+        assert_eq!(cell(Some("TORBEN"), User, 5)[0], ("you  ".into(), t.muted));
+        assert_eq!(cell(None, Unknown, 9)[0], ("(unknown)".into(), aside));
+    }
+
+    /// NEX-441: a cut line never leaves a bot's name without its mark: the
+    /// name is cut and the mark stays, or both go. Other text is cut as
+    /// ever; a cut after the mark keeps what came before it.
+    #[test]
+    fn a_cut_line_keeps_a_bots_mark() {
+        let s = "CI failing · copilot-pull-request (bot) mentioned you";
+        let mark = s.find(" (bot)").unwrap();
+        for w in 0..=width(s) + 2 {
+            let cut = fit(s, w, "⋯");
+            assert_eq!(width(&cut), w, "{w}: {cut}");
+            let shown = cut.trim_end();
+            assert!(
+                !shown.contains("copilot") || shown.contains(" (bot)"),
+                "{w}: {shown}"
+            );
+            // What fits before the name shows.
+            if w > 20 {
+                assert!(shown.starts_with("CI failing · "), "{w}: {shown}");
+            }
+        }
+        assert_eq!(fit(s, 25, "⋯"), "CI failing · copil⋯ (bot)");
+        assert_eq!(fit(s, 14, "⋯"), "CI failing · ⋯");
+        let whole = width(&s[..mark]) + 6;
+        assert_eq!(
+            fit(s, whole + 4, "⋯"),
+            format!("{} m ⋯", &s[..mark + 6]).replace(" m ", " me")
+        );
+        assert_eq!(fit("lena mentioned you", 8, "⋯"), "lena me⋯");
+        assert_eq!(fit("山田太郎 (bot) x", 12, "⋯").trim_end(), "山田⋯ (bot)");
+        assert_eq!(fit("a (bot)", 3, "⋯"), "⋯  ");
+    }
 
     /// NEX-262: a wrapped line keeps its margin: the rows after the first
     /// start under its text, with the style its first space had.

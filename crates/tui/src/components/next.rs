@@ -456,44 +456,31 @@ struct Widest {
     ages: Ages,
 }
 
-/// The times that AGE shows, sorted: its cells follow from them at a
-/// frame, with no look at the rows.
+/// The times that WAIT can show as `facts 2h`, sorted: its cells follow
+/// from them at a frame, with no look at the rows. A wait alone has at
+/// most the head's 4 cells (`11mo`).
 #[derive(Debug, Clone, Default)]
 struct Ages {
-    plain: Vec<i64>,
-    /// `waits 2h`.
-    waits: Vec<i64>,
-    /// `facts 2h`, when they are old: the first are from this time on.
     facts: Vec<i64>,
+    /// When they are old: the first are from this time on.
     facts_old_at: Option<i64>,
 }
 
 impl Ages {
-    fn sort(&mut self) {
-        for times in [&mut self.plain, &mut self.waits, &mut self.facts] {
-            times.sort_unstable();
-        }
-    }
-
-    /// AGE's cells. An age has 3 at most, but for `10mo` and `11mo`: no
+    /// WAIT's cells. An age has 3 at most, but for `10mo` and `11mo`: no
     /// minute, hour or day moves a column.
     fn width(&self, now_ms: i64) -> usize {
         const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
-        let cells = |word: &str, times: &[i64]| {
-            if times.is_empty() {
-                return 0;
+        match self.facts_old_at {
+            Some(at) if now_ms > at => {
+                let times = &self.facts;
+                let from = times.partition_point(|t| *t <= now_ms - 365 * DAY_MS);
+                let first = times.get(from);
+                let long = first.is_some_and(|t| *t <= now_ms - 300 * DAY_MS);
+                "facts ".len() + if long { 4 } else { 3 }
             }
-            let from = times.partition_point(|t| *t <= now_ms - 365 * DAY_MS);
-            let first = times.get(from);
-            let long = first.is_some_and(|t| *t <= now_ms - 300 * DAY_MS);
-            word.len() + if long { 4 } else { 3 }
-        };
-        let facts = match self.facts_old_at {
-            Some(at) if now_ms > at => cells("facts ", &self.facts),
-            _ => 0,
-        };
-        let plain = cells("", &self.plain).max("AGE".len());
-        plain.max(cells("waits ", &self.waits)).max(facts)
+            _ => WAIT.len(),
+        }
     }
 }
 
@@ -501,6 +488,7 @@ impl Widest {
     fn of<'a>(
         rows: impl Iterator<Item = &'a NextRow> + Clone,
         issues: impl Iterator<Item = &'a IssueRow> + Clone,
+        me: Option<&str>,
     ) -> Self {
         let repo = |r: &'a NextRow| r.pr.pr_ref.full_name.as_str();
         let issue_repo = |r: &'a IssueRow| r.issue.record.repo.full_name.as_str();
@@ -515,29 +503,22 @@ impl Widest {
             w.who = w.who.max(who);
         };
         for r in rows {
-            if let Some(at) = r.waits_since_ms() {
-                ages.waits.push(at);
-            } else {
-                ages.plain.push(r.pr.updated_at_ms);
+            if !wait_first(r) {
                 ages.facts.extend(r.facts_at_ms);
                 if let Some(at) = r.facts_old_at_ms() {
                     let first = ages.facts_old_at.map_or(at, |first| first.min(at));
                     ages.facts_old_at = Some(first);
                 }
             }
-            let who = columns::author_width(r.pr.author_login.as_deref(), r.pr.author_kind);
+            let who = columns::author_width(r.pr.author_login.as_deref(), r.pr.author_kind, me);
             row(repo(r), r.pr.pr_ref.number, NextView::why_width(r), who);
         }
         for r in issues {
             let i = &r.issue.record;
-            match r.waits_since_ms() {
-                Some(at) => ages.waits.push(at),
-                None => ages.plain.push(i.updated_at_ms),
-            }
-            let who = columns::author_width(i.author_login.as_deref(), i.author_kind);
+            let who = columns::author_width(i.author_login.as_deref(), i.author_kind, me);
             row(issue_repo(r), i.number, issue_why_width(r), who);
         }
-        ages.sort();
+        ages.facts.sort_unstable();
         w.repos = repos;
         w.ages = ages;
         w
@@ -619,19 +600,31 @@ impl Columns {
     }
 }
 
-/// How long my review has waited (NEX-261); else when the PR changed, or
-/// how old the merge facts behind its reason are, and whether that is a
-/// warning (founder, 2026-10-01; NEX-126).
-fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
-    // How long my review or my reply waits (NEX-343).
-    if let Some(at) = row.waits_since_ms() {
-        return (format!("waits {}", crate::format::age(now_ms, at)), false);
-    }
-    match row.old_facts(now_ms) {
+/// The head of the column that says since when a row waits on me
+/// (NEX-441, doc 73).
+const WAIT: &str = "WAIT";
+
+/// A known wait stands before old facts: they are not behind it, or the
+/// person who waits is.
+fn wait_first(row: &NextRow) -> bool {
+    matches!(row.lane(), Lane::WaitingOnMe | Lane::Returned) && row.waits_since_ms().is_some()
+}
+
+/// WAIT (NEX-441, founder 2026-11-25): how long the row waits on me, `?`
+/// when it waits since a time not known, nothing in a lane that does not
+/// wait on me; or how old the merge facts behind its reason are, and
+/// whether that is a warning (founder, 2026-10-01; NEX-126).
+fn wait_of(row: &NextRow, now_ms: i64) -> (String, bool) {
+    if let Some(at) = row.old_facts(now_ms).filter(|_| !wait_first(row)) {
         // As the list's AGE: `12m`, not `12m ago` (founder, 2026-11-02).
-        Some(at) => (format!("facts {}", crate::format::age(now_ms, at)), true),
-        None => (crate::format::age(now_ms, row.pr.updated_at_ms), false),
+        return (format!("facts {}", crate::format::age(now_ms, at)), true);
     }
+    let wait = match row.waits_since_ms() {
+        Some(at) => crate::format::age(now_ms, at),
+        None if row.lane().waits_on_me() => "?".to_owned(),
+        None => String::new(),
+    };
+    (wait, false)
 }
 
 /// A row's ref in at most `w` cells, as the tab's rows name their repos.
@@ -655,13 +648,11 @@ fn issue_age_words(row: &IssueRow, now_ms: i64) -> String {
     )
 }
 
-/// An issue row's AGE (NEX-426): how long the first word that asked me
-/// waits, else the issue's age.
-fn issue_age(row: &IssueRow, now_ms: i64) -> String {
-    match row.waits_since_ms() {
-        Some(at) => format!("waits {}", crate::format::age(now_ms, at)),
-        None => crate::format::age(now_ms, row.issue.record.updated_at_ms),
-    }
+/// An issue row's WAIT (NEX-426, NEX-441): since the first word that asked
+/// me or since a closing PR's own row waits, or `?`.
+fn issue_wait(row: &IssueRow, now_ms: i64) -> String {
+    row.waits_since_ms()
+        .map_or_else(|| "?".to_owned(), |at| crate::format::age(now_ms, at))
 }
 
 /// An issue row's WHY (NEX-426, `docs/specs/issues.md`): `assigned`,
@@ -693,11 +684,11 @@ fn issue_why(row: &IssueRow) -> Vec<(String, Tone)> {
 }
 
 /// Who asked me, in words (NEX-426; PR rows NEX-372): `lena mentioned
-/// you`, a bot as `(name)`, `lena and 2 more mentioned you`.
+/// you`, a bot as `name (bot)`, `lena and 2 more mentioned you`.
 fn asked_words(a: &ngt_core::next::asks::Asked) -> String {
     let first = a.by.first().map_or_else(
         || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
-        |(login, kind)| super::text::author_label(login.as_deref(), *kind).0,
+        |(login, kind)| super::text::author(login.as_deref(), *kind, None),
     );
     let who = match a.by.len() {
         0 | 1 => first,
@@ -1303,6 +1294,7 @@ impl NextView {
             let widest = Widest::of(
                 self.tab_rows().iter().filter(|r| held(r)),
                 self.tab_issues().iter().filter(|r| held_issue(r)),
+                self.me.as_deref(),
             );
             self.widest = widest;
             self.measured = Some((self.tab, scoped));
@@ -1521,7 +1513,7 @@ impl NextView {
                 queue.push(format!("your review asked {}", crate::format::ago(now, at)));
             }
         }
-        // Below the rows the lane's head is in sight, and AGE says how
+        // Below the rows the lane's head is in sight, and WAIT says how
         // long my review waits: only the other waits show (#642).
         let label = if widths.two() { "Waits" } else { "Lane" };
         queue.extend(waits);
@@ -1711,7 +1703,7 @@ impl NextView {
             tag
         };
         let title = fit(&row.pr.title, c.title.saturating_sub(width(&tag)), ell);
-        let (age, old) = age_of(row, ctx.now_ms);
+        let (age, old) = wait_of(row, ctx.now_ms);
         // Old facts keep their warning on a dim row.
         let age_style = if old { t.warn } else { dim(t.muted) };
         // The cursor in the first cell, as in the list (NEX-288).
@@ -1750,10 +1742,11 @@ impl NextView {
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
-            let (who, style) =
-                super::text::author_cell(row.pr.author_login.as_deref(), row.pr.author_kind, t);
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(fit(&who, c.who, ell), dim(style)));
+            let (login, kind) = (row.pr.author_login.as_deref(), row.pr.author_kind);
+            for s in super::text::author_cell(login, kind, ctx.me, c.who, t) {
+                spans.push(Span::styled(s.content, dim(s.style)));
+            }
         }
         if c.age > 0 {
             spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
@@ -1805,12 +1798,11 @@ impl NextView {
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
-            let (who, style) =
-                super::text::author_cell(r.author_login.as_deref(), r.author_kind, t);
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(fit(&who, c.who, ell), style));
+            let (login, kind) = (r.author_login.as_deref(), r.author_kind);
+            spans.extend(super::text::author_cell(login, kind, ctx.me, c.who, t));
         }
-        let age = issue_age(row, ctx.now_ms);
+        let age = issue_wait(row, ctx.now_ms);
         if c.age > 0 {
             spans.push(Span::styled(format!("  {age:>w$}", w = c.age), t.muted));
         }
@@ -1833,10 +1825,7 @@ impl NextView {
         let r = &row.issue.record;
         let mut parts = vec![
             format!("{}#{}", clean(&r.repo.full_name), r.number),
-            match r.author_login.as_deref() {
-                Some(a) if Some(a) == self.me.as_deref() => "you".to_owned(),
-                login => super::issues::who(login, r.author_kind),
-            },
+            super::text::author(r.author_login.as_deref(), r.author_kind, ctx.me),
             row.issue.standing().words().to_owned(),
         ];
         if let Some(Some(kind)) = &r.issue_type {
@@ -1861,9 +1850,8 @@ impl NextView {
         if !widths.two() {
             lane.push(lane_name(Lane::YourIssues).to_lowercase());
         }
-        if let Some(at) = row.waits_since_ms() {
-            lane.push(format!("asked you {}", crate::format::ago(ctx.now_ms, at)));
-        }
+        // As its WAIT (NEX-441).
+        lane.push(row.wait_words(ctx.now_ms));
         let label = if widths.two() { "Waits" } else { "Lane" };
         if !lane.is_empty() {
             let text = Span::styled(lane.join(" · "), t.muted);
@@ -1880,7 +1868,7 @@ impl NextView {
                 t,
             ));
         }
-        lines.extend(super::issues::fix_facts(&row.issue, ctx.now_ms, t, cols));
+        lines.extend(super::issues::fix_facts(&row.issue, ctx, cols));
         if let Some(ship) = super::issues::ship_words(&row.issue, t) {
             lines.extend(fact("Ship", ship, cols, t));
         }
@@ -1944,15 +1932,11 @@ impl NextView {
             .map(|pr| clean(&format!("{}#{}", pr.repo, pr.number)))
             .collect();
         let ref_w = refs.iter().map(|r| width(r)).max().unwrap_or(0).min(30);
-        let whos: Vec<(String, Style)> = p
+        let who_w = p
             .issue
             .prs
             .iter()
-            .map(|pr| super::text::author_cell(pr.author.as_deref(), pr.author_kind, t))
-            .collect();
-        let who_w = whos
-            .iter()
-            .map(|(w, _)| width(w))
+            .map(|pr| columns::author_width(pr.author.as_deref(), pr.author_kind, ctx.me))
             .max()
             .unwrap_or(0)
             .min(20);
@@ -1964,8 +1948,7 @@ impl NextView {
             .prs
             .iter()
             .zip(&refs)
-            .zip(&whos)
-            .map(|((pr, r), (who, who_style))| {
+            .map(|(pr, r)| {
                 let (ci, ci_style) = t.ci(match pr.ci_now(ctx.now_ms) {
                     ngt_core::ci::CiNow::Known(state) => Some(state),
                     ngt_core::ci::CiNow::Unknown(_) => None,
@@ -1985,7 +1968,7 @@ impl NextView {
                 }
                 let title = fit(&format!("{tag}{}", clean(&pr.title)), title_w, ell);
                 let age = crate::format::age(ctx.now_ms, pr.created_at_ms);
-                Line::from(vec![
+                let mut spans = vec![
                     Span::raw(" "),
                     Span::styled(ci, ci_style),
                     Span::raw(" "),
@@ -1995,9 +1978,11 @@ impl NextView {
                     Span::raw("  "),
                     Span::styled(title, if this { t.muted } else { Style::default() }),
                     Span::raw("  "),
-                    Span::styled(fit(who, who_w, ell), *who_style),
-                    Span::styled(format!("  {age:>age_w$}"), t.muted),
-                ])
+                ];
+                let (login, kind) = (pr.author.as_deref(), pr.author_kind);
+                spans.extend(super::text::author_cell(login, kind, ctx.me, who_w, t));
+                spans.push(Span::styled(format!("  {age:>age_w$}"), t.muted));
+                Line::from(spans)
             })
             .collect();
         let issue = format!("{}#{}", clean(&p.issue.repo), p.issue.number);
@@ -2059,7 +2044,7 @@ impl NextView {
             text.push_str(&format!("  {}", fit("WHO", c.who, ell)));
         }
         if c.age > 0 {
-            text.push_str(&format!("  {:>w$}", "AGE", w = c.age));
+            text.push_str(&format!("  {:>w$}", WAIT, w = c.age));
         }
         Line::styled(text, t.faint)
     }
@@ -2852,7 +2837,7 @@ impl Component for NextView {
             self.values = values.clone();
         }
         if let Update::Account { label, .. } = event {
-            self.me = label.split('@').next().map(str::to_owned);
+            self.me = Some(super::text::login_of(label).to_owned());
         }
         if let Update::Next {
             shown,

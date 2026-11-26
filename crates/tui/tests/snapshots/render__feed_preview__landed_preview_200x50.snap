@@ -19,7 +19,7 @@ expression: screen
 "  C TIME   REPO             PR      TITLE                                        AUTHOR      RELEASE               SIZE│ cli/cli#14437 · sam-k · merged by lena-s · Today 11:51                         "
 "  Today                                                                                                                │                                                                                "
 "› ✓ 11:51  cli/cli          #14437  Fix the lock in refresh [reverted]           sam-k       unreleased        +120 −30│ Landed  ✓ passing · Actions 12m (median 6m) · waited 2m                        "
-"  ✗ 10:11  org/api-gateway  #4812   Bump the TLS crate to 0.24 [retry]           (renovate)  gateway@v3.0.0-⋯ᵖ        ?│ Release not yet                                                                "
+"  ✗ 10:11  org/api-gateway  #4812   Bump the TLS crate to 0.24 [retry]           renovate b  gateway@v3.0.0-⋯ᵖ        ?│ Release not yet                                                                "
 "  ◉ 09:11  org/web-app      no PR   Hotfix: header height                        lena-s      v2.101.0                 -│ Reverted by #14462                                                             "
 "  ?        org/web-app      ? PR    Prepare the hotfix [reverts]                 lena-s      ? release                ?│                                                                                "
 "  Yesterday                                                                                                            │ PR CI   ✓ passing · 2m ago                                                     "

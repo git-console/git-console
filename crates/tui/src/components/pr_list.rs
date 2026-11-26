@@ -481,6 +481,7 @@ impl PrListView {
             None => self.scope.scope(),
         };
         let held = |p: &PrSummary| scope.is_none_or(|s| s.holds_pr(p));
+        let me = self.account.as_deref().map(super::text::login_of);
         let mut drafts = 0;
         let mut outside = 0;
         self.shown = self
@@ -506,7 +507,7 @@ impl PrListView {
         // what `/` shows of them (#643).
         let scoped = scope.is_some();
         if self.measured != Some(scoped) {
-            let widest = Widest::of(self.prs().iter().filter(|p| held(p)));
+            let widest = Widest::of(self.prs().iter().filter(|p| held(p)), me);
             self.widest = widest;
             self.measured = Some(scoped);
         }
@@ -1397,14 +1398,14 @@ struct Widest {
 }
 
 impl Widest {
-    fn of<'a>(rows: impl Iterator<Item = &'a PrSummary> + Clone) -> Self {
+    fn of<'a>(rows: impl Iterator<Item = &'a PrSummary> + Clone, me: Option<&str>) -> Self {
         let mut w = Self {
             repos: Repos::of(rows.clone().map(|p| p.pr_ref.full_name.as_str())),
             ..Self::default()
         };
         for p in rows {
             w.number = w.number.max(columns::number(p.id.number));
-            let author = columns::author_width(p.author_login.as_deref(), p.author_kind);
+            let author = columns::author_width(p.author_login.as_deref(), p.author_kind, me);
             w.author = w.author.max(author);
             let labels: usize = p.labels.iter().map(|l| columns::cells(&l.name) + 1).sum();
             w.labels = w.labels.max(labels.saturating_sub(1));
@@ -2434,9 +2435,11 @@ fn row(
         spans.push(Span::raw(" "));
     }
     if c.author > 0 {
-        let (author, style) =
-            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
-        spans.extend(marked_as(fit(&author, c.author, ell), marks, mark, style));
+        let cell =
+            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, me, c.author, t);
+        for s in cell {
+            spans.extend(marked_as(s.content.into_owned(), marks, mark, s.style));
+        }
         spans.push(Span::raw(" "));
     }
     if c.area > 0 {

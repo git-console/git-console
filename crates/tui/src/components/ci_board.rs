@@ -712,7 +712,7 @@ impl CiBoardView {
                     (tip.author_login.as_deref(), ngt_proto::AuthorKind::Unknown),
                     |f| (f.author_login.as_deref(), f.author_kind),
                 );
-                head.push(super::text::author_in_text(who, kind));
+                head.push(super::text::author(who, kind, ctx.me));
                 head.push(format!("landed {}", ago(now, tip.landed_at_ms)));
                 lines.extend(padded(
                     &Line::styled(head.join(" · "), t.muted),
@@ -972,6 +972,8 @@ impl CiBoardView {
         let ctx = Ctx {
             theme: &theme,
             now_ms,
+            // A name moves no line.
+            me: None,
             account: None,
             narrow,
             links: &links,

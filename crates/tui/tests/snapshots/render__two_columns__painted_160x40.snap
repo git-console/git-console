@@ -44,10 +44,10 @@ ccccc...........................................................................
    - lint            skipped    CI  3m ago                │
                                                           │
  REVIEWS                                                  │
-   ✓ jdoe            approved           1h ago            │
-...g.................ggggggggggggggggg
-   ✗ lena-s          changes requested  1h ago            │
-...r.................rrrrrrrrrrrrrrrrr
-   - (coderabbitai)  commented          1h ago            │
-   - akira           dismissed          1h ago            │
-   ◦ org/platform    requested                            │
+   ✓ jdoe                approved           1h ago        │
+...g.....................ggggggggggggggggg
+   ✗ lena-s              changes requested  1h ago        │
+...r.....................rrrrrrrrrrrrrrrrr
+   - coderabbitai (bot)  commented          1h ago        │
+   - akira               dismissed          1h ago        │
+   ◦ org/platform        requested                        │

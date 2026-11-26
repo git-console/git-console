@@ -173,7 +173,7 @@ each one.
 | `b` | PR | all text, or folded |
 | `b` | issue | all text, or folded |
 | `b` | diff | all thread text, or folded (NEX-301): the text of every thread the diff shows, resolved ones too; again, none of it |
-| `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `(renovate)`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
+| `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `renovate b`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
 | `i` | PR, landed | the issue the PR closes (the Fixes line, the `closes` tag); a picker with several (NEX-423) |

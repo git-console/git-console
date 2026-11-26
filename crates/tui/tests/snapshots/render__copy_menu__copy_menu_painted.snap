@@ -13,7 +13,7 @@ cr
 .c
  ✓ ✓  api-gateway          #4807 Add rate-limit headers to public endpoi⋯ jdoe         3h
 .g.g
- ✓ ◦  infra-terraform-mod⋯  #311 Bump aws provider to 6.14                (renovate)   5h
+ ✓ ◦  infra-terraform-mod⋯  #311 Bump aws provider to 6.14                renovate b   5h
 .g
  ! ◦  billing              #1204 Handle Stripe webhook retries idempoten⋯ akira       23h
 .r

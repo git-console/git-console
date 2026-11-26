@@ -14,25 +14,25 @@ ccccc
  1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────────────────────────────────────────────
 ................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
-       PR                         TITLE                              WHY IT IS HERE        AGE │ Fix token refresh race in session middleware
+       PR                        TITLE                              WHY IT IS HERE        WAIT │ Fix token refresh race in session middleware
   WAITING ON ME  2                                                                             │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
 ...............ccc
-› ✗ ◦  api-gateway#4812           [new activity] Fix token refresh⋯  2 workflows wait fo⋯  12m │
-c.r..................................................................yyyyyyyyyyyyyyyyyyyy
-  ! ◦  billing#1204               Handle Stripe webhook retries id⋯  3 commits since you⋯  23h │ Why     2 workflows wait for approval · re-review asked
+› ✗ ◦  api-gateway#4812          [new activity] Fix token refresh⋯  2 workflows wait fo⋯     ? │
+c.r.................................................................yyyyyyyyyyyyyyyyyyyy
+  ! ◦  billing#1204              Handle Stripe webhook retries id⋯  3 commits since you⋯     ? │ Why     2 workflows wait for approval · re-review asked
 c.r......................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
   YOUR MOVE  2                                                                                 │ Lane    waiting on me
-  ◉ ◦  web-app#9921               [draft] Migrate settings page to⋯  changes requested ·⋯   1h │ New     activity you have not read
-c.c..................................................................rrrrrrrrrrrrrrrrrrrr................cccccccccccccccccccccccccc
-  ✓ ✓  api-gateway#4807           Add rate-limit headers to public⋯  blocked: conflicts,⋯   3h │
-c.g.g................................................................mmmmmmmmmmmmmmmmmmmm
+  ◉ ◦  web-app#9921              [draft] Migrate settings page to⋯  changes requested ·⋯    7h │ New     activity you have not read
+c.c.................................................................rrrrrrrrrrrrrrrrrrrr.................cccccccccccccccccccccccccc
+  ✓ ✓  api-gateway#4807          Add rate-limit headers to public⋯  blocked: conflicts,⋯     ? │
+c.g.g...............................................................mmmmmmmmmmmmmmmmmmmm
   MERGING  1                                                                                   │ CI      ✗ failing · 2m ago
 .........................................................................................................r
-  ✓ ◦  infra-terraform-modu⋯#311  Bump aws provider to 6.14          in merge queue #2      5h │ Review  ◦ review required · asked: org/platform
+  ✓ ◦  infra-terraform-mod⋯#311  Bump aws provider to 6.14          in merge queue #2          │ Review  ◦ review required · asked: org/platform
 c.g
   READY TO MERGE  1                                                                            │ Merge   ? not known (not read for this head yet)
-  ✓ ✓  mobile-ios#2210            Cache avatar images on disk        ready to merge         2w │ Size    not known (not read for this head yet) · 1 open thread
-c.g.g................................................................gggggggggggggg
+  ✓ ✓  mobile-ios#2210           Cache avatar images on disk        ready to merge          5h │ Size    not known (not read for this head yet) · 1 open thread
+c.g.g...............................................................gggggggggggggg
                                                                                                │ updated 12m ago · 3 comments · data from 2m ago · detail from
                                                                                                │ 1m ago
                                                                                                │

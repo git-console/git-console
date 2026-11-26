@@ -341,6 +341,8 @@ impl Fact {
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub now_ms: i64,
+    /// The viewer's login: "you" (NEX-441). `None`: not known yet.
+    pub me: Option<&'a str>,
     /// The account, when a narrow header left it out: a view with a status
     /// line shows it there (NEX-55).
     pub account: Option<&'a str>,

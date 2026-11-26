@@ -37,6 +37,7 @@ use ngt_core::xray::versions::{
     CiState, Commits, EventKind, How, ReviewState, TimelineEvent, Version,
 };
 use ngt_core::xray::{Differs, Kind, SeenBase, Stored, Tree, Unknown};
+use ngt_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -236,6 +237,8 @@ enum Row {
 
 pub struct XrayView {
     pr: PrSummary,
+    /// The viewer's login, once the account is known (NEX-441).
+    me: Option<String>,
     /// From the PR's detail: its threads and the commit of each.
     threads: Vec<ThreadRecord>,
     thread_commits: BTreeMap<String, Option<String>>,
@@ -457,6 +460,14 @@ pub fn version_label(v: &Version) -> String {
     }
 }
 
+/// Who wrote a thread's first comment.
+fn author_of(first: Option<&ngt_core::cache::CommentRecord>, me: Option<&str>) -> String {
+    let (login, kind) = first.map_or((None, AuthorKind::Unknown), |c| {
+        (c.author_login.as_deref(), c.author_kind)
+    });
+    super::text::author(login, kind, me)
+}
+
 impl XrayView {
     /// `threads`: the PR's detail, when the opener has it; the session
     /// sends it again on open.
@@ -464,6 +475,7 @@ impl XrayView {
         let head = pr.details.as_ref().and_then(|d| d.head_sha.clone());
         let mut v = Self {
             pr,
+            me: None,
             threads: Vec::new(),
             thread_commits: BTreeMap::new(),
             threads_total: 0,
@@ -857,7 +869,8 @@ impl XrayView {
             let Some(c) = self.list().map(|l| &l.commits[i]) else {
                 continue;
             };
-            w.author = w.author.max(width(&self.author(c)));
+            let (login, kind, me) = self.author(c);
+            w.author = w.author.max(super::columns::author_width(login, kind, me));
             w.size = w.size.max(width(&Self::size(c, "-")));
             w.files = w.files.max(width(&Self::files(c, "?")));
         }
@@ -868,7 +881,11 @@ impl XrayView {
     /// name is the app's, `dependabot[bot]`. The PR's author that GitHub
     /// types as that bot is shown as its other rows show it (#664); a
     /// name alone makes no bot.
-    fn author(&self, c: &ngt_core::xray::Commit) -> String {
+    /// With the viewer, who a git name never is.
+    fn author<'a>(
+        &'a self,
+        c: &'a ngt_core::xray::Commit,
+    ) -> (Option<&'a str>, AuthorKind, Option<&'a str>) {
         let name = c.author_name.as_deref();
         let app = name.and_then(|n| n.strip_suffix("[bot]"));
         if c.author_login.is_none()
@@ -876,9 +893,12 @@ impl XrayView {
             && app.is_some()
             && app == self.pr.author_login.as_deref()
         {
-            return super::text::author_label(app, self.pr.author_kind).0;
+            return (app, self.pr.author_kind, None);
         }
-        super::text::author(c.author_login.as_deref().or(name))
+        match c.author_login.as_deref() {
+            Some(login) => (Some(login), AuthorKind::Unknown, self.me.as_deref()),
+            None => (name, AuthorKind::Unknown, None),
+        }
     }
 
     /// `+12 −3`; `minus`: the theme's minus sign.
@@ -989,7 +1009,9 @@ impl XrayView {
         match &self.tree.groups[g].kind {
             Kind::Commit(i) => self.list().map_or_else(Vec::new, |l| {
                 let c = &l.commits[*i];
-                vec![short(&c.oid), clean(&c.headline), self.author(c)]
+                let (login, kind, _) = self.author(c);
+                let who = super::text::author(login, kind, None);
+                vec![short(&c.oid), clean(&c.headline), who]
             }),
             Kind::Gone(oid) => vec![short(oid)],
             Kind::NotKnown(_) => Vec::new(),
@@ -1001,7 +1023,7 @@ impl XrayView {
     /// what a row can show is read: a line can be megabytes long.
     fn thread_texts(&self, t: usize) -> Vec<String> {
         let first = self.threads[t].comments.first();
-        let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
+        let who = author_of(first, None);
         let words = match first {
             Some(c) if c.minimized != Some(true) => c
                 .body
@@ -1879,7 +1901,7 @@ impl XrayView {
         let said: Vec<String> = last
             .iter()
             .map(|&(who, state)| {
-                let who = super::text::author(who);
+                let who = super::text::author(who, AuthorKind::Unknown, self.me.as_deref());
                 let word = match state {
                     ReviewState::Approved => "approved",
                     ReviewState::ChangesRequested => "changes requested",
@@ -1977,7 +1999,9 @@ impl XrayView {
                 };
                 parts.extend(how.map(|h| Span::styled(h.to_owned(), t.muted)));
                 if let Some(who) = &ver.pusher {
-                    parts.push(Span::styled(clean(who), t.muted));
+                    let who =
+                        super::text::author(Some(who), AuthorKind::Unknown, self.me.as_deref());
+                    parts.push(Span::styled(who, t.muted));
                 }
                 if let Some(at) = ver.pushed_at_ms {
                     parts.push(Span::styled(ago(ctx.now_ms, at), t.muted));
@@ -2177,8 +2201,13 @@ impl XrayView {
                         if w.title > 0 {
                             lead.push(Span::raw(cell(&c.headline, w.title, ell)));
                         }
+                        if w.author > 0 {
+                            let (login, kind, me) = self.author(c);
+                            let who = super::text::author_cell(login, kind, me, w.author - 1, t);
+                            lead.extend(who.map(|s| Span::styled(s.content, t.muted)));
+                            lead.push(Span::raw(" "));
+                        }
                         for (cells, text) in [
-                            (w.author, self.author(c)),
                             (w.age, ago(ctx.now_ms, at)),
                             (w.size, Self::size(c, t.icons.minus)),
                             (w.files, Self::files(c, t.icons.unknown)),
@@ -2290,7 +2319,7 @@ impl XrayView {
             Row::Thread(g, _, i) => {
                 let th = &self.threads[i];
                 let first = th.comments.first();
-                let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
+                let who = author_of(first, ctx.me);
                 let at = first.map_or(String::new(), |c| {
                     format!(" · {}", ago(ctx.now_ms, c.sent_at_ms()))
                 });
@@ -2649,6 +2678,9 @@ impl Component for XrayView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             Update::Pr(pr) if pr.summary.id == self.pr.id => {
                 let before = self.cursor_key();
                 self.pr = pr.summary.clone();

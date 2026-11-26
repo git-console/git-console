@@ -411,15 +411,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         let issue_line = |r: &ngt_core::next::IssueRow| {
             let i = &r.issue.record;
             format!(
-                "{}#{}  {}  [{}]{}{}",
+                // Its wait as the TUI's WAIT (NEX-441).
+                "{}#{}  {}  [{}]  ({}){}",
                 clean(&i.repo.full_name),
                 i.number,
                 clean(&i.title),
                 r.codes().join(", "),
-                match r.waits_since_ms() {
-                    Some(at) => format!("  (asked {})", ngt_core::time::ago(src.now_ms, at)),
-                    None => String::new(),
-                },
+                r.wait_words(src.now_ms),
                 if ngt_core::next::issues::holds(&snoozes, r) {
                     "  (snoozed)"
                 } else {

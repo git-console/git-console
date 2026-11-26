@@ -13,7 +13,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use super::Ctx;
 use super::filter_line::{self, FilterLine, Literal, Searched, literal};
 use super::popup::{Choice, backdrop, centred, skip_to, with_cursor};
-use super::text::{author_cell, author_label, clean, fit, fit_middle, width};
+use super::text::{author, author_cell, clean, fit, fit_middle, width};
 use crate::action::{Action, Goal};
 use crate::format::ago;
 use crate::theme::Theme;
@@ -411,7 +411,7 @@ impl List {
 fn searched(p: &DriftPr) -> Searched {
     let mut texts = vec![
         format!("#{}", p.number),
-        author_label(p.author.as_deref(), p.author_kind).0,
+        author(p.author.as_deref(), p.author_kind, None),
         clean(&p.title),
     ];
     if let Touch::Yes(files) = &p.touch {
@@ -479,23 +479,25 @@ fn row(p: &DriftPr, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         }),
         _ => String::new(),
     };
-    // A bot `(renovate)`, as the PR list and the Journey line (NEX-411).
-    let (author, author_style) = author_cell(p.author.as_deref(), p.author_kind, t);
     let head = format!(
         " {mark} #{:<6} {:>8}  ",
         p.number,
         ago(ctx.now_ms, p.merged_at_ms),
     );
-    let author = fit(&author, AUTHOR_W, ell);
     let room = cols
-        .saturating_sub(width(&head) + width(&author) + 1)
+        .saturating_sub(width(&head) + AUTHOR_W + 1)
         .saturating_sub(if file.is_empty() { 0 } else { width(&file) + 2 });
-    let mut spans = vec![
-        Span::styled(head, style),
-        Span::styled(author, author_style),
-        Span::raw(" "),
-        Span::styled(fit(&p.title, room, ell), t.body),
-    ];
+    let mut spans = vec![Span::styled(head, style)];
+    // As the PR list and the Journey line (NEX-411).
+    spans.extend(author_cell(
+        p.author.as_deref(),
+        p.author_kind,
+        ctx.me,
+        AUTHOR_W,
+        t,
+    ));
+    spans.push(Span::raw(" "));
+    spans.push(Span::styled(fit(&p.title, room, ell), t.body));
     if !file.is_empty() {
         spans.push(Span::styled(format!("  {file}"), t.muted));
     }

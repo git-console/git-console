@@ -75,6 +75,9 @@ pub struct FixReason {
     /// `owner/name` at the read, host text.
     pub repo: String,
     pub number: u64,
+    /// Since when that PR's own row waits on me (NEX-441). `None`: not
+    /// known, or it has no row.
+    pub since_ms: Option<i64>,
 }
 
 /// One row of YOUR ISSUES.
@@ -88,9 +91,25 @@ pub struct IssueRow {
 }
 
 impl IssueRow {
-    /// How long the row waits on me: from the first word that asked me.
+    /// Since when the row waits on me: the first word that asked me, or
+    /// when a closing PR's own row began to, the oldest (NEX-441). `None`:
+    /// one of them is not known.
     pub fn waits_since_ms(&self) -> Option<i64> {
-        self.asked.as_ref().map(|a| a.first_ms)
+        let asked = self.asked.as_ref().map(|a| Some(a.first_ms));
+        (self.fixes.iter().map(|f| f.since_ms))
+            .chain(asked)
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .min()
+    }
+
+    /// Its wait in words, as the TUI's WAIT: `waits since 2d ago`, or
+    /// `wait not known` (NEX-441). The preview and the CLI say it.
+    pub fn wait_words(&self, now_ms: i64) -> String {
+        match self.waits_since_ms() {
+            Some(at) => format!("waits since {}", crate::time::ago(now_ms, at)),
+            None => "wait not known".to_owned(),
+        }
     }
 
     /// The reasons' codes, fixes first, then `asked`.
@@ -304,18 +323,16 @@ pub fn derive(
         let mut found = Vec::new();
         let mut unsure = false;
         for pr in &f.prs {
-            let (needs, u) = fix_needs(
-                pr,
-                prs.get(&(pr.repo.db_id, pr.number)).copied(),
-                mine_ids,
-                me,
-            );
+            let row = prs.get(&(pr.repo.db_id, pr.number)).copied();
+            let (needs, u) = fix_needs(pr, row, mine_ids, me);
+            let since_ms = row.and_then(NextRow::waits_since_ms);
             unsure |= u;
             found.extend(needs.into_iter().map(|need| FixReason {
                 need,
                 repo_db_id: pr.repo.db_id,
                 repo: pr.repo.full_name.clone(),
                 number: pr.number,
+                since_ms,
             }));
         }
         // A PR not read could be mine and need me.
@@ -349,8 +366,8 @@ pub fn derive(
     (out, unknown)
 }
 
-/// The lane's order (`docs/specs/issues.md`): rows that asked me first,
-/// the oldest ask first; then by the issue's last update, the oldest
+/// The lane's order (`docs/specs/issues.md`): as WAIT reads, the oldest
+/// first; then the rows with a time not known, by the issue's last update, the oldest
 /// first; ties by the issue's ID.
 fn order(rows: &mut [IssueRow]) {
     rows.sort_by_cached_key(|r| {

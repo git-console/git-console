@@ -1772,7 +1772,7 @@ pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<
         (PrState::Closed, _) => "closed",
         (PrState::Merged, _) => "merged",
     };
-    let author = super::text::author_in_text(row.author_login.as_deref(), row.author_kind);
+    let author = super::text::author(row.author_login.as_deref(), row.author_kind, ctx.me);
     let meta = Line::styled(
         format!(
             "{} · {author} · {state} · opened {}",
@@ -2100,12 +2100,18 @@ fn review(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'
     let opinions = row.details.as_ref().and_then(|d| d.opinions);
     let words = match now_review {
         ReviewNow::Decision(d) => format!("{}{}", review_word(d), by_kind(opinions)),
-        ReviewNow::NoDecision(o) => format!("{}{}", no_decision(row, detail, o), by_kind(Some(o))),
+        ReviewNow::NoDecision(o) => format!(
+            "{}{}",
+            no_decision(row, detail, o, ctx.me),
+            by_kind(Some(o))
+        ),
         ReviewNow::Unknown => "not known (not read yet)".to_owned(),
     };
     let mut spans = vec![Span::styled(g, s), Span::raw(format!(" {words}"))];
     if let Some(d) = detail.filter(|d| !d.requested_reviewers.is_empty()) {
-        let names: Vec<String> = d.requested_reviewers.iter().map(|n| clean(n)).collect();
+        let names: Vec<String> = (d.requested_reviewers.iter())
+            .map(|n| super::text::author(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me))
+            .collect();
         spans.push(Span::styled(
             format!(" · asked: {}", names.join(", ")),
             t.muted,
@@ -2315,6 +2321,7 @@ mod tests {
         let links = Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: t,
             now_ms,
             account: None,

@@ -5297,6 +5297,7 @@ mod golden {
                     repo_db_id: 9,
                     repo: repo.into(),
                     number: 8,
+                    since_ms: None,
                 }],
                 asked: None,
             };
@@ -5354,6 +5355,7 @@ mod golden {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             };
             assert_eq!(
                 next_row(&row, 10, &vis, &snoozes)["trust"],
@@ -6918,6 +6920,7 @@ mod golden {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                move_since_ms: None,
             }],
             unknown: Unknown {
                 merge_not_read: 1,
@@ -6975,6 +6978,7 @@ mod golden {
                 repo_db_id: 1,
                 repo: "o/r".into(),
                 number: 8,
+                since_ms: Some(3),
             }],
             asked: Some(crate::next::issues::Asked {
                 first_ms: 3,

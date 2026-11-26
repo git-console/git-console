@@ -255,6 +255,8 @@ pub struct ActivityView {
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
     scope: ngt_core::scope::Active,
+    /// The viewer's login, once the account is known (NEX-441).
+    me: Option<String>,
     /// The scope the feed on screen was read under.
     read_under: ngt_core::scope::Active,
     passing: usize,
@@ -537,6 +539,7 @@ impl ActivityView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
+            me: None,
             read_under: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
@@ -623,7 +626,7 @@ impl ActivityView {
         if let Some(n) = row.commits {
             lines.extend(fact("Commits", vec![Span::raw(n.to_string())], cols, t));
         }
-        let actor = who_in_text(e.actor_login.as_deref(), e.actor_kind);
+        let actor = who_in_text(e.actor_login.as_deref(), e.actor_kind, ctx.me);
         lines.extend(fact("Actor", vec![Span::raw(actor)], cols, t));
         if push_of(row).is_some() {
             lines.extend(fact(
@@ -839,6 +842,7 @@ impl ActivityView {
     /// keeps its event, or its group, while it shows, else `gone` says.
     fn build(&mut self, gone: Gone) {
         let tz = &self.tz;
+        let me = self.me.as_deref();
         let Some(feed) = &self.feed else {
             return;
         };
@@ -860,7 +864,7 @@ impl ActivityView {
             group_count
         };
         let said_of = |groups: &[PrGroup]| -> Vec<Said> {
-            groups.iter().map(|g| said(g, &feed.rows, tz)).collect()
+            groups.iter().map(|g| said(g, &feed.rows, tz, me)).collect()
         };
         let said = said_of(&groups);
         // The columns fit every group of the feed, not what `/` shows.
@@ -1086,7 +1090,7 @@ impl ActivityView {
         if e.actor_login.is_some() {
             parts.push(format!(
                 "by {}",
-                who_in_text(e.actor_login.as_deref(), e.actor_kind)
+                who_in_text(e.actor_login.as_deref(), e.actor_kind, ctx.me)
             ));
         }
         if let Some(n) = row.pr {
@@ -1349,7 +1353,7 @@ impl ActivityView {
         let who: Vec<String> = g
             .actors
             .iter()
-            .map(|(a, kind)| who_in_text(a.as_deref(), *kind))
+            .map(|(a, kind)| who_in_text(a.as_deref(), *kind, ctx.me))
             .collect();
         if !who.is_empty() {
             lines.extend(fact("Who", vec![Span::raw(who.join(", "))], cols, t));
@@ -1559,7 +1563,6 @@ impl ActivityView {
             (Some(b), None) => b,
             (None, None) => String::new(),
         };
-        let (who, who_style) = who_of(e, t);
         let (repo_w, time_w, kind_w, who_w, shas_w, links_w, size_w, ref_w) = (
             w.repo, w.time, w.kind, w.who, w.shas, w.links, w.size, w.git_ref,
         );
@@ -1608,10 +1611,7 @@ impl ActivityView {
             }
         }
         if who_w > 0 {
-            spans.push(Span::styled(
-                fit(&who, who_w - 1, t.icons.ellipsis),
-                who_style,
-            ));
+            spans.extend(who_cell(e, ctx.me, who_w - 1, t));
             spans.push(Span::raw(" "));
         }
         if shas_w > 0 {
@@ -1670,7 +1670,7 @@ struct Widest {
 }
 
 impl Widest {
-    fn of(feed: &Feed) -> Self {
+    fn of(feed: &Feed, me: Option<&str>) -> Self {
         let mut w = Self {
             repos: Repos::of(feed.rows.iter().map(|r| r.repo.as_str())),
             ..Self::default()
@@ -1678,7 +1678,7 @@ impl Widest {
         for r in &feed.rows {
             w.kind = w.kind.max(kind_width(&r.event.kind));
             w.git_ref = w.git_ref.max(columns::cells(&ref_name(&r.event.git_ref)));
-            w.who = w.who.max(who_width(&r.event));
+            w.who = w.who.max(who_width(&r.event, me));
             w.links = w.links.max(width(&links_of(r)));
             w.prs = w.prs.max(r.pr.map_or(0, columns::number));
             if let Some(s) = r.pr.and(r.pr_size) {
@@ -1849,15 +1849,13 @@ fn group_push(g: &PrGroup) -> Option<Push> {
 
 /// What a group's row says (NEX-314): `#14437`, its stored title, and
 /// `sam-k · 4 pushes (1 force) · merged 11:51`.
-fn said(g: &PrGroup, rows: &[FeedRow], tz: &TimeZone) -> Said {
+fn said(g: &PrGroup, rows: &[FeedRow], tz: &TimeZone, me: Option<&str>) -> Said {
     let (pr, title) = match &g.key {
         by_pr::Key::Pr { number, .. } => (format!("#{number}"), g.title.as_deref().map(clean)),
         by_pr::Key::Ref { git_ref, .. } => (String::new(), Some(clean(&ref_name(git_ref)))),
     };
     let mut parts = Vec::new();
-    let who = |(a, kind): &(Option<String>, AuthorKind)| {
-        super::text::author_label(actor_login(a.as_deref(), *kind), *kind).0
-    };
+    let who = |(a, kind): &(Option<String>, AuthorKind)| who_in_text(a.as_deref(), *kind, me);
     match g.actors.as_slice() {
         [] => {}
         [one] => parts.push(who(one)),
@@ -1938,29 +1936,31 @@ fn actor_login(login: Option<&str>, kind: AuthorKind) -> Option<&str> {
     }
 }
 
-/// Who acted, as an event's row says it, and its style: a bot `(name)`
-/// and an actor not given `(unknown)` faint and italic, as the PR list's
-/// author cell (NEX-376); a login in the row's own style.
-fn who_of(e: &EventRecord, t: &crate::theme::Theme) -> (String, Style) {
+/// Who acted, as an event's row says it: the PR list's author cell
+/// (NEX-376), but a person in the row's own style.
+fn who_cell(
+    e: &EventRecord,
+    me: Option<&str>,
+    w: usize,
+    t: &crate::theme::Theme,
+) -> [Span<'static>; 2] {
     let login = actor_login(e.actor_login.as_deref(), e.actor_kind);
-    let (who, person) = super::text::author_label(login, e.actor_kind);
-    let style = if person {
-        Style::default()
-    } else {
-        t.faint.add_modifier(ratatui::style::Modifier::ITALIC)
-    };
-    (who, style)
+    let mut cell = super::text::author_cell(login, e.actor_kind, me, w, t);
+    if login.is_some() && e.actor_kind != AuthorKind::Bot {
+        cell[0].style = Style::default();
+    }
+    cell
 }
 
-/// The width of `who_of`'s text.
-fn who_width(e: &EventRecord) -> usize {
+/// The cells of `who_cell`.
+fn who_width(e: &EventRecord, me: Option<&str>) -> usize {
     let login = actor_login(e.actor_login.as_deref(), e.actor_kind);
-    columns::author_width(login, e.actor_kind)
+    columns::author_width(login, e.actor_kind, me)
 }
 
 /// Who acted, in a line of text: `dependabot (bot)`.
-fn who_in_text(login: Option<&str>, kind: AuthorKind) -> String {
-    super::text::author_in_text(actor_login(login, kind), kind)
+fn who_in_text(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> String {
+    super::text::author(actor_login(login, kind), kind, me)
 }
 
 /// The widths of a group row's columns (`ActivityView::group_widths`).
@@ -2528,6 +2528,9 @@ impl Component for ActivityView {
             self.values = values.clone();
         }
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             // Only the answer to this view's own request (NEX-149): a late
             // answer for a view that was replaced has another filter.
             Update::Activity(feed) if feed.filter == self.filter => {
@@ -2538,7 +2541,7 @@ impl Component for ActivityView {
                 self.heat = Some(HeatGrid::new(&feed.heat, &self.tz));
                 self.feed = Some((**feed).clone());
                 self.read_under = self.scope.clone();
-                self.widest = Widest::of(feed);
+                self.widest = Widest::of(feed, self.me.as_deref());
                 self.group_widest = None;
                 self.error = None;
                 self.build(Gone::Place);

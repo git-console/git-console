@@ -1521,6 +1521,25 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next` shows WAIT in place of AGE (NEX-441): since when a row waits on
+  you, `2d` with no word before it, and `?` when GitHub gave no time. Your
+  own PRs count too: in YOUR MOVE from the oldest change request that stands
+  with its reviewer, the first check that failed or the oldest reply; in
+  READY TO MERGE from what made it ready last. YOUR ISSUES also knows since
+  when a fix of yours waits. One cause with no known time gives `?`, never
+  a shorter wait. WORKING and MERGING show
+  nothing: nobody waits on you there. The queue's order in YOUR MOVE and
+  READY TO MERGE follows it, a time not known last.
+- JSON: `waits_since_ms` of `ngt next` and MCP `next` has a wider meaning
+  (NEX-441). It was `null` for my own PRs outside `returned_to_you`; now
+  it is set in `your_move` and `ready_to_merge` too, from the fact that
+  made it my move. Of an issue it was when someone first asked; now a
+  closing PR's wait counts too, and one that is not known gives `null`. The rows of these lanes come in its order.
+- You are `you` in every author column and line, and a bot is
+  `renovate b` in a column (the `b` is muted and never cut) and
+  `renovate (bot)` in text, also in threads and comments (NEX-441). Filter
+  terms, copies, JSON and the CLI keep the login. Triage says `(unknown)`
+  for an author GitHub gave no account for, not `ghost`.
 - A long review thread in the diff wraps over several frames, comment by
   comment (#744): Enter or `b` on a thread at GitHub's limit (50
   comments of 65 KB) took 55 ms in one frame. Now the comments that

@@ -19,7 +19,7 @@ use ngt_proto::AuthorKind;
 use ratatui::text::Span;
 
 use super::landed::{TITLE_CAP, share_over};
-use super::text::{clean, right, width};
+use super::text::{BOT, YOU, clean, is_me, right, width};
 use crate::theme::Theme;
 use cuts::Place;
 
@@ -388,11 +388,13 @@ pub(crate) fn cells(s: &str) -> usize {
     }
 }
 
-/// The cells of `author_label`, with no copy for a plain login.
-pub(crate) fn author_width(login: Option<&str>, kind: AuthorKind) -> usize {
+/// The cells that `text::author_cell` needs, with no copy for a plain
+/// login.
+pub(crate) fn author_width(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> usize {
     match (login, kind) {
         (None, _) => UNKNOWN_AUTHOR.len(),
-        (Some(a), AuthorKind::Bot) => cells(a) + "()".len(),
+        _ if is_me(login, kind, me) => YOU.len(),
+        (Some(a), AuthorKind::Bot) => cells(a) + BOT.len(),
         (Some(a), _) => cells(a),
     }
 }
@@ -456,7 +458,7 @@ use crate::format::compact;
 mod tests {
     use std::collections::HashSet;
 
-    use super::super::text::{cut_at, fit_at, prefix};
+    use super::super::text::{author_cell, cut_at, fit_at, prefix};
     use super::*;
 
     fn repos(names: &[&str]) -> Repos {
@@ -725,9 +727,10 @@ mod tests {
         }
     }
 
-    /// An author's cells are the label's, whatever its letters.
+    /// An author's cells are its cell's, whatever its letters: the cell
+    /// is whole in them, and cut in one less.
     #[test]
-    fn an_authors_width_is_its_labels() {
+    fn an_authors_width_is_its_cells() {
         for login in [
             None,
             Some("ana"),
@@ -736,12 +739,18 @@ mod tests {
             Some(""),
         ] {
             for kind in AuthorKind::ALL.iter().copied() {
-                let label = super::super::text::author_label(login, kind).0;
-                assert_eq!(
-                    author_width(login, kind),
-                    width(&label),
-                    "{login:?} {kind:?}"
-                );
+                for me in [None, Some("ANA")] {
+                    let t = crate::Theme::new(ngt_core::config::IconSet::Unicode, true);
+                    let cell = |w| {
+                        let spans = author_cell(login, kind, me, w, &t);
+                        spans.map(|s| s.content.into_owned()).concat()
+                    };
+                    let w = author_width(login, kind, me);
+                    let (whole, wide) = (cell(w), cell(w + 3));
+                    assert_eq!(width(&whole), w, "{login:?} {kind:?} {me:?}");
+                    assert_eq!(wide.trim_end(), whole.trim_end());
+                    assert_eq!(wide, format!("{whole}   "));
+                }
             }
         }
     }

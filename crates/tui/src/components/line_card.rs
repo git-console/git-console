@@ -20,7 +20,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use super::Ctx;
 use super::status::{Wait, count};
-use super::text::{author, author_in_text, clean, fit, line_width, prefix, width, wrap_line};
+use super::text::{author, clean, fit, line_width, prefix, width, wrap_line};
 use crate::action::{Action, Goal};
 use crate::format::ago;
 use crate::subject::{PrAt, Subject};
@@ -312,7 +312,12 @@ impl Card {
         }
         // Without its one PR, the commit speaks for itself.
         if o.pr().is_none() && !matches!(o.prs, Part::Wait) {
-            let who = author(commit.author.as_deref());
+            // It can be a git name, who the viewer never is.
+            let who = author(
+                commit.author.as_deref(),
+                ngt_proto::AuthorKind::Unknown,
+                None,
+            );
             let headline = clean(&commit.headline);
             let meta = format!(
                 "by {who}, committed {}",
@@ -344,7 +349,7 @@ impl Card {
             }
             Part::Known(threads, at) => {
                 let path = (o.ask.path.as_str(), self.renamed);
-                thread_rows(threads, pr, path, aged("threads", *at), room, t, out);
+                thread_rows(threads, pr, path, aged("threads", *at), room, ctx, out);
             }
         }
     }
@@ -459,7 +464,7 @@ fn pr_rows(
 ) -> Vec<Line<'static>> {
     let t = ctx.theme;
     if let Some(pr) = o.pr() {
-        let who = author_in_text(pr.author.as_deref(), pr.author_kind);
+        let who = author(pr.author.as_deref(), pr.author_kind, ctx.me);
         let merged = match pr.merged_at_ms {
             Some(at) => format!("merged {}", ago(ctx.now_ms, at)),
             None => "merged".into(),
@@ -569,9 +574,10 @@ fn thread_rows(
     (path, renamed): (&str, bool),
     age: Option<Words>,
     room: usize,
-    t: &Theme,
+    ctx: &Ctx<'_>,
     out: &mut Vec<Line<'static>>,
 ) {
+    let t = ctx.theme;
     let cut = u64::try_from(threads.read).is_ok_and(|n| n < threads.total);
     let of = || {
         format!(
@@ -599,7 +605,7 @@ fn thread_rows(
         format!("{n} under this path")
     };
     for (i, th) in threads.on_path.iter().take(THREADS).enumerate() {
-        let who = author_in_text(th.author.as_deref(), th.author_kind);
+        let who = author(th.author.as_deref(), th.author_kind, ctx.me);
         let state = if th.resolved { "resolved" } else { "open" };
         // Who wrote it takes at most half a row, the words the rest.
         let meta = short_of(&format!("  {who}, {state}"), room / 2, t.icons.ellipsis);
@@ -774,6 +780,7 @@ mod tests {
         let links = crate::components::Links::default();
         let selection = std::cell::Cell::new(None);
         let ctx = Ctx {
+            me: None,
             theme: &theme,
             now_ms: 90_000,
             account: None,

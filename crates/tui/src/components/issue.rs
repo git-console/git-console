@@ -703,10 +703,7 @@ impl IssueView {
         if let Some(Some(kind)) = &r.issue_type {
             parts.push(clean(kind));
         }
-        let reporter = match r.author_login.as_deref() {
-            Some(a) if Some(a) == self.me.as_deref() => "you".to_owned(),
-            login => who(login, r.author_kind),
-        };
+        let reporter = who(r.author_login.as_deref(), r.author_kind, self.me.as_deref());
         parts.push(format!("by {reporter}"));
         parts.push(format!("opened {}", ago(ctx.now_ms, r.created_at_ms)));
         let mut spans = vec![Span::styled(format!(" {}", parts.join(" · ")), t.muted)];
@@ -839,7 +836,7 @@ impl IssueView {
                     clean(&oid.chars().take(7).collect::<String>())
                 )),
                 Some((ClosedBy::NoCloser, Some(a))) => {
-                    words.push_str(&format!(" by {}", who(Some(&a.login), a.kind)));
+                    words.push_str(&format!(" by {}", who(Some(&a.login), a.kind, ctx.me)));
                 }
                 Some((ClosedBy::Project, _)) => words.push_str(" by a project's automation"),
                 Some((ClosedBy::Unknown, _)) => words.push_str(" (who closed it is not known)"),
@@ -857,7 +854,7 @@ impl IssueView {
             let mut names: Vec<String> = r
                 .assignees
                 .iter()
-                .map(|a| who(Some(&a.login), a.kind))
+                .map(|a| who(Some(&a.login), a.kind, ctx.me))
                 .collect();
             let more = r.assignees_total.saturating_sub(r.assignees.len() as u64);
             if more > 0 {
@@ -919,7 +916,7 @@ impl IssueView {
             if let Some(title) = &pr.title {
                 spans.push(Span::raw(format!(" {}", clean(title))));
             }
-            let mut tail = vec![who(pr.author_login.as_deref(), pr.author_kind)];
+            let mut tail = vec![who(pr.author_login.as_deref(), pr.author_kind, ctx.me)];
             match (pr.state, pr.merged_at_ms) {
                 (PrState::Merged, Some(at)) => {
                     tail.push(format!("merged {}", ago(ctx.now_ms, at)));
@@ -984,7 +981,10 @@ impl IssueView {
                     clean(&oid.chars().take(7).collect::<String>())
                 ),
                 (_, Some((ClosedBy::NoCloser, Some(a)))) => {
-                    format!("closed by {}, no PR links it", who(Some(&a.login), a.kind))
+                    format!(
+                        "closed by {}, no PR links it",
+                        who(Some(&a.login), a.kind, ctx.me)
+                    )
                 }
                 (_, Some((ClosedBy::Project, _))) => {
                     "closed by a project's automation, no PR links it".to_owned()
@@ -1093,7 +1093,11 @@ impl IssueView {
                 let mut s = stage("first reply".into(), reply.wait, before);
                 if let Some((login, association)) = &j.reply_by {
                     s.push(Span::styled(
-                        format!(" ({}, {})", clean(login), role_word(association)),
+                        format!(
+                            " ({}, {})",
+                            who(Some(login), AuthorKind::Unknown, ctx.me),
+                            role_word(association)
+                        ),
                         t.muted,
                     ));
                 }
@@ -1114,7 +1118,8 @@ impl IssueView {
                 if let Some(by) = &j.triaged_by
                     && j.reply_by.as_ref().is_none_or(|(r, _)| r != by)
                 {
-                    s.push(Span::styled(format!(" ({})", clean(by)), t.muted));
+                    let by = who(Some(by), AuthorKind::Unknown, ctx.me);
+                    s.push(Span::styled(format!(" ({by})"), t.muted));
                 }
                 parts.push(s);
                 before = Kind::Triaged;
@@ -1410,10 +1415,7 @@ impl IssueView {
     fn people_line(&self, issue: &StoredIssue, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let r = &issue.record;
-        let reporter = match r.author_login.as_deref() {
-            Some(a) if Some(a) == self.me.as_deref() => "you".to_owned(),
-            login => who(login, r.author_kind),
-        };
+        let reporter = who(r.author_login.as_deref(), r.author_kind, self.me.as_deref());
         let mut parts = vec![format!("{reporter} reported")];
         let agents: Vec<String> = r
             .assignees
@@ -1681,7 +1683,7 @@ impl IssueView {
             let head = match &slot.head {
                 Some((w, n, rows)) if *w == when && *n == new => rows.clone(),
                 _ => {
-                    let rows = Rc::new(comment_head(cm, reporter, &when, new, cols, t));
+                    let rows = Rc::new(comment_head(cm, reporter, &when, new, cols, ctx));
                     slot.head = Some((when, new, rows.clone()));
                     rows
                 }
@@ -1714,12 +1716,11 @@ fn comment_head(
     when: &str,
     new: bool,
     cols: usize,
-    t: &Theme,
+    ctx: &Ctx<'_>,
 ) -> Vec<Line<'static>> {
+    let t = ctx.theme;
     let role = if cm.author_login.is_some() && cm.author_login.as_deref() == reporter {
         Some("reporter")
-    } else if cm.author_kind == AuthorKind::Bot {
-        Some("bot")
     } else if is_member(&cm.author_association) {
         Some("member")
     } else {
@@ -1727,7 +1728,7 @@ fn comment_head(
     };
     let mut head = vec![Span::raw(format!(
         " {}",
-        clean(&super::text::author(cm.author_login.as_deref()))
+        who(cm.author_login.as_deref(), cm.author_kind, ctx.me)
     ))];
     if let Some(role) = role {
         head.push(Span::styled(format!(" {role}"), t.muted));
@@ -1811,7 +1812,7 @@ fn event_line(e: &ngt_core::issues::TimelineItem, ctx: &Ctx<'_>) -> Line<'static
         .actor
         .as_ref()
         .map_or(ngt_core::text::UNKNOWN_AUTHOR.to_owned(), |a| {
-            who(Some(&a.login), a.kind)
+            who(Some(&a.login), a.kind, ctx.me)
         });
     let what = e.subject.as_deref().map(clean);
     let what = what.as_deref();
@@ -2020,6 +2021,9 @@ impl Component for IssueView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
+            Update::Account { label, .. } => {
+                self.me = Some(super::text::login_of(label).to_owned());
+            }
             Update::IssuePage { target, page } if *target == self.target => {
                 // The texts are built again for a new read.
                 if page.is_some()

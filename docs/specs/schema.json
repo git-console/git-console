@@ -9276,7 +9276,7 @@
               ]
             },
             "waits_since_ms": {
-              "description": "When the first word that asked me was written: how long it waits.",
+              "description": "Since when it waits on me: the first word that asked me, or when a\nclosing PR's own row began to wait, the oldest (NEX-441). `null`:\none of them is not known.",
               "format": "int64",
               "type": [
                 "integer",
@@ -9645,7 +9645,7 @@
               ]
             },
             "waits_since_ms": {
-              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when GitHub sent the\noldest reply that waits on me or the first word that asks me was\nwritten, the older of the two (NEX-372). `null`: neither, or not\nknown (a\nre-review, my own PR, or the request's time was not read).",
+              "description": "Since when the row waits on me, the TUI's WAIT (NEX-345): when\nmy review was asked; in `returned_to_you` when GitHub sent the\noldest reply that waits on me or the first word that asks me was\nwritten, the older of the two (NEX-372); in `your_move` and\n`ready_to_merge` when the fact that made it my move came to be:\nthe oldest change request whose reviewer is not asked again, the\nend of the first check that failed, the last of approval, checks,\nleaving draft and a dismissed review, or that reply or word, the\noldest (NEX-441). `null`: one of them is not known (a re-review, a\nblocker, a time not read), and always in `working` and `merging`.",
               "format": "int64",
               "type": [
                 "integer",

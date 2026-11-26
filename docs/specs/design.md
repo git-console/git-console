@@ -561,7 +561,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   from the right (`⋯`). A count is never cut. When the tab on screen would
   lose its name, the order goes first. The title column takes the free
   width; status columns are glyphs. The title is the strongest text;
-  repo, number, author, age and counts are muted; a bot (`(name)`) or
+  repo, number, author, age and counts are muted; a bot's name or
   an author GitHub gave no account for (`(unknown)`, in every view and
   the CLI's text; never `ghost`, GitHub's real user for a deleted
   account; NEX-311) faint and italic; a tag on the title (`draft`, `merged`,
@@ -572,6 +572,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `DIM`), and a row the last sync did not see keeps them. The selected
   row: the cursor `›` in the accent on the selection tone (`▌` is East
   Asian Ambiguous, ADR 0005). Column heads and rules faint.
+- Who wrote something reads one way in every view (NEX-441, doc 73):
+  the viewer is `you` (whatever the case of the login; never a bot of
+  that name), a bot is `renovate (bot)` in a line of text and `renovate b`
+  in a column; a name that is cut keeps its
+  mark, or goes with it, so a bot never reads as a person. A git name is
+  never `you`. Columns are measured
+  with these words. The login stays where it is the point: copies, filter
+  terms and their values, the go-to menu, the reviewers to ask, JSON and
+  the CLI. A landing's merger keeps GitHub's own `[bot]`.
 - A filter shows as chips on the surface tone with "N of M" in warn, in
   the row at the bottom of the view (doc 73, rule 9). While it is typed,
   what passes is at the right end of that row, also with an error: the
@@ -639,8 +648,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   whole width under them. Until a title is known the ref has its
   row, and one that comes with the read takes the room beside the ref,
   cut: no fact moves. Activity's title is the row's stored one. `:next` leaves Lane out here: the lane's
-  head is in the list above, and AGE says how long my review waits; a
-  reply's and a word's wait stay, as Waits. A block with no PR below
+  head is in the list above, and WAIT says how long my review waits;
+  a reply's and a word's wait stay, as Waits. A block with no PR below
   it takes two columns of the same height. Then the description at the
   whole width, with no head, after a blank row where the pane has 9 rows
   or more. How old the data is stays in the pane's last row, faint: it
@@ -954,7 +963,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   filter. Rows: the cursor, CI glyph (and its word from 160 cells of
   list, #643; under it `cancelled` is a tag, as its glyph is also "no
   runs"), time, repo, PR, title, author, release, short ID (from
-  160) and size under faint column heads; a bot that wrote the PR `(name)`, faint and italic, as
+  160) and size under faint column heads; a bot that wrote the PR as
   in the PR list; day heads faint; tags (`new`, `retry`, `force push`,
   `reverts`, `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
@@ -1215,15 +1224,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   nothing against the push; only a push that fails alone three times
   is not read again, until a PR on its branch is first found;
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
-  cursor). WHO marks a bot as the list does (NEX-376): `(name)`, faint
-  and italic, as GitHub types the account (the activity answer's
-  `type`). It drops REST's `[bot]` from the login (`dependabot[bot]`
-  reads `(dependabot)`), as GraphQL names the same account. A person,
+  cursor). WHO marks a bot as the list does (NEX-376): `name b`, as
+  GitHub types the account (the activity answer's `type`). It drops REST's `[bot]` from the login (`dependabot[bot]`
+  reads `dependabot b`), as GraphQL names the same account. A person,
   and an actor of an event stored before ngt read kinds, keep the
   plain login: not known is never marked as a person or a bot. The
-  detail's `by`, the preview's Actor and By PR's Who say
-  `dependabot (bot)`, as the list's preview; By PR's WHAT HAPPENED
-  says `(dependabot)`. Activity's detail is muted and names the day as landed's
+  detail's `by`, the preview's Actor, By PR's Who and its WHAT HAPPENED
+  say `dependabot (bot)`. Activity's detail is muted and names the day as landed's
   does (`Today 11:51`, the year when it is not this year's; NEX-286).
   From 120x30 the preview takes the detail's place (founder,
   2026-11-05): the top block is the event. Its title is the PR's, or
@@ -1308,16 +1315,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the scope, also the rows `/` or a tab hides. They are measured when
   the rows or the scope change, never at a frame: scrolling and typing a
   filter move no column. An age column is as wide as the widest age
-  (`just now`, `11mo ago`), so a minute moves nothing; `:next` sizes its
-  AGE by its rows, with a fourth cell for an age only while one of them
-  is 10 or 11 months old.
+  (`just now`, `11mo ago`), so a minute moves nothing; `:next`'s WAIT
+  has 4 cells, and the cells of `facts 2h` while a row warns of old facts,
+  with one more only while such facts are 10 or 11 months old.
   - When space is short, in this order: the columns that only add to a
     row drop until the title has 40 cells (`TITLE_GOOD`; in `:next` 35 %
     of a narrower row, as its reasons count as much); then the others
     give their cells over their minimum, a repo of two orgs only those
     of its org; then, until the title has 20 (`TITLE_MIN`), its name is
     cut, and the others drop. A number and a ref never drop, and
-    `:next`'s AGE, which can warn of old facts, only when the row cannot
+    `:next`'s WAIT, which can warn of old facts, only when the row cannot
     hold it whole.
 
     | List | Add to a row, in the order they drop | Give cells first | Drop for `TITLE_MIN` |
@@ -1393,8 +1400,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   ngt does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
   for this head yet)`; NEX-285: the JSON keeps core's words). A bot is
-  `(name)`, as in the list, in the PR line, the reviews and the path
-  view. The path view's CI says the PR view's words, never GitHub's
+  `name (bot)` in the PR line and the reviews, and `name b` in the path
+  view's columns. The path view's CI says the PR view's words, never GitHub's
   (`CI passing`, not `CI success`), also for merged PRs (landed's
   words: `CI failing`, not `CI fail`).
 - The PR view's layout (NEX-294, founder 2026-11-03: facts left, text
@@ -1457,7 +1464,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   REVIEWS has one row per reviewer: a glyph from the theme (`✓`
   approved in good, `✗` changes requested in alert, `-` commented or
   dismissed, muted; `◦` pending, muted; `?` for a state ngt does not
-  know), the name (a bot `(name)`, cut in the middle when it does not
+  know), the name (a bot `name (bot)`, cut in the middle when it does not
   fit), the state in the glyph's tone, and the age. Their text shows
   under their row. Each reviewer still asked has a row with `◦` and
   `requested`. With no review and no request, the head says `none`. A
@@ -1478,8 +1485,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   capitals with its count (the accent for WAITING ON ME); a lane with
   no row folds. Within a lane, core's order (`next::derive`, NEX-341):
   in YOUR MOVE failed CI and changes requested come before a blocker
-  alone (NEX-355, founder 2026-11-11); then, as the AGE column reads,
-  the oldest first. In WAITING ON ME a known
+  alone (NEX-355, founder 2026-11-11); then, as the WAIT column reads,
+  the oldest first, a time not known last. In WAITING ON ME a known
   ask time comes first, by when my review was asked; then the rows
   without one (a re-review, or an ask time not known: cache rule 51),
   by the PR's last update; ties by the PR's ID. No ask time is ever
@@ -1494,16 +1501,32 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   goes to the row before them (or after, when none is before). The
   snoozed tab never folds. A draft says `[draft]` before its title, as
   in the list (NEX-341). Faint column heads: PR (the repo without its owner, and the
-  number), TITLE, WHY IT IS HERE, WHO (from 120 columns; a bot
-  `(name)` faint and italic, as in the list), AGE. A row that asks my
-  review says how long it has waited instead, from when it was asked
-  (`waits 17h`, founder 2026-11-01), and WAITING ON ME's head says
-  `· oldest waits 17h`; a re-review, or a request time not known, keeps
-  the PR's age (cache rule 51). A row in RETURNED TO YOU says how long
-  the oldest reply waits (`waits 2d`), or since the first word that
-  asks me, the older of the two (NEX-372); its lane is sorted by that,
-  the oldest first, and its head says `· oldest waits 2d` (NEX-343). AGE reads `12m`, as the list's
-  (founder 2026-11-02), and the tabs `[1 Waiting on me 6]  2 Snoozed 1`,
+  number), TITLE, WHY IT IS HERE, WHO (from 120 columns, as
+  in the list), WAIT. WAIT
+  says since when a row waits on me, `12m`, with no word before it
+  (NEX-441, founder 2026-11-25):
+
+  | Lane | WAIT counts from | `?` |
+  | --- | --- | --- |
+  | WAITING ON ME | when my review was asked | a re-review, or the time of the request is not known (cache rule 51) |
+  | YOUR ISSUES | the oldest of: the first word that asked me, and what the row of each closing PR that needs me counts from | one of them is not known, or the PR has no row |
+  | YOUR MOVE | the oldest of its causes: the oldest change request whose reviewer is not asked again, the end of the first check that failed, the oldest reply or word that waits on me | one cause has no known time; a blocker (conflicts, behind the base, unresolved threads, ...) never has one |
+  | RETURNED TO YOU | the oldest reply, or the first word that asks me, the older of the two (NEX-343, NEX-372) | never |
+  | READY TO MERGE | the newest of: the newest approval by a person, the end of its last check, when it left draft, when a review was dismissed | one of them is not read, or its list is cut |
+  | WORKING, MERGING | blank: nobody waits on me | never |
+
+  A time counts only when the stored detail gives it whole. Reviews, the
+  reviewers asked and events count when the detail is as new as the PR's
+  last update and their list is not cut. Checks count when they are of the
+  row's head and gave its CI state, and the row's CI was seen at most 5
+  minutes after them. Of several causes one that is not known makes it
+  `?`: it can be the oldest, and a shorter time would be wrong. Limit: a
+  conflict or a thread that was just resolved has no stored time, so a PR
+  that became ready by it counts from the facts before it. The heads of
+  WAITING ON ME, YOUR ISSUES and RETURNED TO YOU say `· oldest waits 17h`.
+  Merge facts older than a refresh say `facts 2h` there in warn, in place
+  of the wait of my own PR.
+  The tabs read `[1 Waiting on me 6]  2 Snoozed 1`,
   as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, returned
@@ -1540,8 +1563,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `r`, and JSON says `asks_cut`. The reason code is `asked`; it goes in
   the lane as threads do, and in another lane it is a second reason.
   WHY says `lena mentioned you`, `lena and 2 more mentioned you`, or a
-  bot's `(copilot) mentioned you`; the preview's Lane line adds `·
-  asked you 2d ago`. A PR whose words ask me is read again at each full
+  bot's `copilot (bot) mentioned you`; the preview's Lane line adds `·
+  asked you 2d ago`; an issue row's says its WAIT, `waits since 2d ago` or
+  `wait not known` (NEX-441). A PR whose words ask me is read again at each full
   sync (within the 20 details of others' PRs), so its facts stay fresh
   and a hidden asking word leaves. Any other later comment ("LGTM", a
   bot's report), and a review's text that does not name me, stay out: a
@@ -1575,8 +1599,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   glyphs, as the issues view's Flow row, in place of CI and review;
   the ref is the issue's (`billing#1219`), WHO is the reporter, WHY
   says the rule (`assigned · your PR #4812 fails CI`, `lena mentioned
-  you`) in the body tone, a failing fix in alert, and AGE `waits 2d`
-  from the first word that asked me, else the issue's age. The `/`
+  you`) in the body tone, a failing fix in alert, and WAIT
+  (the table above). The `/`
   filter reads an issue row as the issues view does (title, ref,
   `repo:`, `author:`), and `reason:` with `fix-ci-failed`,
   `fix-changes`, `fix-review` and `asked`; a term an issue has no
@@ -1621,8 +1645,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   Asian Ambiguous; ascii `~`. The cursor steps onto the line; Enter
   opens a popup over the dimmed view, titled `3 open PRs link
   org/repo#4402 · read 5m ago`: each PR's CI and review glyphs, its
-  ref, `[this PR]` and `[draft]` tags before the title, who wrote it
-  (a bot `(name)` faint and italic) and its age. Enter opens the PR;
+  ref, `[this PR]` and `[draft]` tags before the title, who wrote
+  it, as in the list, and its age. Enter opens the PR;
   the popup opens again on the PR chosen last.
   A row that waits on my review and whose head moved since I last
   opened its diff says `changed since you looked` after its gates and
@@ -1764,7 +1788,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   is only for an open PR: an ended PR says it on its merge or close,
   so "merged" shows once: `merged +3d by alice with no review by a
   person (bot +9h)`, `closed +3d with no review` (NEX-393). A merged
-  PR adds who merged it (a bot as `(name)`), `CI on <default branch>`
+  PR adds who merged it (a bot as `name (bot)`), `CI on <default branch>`
   with its mark and wait (`◉ running` in pending, `no CI on master`;
   the ascii set says `passed`, `failed` and `running` in words, as its
   `+` reads as a wait); only a Landed sync knows the default branch,
@@ -1823,8 +1847,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   branches' commits too` for GitHub's count. Touching PRs come first
   with `✦` (the mark glyph, as the mockup; ascii `*`) and the first
   shared file at the right (`+1` for more), then the not sure ones with
-  `?`, then the rest, newest first: number, merge age, author (a bot
-  `(renovate)`, as the PR list), title. The last row: `⋯ 3 not checked
+  `?`, then the rest, newest first: number, merge age, author (as
+  in the PR list), title. The last row: `⋯ 3 not checked
   yet · 22 commits without a PR · ? not sure: a file list is cut`, cut
   with the ellipsis. `/` filters the box as the checks' `/` (NEX-411):
   its row at the bottom counts what it hides. A read that ends while

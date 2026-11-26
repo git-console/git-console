@@ -406,7 +406,7 @@ fn long_authors_show_whole_beside_the_preview() {
     for (w, rows) in [(200, 50), (160, 50), (159, 50), (120, 35)] {
         let screen = h.screen(w, rows);
         assert!(screen.contains("williammartin "), "{w}: {screen}");
-        assert!(screen.contains("(dependabot) "), "{w}: {screen}");
+        assert!(screen.contains("dependabot b "), "{w}: {screen}");
     }
 }
 
@@ -3353,7 +3353,7 @@ mod since_you_looked {
         assert!(screen.contains("sam · 10m ago: Retry"), "{screen}");
         assert!(screen.contains("nina · 10m ago · new: Ran"), "{screen}");
         assert!(screen.contains("akira · 3h ago: Is"), "{screen}");
-        assert!(screen.contains("torben · 5m ago: Thanks"), "{screen}");
+        assert!(screen.contains("you · 5m ago: Thanks"), "{screen}");
         assert_eq!(screen.matches(" · new").count(), 4, "{screen}");
     }
 
@@ -11955,6 +11955,25 @@ mod diff_view {
         }
     }
 
+    /// NEX-441: a commit's author here can be a git name, who the viewer
+    /// never is.
+    #[test]
+    fn a_commit_step_never_says_you() {
+        let mut h = with_commits();
+        h.press(KeyCode::Char('C'));
+        let mut named = steps();
+        named[0].author = Some("Torben".into());
+        h.app.update(&Update::CommitDiff {
+            id: queue()[0].id.clone(),
+            steps: std::sync::Arc::new(named),
+            at: 0,
+            total: 3,
+            diff: std::sync::Arc::new(commit_rows()),
+        });
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("· Torben · 3h ago"), "{screen}");
+    }
+
     #[test]
     fn diff_commit_step_80x24() {
         let mut h = with_commits();
@@ -14639,7 +14658,7 @@ mod activity_view {
     }
 
     /// NEX-376: who acted, as GitHub types the account. A bot is
-    /// `(name)`, faint and italic, as in the PR list, without REST's
+    /// `name b`, faint and italic, as in the PR list, without REST's
     /// `[bot]` (GraphQL names the account so); a person and an actor not
     /// known keep the plain login, never a person's mark for "not known".
     /// The preview says `name (bot)`, as the list's preview.
@@ -14648,11 +14667,18 @@ mod activity_view {
         use ratatui::style::Modifier;
         let h = with_kinds(Theme::new(IconSet::Unicode, true));
         let buf = h.drawn(200, 50).buffer().clone();
-        let (x, y) = find(&buf, "(github-actions)");
+        let (x, y) = find(&buf, "github-actions b ");
         assert!(buf[(x, y)].modifier.contains(Modifier::ITALIC));
-        assert!(buf[(x + 1, y)].modifier.contains(Modifier::ITALIC));
+        let mark = &buf[(x + 15, y)];
+        assert_eq!(mark.symbol(), "b");
+        assert!(!mark.modifier.contains(Modifier::ITALIC), "muted only");
         let (x, y) = find(&buf, "lena-s");
         assert!(!buf[(x, y)].modifier.contains(Modifier::ITALIC), "a person");
+        assert_eq!(
+            buf[(x, y)].fg,
+            ratatui::style::Color::Reset,
+            "a person in the row's own style"
+        );
         let (x, y) = find(&buf, "mkoenig");
         assert!(
             !buf[(x, y)].modifier.contains(Modifier::ITALIC),
@@ -14681,7 +14707,7 @@ mod activity_view {
         }
         h.press(KeyCode::Enter);
         let screen = h.screen(200, 50);
-        assert!(screen.contains("(github-actions)"), "{screen}");
+        assert!(screen.contains("github-actions b "), "{screen}");
         assert!(!screen.contains("lena-s"), "{screen}");
         assert!(!screen.contains("mkoenig"), "{screen}");
         h.press(KeyCode::Esc);
@@ -14725,7 +14751,7 @@ mod activity_view {
         let mut h = on_the_bot(IconSet::Unicode);
         h.press(KeyCode::Char('2'));
         let screen = h.screen(200, 50);
-        assert!(screen.contains("(github-actions)"), "{screen}");
+        assert!(screen.contains("github-actions (bot)"), "{screen}");
         insta::assert_snapshot!(screen);
     }
 
@@ -19687,10 +19713,11 @@ mod landed_view {
                 (0..120)
                     .map(|x| buf[(x, *y)].symbol())
                     .collect::<String>()
-                    .contains("(renovate)")
+                    .contains("renovate b")
             })
             .expect("a bot author");
-        let x = (0..120).find(|x| buf[(*x, row)].symbol() == "(").unwrap();
+        let line: String = (0..120).map(|x| buf[(x, row)].symbol()).collect();
+        let x = line[..line.find("renovate b").unwrap()].chars().count() as u16;
         assert!(
             buf[(x, row)]
                 .modifier
@@ -23857,6 +23884,34 @@ mod search_view {
         assert!(pr.contains("each term in another place"), "{pr}");
     }
 
+    /// NEX-441: a comment of the viewer, in its row and in the preview.
+    #[test]
+    fn a_hit_in_my_comment_says_you() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "token refresh");
+        searches(&mut h);
+        let mut f = found();
+        let hit = f
+            .hits
+            .iter_mut()
+            .find(|h| h.by.is_some())
+            .expect("a comment");
+        hit.by = Some("Torben".into());
+        let at = hit.pr.id.number;
+        answered(&mut h, 1, f);
+        h.press(KeyCode::Esc);
+        assert!(h.screen(120, 30).contains("you: "));
+        for _ in 0..4 {
+            let pane = super::feed_preview::pane(&h.screen(200, 50));
+            if pane.contains(&format!("#{at}")) {
+                assert!(pane.contains("you: "), "{pane}");
+                return;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        panic!("{}", h.screen(200, 50));
+    }
+
     #[test]
     fn commit_search_shows_unknown_pr_links_as_unknown() {
         use ngt_core::landed::PrLink;
@@ -24782,6 +24837,7 @@ mod next_view {
             stale: false,
             reply_mark: None,
             ask_mark: None,
+            move_since_ms: None,
         }
     }
 
@@ -24807,15 +24863,19 @@ mod next_view {
         ready.details = q[2].details.clone();
         let mut ready = row(ready, vec![Reason::ReadyToMerge]);
         ready.facts_at_ms = Some(NOW - 2 * MIN);
+        ready.move_since_ms = Some(NOW - 5 * HOUR);
+        // Changes asked seven hours ago; the blocked one has no time.
+        let mut asked = row(
+            q[1].clone(),
+            vec![Reason::ChangesRequestedOnMine, Reason::CiFailedOnMine],
+        );
+        asked.move_since_ms = Some(NOW - 7 * HOUR);
         Shown {
             queue: NextQueue {
                 rows: vec![
                     first,
                     second,
-                    row(
-                        q[1].clone(),
-                        vec![Reason::ChangesRequestedOnMine, Reason::CiFailedOnMine],
-                    ),
+                    asked,
                     row(
                         q[2].clone(),
                         vec![Reason::Blocked(vec![
@@ -25088,8 +25148,10 @@ mod next_view {
 
     /// NEX-261 (founder, 2026-11-01): a row that asks my review says how
     /// long it has waited, from when it was asked; the lane head names
-    /// the oldest wait. A re-review row, or a request time not known,
-    /// keeps the PR's age.
+    /// the oldest wait. A row that waits since a time not known (a
+    /// re-review, a blocker alone) says `?`; my PR since the fact that
+    /// made it my move; a lane that does not wait on me says nothing
+    /// (NEX-441, founder 2026-11-25).
     #[test]
     fn waiting_rows_say_how_long_they_wait() {
         let mut s = shown();
@@ -25111,16 +25173,18 @@ mod next_view {
             line("WAITING ON ME").contains("2 · oldest waits 17h"),
             "{screen}"
         );
-        let rows: Vec<&str> = screen.lines().filter(|l| l.contains("waits 17h")).collect();
-        assert_eq!(rows.len(), 2, "the lane head and one row: {screen}");
-        let reviewed = format!("#{}", queue()[4].pr_ref.number);
-        assert!(
-            line(&reviewed)
-                .trim_end_matches('"')
-                .trim_end()
-                .ends_with(" 23h"),
-            "a re-review keeps its age"
-        );
+        let ends = |needle: &str, end: &str| {
+            let row = line(needle);
+            let row = row.trim_end_matches(['"', ' ']);
+            assert!(row.ends_with(end), "{needle} {end:?}: {screen}");
+        };
+        ends("TITLE", "  WAIT");
+        ends("#4812", "  17h");
+        ends("#1204", "  ?");
+        ends("#9921", "  7h");
+        ends("#4807", "  ?");
+        ends("#311", "in merge queue #2");
+        ends("#2210", "  5h");
     }
 
     /// NEX-278 (H2): reads before every search had a whole sync are the
@@ -25357,7 +25421,7 @@ mod next_view {
             "{screen}"
         );
         assert!(screen.contains("[draft] Retry token refresh"), "{screen}");
-        assert!(screen.contains("(copilot-swe-agent)"), "{screen}");
+        assert!(screen.contains("copilot-swe-agent b"), "{screen}");
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
         let target = ngt_core::grammar::PrTarget::Ref {
@@ -25604,6 +25668,7 @@ mod next_view {
             repo_db_id: 100 + repo.len() as u64,
             repo: format!("ochre-labs/{repo}"),
             number,
+            since_ms: None,
         };
         let mut settings = issue(
             "web-app",
@@ -26129,6 +26194,10 @@ mod next_view {
             screen.contains("Facts   read 2h ago: its threads may have changed"),
             "{screen}"
         );
+        // Its row keeps how long the reply waits.
+        let row = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+        assert!(row.contains("  2d │"), "{screen}");
+        assert!(!screen.contains("facts 2h"), "{screen}");
     }
 
     #[test]
@@ -26138,7 +26207,7 @@ mod next_view {
 
     /// NEX-372: a comment that asks me since my last word returns a PR:
     /// my PR, where lena and one more asked me; another's PR, where a
-    /// bot's review asked me (the bot in brackets, as the issue lane says
+    /// bot's review asked me (the bot as the issue lane says
     /// it). The header counts a PR whose words do not tell.
     fn asked_shown() -> Shown {
         use ngt_core::next::asks::Asked;
@@ -26365,8 +26434,8 @@ mod next_view {
     }
 
     /// NEX-126 (founder, 2026-10-01): a merge reason on facts older than
-    /// 5 minutes says their age, in the warn colour, where the PR's update
-    /// age stands; the header counts such rows. Fresh facts change nothing.
+    /// 5 minutes says their age, in the warn colour, where its wait
+    /// stands; the header counts such rows. Fresh facts change nothing.
     fn with_old_facts() -> Harness {
         let mut s = shown();
         s.queue.rows[3].facts_at_ms = Some(NOW - 2 * HOUR); // blocked
@@ -26388,14 +26457,11 @@ mod next_view {
             .lines()
             .find(|l| l.starts_with("\"›"))
             .expect("the chosen row");
-        assert!(
-            row.contains("2 workflows wait for approval · re⋯"),
-            "{wide}"
-        );
+        assert!(row.contains("2 workflows wait for approval · r⋯"), "{wide}");
         assert!(row.contains("│ "), "the preview is on: {wide}");
         let narrow = h.screen(80, 24);
         assert!(
-            narrow.contains("[new activity] Fix token r⋯  2 workflows wait fo⋯"),
+            narrow.contains("[new activity] Fix token ⋯  2 workflows wait fo⋯"),
             "{narrow}"
         );
     }
@@ -26444,7 +26510,7 @@ mod next_view {
         assert_eq!(find("2 with old facts"), warn);
         assert_eq!(find("facts 2h"), warn);
         assert_eq!(find("facts 3d"), warn);
-        assert_ne!(find(" 5h"), warn, "a fresh row keeps its update age");
+        assert_ne!(find(" 7h"), warn, "a fresh row keeps its wait");
     }
 
     /// NEX-140: a row the last sync of its search did not see is dim, with
@@ -27186,7 +27252,7 @@ mod opinions {
     fn detail_approved_by_a_bot_only_200x50() {
         let screen = opened_with(copilot_approved()).screen(200, 50);
         assert!(
-            screen.contains("✓ (copilot-pull-request-reviewer)  approved  1h ago"),
+            screen.contains("✓ copilot-pull-request-reviewer (bot)  approved  1h ago"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -27232,8 +27298,8 @@ mod opinions {
         let at = lines.iter().position(|l| l.starts_with("Review ")).unwrap();
         assert_eq!(
             lines[at],
-            "Review  ✗ changes requested by (coderabbitai), approved by \
-             (copilot-pull-request-reviewer), lena-s; GitHub gives no decision \
+            "Review  ✗ changes requested by coderabbitai (bot), approved by \
+             copilot-pull-request-reviewer (bot), lena-s; GitHub gives no decision \
              (as of 2m ago)"
         );
         // NEX-263: each opinion as a glyph, people and bots apart, and the
@@ -27248,7 +27314,7 @@ mod opinions {
         v.summary.details.as_mut().unwrap().review_decision = None;
         assert_eq!(
             review_line(v),
-            "Review  - approved by (copilot-pull-request-reviewer); GitHub gives no decision \
+            "Review  - approved by copilot-pull-request-reviewer (bot); GitHub gives no decision \
              (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         // Kinds not known: no split, never "0 bots".
@@ -29304,7 +29370,7 @@ mod two_columns {
         let rows = [
             ("jdoe", "✓", "approved", t.good),
             ("lena-s", "✗", "changes requested", t.alert),
-            ("(coderabbitai)", "-", "commented", t.muted),
+            ("coderabbitai (bot)", "-", "commented", t.muted),
             ("akira", "-", "dismissed", t.muted),
             ("org/platform", "◦", "requested", Style::default()),
         ];
@@ -29335,9 +29401,9 @@ mod two_columns {
         h.app.update(&Update::Pr(Box::new(reviewers())));
         let screen = h.screen(80, 50);
         for row in [
-            "+ jdoe            approved",
-            "x lena-s          changes requested",
-            "o org/platform    requested",
+            "+ jdoe                approved",
+            "x lena-s              changes requested",
+            "o org/platform        requested",
         ] {
             assert!(screen.contains(row), "{row}: {screen}");
         }
@@ -29656,7 +29722,7 @@ mod two_columns {
         let d = v.detail.as_mut().unwrap();
         d.reviews[2].author_login = Some("copilot-pull-request-reviewer-for-org".into());
         let screen = opened_with(v).screen(160, 50);
-        assert!(screen.contains("-for-org)  commented"), "{screen}");
+        assert!(screen.contains("r-org (bot)  commented"), "{screen}");
     }
 
     /// GitHub can count a reviewer and send no node for it (the read
@@ -31856,7 +31922,7 @@ mod xray_view {
             h.screen(200, 50)
         };
         let own = shown(ngt_proto::AuthorKind::Bot, "dependabot");
-        assert!(own.contains("(dependabot)"), "{own}");
+        assert!(own.contains("dependabot b "), "{own}");
         assert!(!own.contains("dependabot[bot]"), "{own}");
         for (kind, login) in [
             (ngt_proto::AuthorKind::User, "dependabot"),
@@ -32857,6 +32923,24 @@ mod xray_view {
     #[test]
     fn versions_80x24() {
         insta::assert_snapshot!(versions_unfolded(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// NEX-441: a version's pusher can be the viewer.
+    #[test]
+    fn a_version_the_viewer_pushed_says_you() {
+        let mut s = versioned();
+        for v in &mut s.versions.as_mut().unwrap().versions {
+            v.pusher = v.pusher.is_some().then(|| "Torben".to_owned());
+        }
+        let mut h = tree(IconSet::Unicode);
+        h.app.update(&Update::Xray {
+            id: with_detail(MIN).summary.id,
+            stored: std::sync::Arc::new(s),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("force push · you · 4d ago"), "{screen}");
     }
 
     #[test]
@@ -38252,9 +38336,14 @@ mod list_slice {
             assert_eq!(fg(at(&buf, y, text)), t.muted.fg.unwrap(), "{text}");
         }
         let bot = row_of(&buf, "#311");
-        let cell = &buf[(at(&buf, bot, "(renovate)"), bot)];
+        let x = at(&buf, bot, "renovate b");
+        let cell = &buf[(x, bot)];
         assert_eq!(cell.fg, t.faint.fg.unwrap());
         assert!(cell.modifier.contains(Modifier::ITALIC));
+        // The bot's mark is muted (NEX-441).
+        let mark = &buf[(x + 9, bot)];
+        assert_eq!((mark.symbol(), mark.fg), ("b", t.muted.fg.unwrap()));
+        assert!(!mark.modifier.contains(Modifier::ITALIC));
         let draft = row_of(&buf, "#9921");
         assert_eq!(
             buf[(at(&buf, draft, "draft"), draft)].fg,
@@ -46794,7 +46883,7 @@ mod base_moved {
 
     /// NEX-411: at 80 columns the list's title keeps its counts (they
     /// come first), and its last row is cut with the ellipsis. A bot is
-    /// `(renovate)`, as in the PR list and the Journey line.
+    /// `renovate b`, as in the PR list.
     #[test]
     fn the_list_keeps_its_counts_at_80_columns() {
         let screen = listed().screen(80, 24);
@@ -46811,7 +46900,7 @@ mod base_moved {
         );
         let foot = line("22 commits without a PR");
         assert!(foot.contains("⋯│"), "{foot}");
-        assert!(line("#4815").contains("(renovate)"), "{screen}");
+        assert!(line("#4815").contains("renovate b "), "{screen}");
         assert!(!screen.contains("bot renovate"), "{screen}");
     }
 
@@ -51699,6 +51788,15 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             words.contains("first reply +8h (lena-ochre, member) · triaged +5h after opened · PR"),
             "{words}"
         );
+        // Triage by the viewer (NEX-441).
+        let mut p = sessions();
+        for e in &mut p.detail.as_mut().unwrap().timeline.items {
+            if let Some(a) = &mut e.actor {
+                a.login = "Torben".into();
+            }
+        }
+        let words = journey_words(&opened(IconSet::Unicode, p).screen(120, 60));
+        assert!(words.contains("triaged +3h (you)"), "{words}");
         // In order: no stage named.
         let words = journey_words(&opened(IconSet::Unicode, sessions()).screen(120, 60));
         assert!(words.contains("triaged +3h · PR +2d"), "{words}");
@@ -53034,7 +53132,7 @@ mod fitted_columns {
         // The column takes what its rows say, `facts 2h` with a cell for
         // `facts 12h`: after a cut reason, the gap and the age's own room.
         let screen = h.screen(80, 40);
-        assert!(screen.contains("wait fo⋯        12m"), "{screen}");
+        assert!(screen.contains("wait fo⋯          ?"), "{screen}");
     }
 
     /// With one org too the reasons give their cells before a name is cut;
@@ -53044,7 +53142,8 @@ mod fitted_columns {
     fn next_gives_the_reasons_before_a_name_and_no_cut_age() {
         let mut h = super::next_view::opened(IconSet::Unicode).no_preview();
         let mut s = super::next_view::shown();
-        s.queue.rows[0].pr.updated_at_ms = NOW - 310 * DAY;
+        let d = s.queue.rows[0].pr.details.as_mut().unwrap();
+        d.asked_at_ms = Some(NOW - 310 * DAY);
         super::next_view::answered(&mut h, s, false, None);
         for w in [100, 120, 160] {
             let screen = h.screen(w, 40);
@@ -54045,6 +54144,52 @@ mod following_tab {
         assert_eq!(h.app.view_name(), "PR list");
     }
 
+    /// Not connected, with no account and no Following data: the queue says
+    /// the cause once and claims no read; there is no Following tab, and
+    /// `3`, `F` and Tab show no third tab. A PR opened then shows no Path block: it
+    /// claims no standing (#774).
+    #[test]
+    fn no_account_and_no_following_data_claim_nothing() {
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx,
+        );
+        app.set_now(NOW);
+        let mut h = Harness { app, commands };
+        h.app.update(&super::not_logged_in());
+        h.press(KeyCode::Char('Q'));
+        assert_eq!(h.app.view_name(), "Next");
+        // As quiet as a wait at first: the cache answers before.
+        h.screen(120, 35);
+        h.app.set_now(NOW + 5_000);
+        let before = h.screen(120, 35);
+        for said in [
+            "gh is not logged in to github.com",
+            "Not read yet · r retries",
+        ] {
+            assert_eq!(before.matches(said).count(), 1, "{said}: {before}");
+        }
+        assert!(!before.contains("Reading"), "{before}");
+        assert!(!before.to_lowercase().contains("following"), "{before}");
+        for key in ['3', 'F'] {
+            h.press(KeyCode::Char(key));
+            assert_eq!(h.screen(120, 35), before, "{key}");
+        }
+        // Tab goes round the two tabs, and comes back.
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Tab);
+        assert_eq!(h.screen(120, 35), before, "tab");
+        h.press(KeyCode::Esc);
+        h.app.update(&Update::Section(normal()));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Pull request");
+        let screen = h.screen(160, 40);
+        assert!(!screen.contains("Path "), "{screen}");
+        assert_eq!(screen.matches("gh is not logged in").count(), 1, "{screen}");
+    }
+
     /// The palette says what the tab holds, with its age.
     #[test]
     fn the_palette_says_what_is_off_track() {
@@ -54087,5 +54232,289 @@ mod following_tab {
             h.press(KeyCode::Char('j'));
         }
         assert_eq!(reads(&mut h), [number("ochre-labs/api-gateway", 4829)]);
+    }
+}
+
+/// NEX-441: every author column and line says "you" for the viewer's own
+/// work, and measures it so. Filters keep the login.
+mod you {
+    use super::*;
+
+    const ME: &str = "octo-long-login";
+
+    /// Signed in as `ME`: the header names the account, the views do not.
+    fn signed_in() -> Harness {
+        let mut h = Harness::new(IconSet::Unicode);
+        h.app.update(&Update::Account {
+            label: format!("{ME}@github.com"),
+            previous: None,
+        });
+        h.with(normal()).no_preview()
+    }
+
+    /// The screens of `view` with every author the viewer, and with a
+    /// person of as many letters as "you".
+    fn both(widths: &[u16], view: impl Fn(Harness, &str) -> Harness) {
+        for &w in widths {
+            let body = |login: &str| {
+                let screen = view(signed_in(), login).screen(w, 50);
+                // The header and the status line name the account.
+                let rows = screen.lines().skip(1).filter(|l| !l.contains("ithub.com"));
+                rows.collect::<Vec<_>>().join("\n")
+            };
+            // As GitHub can write it in another place.
+            let mine = body(&ME.to_uppercase());
+            assert!(!mine.to_lowercase().contains("octo"), "{w}: {mine}");
+            let theirs = body("bob");
+            assert!(theirs.contains(" bob"), "{w}: {theirs}");
+            assert_eq!(mine, theirs.replace("bob", "you"), "{w}");
+        }
+    }
+
+    #[test]
+    fn the_list_says_you() {
+        both(&[80, 120, 200], |h, login| {
+            let mut v = normal();
+            for p in &mut v.prs {
+                p.author_login = Some(login.into());
+                p.author_kind = ngt_proto::AuthorKind::User;
+            }
+            h.with(v)
+        });
+    }
+
+    #[test]
+    fn landed_says_you() {
+        both(&[80, 120, 200], |mut h, login| {
+            let mut f = landed_view::feed();
+            for r in &mut f.rows {
+                r.author_login = Some(login.into());
+                if let Some(p) = &mut r.pr_facts {
+                    p.author_login = Some(login.into());
+                    p.author_kind = ngt_proto::AuthorKind::User;
+                }
+            }
+            h.press(KeyCode::Char('L'));
+            h.app.update(&Update::Landed(Box::new(f)));
+            h
+        });
+    }
+
+    #[test]
+    fn activity_says_you() {
+        both(&[80, 120, 200], |mut h, login| {
+            let mut f = activity_view::feed();
+            for r in &mut f.rows {
+                r.event.actor_login = Some(login.into());
+            }
+            h.press(KeyCode::Char('A'));
+            h.app.update(&Update::Activity(Box::new(f)));
+            h
+        });
+    }
+
+    #[test]
+    fn overlap_says_you() {
+        both(&[80, 120, 200], |mut h, login| {
+            let mut m = change_areas::map();
+            let groups = m.groups.iter_mut();
+            let prs = groups.flat_map(|g| g.prs.iter_mut().map(|m| &mut m.pr));
+            for p in prs.chain(m.not_known.iter_mut().map(|n| &mut n.pr)) {
+                p.author_login = Some(login.into());
+            }
+            h.press(KeyCode::Char('O'));
+            h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+            h
+        });
+    }
+
+    #[test]
+    fn next_says_you() {
+        both(&[200], |mut h, login| {
+            let mut s = next_view::shown();
+            for r in &mut s.queue.rows {
+                r.pr.author_login = Some(login.into());
+                r.pr.author_kind = ngt_proto::AuthorKind::User;
+                // Short reasons leave WHO its room at every width.
+                r.gates.clear();
+            }
+            h.press(KeyCode::Char('Q'));
+            next_view::answered(&mut h, s, false, None);
+            h
+        });
+    }
+
+    #[test]
+    fn a_path_says_you() {
+        both(&[120, 200], |mut h, login| {
+            let mut v = xray_path_view::view();
+            let open = v.open.prs.iter_mut().map(|o| &mut o.pr);
+            for p in open.chain(v.open.not_known.iter_mut().map(|n| &mut n.pr)) {
+                p.author_login = Some(login.into());
+            }
+            for r in &mut v.merged.rows {
+                r.pr.author = Some(login.into());
+                r.pr.author_kind = ngt_proto::AuthorKind::User;
+            }
+            v.hands.truncate(1);
+            v.hands[0].login = login.into();
+            h.press(KeyCode::Char(':'));
+            let path = xray_path_view::PATH;
+            type_text(&mut h, &format!("xray path org/api-gateway {path}"));
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::XrayPath {
+                view: std::sync::Arc::new(v),
+                reading: false,
+            });
+            h
+        });
+    }
+
+    #[test]
+    fn triage_says_you() {
+        both(&[120, 200], |h, login| {
+            let mut q = triage_view::queue(&[]);
+            for (_, rows) in &mut q.lanes {
+                for r in rows {
+                    r.issue.record.author_login = Some(login.into());
+                    r.issue.record.author_kind = ngt_proto::AuthorKind::User;
+                }
+            }
+            triage_view::open_with(h, q)
+        });
+    }
+
+    /// NEX-441: a bot's line that is cut keeps the bot's mark, in WHY IT IS
+    /// HERE of PR and issue rows and in WHAT HAPPENED.
+    #[test]
+    fn a_cut_bot_never_reads_as_a_person() {
+        use ngt_core::next::asks::Asked;
+        let bot = || Asked {
+            first_ms: NOW - HOUR,
+            newest_ms: NOW - HOUR,
+            by: vec![(
+                Some("copilot-pull-request-reviewer".into()),
+                ngt_proto::AuthorKind::Bot,
+            )],
+        };
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut s = next_view::shown();
+            s.queue.rows[0].gates.clear();
+            s.queue.rows[0].reasons = vec![ngt_core::next::Reason::Asked(bot())];
+            let mut h = next_view::opened(icons).no_preview();
+            next_view::answered(&mut h, s, false, None);
+            for w in 60..=200 {
+                let screen = h.screen(w, 40);
+                let row = screen.lines().find(|l| l.contains("#4812")).unwrap();
+                assert!(
+                    !row.contains("copilot") || row.contains("(bot)"),
+                    "{w}: {screen}"
+                );
+            }
+            assert!(h.screen(80, 40).contains("(bot)"), "some of it shows");
+        }
+        let mut f = activity_view::feed();
+        for r in &mut f.rows {
+            r.event.actor_login = Some("copilot-pull-request-reviewer".into());
+            r.event.actor_kind = ngt_proto::AuthorKind::Bot;
+        }
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+        h.press(KeyCode::Char('A'));
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.press(KeyCode::Char('2'));
+        for w in 60..=200 {
+            let screen = h.screen(w, 40);
+            for row in screen.lines().filter(|l| l.contains("copilo")) {
+                assert!(row.contains("(bot)"), "{w}: {screen}");
+            }
+        }
+    }
+
+    /// The viewer, not a git name, in the preview's asked line, the
+    /// landing's merger, the x-ray's pusher, the issue's path and a search
+    /// hit (review of #797).
+    #[test]
+    fn the_named_places_say_you() {
+        let mut v = for_the_head();
+        v.detail.as_mut().unwrap().requested_reviewers = vec!["OCTO-long-login".into()];
+        let mut h = Harness::new(IconSet::Unicode);
+        h.app.update(&Update::Account {
+            label: format!("{ME}@github.com"),
+            previous: None,
+        });
+        let mut h = h.with(normal());
+        h.screen(200, 50);
+        h.app.ask_prefetch();
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(v.into())),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("asked: you"), "{screen}");
+
+        let mut f = landed_view::feed();
+        for r in &mut f.rows {
+            r.kind = "pr_merge".into();
+            r.actor_login = Some(ME.into());
+            r.author_login = Some("bob".into());
+            if let Some(p) = &mut r.pr_facts {
+                p.author_login = Some("bob".into());
+            }
+        }
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(f)));
+        assert!(h.screen(200, 50).contains("merged by you"));
+        assert!(h.screen(80, 24).contains("merged by you"));
+    }
+
+    /// A commit's account, never its git name; the reviews and the
+    /// threads of a PR.
+    #[test]
+    fn a_pr_and_its_commits_say_you() {
+        let mut v = two_columns::reviewers();
+        let d = v.detail.as_mut().unwrap();
+        d.reviews[0].author_login = Some(ME.into());
+        d.requested_reviewers.push(ME.into());
+        let mut h = signed_in();
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(v)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("✓ you "), "{screen}");
+        let asked = screen.lines().find(|l| l.contains("◦ you "));
+        assert!(
+            asked.is_some_and(|l| l.contains("asked of you")),
+            "{screen}"
+        );
+
+        h.press(KeyCode::Char('T'));
+        let mut s = xray_view::stored();
+        let commits = &mut s.commits.as_mut().unwrap().commits;
+        commits[0].author_login = Some(ME.into());
+        commits[1].author_login = None;
+        commits[1].author_name = Some(ME.into());
+        h.app.update(&Update::Xray {
+            id: normal().prs[0].id.clone(),
+            stored: std::sync::Arc::new(s),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains(" you  "), "{screen}");
+        assert!(screen.contains(&format!(" {ME} ")), "a git name: {screen}");
+    }
+
+    /// `/` takes the login, not "you".
+    #[test]
+    fn the_filter_keeps_the_login() {
+        let mut v = normal();
+        v.prs[0].author_login = Some(ME.into());
+        let mut h = signed_in().with(v);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, &format!("author:{ME}"));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 30);
+        let rows = screen.lines().filter(|l| l.contains(" you ")).count();
+        assert_eq!(rows, 1, "{screen}");
+        assert!(screen.contains("1 of "), "{screen}");
     }
 }

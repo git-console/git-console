@@ -168,6 +168,12 @@ actionable.
   Cut, pad and wrap by `text::units` (`prefix`, `fit`, `wrap_line`),
   never char by char, and keep a piece in one span. ratatui draws no
   piece wider than the row, so `units` gives such a piece char by char.
+- Name who wrote something only through `text::author` (a line) and
+  `text::author_cell` (a column, measured with `columns::author_width`),
+  with the viewer: `Ctx::me` in a frame; a view that measures its columns
+  when its rows come keeps `me` from `Update::Account`, which the app
+  sends to each view it pushes (NEX-441). Filter texts pass `None`: `/`
+  takes the login.
 - Draw a single row with `text::Row(line)`, never a bare `Line` (#732):
   ratatui's `Line` widget puts each span after the one before by
   unicode-width, so the next span covers the end of host text. A

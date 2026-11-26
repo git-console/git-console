@@ -352,7 +352,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.key(
         Char('l'),
         "xray2",
-        &["no longer in the PR (force push", ":85 ana-oc · 1d ago"],
+        &["no longer in the PR (force push", ":85 you · 1d ago"],
     );
     t.write(dir, &format!("next{end}"));
 
@@ -379,7 +379,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         "diff",
         &["Needs my review › #4812 › diff ", "src/session.rs"],
     );
-    t.key(Char('n'), "thread", &["›          ▸ ◉ ana-oc"]);
+    t.key(Char('n'), "thread", &["›          ▸ ◉ you · 1d ago"]);
     t.key(
         Char('v'),
         "approve",
