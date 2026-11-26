@@ -2380,6 +2380,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An issue read no longer fails when the host refuses the issue fields
+  alone (#614): ngt reads the issue without them, and shows them as not
+  known. Only a lasting refusal counts (no permission, or no such field);
+  another error on them fails the read, as before. A read without the
+  fields no longer keeps old values under a new age.
 - `:next` no longer holds the session while the seen file is saved
   (#806): a PR opened or a search asked for after `:next` comes at once,
   and `:next` shows when the save before it is done.

@@ -573,8 +573,8 @@ actionable.
   not change (404, no version, not JSON, 403) is kept as "not known";
   a failure that can pass (network, 5xx, rate limit) fails that issue
   read and waits `META_RETRY` (5 min) before `/meta` is asked again.
-  A read without fields never clears stored ones: the cache's upsert
-  keeps `fields_json` when the record's `fields` is `None`. `SERVER_ISSUES` holds each version range; `documents.rs`
+  A read without fields stores them not known (`fields: None`, NULL):
+  kept, old values showed under the new read's age (review of #796). `SERVER_ISSUES` holds each version range; `documents.rs`
   writes each read as `server-from-3_21-below-3_22.<name>` and
   `scripts/check_graphql_schemas.py` checks it only against those
   versions. 3.19 and 3.20 have no `issueFieldValues`; 3.21 has it
@@ -582,6 +582,17 @@ actionable.
   Other server queries still go by host only: `runAttempt` (3.22 has
   it) could use the same table. A version not known gets the reads
   every supported version answers.
+- A refused `issueFieldValues` (#614, item 3): when every error of an
+  issue read is on that field (or a denial of a row beside it), `decode`
+  gives `FIELDS_REFUSED`; `GitHub::reading_issues` reads once more without
+  the fragment, and the connection does not ask again. Only `LASTING`
+  refusals count (type `FORBIDDEN`, or `extensions.code` `undefinedField`,
+  as github.com answered for other fields on 2026-11-26); a timeout or an
+  untyped error on the field fails the read. Read issues only
+  through it, or through `search`'s own loop. Not seen live. A test that
+  starts more than 25 `MockServer`s must drop each one: httpmock's pool
+  holds 25, a leaked one never comes back, and the next start waits for
+  ever.
 - GHES 3.19 to 3.21 have no `WorkflowRun.runAttempt` (NEX-406;
   3.22 has it). The check context has two files: `context.graphql`
   and `context_server.graphql`, which is the same text without

@@ -1,0 +1,13 @@
+{
+  "data": {
+    "organization": null
+  },
+  "errors": [
+    {
+      "type": "FORBIDDEN",
+      "path": ["organization", "auditLog"],
+      "locations": [{ "line": 1, "column": 82 }],
+      "message": "ngt-viewer does not have permission to retrieve auditLog information."
+    }
+  ]
+}

@@ -2997,8 +2997,9 @@ only when the stored field of its own direction is 0.
       Enterprise Server 3.19 and 3.20, or a server whose version ngt
       cannot read, where the queries leave the fragment out (#614), or a
       row stored before step 80): the views say "not known", never none.
-      A read that did not ask for the fields (`fields: None`) keeps the
-      stored value: the upsert writes `coalesce(excluded, stored)` (#614).
+      A read that did not ask for the fields (`fields: None`) stores NULL,
+      not known (#614): the stored value would show under the row's newer
+      read time. Until #796 it kept the stored value.
       `{"total": 0, "items": []}` is none set. It is a row column
       (`ROW_COLUMNS`), so it follows the row's update rule.
     - `issue_details.updated_ms`: the issue's `updatedAt` as the detail

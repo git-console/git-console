@@ -27461,11 +27461,12 @@ mod issues {
     }
 
     /// #614: a read that did not ask for the issue fields (a GitHub
-    /// Enterprise Server whose version ngt cannot read now, or a wait
-    /// after `/meta` failed) keeps the stored fields: it says nothing
-    /// about them. A read that asked writes what it read, also none.
+    /// Enterprise Server whose version ngt cannot read now, a wait after
+    /// `/meta` failed, a host that refused them) leaves them not known: the
+    /// stored ones would show under this read's age. A read that asked
+    /// writes what it read, also none.
     #[tokio::test]
-    async fn a_read_without_fields_keeps_the_stored_fields() {
+    async fn a_read_without_fields_leaves_them_not_known() {
         let (_dir, cache) = open("issue-fields-kept");
         let mut read = issue(1, 5, 5_000);
         read.fields = Some(crate::issues::IssueFields {
@@ -27489,8 +27490,9 @@ mod issues {
             .unwrap();
         let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
         assert_eq!(stored.record.title, "a newer title");
-        assert_eq!(stored.record.fields, read.fields);
-        // A read that asked and found none clears them.
+        assert_eq!(stored.record.fields, None, "not known");
+        assert_eq!(stored.fetched_at_ms, 300);
+        // A read that asked and found none says none.
         let mut none = issue(1, 5, 7_000);
         none.fields = Some(crate::issues::IssueFields::default());
         cache

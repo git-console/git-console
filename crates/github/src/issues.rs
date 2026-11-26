@@ -1173,7 +1173,7 @@ pub async fn search(
     query: &str,
     paging: ngt_core::provider::Paging<'_, IssueRecord>,
 ) -> Result<IssueSearch> {
-    let document = gh.issue_queries().await?.search;
+    let mut document = gh.issue_queries().await?.search;
     let host = gh.client.host().clone();
     let mut issues = Vec::new();
     let mut after: Option<String> = None;
@@ -1214,6 +1214,12 @@ pub async fn search(
                     first = size,
                     "issue search page asked too much; reading fewer issues per page"
                 );
+                continue;
+            }
+            // The same page without the issue fields, and the rest too
+            // (#614): what the pages before gave stays.
+            Err(e) if document.contains("issueFieldValues") && gh.without_fields(&e) => {
+                document = gh.issue_queries().await?.search;
                 continue;
             }
             other => other?,

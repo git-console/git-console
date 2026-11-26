@@ -30,6 +30,14 @@ struct Case {
 /// Fixtures the weekly job cannot replay, and why.
 const SKIPPED: &[(&str, &str)] = &[
     (
+        "issue_fields_forbidden.json",
+        "GitHub's answer for a field the token may not read (#614, organization.auditLog on github.com, 2026-11-26, the login cut); no replay can make GitHub refuse the issue fields",
+    ),
+    (
+        "issue_fields_undefined.json",
+        "GitHub's answer for a field it does not have, in a fragment (#614, github.com, 2026-11-26); no replay can make GitHub lack the issue fields",
+    ),
+    (
         "triage_issues_uv.json",
         "astral-sh/uv's open issues updated this month (NEX-424): the set changes daily; the parse tests and the CLI golden read its shape",
     ),

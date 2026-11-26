@@ -1024,6 +1024,32 @@ pub const TOO_LARGE: &str = "answer larger than";
 /// The message of a query GitHub stopped at its resource limits.
 pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once";
 
+/// The message of a query whose issue fields GitHub refused (#614).
+pub const FIELDS_REFUSED: &str = "GitHub refused the issue fields";
+
+/// GitHub refused the issue fields of a read, and nothing else (#614): the
+/// read without them can work.
+pub fn fields_refused(e: &Error) -> bool {
+    refusal_of(e).is_some()
+}
+
+/// How GitHub refused the issue fields: `FORBIDDEN` or `undefinedField`,
+/// its own words. `None`: no refusal of them.
+pub fn refusal_of(e: &Error) -> Option<&'static str> {
+    let Error::Host { message, .. } = e else {
+        return None;
+    };
+    let rest = message.strip_prefix(FIELDS_REFUSED)?.strip_prefix(" (")?;
+    LASTING
+        .into_iter()
+        .find(|k| rest.starts_with(&format!("{k})")))
+}
+
+/// The refusals of a field that stay (#614), as GitHub types them: the
+/// token may not read it (`type: FORBIDDEN`), or the host has no such
+/// field (`extensions.code: undefinedField`, a validation error).
+const LASTING: [&str; 2] = ["FORBIDDEN", "undefinedField"];
+
 /// GitHub stopped the query because it asked for too much: it ran too
 /// long, or reached the resource limits (NEX-99). The same query would
 /// stop again; ask for less.
@@ -1073,6 +1099,27 @@ struct GqlError {
     extensions: Option<serde_json::Value>,
     #[serde(default)]
     path: Option<Vec<serde_json::Value>>,
+}
+
+impl GqlError {
+    /// It names the issue fields (#614) by its path: as the query ran
+    /// (`["node", "issueFieldValues"]`), or when GitHub has no such field
+    /// (`["fragment IssueFields", "issueFieldValues"]`). A query GitHub
+    /// stopped at its resource limits names the place it reached: that is
+    /// no refusal.
+    ///
+    /// Only a refusal that stays counts (`LASTING`): a timeout, a "Something
+    /// went wrong" with no type, or a node not found there fails the read as
+    /// any other error, and the next read asks for the fields again.
+    fn refuses_issue_fields(&self) -> Option<&'static str> {
+        let code = self.extensions.as_ref().and_then(|x| x.get("code"));
+        let how = LASTING.into_iter().find(|k| {
+            self.kind.as_deref() == Some(*k) || code.and_then(|c| c.as_str()) == Some(*k)
+        })?;
+        (self.path.iter().flatten())
+            .any(|p| p.as_str() == Some("issueFieldValues"))
+            .then_some(how)
+    }
 }
 
 /// What a request asked, for `decode`.
@@ -1202,6 +1249,30 @@ fn decode_each(
         .collect())
 }
 
+/// The issue fields refused, and nothing else (#614): every error is a
+/// lasting refusal of them, or a denial of a row beside them. Before the
+/// denials: a denied field hides no row.
+fn fields_refusal(errors: &[GqlError], headers: &HeaderMap, host: &Host) -> Option<Error> {
+    let deny = |e: &GqlError| {
+        let saml = e
+            .extensions
+            .as_ref()
+            .and_then(|x| x.get("saml_failure"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host).is_some()
+    };
+    let first = errors.iter().find(|e| e.refuses_issue_fields().is_some())?;
+    let how = first.refuses_issue_fields()?;
+    errors
+        .iter()
+        .all(|e| e.refuses_issue_fields().is_some() || deny(e))
+        .then(|| Error::Host {
+            host: host.to_string(),
+            message: format!("{FIELDS_REFUSED} ({how}): {}", host_text(&first.message)),
+        })
+}
+
 fn decode<T: DeserializeOwned>(
     host: &Host,
     headers: &HeaderMap,
@@ -1213,8 +1284,22 @@ fn decode<T: DeserializeOwned>(
         host: host.to_string(),
         message: what,
     };
-    let env: Envelope<T> =
-        serde_json::from_slice(bytes).map_err(|e| bad(format!("unexpected answer: {e}")))?;
+    let env: Envelope<T> = match serde_json::from_slice(bytes) {
+        Ok(env) => env,
+        Err(e) => {
+            // GitHub sets the parent of a refused field to `null`, so the
+            // answer does not parse as the read's shape (#614).
+            let errors = serde_json::from_slice::<Envelope<serde::de::IgnoredAny>>(bytes)
+                .map(|env| env.errors)
+                .unwrap_or_default();
+            if asked != Asked::Mutation
+                && let Some(refused) = fields_refusal(&errors, headers, host)
+            {
+                return Err(refused);
+            }
+            return Err(bad(format!("unexpected answer: {e}")));
+        }
+    };
     // A rate limit anywhere in a read's answer binds the account: never
     // hidden behind a gone node or a denial before it (review of #655). A
     // mutation's first error says what happened to it.
@@ -1235,6 +1320,11 @@ fn decode<T: DeserializeOwned>(
             == Some(true);
         crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
     };
+    if asked != Asked::Mutation
+        && let Some(refused) = fields_refusal(&env.errors, headers, host)
+    {
+        return Err(refused);
+    }
     // Of a batch by node ID, the place of a node GitHub cannot find.
     let gone_at = |e: &GqlError| -> Option<usize> {
         if asked != Asked::Nodes || e.kind.as_deref() != Some("NOT_FOUND") {
@@ -1683,5 +1773,49 @@ mod tests {
         ] {
             assert_eq!(content_range(bad), None, "{bad:?}");
         }
+    }
+}
+
+/// #614: how GitHub refused the issue fields, in its own words, for the
+/// one log line: each fixture's answer at the place of the issue fields.
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn decoded(fixture: &str, path: serde_json::Value) -> Error {
+        let mut answer: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        answer["errors"][0]["path"] = path;
+        let host = Host::github_com();
+        let bytes = answer.to_string();
+        match decode::<serde_json::Value>(&host, &HeaderMap::new(), bytes.as_bytes(), Asked::Query)
+        {
+            Err(e) => e,
+            Ok(_) => panic!("an error"),
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_how_in_githubs_words() {
+        let forbidden = include_str!("../tests/fixtures/issue_fields_forbidden.json");
+        let undefined = include_str!("../tests/fixtures/issue_fields_undefined.json");
+        let at = serde_json::json!(["node", "issueFieldValues"]);
+        let fragment = serde_json::json!(["fragment IssueFields", "issueFieldValues"]);
+        assert_eq!(
+            refusal_of(&decoded(forbidden, at.clone())),
+            Some("FORBIDDEN")
+        );
+        assert_eq!(
+            refusal_of(&decoded(undefined, fragment)),
+            Some("undefinedField")
+        );
+        // The same answers elsewhere are no refusal of the fields.
+        let elsewhere = serde_json::json!(["node", "title"]);
+        assert_eq!(refusal_of(&decoded(forbidden, elsewhere)), None);
+        // Nor is a message that only says the words.
+        let said = Error::Host {
+            host: "github.com".into(),
+            message: format!("{FIELDS_REFUSED} (TIMEOUT): slow"),
+        };
+        assert_eq!(refusal_of(&said), None);
     }
 }

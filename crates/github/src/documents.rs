@@ -45,7 +45,8 @@ impl Hosts {
 
 /// The issue reads (#614): github.com's and GHE.com's, then each
 /// GitHub Enterprise Server's by the versions it goes to. The reads for
-/// a version not known go to every server version.
+/// a version not known go to every server version. Those of github.com
+/// without the issue fields are in `fieldless_documents`.
 fn issue_documents() -> Vec<(Hosts, &'static str, String)> {
     let mut sets = vec![(Hosts::Cloud, &crate::ISSUES_CLOUD)];
     for (i, (from, queries)) in crate::SERVER_ISSUES.iter().enumerate() {
@@ -73,6 +74,25 @@ fn issue_documents() -> Vec<(Hosts, &'static str, String)> {
         out.push((hosts, "triage_issues", q.triage.to_owned()));
     }
     out
+}
+
+/// github.com's and GHE.com's issue reads after they refused the issue
+/// fields (#614).
+fn fieldless_documents() -> Vec<(Hosts, &'static str, String)> {
+    let q = &crate::ISSUES_CLOUD_NO_FIELDS;
+    [
+        ("issue_search_no_fields", q.search.to_owned()),
+        (
+            "issue_search_basic_no_fields",
+            crate::search::basic_query(q.search),
+        ),
+        ("issue_detail_no_fields", q.detail.to_owned()),
+        ("issue_by_number_no_fields", q.by_number.to_owned()),
+        ("issue_related_no_fields", q.related.to_owned()),
+        ("triage_issues_no_fields", q.triage.to_owned()),
+    ]
+    .map(|(name, document)| (Hosts::Cloud, name, document))
+    .into()
 }
 
 /// The mutation texts in `write.rs` and `issue_write.rs`, as written
@@ -233,6 +253,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
     out.push((All, "blobs_at", crate::blobs::at_query(2)));
     out.push((All, "blobs_at_entries", crate::blobs::entries_query(2)));
     out.extend(issue_documents());
+    out.extend(fieldless_documents());
     let mut out: Vec<_> = out
         .into_iter()
         .map(|(h, n, d)| (h, n.to_owned(), d))

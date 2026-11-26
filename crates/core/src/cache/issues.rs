@@ -227,10 +227,11 @@ fn end_state_read(
 
 /// The upsert of a row: insert, or update when a value differs, so an
 /// unchanged row is not written again (rule 4). Returns the row's key
-/// when it wrote. A read that did not ask for the issue fields
-/// (`fields: None`: a GitHub Enterprise Server whose version ngt cannot
-/// read now) keeps the stored ones (#614): it says nothing about them.
-/// So does a read that could not see the parent or the duplicate (#645),
+/// when it wrote. A read that did not ask for the issue fields (`fields:
+/// None`: a GitHub Enterprise Server whose version ngt cannot read now, a
+/// host that refused them) leaves them not known (#614): kept, they would
+/// show under the age of this read. A read that could not see the parent
+/// or the duplicate (#645) keeps them,
 /// when it is of the same update: after a newer one, what they are now is
 /// not known.
 fn row_sql() -> String {
@@ -240,7 +241,6 @@ fn row_sql() -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let new_of = |c: &str| match c {
-        "fields_json" => format!("coalesce(excluded.{c}, issues.{c})"),
         "parent_json" | "duplicate_of_json" => format!(
             "CASE WHEN excluded.{c} IS NULL AND excluded.updated_at_ms = issues.updated_at_ms
                       THEN issues.{c} ELSE excluded.{c} END"

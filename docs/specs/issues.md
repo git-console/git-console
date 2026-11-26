@@ -492,8 +492,14 @@ fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
   read). A read of `/meta` that fails in a way that can pass (network,
   HTTP 5xx, a rate limit) fails the issue read that needed it, so it
   stores nothing; for 5 minutes after it the issue reads go without
-  fields, then ngt asks again. A read that did not ask for the fields
-  keeps the stored ones: it says nothing about them. Read with none
+  fields, then ngt asks again. A host that refuses the fields, and
+  nothing else, does not fail the read: ngt reads once more without them,
+  says so in the log, and asks for them no more on this connection (item
+  3 of #614). Only a refusal that stays counts: the token may not read
+  them (`FORBIDDEN`), or the host has no such field (`undefinedField`).
+  Any other error on them fails the read, as before. A read that did not
+  ask for the fields leaves them not known: the stored ones would show
+  under this read's age. Read with none
   set: no line. Each value is host text, cleaned like a title. The
   weekly schema check validates each server read against the GHES
   versions it goes to.

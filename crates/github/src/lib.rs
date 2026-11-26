@@ -156,6 +156,25 @@ pub(crate) static ISSUES_GHES_3_22: IssueQueries = IssueQueries {
     triage: triage::ISSUES_GHES_3_22,
 };
 
+/// github.com and GHE.com, when they refuse the issue fields (#614): the
+/// same reads without them.
+pub(crate) static ISSUES_CLOUD_NO_FIELDS: std::sync::LazyLock<IssueQueries> =
+    std::sync::LazyLock::new(|| {
+        let less = |document: &str| -> &'static str {
+            document
+                .replace(" ...IssueFields", "")
+                .replace(include_str!("issue_fields.graphql"), "")
+                .leak()
+        };
+        IssueQueries {
+            search: less(issues::SEARCH),
+            detail: less(issues::DETAIL),
+            by_number: less(issues::BY_NUMBER),
+            related: less(issues::RELATED),
+            triage: less(triage::ISSUES),
+        }
+    });
+
 /// A GitHub Enterprise Server's issue reads by version (major, minor),
 /// oldest first: each from its version up to the next one's. A version
 /// below the second, or not known, gets the first. The weekly schema
@@ -227,6 +246,9 @@ pub struct GitHub {
     server_version: tokio::sync::Mutex<Version>,
     /// How long after a failed read of `/meta` ngt asks again.
     meta_retry: std::time::Duration,
+    /// The host refused the issue fields (#614), learned once: the issue
+    /// reads go without them from then on.
+    fields_refused: std::sync::atomic::AtomicBool,
     /// Each version's own change read in this session (NEX-247).
     own: compare::OwnMemo,
     /// Pushed commits per PR query for a repo, by node ID, after a query
@@ -246,6 +268,7 @@ impl GitHub {
             basic_search: std::sync::atomic::AtomicBool::new(false),
             server_version: tokio::sync::Mutex::new(Version::NotRead),
             meta_retry: META_RETRY,
+            fields_refused: std::sync::atomic::AtomicBool::new(false),
             own: compare::OwnMemo::default(),
             push_batch: std::sync::Mutex::default(),
             blob_batch: std::sync::Mutex::default(),
@@ -260,11 +283,23 @@ impl GitHub {
     /// with no issue fields. A failure that can pass (network, HTTP 5xx,
     /// a rate limit) fails this read, so nothing is stored from it; for
     /// `META_RETRY` after it the reads go without fields, then ngt asks
-    /// again. A read without fields keeps the stored ones (the cache's
-    /// issue upsert), so neither case removes good data.
+    /// again. A read without fields leaves them not known in the cache
+    /// (#796): it says nothing about them now.
+    ///
+    /// A host that refused the fields is not asked for them again.
     pub(crate) async fn issue_queries(&self) -> Result<&'static IssueQueries> {
+        let refused = self
+            .fields_refused
+            .load(std::sync::atomic::Ordering::Relaxed);
         if !is_server(self.client.host()) {
-            return Ok(&ISSUES_CLOUD);
+            return Ok(if refused {
+                &ISSUES_CLOUD_NO_FIELDS
+            } else {
+                &ISSUES_CLOUD
+            });
+        }
+        if refused {
+            return Ok(&ISSUES_SERVER);
         }
         // Held while `/meta` is read: one read at a time, and the others
         // take its answer.
@@ -295,6 +330,36 @@ impl GitHub {
                 *state = Version::Read(None);
                 Ok(&ISSUES_SERVER)
             }
+        }
+    }
+
+    /// Whether `e` says that the host refused the issue fields (#614) of
+    /// a read that asked for them: the caller reads once more, with
+    /// `issue_queries`, which leaves them out from now on.
+    pub(crate) fn without_fields(&self, e: &Error) -> bool {
+        use std::sync::atomic::Ordering;
+        if !client::fields_refused(e) {
+            return false;
+        }
+        if !self.fields_refused.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                refusal = client::refusal_of(e),
+                "the host refused the issue fields; reading issues without them: {}",
+                e.log_text()
+            );
+        }
+        true
+    }
+
+    /// `read` with this host's issue documents, and once more without the
+    /// issue fields when the host refuses them (#614).
+    async fn reading_issues<T, F>(&self, read: impl Fn(&'static IssueQueries) -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        match read(self.issue_queries().await?).await {
+            Err(e) if self.without_fields(&e) => read(self.issue_queries().await?).await,
+            other => other,
         }
     }
 
@@ -974,8 +1039,8 @@ impl Provider for GitHub {
         &self,
         ask: &ngt_core::triage::RepoAsk,
     ) -> Result<ngt_core::triage::RepoRead> {
-        let document = self.issue_queries().await?.triage;
-        triage::issues(&self.client, document, ask).await
+        self.reading_issues(|q| triage::issues(&self.client, q.triage, ask))
+            .await
     }
 
     async fn issue_states(
@@ -987,8 +1052,8 @@ impl Provider for GitHub {
     }
 
     async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {
-        let document = self.issue_queries().await?.detail;
-        issues::detail(&self.client, document, node_id).await
+        self.reading_issues(|q| issues::detail(&self.client, q.detail, node_id))
+            .await
     }
 
     async fn issue_by_number(
@@ -996,13 +1061,13 @@ impl Provider for GitHub {
         full_name: &str,
         number: u64,
     ) -> Result<ngt_core::issues::IssueDetailRecord> {
-        let document = self.issue_queries().await?.by_number;
-        issues::by_number(&self.client, document, full_name, number).await
+        self.reading_issues(|q| issues::by_number(&self.client, q.by_number, full_name, number))
+            .await
     }
 
     async fn issue_related(&self, node_id: &str) -> Result<ngt_core::issues::IssueRelated> {
-        let document = self.issue_queries().await?.related;
-        issues::related(&self.client, document, node_id).await
+        self.reading_issues(|q| issues::related(&self.client, q.related, node_id))
+            .await
     }
 
     async fn issue_write_context(
@@ -1525,6 +1590,266 @@ mod tests {
         );
         assert_eq!(meta.calls_async().await, 2);
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    /// An answer whose one error is on the issue fields, as GitHub gives
+    /// them: refused while it ran, and a field it does not have.
+    fn fields_errors() -> [Value; 3] {
+        // GitHub's own answers for another field (no refusal of the issue
+        // fields was ever seen live), at the places of the issue fields:
+        // the assumption is that GitHub refuses them as it refuses others.
+        let real = |name: &str| -> Value {
+            let text = match name {
+                "forbidden" => include_str!("../tests/fixtures/issue_fields_forbidden.json"),
+                _ => include_str!("../tests/fixtures/issue_fields_undefined.json"),
+            };
+            serde_json::from_str(text).unwrap()
+        };
+        let at = |mut answer: Value, path: Value| {
+            answer["errors"][0]["path"] = path;
+            answer
+        };
+        let mut undefined = real("undefined");
+        undefined["errors"][0]["extensions"]["fieldName"] = json!("issueFieldValues");
+        [
+            at(real("forbidden"), json!(["node", "issueFieldValues"])),
+            at(
+                real("forbidden"),
+                json!(["search", "nodes", 0, "issueFieldValues"]),
+            ),
+            at(
+                undefined,
+                json!(["fragment IssueFields", "issueFieldValues"]),
+            ),
+        ]
+    }
+
+    /// A host with the real issue answers (no fields in them). A query that
+    /// asks for fields gets `refusal`. Returns the issue queries it saw.
+    /// The server goes back to httpmock's pool of 25 when it is dropped.
+    async fn refusing_host(
+        host: &str,
+        refusal: Value,
+    ) -> (GitHub, Arc<Mutex<Vec<String>>>, httpmock::MockServer) {
+        let server = httpmock::MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/meta");
+                then.status(200)
+                    .body(json!({ "installed_version": "3.22.1" }).to_string());
+            })
+            .await;
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let kept = seen.clone();
+        server
+            .mock_async(|when, then| {
+                when.method("POST").path("/graphql");
+                then.respond_with(move |req: &httpmock::HttpMockRequest| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let query = body["query"].as_str().unwrap().to_owned();
+                    // One page each.
+                    let real = |text: &str| -> Value {
+                        let one = text.replace("\"hasNextPage\": true", "\"hasNextPage\": false");
+                        serde_json::from_str(&one).unwrap()
+                    };
+                    let detail = real(include_str!("../tests/fixtures/issue_detail_uv_23202.json"));
+                    let answer = if query.contains("issueFieldValues") {
+                        refusal.clone()
+                    } else if query.contains("search(") {
+                        real(include_str!(
+                            "../tests/fixtures/issue_search_uv_closed_linked.json"
+                        ))
+                    } else if query.contains("issue(number:") {
+                        detail
+                    } else if query.contains("subIssues(first") {
+                        real(include_str!("../tests/fixtures/issue_related_ty_3556.json"))
+                    } else if query.contains("issues(first:") {
+                        real(include_str!("../tests/fixtures/triage_issues_uv.json"))
+                    } else {
+                        json!({ "data": { "node": detail["data"]["repository"]["issue"] } })
+                    };
+                    if query.contains("fragment IssueRow") {
+                        kept.lock().unwrap().push(query);
+                    }
+                    httpmock::HttpMockResponse::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(answer.to_string())
+                        .build()
+                });
+            })
+            .await;
+        let pacing = Pacing {
+            min_gap: std::time::Duration::ZERO,
+            retries: 0,
+            ..Pacing::default()
+        };
+        let endpoint = format!("{}/graphql", server.base_url());
+        let token = SecretString::from("t".to_owned());
+        let client =
+            Client::for_local_test_as(Host::parse(host).unwrap(), &endpoint, token, pacing);
+        (GitHub::new(client.unwrap()), seen, server)
+    }
+
+    /// One issue read: how many issues it gave and whether each one's
+    /// fields are not known, or its error.
+    async fn read_issues(gh: &GitHub, read: &str) -> Result<(usize, bool)> {
+        let of = |list: Vec<&ngt_core::issues::IssueRecord>| {
+            (list.len(), list.iter().all(|i| i.fields.is_none()))
+        };
+        Ok(match read {
+            "search" => of(gh
+                .search_issues_paged("is:issue", no_paging())
+                .await?
+                .issues
+                .iter()
+                .collect()),
+            "detail" => of(vec![&gh.issue_detail("I_1").await?.issue]),
+            "by_number" => of(vec![
+                &gh.issue_by_number("astral-sh/uv", 23202).await?.issue,
+            ]),
+            "related" => {
+                let r = gh.issue_related("I_1").await?;
+                let blockers = r.blocked_by.iter().flat_map(|b| &b.issues);
+                of(r.sub_issues.issues.iter().chain(blockers).collect())
+            }
+            _ => {
+                let ask = ngt_core::triage::RepoAsk {
+                    node_id: "R_1".into(),
+                    full_name: "astral-sh/uv".into(),
+                    intake: None,
+                    limit: 50,
+                };
+                let r = gh.triage_issues(&ask).await?;
+                of(r.issues.iter().map(|i| &i.issue).collect())
+            }
+        })
+    }
+
+    /// #614: a host that refuses the issue fields, and only them, does not
+    /// fail an issue read: each read asks once more without them, the
+    /// fields are not known, and no later read asks for them. On a server
+    /// too.
+    #[tokio::test]
+    async fn an_issue_read_goes_on_when_the_fields_are_refused() {
+        let reads = ["search", "detail", "by_number", "related", "triage"];
+        for host in ["github.com", "git.corp"] {
+            for refusal in fields_errors() {
+                for read in reads {
+                    let case = format!("{host} {read} {refusal}");
+                    let (gh, seen, _server) = refusing_host(host, refusal.clone()).await;
+                    let (issues, unknown) = read_issues(&gh, read)
+                        .await
+                        .unwrap_or_else(|e| panic!("{case}: {e}"));
+                    assert!(issues > 0 && unknown, "{case}: {issues}");
+                    let asked: Vec<bool> = {
+                        let seen = seen.lock().unwrap();
+                        seen.iter()
+                            .map(|q| q.contains("issueFieldValues"))
+                            .collect()
+                    };
+                    assert!(asked[0] && !asked[1..].contains(&true), "{case}: {asked:?}");
+                    assert!(asked.len() > 1, "{case}");
+                    // Every read knows it now.
+                    seen.lock().unwrap().clear();
+                    for next in reads {
+                        read_issues(&gh, next).await.unwrap();
+                    }
+                    let seen = seen.lock().unwrap();
+                    assert!(
+                        !seen.iter().any(|q| q.contains("issueFieldValues")),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// #614: only a refusal of the fields alone does that. Another error
+    /// beside it, a query GitHub stopped at its resource limits inside the
+    /// fields, and a rate limit fail the read as before, and the next read
+    /// asks for the fields again.
+    #[tokio::test]
+    async fn another_error_keeps_the_fields() {
+        let fields = fields_errors()[0]["errors"][0].clone();
+        let mut limits = fields.clone();
+        limits["type"] = json!("RESOURCE_LIMITS_EXCEEDED");
+        let mut rate = fields.clone();
+        rate["type"] = json!("RATE_LIMITED");
+        let other = json!({ "message": "Something went wrong", "path": ["node", "title"] });
+        // Errors on the fields that may pass: no type, a node not found, a
+        // timeout. They say nothing that lasts.
+        let field = |kind: Option<&str>, message: &str| {
+            let mut e = json!({ "message": message, "path": ["node", "issueFieldValues"] });
+            if let Some(kind) = kind {
+                e["type"] = json!(kind);
+            }
+            e
+        };
+        let passing = field(None, "Something went wrong while executing your query.");
+        let gone = field(Some("NOT_FOUND"), "Could not resolve to a node");
+        let slow = field(Some("TIMEOUT"), "Timeout on the issue fields");
+        for (errors, want) in [
+            (json!([fields, other]), "Something went wrong"),
+            (json!([other]), "Something went wrong"),
+            (json!([limits]), client::TOO_MUCH),
+            (json!([rate]), "rate limited"),
+            (json!([passing]), "Something went wrong"),
+            (json!([gone]), "Something went wrong"),
+            (json!([slow]), "Something went wrong"),
+        ] {
+            let refusal = json!({ "data": null, "errors": errors });
+            let (gh, seen, _server) = refusing_host("github.com", refusal).await;
+            for _ in 0..2 {
+                let e = read_issues(&gh, "detail").await.unwrap_err();
+                let said = e.to_string();
+                assert!(
+                    said.contains(want) || want.starts_with("Something"),
+                    "{errors}: {said}"
+                );
+                assert!(!client::fields_refused(&e), "{errors}: {said}");
+            }
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2, "{errors}");
+            assert!(seen.iter().all(|q| q.contains("issueFieldValues")));
+        }
+    }
+
+    /// #614: a denied field beside a row an organization hides is the
+    /// fields' refusal; the row stays hidden in the read after it.
+    #[tokio::test]
+    async fn a_hidden_row_beside_refused_fields_is_no_other_error() {
+        let refusal = json!({ "data": null, "errors": [
+            { "type": "FORBIDDEN", "path": ["search", "nodes", 1],
+              "extensions": { "saml_failure": true },
+              "message": "Resource protected by organization SAML enforcement." },
+            fields_errors()[1]["errors"][0],
+        ] });
+        let (gh, seen, _server) = refusing_host("github.com", refusal).await;
+        assert!(read_issues(&gh, "search").await.unwrap().0 > 0);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    /// #614: the reads without fields are the reads less the spread and
+    /// the fragment, and nothing else.
+    #[test]
+    fn the_reads_without_fields_lack_only_the_fields() {
+        let fragment = include_str!("issue_fields.graphql");
+        let parts =
+            |q: &'static IssueQueries| [q.search, q.detail, q.by_number, q.related, q.triage];
+        for (with, without) in parts(&ISSUES_CLOUD)
+            .into_iter()
+            .zip(parts(&ISSUES_CLOUD_NO_FIELDS))
+        {
+            let spreads = with.matches(" ...IssueFields").count();
+            assert!(spreads > 0);
+            assert!(!without.contains("IssueFields") && !without.contains("issueFieldValues"));
+            assert_eq!(
+                with.len() - without.len(),
+                fragment.len() + spreads * " ...IssueFields".len()
+            );
+            assert!(without.contains("issueDependenciesSummary"));
+        }
     }
 
     fn no_paging() -> ngt_core::provider::Paging<'static, ngt_core::issues::IssueRecord> {

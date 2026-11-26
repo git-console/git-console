@@ -1,0 +1,14 @@
+{
+  "errors": [
+    {
+      "path": ["fragment F", "nosuchField"],
+      "extensions": {
+        "code": "undefinedField",
+        "typeName": "Issue",
+        "fieldName": "nosuchField"
+      },
+      "locations": [{ "line": 1, "column": 108 }],
+      "message": "Field 'nosuchField' doesn't exist on type 'Issue'"
+    }
+  ]
+}
