@@ -5149,6 +5149,127 @@ async fn next_never_holds_the_loop_for_the_seen_file() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// #815: `:next` reads the snoozes after the saves before them, and the
+/// loop does not wait: another ngt that holds the snooze file holds no
+/// other command. The snooze saved first is in the queue that comes.
+#[tokio::test(start_paused = true)]
+async fn next_never_holds_the_loop_for_the_snooze_file() {
+    fresh_clock();
+    let state_dir = Dir::new("next-slow-snooze-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, _dir) = open_session("next-slow-snooze").await;
+    let file = crate::next::snooze::file(&state_dir.0, &owner().account);
+    let lock = hold_saves(&file);
+    run.send(Command::Snooze {
+        id: pr_id(1),
+        fingerprint: Some("f".into()),
+    })
+    .await;
+    run.send(Command::Next { sync: false }).await;
+    run.send(Command::Find(target("org/app", 1))).await;
+    let from = run.seen.len();
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    assert!(
+        !run.seen[from..]
+            .iter()
+            .any(|u| matches!(u, Update::Next { .. })),
+        "the queue waits for the snoozes"
+    );
+    drop(lock);
+    run.until(|u| matches!(u, Update::Next { .. })).await;
+    let saved = crate::next::snooze::load(&file);
+    assert_eq!(
+        saved.get(&pr_id(1).to_string()).map(String::as_str),
+        Some("f")
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #815: `:next` shows the snooze problem as it was at its place in the
+/// queue. A snooze that failed before `:next` shows, even when a later
+/// one is saved before `:next`'s answer is sent.
+#[tokio::test(start_paused = true)]
+async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
+    fresh_clock();
+    let state_dir = Dir::new("next-snooze-problem-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, state, _dir) = open_session("next-snooze-problem").await;
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let file = crate::next::snooze::file(&state_dir.0, &owner().account);
+    // The queue once, for the row's fingerprint.
+    run.send(Command::Next { sync: false }).await;
+    let row = loop {
+        let Update::Next { shown, .. } = run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        if let Some(r) = shown.queue.rows.first() {
+            break r.pr.clone();
+        }
+    };
+    // An answer ahead of `:next` waits for the seen file, held.
+    let seen = hold_saves(&crate::seen::file(&state_dir.0, &owner().account));
+    run.send(Command::LeftPr {
+        id: row.id.clone(),
+        data_ms: 1,
+        head: None,
+    })
+    .await;
+    run.send(Command::Open(row.id.clone())).await;
+    // A folder where the snooze file goes: snooze A cannot read it, and
+    // fails.
+    std::fs::create_dir_all(file.join("in-the-way")).unwrap();
+    let from = run.seen.len();
+    run.send(Command::Snooze {
+        id: row.id.clone(),
+        fingerprint: Some("a".into()),
+    })
+    .await;
+    run.send(Command::Next { sync: false }).await;
+    // A's save ran: it made the lock file, and has let go of the lock
+    // once this test can take it. Only then the folder goes, and snooze
+    // B is saved before those answers are sent.
+    let mut lock_file = file.as_os_str().to_owned();
+    lock_file.push(".lock");
+    let lock_file = std::path::PathBuf::from(lock_file);
+    saved(|| lock_file.exists()).await;
+    drop(hold_saves(&file));
+    std::fs::remove_dir_all(&file).unwrap();
+    run.send(Command::Snooze {
+        id: row.id.clone(),
+        fingerprint: Some(crate::next::fingerprint(&row)),
+    })
+    .await;
+    saved(|| crate::next::snooze::load(&file).contains_key(&row.id.to_string())).await;
+    drop(seen);
+    // Up to B's own queue, which shows the PR snoozed.
+    let b_shown = |u: &Update| {
+        matches!(u, Update::Next { shown, .. }
+            if shown.snoozed.iter().any(|r| r.pr.id == row.id))
+    };
+    if !run.seen[from..].iter().any(b_shown) {
+        run.until(b_shown).await;
+    }
+    // The `:next`s asked for between A and B carry A's failure; B's own
+    // does not.
+    let problems: Vec<Option<String>> = run.seen[from..]
+        .iter()
+        .filter_map(|u| match u {
+            Update::Next { problem, .. } => Some(problem.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        problems
+            .iter()
+            .flatten()
+            .any(|p| p.starts_with("cannot save the snooze: ")),
+        "{problems:?}"
+    );
+    assert_eq!(problems.last(), Some(&None), "B saved: no problem");
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// Holds `file`'s write lock, as another ngt that saves it, until dropped:
 /// a save of it waits.
 fn hold_saves(file: &std::path::Path) -> std::fs::File {
@@ -21550,7 +21671,8 @@ async fn a_snooze_moves_a_pr_apart_until_it_changes() {
 
     let (shown, _) = next(&mut run, snooze(Some("an older head|ci|review".into()))).await;
     assert!(shown.snoozed.is_empty(), "changed since: awake");
-    assert!(crate::next::snooze::load(&file).is_empty(), "and forgotten");
+    // #815: the wake is saved off the loop, after the queue is read.
+    saved(|| crate::next::snooze::load(&file).is_empty()).await;
 
     // A file where the snoozes' directory should be.
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();

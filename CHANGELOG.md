@@ -2384,6 +2384,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Snoozing a PR, and `:next`, no longer hold the session while the
+  snooze file is read or saved (#815): when another ngt holds that file or
+  the disk is slow, a PR opened or a search asked for comes at once, and
+  `:next` shows when the snoozes are read.
 - The preview keeps a time on one row: a long Merge or CI line no
   longer ends in "just" with "now" alone on the next row (NEX-227).
 - The search indexes no longer grow to 5 times their size while titles

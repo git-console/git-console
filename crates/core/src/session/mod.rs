@@ -3356,6 +3356,9 @@ struct Session<P> {
     choices: files::StateFiles,
     looks: files::StateFiles,
     seen: files::StateFiles,
+    /// The snooze file's reads and saves (#815). It keeps its own lock
+    /// for another ngt (`snooze::update`).
+    snoozes: files::StateFiles,
     /// Answers that wait for a state file's read, and the cache they are
     /// of (#788): `answer_later`.
     later: std::collections::VecDeque<Later>,
@@ -3436,8 +3439,10 @@ struct Session<P> {
     /// after the connect (NEX-129).
     reopen: Option<PrId>,
     /// Why the last snooze or wake was not saved; cleared by the next
-    /// one that is.
-    snooze_problem: Option<String>,
+    /// one that is. The save sets it, off the loop (#815).
+    /// With the snooze file it is of (`None`: no state directory): an
+    /// old account's save never sets or clears the new one's (#815).
+    snooze_problem: Arc<std::sync::Mutex<SnoozeProblem>>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -3850,7 +3855,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // `:next`'s problems were the old account's, and so were the
             // reads alerts compare with.
             self.next_problem = None;
-            self.snooze_problem = None;
+            *lock(&self.snooze_problem) = None;
             self.alert_seen = crate::alert::Seen::default();
             // The front-end drops the old account's red branches too.
             self.red_mains.clear();
@@ -5644,12 +5649,53 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// changed meanwhile. The answer runs in the loop: a panic in it ends
     /// the session, so it must not panic.
     fn answer_later(&mut self, read: impl Future<Output = Vec<Update>> + Send + Sync + 'static) {
+        self.answer_later_as(async move { Answer::Updates(read.await) });
+    }
+
+    /// `answer_later` for any `Answer`.
+    fn answer_later_as(&mut self, read: impl Future<Output = Answer> + Send + Sync + 'static) {
         let path = self
             .shown
             .as_ref()
             .map(|(cache, _)| cache.path().to_owned());
         self.later
             .push_back(Box::pin(async move { (path, read.await) }));
+    }
+
+    /// Send what a later answer brought, in the loop.
+    async fn answered(&mut self, answer: Answer) -> bool {
+        match answer {
+            Answer::Updates(updates) => {
+                for u in updates {
+                    if !self.send(u).await {
+                        return false;
+                    }
+                }
+                true
+            }
+            Answer::Next {
+                shown,
+                syncing,
+                problem,
+                alert,
+            } => {
+                // After this process's own sync: what is new alerts
+                // (NEX-132). Each kind is judged by its own search, whole
+                // or not (NEX-134).
+                if alert && self.alerts.iter().any(|k| k.reads_next()) {
+                    let complete = crate::alert::complete_kinds(&shown, &self.alerts);
+                    let now_set = crate::alert::of_queue(&shown, &self.alerts);
+                    let new = self.alert_seen.new_prs(now_set, &complete);
+                    self.alert(new, Some(&shown)).await;
+                }
+                self.send(Update::Next {
+                    shown: std::sync::Arc::new(*shown),
+                    syncing,
+                    problem,
+                })
+                .await
+            }
+        }
     }
 
     /// A diff's seen hunks into the local state (NEX-258), off the loop.
@@ -5766,43 +5812,27 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .is_none_or(|at| now - at >= refresh_after)
         }) || self.next_full_ms.is_none_or(|at| now - at >= refresh_after);
         let queue = crate::next::derive(inputs, now);
-        let path = self.snooze_file();
-        let snoozes = match path.clone() {
-            Some(p) => tokio::task::spawn_blocking(move || crate::next::snooze::load(&p))
-                .await
-                .unwrap_or_default(),
-            None => Default::default(),
-        };
-        let (mut shown, woken) = crate::next::split(queue, &snoozes);
-        // "Since you looked" (NEX-261): the heads of the diffs opened. The
-        // read waits for the seen file's saves before it; the loop does
-        // not (#806). The queue is sent once it is there.
+        // The snoozes, after the saves before them, and "since you looked"
+        // (NEX-261): the heads of the diffs opened. Both reads are queued
+        // here, in order; they wait for their files' saves, and the loop
+        // does not (#806, #815). The queue is sent once both are there.
+        // The snooze problem is read in the same job, at its place in the
+        // queue: a later save must not set or clear it first.
+        let problem_of = self.snooze_problem.clone();
+        let snoozes = self.snooze_file().map(|p| {
+            let read = p.clone();
+            (
+                p,
+                self.snoozes.read(move || {
+                    let problem = lock(&problem_of)
+                        .clone()
+                        .filter(|(at, _)| at.as_ref() == Some(&read))
+                        .map(|(_, problem)| problem);
+                    (crate::next::snooze::load(&read), problem)
+                }),
+            )
+        });
         let seen = (self.seen_file()).map(|p| self.seen.read(move || crate::seen::load(&p)));
-        if !woken.is_empty()
-            && let Some(p) = path
-        {
-            // Read again under the lock: another ngt may have snoozed a
-            // PR since this read.
-            let woken: crate::next::snooze::Snoozes = woken
-                .into_iter()
-                .filter_map(|id| snoozes.get(&id).map(|at| (id, at.clone())))
-                .collect();
-            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
-                crate::next::snooze::update(&p, |s| crate::next::snooze::wake(s, &woken))
-            })
-            .await
-            {
-                tracing::warn!("cannot save the snoozes: {}", e.log_text());
-            }
-        }
-        // After this process's own sync: what is new alerts (NEX-132).
-        // Each kind is judged by its own search, whole or not (NEX-134).
-        if alert && self.alerts.iter().any(|k| k.reads_next()) {
-            let complete = crate::alert::complete_kinds(&shown, &self.alerts);
-            let now_set = crate::alert::of_queue(&shown, &self.alerts);
-            let new = self.alert_seen.new_prs(now_set, &complete);
-            self.alert(new, Some(&shown)).await;
-        }
         // This session's own sync problem first; a stored search failure
         // with the same text is the same one.
         let mut problems: Vec<String> = self.next_problem.iter().cloned().collect();
@@ -5811,48 +5841,86 @@ impl<P: Provider + Send + Sync> Session<P> {
                 problems.push(p);
             }
         }
-        problems.extend(self.snooze_problem.clone());
-        let problem = (!problems.is_empty()).then(|| problems.join("; "));
-        self.answer_later(async move {
+        if snoozes.is_none()
+            && let Some((None, problem)) = lock(&self.snooze_problem).clone()
+        {
+            problems.push(problem);
+        }
+        let files = self.snoozes.clone();
+        self.answer_later_as(async move {
+            let ((snoozes, snooze_problem), path) = match snoozes {
+                Some((p, read)) => (read.await, Some(p)),
+                None => Default::default(),
+            };
+            let (mut shown, woken) = crate::next::split(queue, &snoozes);
+            if !woken.is_empty()
+                && let Some(p) = path
+            {
+                // Read again under the lock: another ngt may have snoozed
+                // a PR since this read.
+                let woken: crate::next::snooze::Snoozes = woken
+                    .into_iter()
+                    .filter_map(|id| snoozes.get(&id).map(|at| (id, at.clone())))
+                    .collect();
+                files.run(move || {
+                    if let Err(e) =
+                        crate::next::snooze::update(&p, |s| crate::next::snooze::wake(s, &woken))
+                    {
+                        tracing::warn!("cannot save the snoozes: {}", e.log_text());
+                    }
+                });
+            }
             if let Some(seen) = seen {
                 crate::next::looked_at(
                     shown.queue.rows.iter_mut().chain(shown.snoozed.iter_mut()),
                     &seen.await,
                 );
             }
-            vec![Update::Next {
-                shown: std::sync::Arc::new(shown),
+            problems.extend(snooze_problem);
+            Answer::Next {
+                shown: Box::new(shown),
                 syncing,
-                problem,
-            }]
+                problem: (!problems.is_empty()).then(|| problems.join("; ")),
+                alert,
+            }
         });
         stale
     }
 
-    /// Snooze or wake one PR. Awaited, so two changes never read the file
-    /// at the same time and lose one. A failure shows in the view.
-    /// `id`: a PR's or an issue's stable ID, as text (NEX-426).
-    async fn snooze(&mut self, id: String, fingerprint: Option<String>) {
+    /// Snooze or wake one PR, off the loop (#815). The queue keeps the
+    /// order, so two changes never read the file at the same time and
+    /// lose one, and `:next` reads after them. A failure shows in the
+    /// view. `id`: a PR's or an issue's stable ID, as text (NEX-426).
+    fn snooze(&mut self, id: String, fingerprint: Option<String>) {
         let Some(path) = self.snooze_file() else {
-            self.snooze_problem = Some("cannot snooze: no state directory".into());
+            *lock(&self.snooze_problem) = Some((None, "cannot snooze: no state directory".into()));
             return;
         };
-        let saved = tokio::task::spawn_blocking(move || {
-            crate::next::snooze::update(&path, |s| {
+        let problem = self.snooze_problem.clone();
+        self.snoozes.run(move || {
+            let saved = crate::next::snooze::update(&path, |s| {
                 match fingerprint {
                     Some(f) => s.insert(id, f),
                     None => s.remove(&id),
                 };
-            })
-        })
-        .await;
-        self.snooze_problem = match saved {
-            Ok(Err(e)) => {
-                tracing::warn!("cannot save the snoozes: {}", e.log_text());
-                Some(format!("cannot save the snooze: {e}"))
+            });
+            let mut problem = lock(&problem);
+            match saved {
+                Err(e) => {
+                    tracing::warn!("cannot save the snoozes: {}", e.log_text());
+                    *problem = Some((Some(path), format!("cannot save the snooze: {e}")));
+                }
+                // Only this file's problem: one of another account stays.
+                Ok(_)
+                    if problem
+                        .as_ref()
+                        .is_some_and(|(at, _)| at.as_ref() == Some(&path)) =>
+                {
+                    *problem = None;
+                }
+                Ok(_) => {}
             }
-            _ => None,
-        };
+        });
     }
 
     /// `:next`'s sync: the three built-in searches, then my PRs' details
@@ -8392,9 +8460,31 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 }
 
+/// The value behind `m`, also after a thread panicked while it held it.
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Why the last snooze was not saved, and the snooze file it is of
+/// (`None`: no state directory).
+type SnoozeProblem = Option<(Option<PathBuf>, String)>;
+
 /// An answer that waits for a state file's read (`answer_later`), and
 /// the cache it is of.
-type Later = Pin<Box<dyn Future<Output = (Option<PathBuf>, Vec<Update>)> + Send + Sync>>;
+type Later = Pin<Box<dyn Future<Output = (Option<PathBuf>, Answer)> + Send + Sync>>;
+
+/// What a `Later` answer sends, once its reads are done.
+enum Answer {
+    Updates(Vec<Update>),
+    /// `:next`'s queue (#815). Its alerts are judged when it is sent:
+    /// they keep the session's own state (`alert_seen`).
+    Next {
+        shown: Box<crate::next::Shown>,
+        syncing: bool,
+        problem: Option<String>,
+        alert: bool,
+    },
+}
 
 /// Run a session until the front-end closes its command channel.
 ///
@@ -8417,11 +8507,12 @@ pub async fn run<P, C, F>(
     let (choices, choices_saved) = files::StateFiles::start(updates.clone());
     let (looks, looks_saved) = files::StateFiles::start(updates.clone());
     let (seen, seen_saved) = files::StateFiles::start(updates.clone());
-    let files = (choices, looks, seen);
+    let (snoozes, snoozes_saved) = files::StateFiles::start(updates.clone());
+    let files = (choices, looks, seen, snoozes);
     run_loop(preload, setup, connect, commands, updates, clock, files).await;
     // The loop dropped the queues: what the user did last is on the disk
     // before the session ends.
-    for saved in [choices_saved, looks_saved, seen_saved] {
+    for saved in [choices_saved, looks_saved, seen_saved, snoozes_saved] {
         let _ = saved.await;
     }
 }
@@ -8433,7 +8524,12 @@ async fn run_loop<P, C, F>(
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
-    (choices, looks, seen): (files::StateFiles, files::StateFiles, files::StateFiles),
+    (choices, looks, seen, snoozes): (
+        files::StateFiles,
+        files::StateFiles,
+        files::StateFiles,
+        files::StateFiles,
+    ),
 ) where
     P: Provider + Send + Sync,
     C: FnMut(crate::cache::Rebuild) -> F,
@@ -8489,7 +8585,7 @@ async fn run_loop<P, C, F>(
         feed_screen: Arc::default(),
         reading: Reading::default(),
         next_problem: None,
-        snooze_problem: None,
+        snooze_problem: Arc::default(),
         rebuild: crate::cache::Rebuild::Allowed,
         reopen: None,
         visible: 0,
@@ -8554,6 +8650,7 @@ async fn run_loop<P, C, F>(
         choices,
         looks,
         seen,
+        snoozes,
         later: std::collections::VecDeque::new(),
     };
     if let Some((cache, label)) = s.shown.clone()
@@ -9366,12 +9463,12 @@ async fn run_loop<P, C, F>(
                 Some(Command::TriageAsked(id)) => s.triage_asked(id).await,
                 Some(Command::TriageReplies) => s.triage_replies().await,
                 Some(Command::Snooze { id, fingerprint }) => {
-                    s.snooze(id.to_string(), fingerprint).await;
+                    s.snooze(id.to_string(), fingerprint);
                     s.send_next(next_pending.is_some(), false).await;
                     true
                 }
                 Some(Command::SnoozeIssue { id, fingerprint }) => {
-                    s.snooze(id.to_string(), fingerprint).await;
+                    s.snooze(id.to_string(), fingerprint);
                     s.send_next(next_pending.is_some(), false).await;
                     true
                 }
@@ -9984,19 +10081,12 @@ async fn run_loop<P, C, F>(
                     _ => unreachable!("only diff searches run here"),
                 }
             },
-            (path, updates) = async { s.later.front_mut().expect("guarded").await }, if !s.later.is_empty() => {
+            (path, answer) = async { s.later.front_mut().expect("guarded").await }, if !s.later.is_empty() => {
                 s.later.pop_front();
                 refresh_due = false;
                 // Of an account no longer on screen: nothing.
-                if path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path()) {
-                    true
-                } else {
-                    let mut alive = true;
-                    for u in updates {
-                        alive = alive && s.send(u).await;
-                    }
-                    alive
-                }
+                path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path())
+                    || s.answered(answer).await
             },
             next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {
                 due_pending = None;

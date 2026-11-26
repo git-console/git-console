@@ -1,6 +1,7 @@
 //! The session's state files (the view choices, the history, the feeds'
-//! looks, the seen file), saved and read off the loop (#788). A save
-//! flushes the file and its folder to the disk: 9 to 17 ms at the median,
+//! looks, the seen file, the snoozes), saved and read off the loop
+//! (#788, #815). A save flushes the file and its folder to the disk: 9 to
+//! 17 ms at the median,
 //! and 0.7 s, up to 2.3 s, while the disk is busy (report 75). The loop
 //! awaited each one, so a PR opened right after `p` or Esc waited for them.
 
@@ -14,6 +15,7 @@ type Job = Box<dyn FnOnce() + Send>;
 /// One queue of jobs on the blocking pool, run one after another in the
 /// order they came: two saves of a file lose no change, and a read sees
 /// every save before it.
+#[derive(Clone)]
 pub(super) struct StateFiles {
     jobs: mpsc::UnboundedSender<Job>,
     /// Where a failed save says so.
@@ -50,6 +52,12 @@ impl StateFiles {
                 let _ = updates.blocking_send(Update::NotSaved { message });
             }
         }));
+    }
+
+    /// Run `job` after the jobs before it, and do not wait. It reports
+    /// its own failure.
+    pub(super) fn run(&self, job: impl FnOnce() + Send + 'static) {
+        let _ = self.jobs.send(Box::new(job));
     }
 
     /// Read after the saves before it. The read is in the queue when this
