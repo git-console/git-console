@@ -1329,13 +1329,19 @@ actionable.
   time. New world text: no real account, repo or person, and no link to
   GitHub (`demo::DENIED`; the test dumps every answer).
 
-- A scope's people terms (NEX-320) are decided in two places that must
-  agree: `Scope::holds_who` for rows in memory and `read::people_sql`
-  where counts are SQL (feeds, search). `Window::people` carries the
-  scope; the CLI leaves it `None`, and looks then read every row.
-  `feed_people` and `landed_people` number their parameters after the
-  statement's own (?10, ?5). `LANDED_AUTHOR` is `LandedRow::author` in
-  SQL: change both together. In `landed_feed` the people narrow the
+- A scope's people terms (NEX-320) are decided by `Scope::holds_who`.
+  Activity and Landed (#757) read each (author, actor, kind) their
+  statements can see (`feed_who_sql`, `landed_who_sql`), ask
+  `holds_who` once per person, and give SQL the people that pass as a
+  JSON list (`people_in`; one parameter, ?10 and ?5). A new statement
+  that reads rows the who-read does not see (another window, another
+  mark) must widen that read: a person it misses counts as hidden.
+  Only search still asks each term in SQL (`read::people_sql`, per
+  matched row); the test
+  `the_people_decided_once_keep_the_rows_of_the_sql_rule` holds that
+  rule equal to the Rust one. `Window::people` carries the scope; the
+  CLI leaves it `None`, and looks then read every row. `LANDED_AUTHOR`
+  is `LandedRow::author` in SQL: change both together. In `landed_feed` the people narrow the
   rows and their counts (`scope`), never the branches, releases or
   Health. A row they hide stops its repo's mark (`Feed::hid`, in the window):
   the CLI's `--since last` reads the same marks. Whether a saved mark is

@@ -1565,6 +1565,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Activity and Landed under a scope with many people read faster (#757):
+  from 3 login terms (Landed: 16), ngt decides the scope's people once
+  per person, not once per row and term. 10,000 events: the counts, rows
+  and heatmap of 12 terms take 20 ms, not 43; of 60 terms 22 ms, not
+  203. A scope with fewer terms reads as before. What is not known (no
+  login, no kind) is still not hidden by a hide nor shown by a show.
 - `f` in Activity opens faster (#837): the view counts the values once
   when its rows change, and each `f` after that reuses the count. With
   the feed at its limit of 5,000 events, `f` took 5 to 7 ms to its

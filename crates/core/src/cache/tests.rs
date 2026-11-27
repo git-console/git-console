@@ -794,6 +794,14 @@ UPDATE pr_detail_state SET
 PRAGMA user_version = 44;
 ";
 
+/// A people word of `n` login terms: `word`, then logins no row holds
+/// (`zz1` on). From `read::FEED_LIST_FROM` and `read::LANDED_LIST_FROM`
+/// terms on, the feeds decide the people once per person (#757).
+fn padded(word: &str, n: usize) -> String {
+    let more: Vec<String> = (1..n).map(|i| format!("zz{i}")).collect();
+    [word.to_owned(), more.join("|")].join("|")
+}
+
 fn owner(user: u64, scopes: &str) -> Owner {
     Owner {
         account: AccountId {
@@ -6836,7 +6844,19 @@ mod events {
             "@nobody",
             // The repo terms are the world's, `author:` is no field here.
             "other/repo author:lena",
-        ] {
+        ]
+        .map(String::from)
+        .into_iter()
+        // #757: decided once per person.
+        .chain(
+            ["@lena", "-@lena", "@Lena", "actor:lena|ghost", "@bot"]
+                .map(|w| padded(w, read::FEED_LIST_FROM)),
+        )
+        .chain([format!(
+            "{} -author-kind:bot",
+            padded("@bot", read::FEED_LIST_FROM)
+        )]) {
+            let filter = filter.as_str();
             let scope = Scope::parse(None, filter).unwrap();
             let held = |r: &crate::events::FeedRow| {
                 let (login, kind) = who_of(r);
@@ -6901,12 +6921,14 @@ mod events {
             e.kind = kind.into();
             e
         };
-        // Insertion order is time's: seq 1 to 4.
+        // Insertion order is time's: seq 1 to 4. Then max's push from
+        // before the heatmap's four weeks, read late: seq 5.
         for e in [
             by(1, NOW - 600, "lena", "push"),
             by(2, NOW - 500, "lena", "force_push"),
             by(3, NOW - 20, "kim", "branch_creation"),
             by(4, NOW - 10, "sam", "push"),
+            by(5, NOW - 40 * 86_400_000, "max", "push"),
         ] {
             cache
                 .record_repo_events(run(vec![e], "E", Some(0)), NOW, NOW)
@@ -6954,6 +6976,34 @@ mod events {
             "the type alone hid sam's push"
         );
         assert!(!read(None, 0, &[]).await.0);
+        // #757: decided once per person, from the lowest mark on.
+        let many = padded("-@lena", read::FEED_LIST_FROM);
+        assert_eq!(read(Some(&many), 0, &[]).await, (true, 0, 0, 1));
+        assert_eq!(read(Some(&many), 2, &[]).await, (false, 0, 0, 1));
+        // Max shows: nothing after the mark is hidden, however old.
+        assert!(!read(Some("@max"), 4, &[]).await.0);
+        let max = padded("@max", read::FEED_LIST_FROM);
+        assert!(!read(Some(&max), 4, &[]).await.0);
+        assert!(
+            read(Some(&padded("-@max", read::FEED_LIST_FROM)), 4, &[])
+                .await
+                .0
+        );
+        // And the heatmap's four weeks, before the window: Lena's two.
+        let heat = async |people: &str| {
+            let window = Window {
+                since_ms: Some(NOW - 100),
+                now_ms: NOW,
+                people: Some(std::sync::Arc::new(
+                    crate::scope::Scope::parse(None, people).unwrap(),
+                )),
+                ..Window::default()
+            };
+            let f = cache.event_feed(Filter::default(), window, vec![1]).await;
+            f.unwrap().heat.hours.iter().flatten().sum::<u32>()
+        };
+        assert_eq!(heat("@lena").await, 2);
+        assert_eq!(heat(&padded("@lena", read::FEED_LIST_FROM)).await, 2);
         // Another repo's world: not its marks.
         let window = Window {
             since_ms: Some(NOW - 100),
@@ -7280,12 +7330,25 @@ mod events {
             )
             .await
             .unwrap();
-        let scope = crate::scope::Scope::parse(None, "@lena -author-kind:bot").unwrap();
-        let (people, args) = read::feed_people(Some(&scope));
-        assert_eq!(args, ["lena", "bot"]);
-        let n = 9 + args.len();
+        let scope = crate::scope::Scope::parse(None, "-@lena -author-kind:bot").unwrap();
         let plans = cache
             .read(move |conn| {
+                use rusqlite::types::Value;
+                // Each term asked per row, and (#757) the people decided
+                // once per person, read from the window's start (?1) and
+                // the marks (?8) on.
+                let values = |at: Value| {
+                    let mut v = vec![Value::Null; 9];
+                    (v[0], v[7], v[8]) = (Value::Integer(NOW - 10), at, Value::Text("[1]".into()));
+                    v
+                };
+                let marks = Value::Text(r#"{"1":3}"#.into());
+                let people =
+                    |from| read::feed_people(conn, Some(&scope), &values(marks.clone()), from);
+                let (per_row, args) = people(usize::MAX).unwrap();
+                assert_eq!(args, ["lena", "bot"]);
+                let (per_person, list) = people(0).unwrap();
+                assert_eq!(list, [r#"[]"#], "nobody but lena");
                 let plan = |sql: &str, n: usize| -> Vec<String> {
                     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
                     let values: Vec<Option<i64>> = vec![None; n];
@@ -7296,24 +7359,33 @@ mod events {
                     .map(Result::unwrap)
                     .collect()
                 };
-                Ok(vec![
+                let mut plans = vec![
                     ("rows", plan(&read::feed_rows_sql("1"), 9)),
                     ("counts", plan(&read::feed_counts_sql("1"), 9)),
-                    // NEX-320: the scope's people keep the plans.
-                    ("people's rows", plan(&read::feed_rows_sql(&people), n)),
-                    ("people's counts", plan(&read::feed_counts_sql(&people), n)),
-                    ("held", plan(&read::feed_held_sql(&people), n)),
-                ])
+                    ("who", plan(&read::feed_who_sql([false, true, true]), 9)),
+                ];
+                // NEX-320: the scope's people keep the plans.
+                for (people, n) in [(per_row, 11), (per_person, 10)] {
+                    plans.extend([
+                        ("people's rows", plan(&read::feed_rows_sql(&people), n)),
+                        ("people's counts", plan(&read::feed_counts_sql(&people), n)),
+                        ("held", plan(&read::feed_held_sql(&people), n)),
+                    ]);
+                }
+                Ok(plans)
             })
             .await
             .unwrap();
         for (name, plan) in plans {
-            // No window: from the lowest mark on, by `seq`.
-            if name == "held" {
+            // No window: from the lowest mark on, by `seq`. The people
+            // are read from the window's start and from the lowest mark.
+            if name == "held" || name == "who" {
                 assert!(
                     plan.iter().any(|l| l.contains("events_seq (seq>?)")),
                     "{plan:?}"
                 );
+            }
+            if name == "held" {
                 continue;
             }
             // The people are asked in a subquery SQLite keeps apart, so
@@ -21062,6 +21134,167 @@ mod flow_rows {
         );
     }
 
+    /// #757: the people of a scope, decided in Rust once per person, keep
+    /// the same rows as the old rule, which asked each term of each row
+    /// in SQL: in Activity's fields and in landed's, over many generated
+    /// rows and scopes. Logins differ in case or hold each other; there
+    /// are bots, rows with no login or no kind, and a stored PR with no
+    /// author.
+    #[tokio::test]
+    async fn the_people_decided_once_keep_the_rows_of_the_sql_rule() {
+        use crate::scope::Scope;
+        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        use rusqlite::types::Value;
+        const LOGINS: [Option<&str>; 10] = [
+            Some("lena"),
+            Some("Lena"),
+            Some("LENA-s"),
+            Some("xlenax"),
+            Some("dependabot[bot]"),
+            Some("Dependabot"),
+            Some("renovate-bot"),
+            Some("bot"),
+            Some("sam"),
+            None,
+        ];
+        const KINDS: [ngt_proto::AuthorKind; 3] = [User, Bot, Unknown];
+        let pick = |i: u64| LOGINS[(i % 10) as usize];
+        const N: u64 = 300;
+        let events = (1..=N)
+            .map(|id| {
+                let kind = if id % 2 == 0 { "pr_merge" } else { "push" };
+                let mut e = ev(id, kind, "refs/heads/main", 'a');
+                e.after_oid = Some(format!("{id:040x}"));
+                // Every login with every kind in the first 30.
+                e.actor_login = pick(id).map(Into::into);
+                e.actor_kind = KINDS[(id / 10 % 3) as usize];
+                e
+            })
+            .collect();
+        let (_dir, cache) = setup("landed-people-rule", events).await;
+        let mut no_author = pr(1, 44, "No author", 10);
+        no_author.author_login = None;
+        cache
+            .record_section_fetch(fetch("t", T - 1, true, vec![no_author]))
+            .await
+            .unwrap();
+        let commits: Vec<LandedCommit> = (1..=N)
+            .map(|id| {
+                let mut c = commit(id, 'a', 0, PrLink::None, None);
+                c.oid = format!("{id:040x}");
+                c.author_login = pick(id / 3).map(Into::into);
+                // No PR, its facts, PR 43 stored by octocat, PR 44 stored
+                // with no author, a PR not stored, not known.
+                (c.pr, c.pr_facts) = match id / 7 % 6 {
+                    0 => (PrLink::None, None),
+                    1 => (
+                        PrLink::Pr(id),
+                        Some(PrFacts {
+                            title: "T".into(),
+                            author_login: pick(id / 11).map(Into::into),
+                            author_kind: KINDS[(id / 2 % 3) as usize],
+                            person_reviewed: None,
+                        }),
+                    ),
+                    2 => (PrLink::Pr(43), None),
+                    3 => (PrLink::Pr(44), None),
+                    4 => (PrLink::Pr(1_000 + id), None),
+                    _ => (PrLink::Unknown, None),
+                };
+                c
+            })
+            .collect();
+        let ids: Vec<u64> = (1..=N).collect();
+        cache
+            .record_landed(landed(commits, &ids, Vec::new()), T, T)
+            .await
+            .unwrap();
+        let words = [
+            "@lena",
+            "-@lena",
+            "@Lena",
+            "-@Lena",
+            "@LENA",
+            "@bot",
+            "-@bot",
+            "@[bot]",
+            "-@[bot]",
+            "@lena|sam",
+            "-@lena|sam",
+            "@octo",
+            "author:lena",
+            "-author:Dependabot",
+            "actor:sam",
+            "-actor:lena",
+            "actor:Lena|bot",
+            "author-kind:bot",
+            "-author-kind:bot",
+            "author-kind:user",
+            "-author-kind:user",
+            "author-kind:bot|user",
+            "@nobody",
+        ];
+        let mut scopes: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+        for (i, a) in words.iter().enumerate() {
+            for b in &words[i + 1..] {
+                scopes.push(format!("{a} {b}"));
+            }
+        }
+        let (checked, split) = cache
+            .read(move |conn| {
+                // The view's own values are not asked here: NULL.
+                let rows = |sql: &str, fixed: usize, args: Vec<String>| -> Vec<i64> {
+                    let fixed = if args.is_empty() { 0 } else { fixed };
+                    let mut values = vec![Value::Null; fixed];
+                    values.extend(args.into_iter().map(Value::Text));
+                    let mut stmt = conn.prepare(sql).unwrap();
+                    stmt.query_map(rusqlite::params_from_iter(values), |r| r.get(0))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect()
+                };
+                let world = Value::Text("[1]".into());
+                let mut feed_who = vec![Value::Null; 9];
+                (feed_who[0], feed_who[8]) = (Value::Integer(i64::MIN), world.clone());
+                let landed_who = [world, Value::Null, Value::Integer(i64::MIN), Value::Null];
+                let (mut checked, mut split) = (0, 0);
+                for words in &scopes {
+                    let scope = Scope::parse(None, words).unwrap();
+                    let event = |people: &str| {
+                        format!("SELECT e.seq FROM events e WHERE {people} ORDER BY 1")
+                    };
+                    let (old, old_args) =
+                        read::feed_people(conn, Some(&scope), &feed_who, usize::MAX)?;
+                    let (new, new_args) = read::feed_people(conn, Some(&scope), &feed_who, 0)?;
+                    let kept = rows(&event(&new), 9, new_args);
+                    assert_eq!(kept, rows(&event(&old), 9, old_args), "{words}: activity");
+                    let all = rows(&event("1"), 9, Vec::new()).len();
+                    split += usize::from(!kept.is_empty() && kept.len() < all);
+                    let landing = |people: &str| {
+                        format!(
+                            "SELECT c.rowid FROM landed_commits c
+                             JOIN events e ON e.event_key = c.event_key
+                             WHERE {people} ORDER BY 1"
+                        )
+                    };
+                    let (old, old_args) =
+                        read::landed_people(conn, Some(&scope), &landed_who, usize::MAX)?;
+                    let (new, new_args) = read::landed_people(conn, Some(&scope), &landed_who, 0)?;
+                    let kept = rows(&landing(&new), 4, new_args);
+                    assert_eq!(kept, rows(&landing(&old), 4, old_args), "{words}: landed");
+                    let all = rows(&landing("1"), 4, Vec::new()).len();
+                    split += usize::from(!kept.is_empty() && kept.len() < all);
+                    checked += 2;
+                }
+                Ok((checked, split))
+            })
+            .await
+            .unwrap();
+        // Most scopes keep some rows and hide others: the rule decides.
+        assert_eq!(checked, 2 * (23 + 23 * 22 / 2));
+        assert!(split * 2 > checked, "{split} of {checked}");
+    }
+
     /// NEX-320: landed's rows, counts, hours, failed and reverted ones and
     /// CI times follow the scope's people in SQL, by the author the row
     /// names (its PR's, read with the landing or stored, else the
@@ -21172,7 +21405,25 @@ mod flow_rows {
             "author-kind:user",
             "@renovate",
             "@nobody",
-        ] {
+        ]
+        .map(String::from)
+        .into_iter()
+        // #757: decided once per person.
+        .chain(
+            [
+                "@lena",
+                "-@Lena",
+                "author:lena|octo",
+                "-actor:[bot]",
+                "@renovate",
+            ]
+            .map(|w| padded(w, read::LANDED_LIST_FROM)),
+        )
+        .chain([format!(
+            "{} -author:dependabot",
+            padded("actor:lena", read::LANDED_LIST_FROM)
+        )]) {
+            let filter = filter.as_str();
             let scope = Scope::parse(None, filter).unwrap();
             let held = |r: &crate::landed::LandedRow| {
                 let who = Who {
@@ -21234,6 +21485,28 @@ mod flow_rows {
             (0, None),
             "none of theirs"
         );
+        // An empty window says when the people's newest landing was,
+        // whenever it landed; also decided once per person (#757).
+        let lena = all.rows.iter().filter(|r| r.author() == Some("Lena-S"));
+        let newest = lena.map(|r| r.landed_at_ms).max();
+        assert!(newest.is_some());
+        for f in [
+            "@lena-s".to_owned(),
+            padded("@lena-s", read::LANDED_LIST_FROM),
+        ] {
+            let window = read::Window {
+                since_ms: Some(T + 1),
+                after: None,
+                marks: Default::default(),
+                now_ms: T,
+                people: Some(std::sync::Arc::new(Scope::parse(None, &f).unwrap())),
+            };
+            let feed = cache
+                .landed_feed_in(Filter::default(), window, vec![1], false)
+                .await
+                .unwrap();
+            assert_eq!((feed.total, feed.last_landed_ms), (0, newest), "{f}");
+        }
         // Search and `:ci` ask the same of the same rows.
         let found = |f: &str| {
             let scope = std::sync::Arc::new(Scope::parse(None, f).unwrap());
@@ -21333,6 +21606,10 @@ mod flow_rows {
         assert_eq!(read(Some("-@nobody"), 0, 1).await, (false, 0, 0, 1));
         assert!(!read(None, 0, 1).await.0);
         assert!(!read(Some("-@lena"), 0, 2).await.0);
+        // #757: decided once per person, whenever it landed.
+        let many = padded("-@lena", read::LANDED_LIST_FROM);
+        assert_eq!(read(Some(&many), 0, 1).await, (true, 0, 0, 1));
+        assert_eq!(read(Some(&many), 1, 1).await, (false, 0, 0, 1));
     }
 
     /// NEX-320: the landings whose CI is not settled end no streak in
@@ -21426,10 +21703,19 @@ mod flow_rows {
         async fn plans(cache: &Cache) -> (Vec<String>, Vec<String>, Vec<String>) {
             cache
                 .call(|conn| {
-                    let scope = "@lena -author-kind:bot -actor:sam";
+                    use rusqlite::types::Value;
+                    let scope = "@kim -author-kind:bot -actor:sam";
                     let scope = crate::scope::Scope::parse(None, scope).unwrap();
-                    let (people, args) = read::landed_people(Some(&scope));
+                    // Each term asked per row, and (#757) decided once
+                    // per person: here nobody passes.
+                    let marks = Value::Text(r#"{"1":0}"#.into());
+                    let world = Value::Text("[1]".into());
+                    let values = [world, Value::Null, Value::Integer(0), marks];
+                    let people = |from| read::landed_people(conn, Some(&scope), &values, from);
+                    let (per_row, args) = people(usize::MAX).unwrap();
                     assert_eq!(args.len(), 3);
+                    let (per_person, list) = people(0).unwrap();
+                    assert_eq!(list, ["[]"]);
                     let plan = |sql: &str, n: usize| -> Vec<String> {
                         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
                         stmt.query_map(rusqlite::params_from_iter(vec![None::<i64>; n]), |r| {
@@ -21440,22 +21726,36 @@ mod flow_rows {
                         .collect()
                     };
                     let base = read::landed_scope(None);
-                    let of_people = plan(&read::landed_counts_sql(&base, &people), 7);
-                    // NEX-320: the stored PR of a landing is looked up by
-                    // its number, never by a scan.
+                    for (people, n) in [(per_row, 7), (per_person, 5)] {
+                        let of_people = plan(&read::landed_counts_sql(&base, &people), n);
+                        // NEX-320: the stored PR of a landing is looked up
+                        // by its number, never by a scan.
+                        assert!(
+                            of_people.iter().any(|l| l.starts_with("SEARCH q USING"))
+                                && of_people.iter().any(|l| l.contains("runs_failed"))
+                                && !of_people.iter().any(|l| l.starts_with("SCAN q"))
+                                // Apart, so each row asks the people once.
+                                && of_people.iter().any(|l| l.starts_with("CO-ROUTINE")),
+                            "{of_people:?}"
+                        );
+                        let held = plan(&read::landed_held_sql(&people), n);
+                        assert!(
+                            held.iter()
+                                .any(|l| l.contains("landed_mapped_seq (mapped_seq>?)")),
+                            "{held:?}"
+                        );
+                    }
+                    // #757: the people of the window and of the marks,
+                    // with no scan of every landing.
+                    let who = plan(&read::landed_who_sql([true; 3]), 4);
                     assert!(
-                        of_people.iter().any(|l| l.starts_with("SEARCH q USING"))
-                            && of_people.iter().any(|l| l.contains("runs_failed"))
-                            && !of_people.iter().any(|l| l.starts_with("SCAN q"))
-                            // Apart, so each row asks the people once.
-                            && of_people.iter().any(|l| l.starts_with("CO-ROUTINE")),
-                        "{of_people:?}"
-                    );
-                    let held = plan(&read::landed_held_sql(&people), 7);
-                    assert!(
-                        held.iter()
-                            .any(|l| l.contains("landed_mapped_seq (mapped_seq>?)")),
-                        "{held:?}"
+                        who.iter()
+                            .any(|l| l.contains("landed_mapped_seq (mapped_seq>?)"))
+                            && who.iter().any(|l| l.starts_with("SEARCH q USING"))
+                            && !who
+                                .iter()
+                                .any(|l| ["SCAN c", "SCAN e", "SCAN q"].contains(&l.as_str())),
+                        "{who:?}"
                     );
                     Ok((
                         plan(&read::landed_counts_sql(&base, "1"), 4),

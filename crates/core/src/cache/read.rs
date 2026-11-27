@@ -996,7 +996,9 @@ const PR_PEOPLE: PeopleColumns<'static> = PeopleColumns {
 /// The people terms of the TUI's scope that apply in a view (NEX-320), as
 /// one SQL condition that is never NULL: `Scope::holds_who`, where the
 /// counts are. Each value goes into `args`, as parameter `base` and on.
-/// `None`: no term decides there.
+/// `None`: no term decides there. Search asks it of each matched row,
+/// and Activity and Landed with few login terms; with more, they decide
+/// once per person (`people_in`, #757). A test holds the two rules equal.
 fn people_sql(
     scope: Option<&crate::scope::Scope>,
     people: crate::scope::People,
@@ -1036,6 +1038,100 @@ fn people_sql(
         }
     }
     (!all.is_empty()).then(|| format!("({})", all.join(" AND ")))
+}
+
+/// Who a row of a view is, as one text: the JSON list of the fields in
+/// `fields` (author, actor, kind; `null` when not known). SQLite writes
+/// it, in the read of the people and in the statements, so the two
+/// match.
+fn who_key(columns: &PeopleColumns<'_>, fields: [bool; 3]) -> String {
+    let all = [columns.author, columns.actor, columns.kind];
+    let used: Vec<&str> = (all.iter().zip(fields))
+        .filter_map(|(c, used)| used.then_some(*c))
+        .collect();
+    format!("json_array({})", used.join(", "))
+}
+
+/// A read of the people a view's statements can see, by the fields the
+/// terms ask: `feed_who_sql`, `landed_who_sql`.
+type WhoRead = fn([bool; 3]) -> String;
+
+/// The people terms of the TUI's scope that apply in a view (NEX-320), as
+/// a condition that is never NULL from parameter `n` on, and its values.
+/// "1" and no values: no term decides there, or every row passes.
+///
+/// With fewer than `list_from` login terms, each row asks each term in
+/// SQL (`people_sql`). With more, that costs about 1 ms per term for
+/// 10,000 rows (#757), so the rule decides once per person the rows
+/// name: `read` (given the fields the terms ask) lists the `who_key` of
+/// every row a statement of the view can see, with `values`;
+/// `Scope::holds_who` decides each in Rust; and the condition holds for
+/// the keys that pass, a JSON list in parameter `n`. The read costs
+/// about as much as one count of the rows, so few terms do not gain.
+/// One text, not a row value: SQLite looks a row value up in a list
+/// slowly outside WHERE (48 ms for 10,000 rows, not 3), and the counts
+/// ask it in a column.
+fn people_in(
+    tx: &Connection,
+    scope: Option<&crate::scope::Scope>,
+    (people, columns): (crate::scope::People, &PeopleColumns<'_>),
+    (read, values): (WhoRead, &[rusqlite::types::Value]),
+    (n, list_from): (usize, usize),
+) -> Result<(String, Vec<String>)> {
+    use crate::scope::Person;
+    let all = || ("1".to_owned(), Vec::new());
+    let Some(scope) = scope else {
+        return Ok(all());
+    };
+    let (mut fields, mut logins) = ([false; 3], 0);
+    for group in scope.people(people) {
+        let i = match group.person {
+            Person::Author => 0,
+            Person::Actor => 1,
+            Person::Kind => 2,
+        };
+        fields[i] = true;
+        if group.person != Person::Kind {
+            logins += group.shows.len() + group.hides.len();
+        }
+    }
+    if logins < list_from {
+        let mut args = Vec::new();
+        let sql = people_sql(Some(scope), people, columns, n, &mut args);
+        return Ok(sql.map_or_else(all, |sql| (sql, args)));
+    }
+    let fail = |e| Error::cache("read the people", e);
+    let mut stmt = tx.prepare_cached(&read(fields)).map_err(fail)?;
+    let keys: Vec<String> = stmt
+        .query_map(rusqlite::params_from_iter(values), |r| r.get(0))
+        .map_err(fail)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(fail)?;
+    let mut pass = Vec::new();
+    for key in &keys {
+        let found: Vec<Option<String>> =
+            serde_json::from_str(key).map_err(|_| corrupt("a person", key))?;
+        let mut found = found.into_iter();
+        let mut next = |used: bool| if used { found.next().flatten() } else { None };
+        let (author, actor, kind) = (next(fields[0]), next(fields[1]), next(fields[2]));
+        let who = crate::scope::Who {
+            author: author.as_deref(),
+            actor: actor.as_deref(),
+            kind: stored_kind(kind.as_deref())?,
+        };
+        if scope.holds_who(people, who) {
+            pass.push(key);
+        }
+    }
+    if pass.len() == keys.len() {
+        return Ok(all());
+    }
+    let list = serde_json::to_string(&pass).map_err(|e| Error::Internal(e.to_string()))?;
+    let key = who_key(columns, fields);
+    Ok((
+        format!("({key} IN (SELECT value FROM json_each(?{n})))"),
+        vec![list],
+    ))
 }
 
 /// The synced repos of a world, for `ci::branches`.
@@ -3289,13 +3385,41 @@ const FEED_WANTED: &str = "(CASE WHEN json_array_length(?5) = 0
       THEN e.kind NOT IN (SELECT value FROM json_each(?6))
       ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
 
+/// The `who_key` of `fields` of each event a statement of the feed can
+/// see (#757), with the feed's values: from ?1 on (the rows, counts, `hid`; the heatmap's
+/// start goes in ?1), and after the lowest mark in ?8 (`held`), of the
+/// world in ?9.
+pub(super) fn feed_who_sql(fields: [bool; 3]) -> String {
+    let who = who_key(&EVENT_PEOPLE, fields);
+    format!(
+        "SELECT {who} FROM events e
+         WHERE e.occurred_at_ms >= ?1 AND e.repo_db_id IN (SELECT value FROM json_each(?9))
+         UNION
+         SELECT {who} FROM events e INDEXED BY events_seq
+         WHERE e.seq > (SELECT min(value) FROM json_each(?8))
+           AND e.repo_db_id IN (SELECT value FROM json_each(?9))"
+    )
+}
+
+/// From this many login terms on, the feed decides its people once per
+/// person (`people_in`, #757). 10,000 events, best of 300 runs, the
+/// count, rows and heatmap together: 2 terms 15.1 ms per row against
+/// 16.5 ms per person, 3 terms 19.5 against 18.7, 12 terms 42.7 against
+/// 20.1.
+pub(super) const FEED_LIST_FROM: usize = 3;
+
 /// The people of the TUI's scope in a statement of the feed (NEX-320): a
 /// condition from parameter 10 on, "1" without one, and its values.
-pub(super) fn feed_people(scope: Option<&crate::scope::Scope>) -> (String, Vec<String>) {
-    let mut args = Vec::new();
-    let people = crate::scope::People::EVENTS;
-    let sql = people_sql(scope, people, &EVENT_PEOPLE, 10, &mut args);
-    (sql.unwrap_or_else(|| "1".to_owned()), args)
+/// `values`: the feed's nine, ?1 the start of every statement;
+/// `list_from`: `FEED_LIST_FROM`.
+pub(super) fn feed_people(
+    tx: &Connection,
+    scope: Option<&crate::scope::Scope>,
+    values: &[rusqlite::types::Value],
+    list_from: usize,
+) -> Result<(String, Vec<String>)> {
+    let people = (crate::scope::People::EVENTS, &EVENT_PEOPLE);
+    people_in(tx, scope, people, (feed_who_sql, values), (10, list_from))
 }
 
 /// The feed's rows, newest first, at most ?4. `people`: `feed_people`.
@@ -3411,24 +3535,39 @@ pub(super) fn event_feed(
         .collect::<Result<_>>()?;
     let world_json = json(&world_ids)?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let (people, people_args) = feed_people(w.people.as_deref());
+    let marks = (!w.marks.is_empty()).then(|| json(&w.marks)).transpose()?;
     // The statements share their numbers: ?1 to ?9, then the people's.
+    let feed_values =
+        |since: Option<i64>, limit: i64, after: Option<i64>, marks: &Option<String>| {
+            use rusqlite::types::Value;
+            let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
+            let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
+            vec![
+                int(since),
+                text(&f.repo),
+                text(&f.actor),
+                Value::Integer(limit),
+                Value::Text(kinds.clone()),
+                Value::Text(hidden.clone()),
+                int(after),
+                text(marks),
+                Value::Text(world_json.clone()),
+            ]
+        };
+    // The people read every row from the earlier of the window and the
+    // heatmap on, and after the marks.
+    let heat_ms = heat_first_hour(w.now_ms) * crate::landed::HOUR_MS;
+    let first_ms = w.since_ms.map_or(heat_ms, |s| s.min(heat_ms));
+    let who = feed_values(Some(first_ms), limit_i, None, &marks);
+    let (people, people_args) = feed_people(&tx, w.people.as_deref(), &who, FEED_LIST_FROM)?;
     let values = |since: Option<i64>, limit: i64, after: Option<i64>, marks: &Option<String>| {
-        use rusqlite::types::Value;
-        let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
-        let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
-        let mut out = vec![
-            int(since),
-            text(&f.repo),
-            text(&f.actor),
-            Value::Integer(limit),
-            Value::Text(kinds.clone()),
-            Value::Text(hidden.clone()),
-            int(after),
-            text(marks),
-            Value::Text(world_json.clone()),
-        ];
-        out.extend(people_args.iter().cloned().map(Value::Text));
+        let mut out = feed_values(since, limit, after, marks);
+        out.extend(
+            people_args
+                .iter()
+                .cloned()
+                .map(rusqlite::types::Value::Text),
+        );
         rusqlite::params_from_iter(out)
     };
     let mut stmt = tx
@@ -3496,7 +3635,6 @@ pub(super) fn event_feed(
     event_sizes(&tx, &mut out)?;
     event_titles_and_merges(&tx, &mut out)?;
     event_default_branch(&tx, &mut out)?;
-    let marks = (!w.marks.is_empty()).then(|| json(&w.marks)).transpose()?;
     let (all, total, new_count, out_of_scope): (i64, i64, i64, i64) = tx
         .query_row(
             &feed_counts_sql(&people),
@@ -3595,6 +3733,22 @@ pub(super) fn event_feed(
     })
 }
 
+/// The feed's rows per hour from ?1 on, for the heatmap (`event_heat`).
+pub(super) fn feed_heat_sql(people: &str) -> String {
+    use crate::landed::HOUR_MS;
+    format!(
+        "SELECT e.occurred_at_ms / {HOUR_MS}, count(*)
+         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE {FEED_FILTER} AND {FEED_WANTED} AND {people}
+         GROUP BY 1"
+    )
+}
+
+/// The first hour of the heatmap at `now_ms`: `HEAT_DAYS` back.
+fn heat_first_hour(now_ms: i64) -> i64 {
+    now_ms.div_euclid(crate::landed::HOUR_MS) - crate::events::HEAT_DAYS * 24 + 1
+}
+
 /// The heatmap's hours (NEX-263): the feed's events per hour over the
 /// last `HEAT_DAYS`, by its filter (`FEED_FILTER`, `FEED_WANTED`) with
 /// its own window and no insertion cursor, over the repos synced now
@@ -3614,16 +3768,11 @@ fn event_heat<P: rusqlite::Params>(
 ) -> Result<crate::events::Heat> {
     use crate::landed::HOUR_MS;
     let last = now_ms.div_euclid(HOUR_MS);
-    let first = last - crate::events::HEAT_DAYS * 24 + 1;
+    let first = heat_first_hour(now_ms);
     let since_ms = first * HOUR_MS;
     let mut counts = vec![0u32; usize::try_from(last - first + 1).unwrap_or(0)];
     let mut stmt = conn
-        .prepare_cached(&format!(
-            "SELECT e.occurred_at_ms / {HOUR_MS}, count(*)
-             FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-             WHERE {FEED_FILTER} AND {FEED_WANTED} AND {people}
-             GROUP BY 1"
-        ))
+        .prepare_cached(&feed_heat_sql(people))
         .map_err(|e| Error::cache("prepare event heat", e))?;
     let found = stmt
         .query_map(values(since_ms), |r| {
@@ -8416,13 +8565,46 @@ pub(super) fn landed_scope(after: Option<i64>) -> String {
     )
 }
 
+/// The `who_key` of `fields` of each landing a landed read can see
+/// (#757): of the repos
+/// in ?1, the one ?2 names if any, from ?3 on (`landed_scope`), and
+/// mapped after the lowest mark in ?4 (`held`), whenever they landed.
+pub(super) fn landed_who_sql(fields: [bool; 3]) -> String {
+    let rows = "FROM landed_commits c
+         JOIN events e ON e.event_key = c.event_key
+         JOIN repos r ON r.repo_db_id = c.repo_db_id";
+    let who = format!("SELECT {}", who_key(&LANDED_PEOPLE, fields));
+    format!(
+        "{who} {rows} WHERE {}
+         UNION
+         {who} FROM landed_commits c INDEXED BY landed_mapped_seq
+         JOIN events e ON e.event_key = c.event_key
+         JOIN repos r ON r.repo_db_id = c.repo_db_id
+         WHERE {AFTER_LANDED_MARK}
+           AND c.repo_db_id IN (SELECT value FROM json_each(?1))
+           AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
+        landed_scope(None)
+    )
+}
+
+/// From this many login terms on, landed decides its people once per
+/// person (`people_in`, #757). 10,000 landings, best of 300 runs, the
+/// read of the people and `Reach`: 12 terms 14.3 ms per row against
+/// 16.6 ms per person, 16 terms 15.9 against 16.4, 24 terms 20.2
+/// against 16.3. The rows, `hid` and `held` gain too.
+pub(super) const LANDED_LIST_FROM: usize = 16;
+
 /// The people of the TUI's scope in a landed read (NEX-320): a condition
-/// from parameter 5 on, "1" without one, and its values.
-pub(super) fn landed_people(scope: Option<&crate::scope::Scope>) -> (String, Vec<String>) {
-    let mut args = Vec::new();
-    let people = crate::scope::People::LANDED;
-    let sql = people_sql(scope, people, &LANDED_PEOPLE, 5, &mut args);
-    (sql.unwrap_or_else(|| "1".to_owned()), args)
+/// from parameter 5 on, "1" without one, and its values. `values`: ?1 to
+/// ?4 of `landed_who_sql`; `list_from`: `LANDED_LIST_FROM`.
+pub(super) fn landed_people(
+    tx: &Connection,
+    scope: Option<&crate::scope::Scope>,
+    values: &[rusqlite::types::Value],
+    list_from: usize,
+) -> Result<(String, Vec<String>)> {
+    let people = (crate::scope::People::LANDED, &LANDED_PEOPLE);
+    people_in(tx, scope, people, (landed_who_sql, values), (5, list_from))
 }
 
 /// Landed commits and the failed ones (`failed_ci`, NEX-266) by hour,
@@ -8516,9 +8698,30 @@ pub(super) fn landed_feed(
         serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
     let base = landed_scope(w.after);
+    let marks = (!w.marks.is_empty())
+        .then(|| serde_json::to_string(&w.marks))
+        .transpose()
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    let null = rusqlite::types::Value::Null;
+    let marks_value = marks.map_or(null.clone(), rusqlite::types::Value::Text);
+    let repo = f
+        .repo
+        .clone()
+        .map_or(null.clone(), rusqlite::types::Value::Text);
     // The scope's people (NEX-320) choose the rows and every count of
     // them; a branch, its releases and its checks follow the repos alone.
-    let (people, people_args) = landed_people(w.people.as_deref());
+    let who = |since_ms: i64| {
+        use rusqlite::types::Value;
+        let since = Value::Integer(since_ms);
+        [
+            Value::Text(world_json.clone()),
+            repo.clone(),
+            since,
+            marks_value.clone(),
+        ]
+    };
+    let (people, people_args) =
+        landed_people(&tx, w.people.as_deref(), &who(since_ms), LANDED_LIST_FROM)?;
     let scope = format!("{base} AND {people}");
     let scope = scope.as_str();
     // The numbers are shared: ?1 to ?3, ?4 as each statement says, then
@@ -8528,7 +8731,7 @@ pub(super) fn landed_feed(
         use rusqlite::types::Value;
         let mut out = vec![
             Value::Text(world_json.clone()),
-            f.repo.clone().map_or(Value::Null, Value::Text),
+            repo.clone(),
             Value::Integer(since_ms),
             fourth,
         ];
@@ -8538,7 +8741,6 @@ pub(super) fn landed_feed(
         out.extend(people_args.iter().cloned().map(Value::Text));
         out
     };
-    let null = rusqlite::types::Value::Null;
     // The window's facts read every run of the chains in scope, and the
     // rows' red streaks read them too: read them once (NEX-378).
     let in_scope = facts
@@ -8571,13 +8773,8 @@ pub(super) fn landed_feed(
             .get(&r.repo_db_id)
             .is_some_and(|m| r.mapped_seq > *m);
     }
-    let marks = (!w.marks.is_empty())
-        .then(|| serde_json::to_string(&w.marks))
-        .transpose()
-        .map_err(|e| Error::Internal(e.to_string()))?;
     // Landed commits and the failed ones (NEX-266) by hour, in one pass: the
     // totals are their sums, and the view's bar is the hours (NEX-262).
-    let marks_value = marks.map_or(null.clone(), rusqlite::types::Value::Text);
     let counted = || -> Result<WindowCounts> {
         let mut out = WindowCounts::default();
         let mut stmt = tx
@@ -8654,7 +8851,7 @@ pub(super) fn landed_feed(
     } else {
         tx.query_row(
             &landed_held_sql(&people),
-            rusqlite::params_from_iter(values(4, marks_value)),
+            rusqlite::params_from_iter(values(4, marks_value.clone())),
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read held landed marks", e))?
@@ -8812,6 +9009,14 @@ pub(super) fn landed_feed(
     };
     // An empty window says when the last landing was (NEX-340).
     let last_landed_ms: Option<i64> = if total == 0 {
+        // Whenever it landed: the people of every landing.
+        let (people, args) =
+            landed_people(&tx, w.people.as_deref(), &who(i64::MIN), LANDED_LIST_FROM)?;
+        let mut values = who(i64::MIN).to_vec();
+        if args.is_empty() {
+            values.truncate(2);
+        }
+        values.extend(args.into_iter().map(rusqlite::types::Value::Text));
         tx.query_row(
             &format!(
                 "SELECT max(e.occurred_at_ms) FROM landed_commits c
@@ -8821,7 +9026,7 @@ pub(super) fn landed_feed(
                    AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
                    AND {people}"
             ),
-            rusqlite::params_from_iter(values(2, null)),
+            rusqlite::params_from_iter(values),
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read the last landing", e))?
