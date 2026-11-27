@@ -1638,7 +1638,7 @@ impl App {
                 let since = jiff::Timestamp::from_millisecond(*from_ms).map_or_else(
                     |_| "a time not known".to_owned(),
                     |t| {
-                        t.to_zoned(self.tz.clone())
+                        t.to_zoned_datetime(self.tz.clone())
                             .strftime("%-d %b %Y")
                             .to_string()
                     },

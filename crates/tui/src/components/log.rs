@@ -523,7 +523,11 @@ impl LogView {
     fn local_time(&self, time: &str) -> String {
         time.parse::<Timestamp>().map_or_else(
             |_| "--:--:--".into(),
-            |t| t.to_zoned(self.tz.clone()).strftime("%H:%M:%S").to_string(),
+            |t| {
+                t.to_zoned_datetime(self.tz.clone())
+                    .strftime("%H:%M:%S")
+                    .to_string()
+            },
         )
     }
 

@@ -1560,6 +1560,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Update jiff, the time library, to 1.0.1 (#810). Local times, days and
+  dates show as before: a comparison of 112 million times in 22 time
+  zones found no difference. On Windows the bundled time-zone rules
+  move from IANA 2026c to 2026f.
 - Large reads of the cache are faster (#722): the reader keeps a 16 MB page
   cache, not SQLite's 2 MB. Activity, CI board and completion reads of a
   48 MB cache took 4 to 17 % less time; ngt uses up to 16 MB more memory.

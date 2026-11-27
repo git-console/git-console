@@ -31,10 +31,10 @@ pub fn when(ms: i64, now_ms: i64, tz: &TimeZone) -> String {
     )
 }
 
-fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
+fn local(ms: i64, tz: &TimeZone) -> Option<jiff::ZonedDateTime> {
     jiff::Timestamp::from_millisecond(ms)
         .ok()
-        .map(|t| t.to_zoned(tz.clone()))
+        .map(|t| t.to_zoned_datetime(tz.clone()))
 }
 
 /// A view's header lines, each wrapped inside the view (coverage and

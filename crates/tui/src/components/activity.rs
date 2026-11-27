@@ -503,10 +503,10 @@ pub(crate) fn reading(h: &ngt_core::events::History, now_ms: i64) -> String {
     text
 }
 
-fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
+fn local(ms: i64, tz: &TimeZone) -> Option<jiff::ZonedDateTime> {
     Timestamp::from_millisecond(ms)
         .ok()
-        .map(|t| t.to_zoned(tz.clone()))
+        .map(|t| t.to_zoned_datetime(tz.clone()))
 }
 
 impl ActivityView {
