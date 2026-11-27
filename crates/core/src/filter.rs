@@ -1306,6 +1306,66 @@ impl Fields for crate::next::NextRow {
     }
 }
 
+/// What is followed (NEX-438): `is:off` and `is:arrived` are the Following
+/// tab's groups; `is:unknown` finds the rows on neither side of them.
+const FOLLOWED_FIELDS: &[Field] = &[
+    text("author"),
+    values("author-kind", AUTHOR_KIND),
+    text("repo"),
+    text("org"),
+    values("is", &["off", "arrived", "unknown", "bot"]),
+];
+
+impl Fields for crate::followed::FollowedRow {
+    const FIELDS: &'static [Field] = FOLLOWED_FIELDS;
+    const AT: &'static str = "author";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.repo.as_str().into()),
+            "org" => out.extend(owner(&self.repo).map(Cow::Borrowed)),
+            "author" => out.extend(self.who().author.map(Cow::Borrowed)),
+            _ => {}
+        }
+    }
+
+    /// An issue's fix too: its row names it.
+    fn plain(&self, n: &Needle) -> bool {
+        self.title().is_some_and(|t| n.has(t))
+            || n.has(&self.repo)
+            || n.has(&format!("#{}", self.number()))
+            || (self.fix_pr()).is_some_and(|p| n.has(&format!("#{}", p.number)))
+            || self.text("author", n) == Some(true)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        match field {
+            // Not in the cache, or GitHub gave no account.
+            "author" => self.who().author.map(|a| n.has(a)),
+            "repo" => Some(repo_is(&self.repo, n)),
+            "org" => Some(org_is(&self.repo, n)),
+            _ => None,
+        }
+    }
+
+    fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
+        match (field, value) {
+            ("author-kind", v) => kind_is(v, self.who().kind),
+            ("is", "bot") => kind_is("bot", self.who().kind),
+            // Where it stands can be not known, and no guess is made.
+            ("is", "off") if self.off() => Some(true),
+            ("is", "arrived") if self.off() => Some(false),
+            ("is", "arrived") if self.ended() => Some(true),
+            ("is", "off" | "arrived") if self.not_known() => None,
+            ("is", "off" | "arrived") => Some(false),
+            // Every row whose track is not known, as the tab's `?` count
+            // (review of #827): one that ended is arrived too.
+            ("is", "unknown") => Some(self.not_known()),
+            _ => None,
+        }
+    }
+}
+
 /// One item of the `:ci` board (NEX-159).
 #[derive(Debug, Clone, Copy)]
 pub enum BoardItem<'a> {
@@ -3091,6 +3151,77 @@ mod tests {
         assert_eq!(ids("-is:bot"), [1], "unknown kinds on no side");
         assert_eq!(ids("author-kind:user"), [1]);
         assert_eq!(ids("author-kind:bot|user"), [1, 4]);
+    }
+
+    /// NEX-438: `is:off` and `is:arrived` are the Following tab's groups.
+    /// A row whose standing is not known, and an author not known, are on
+    /// neither side; an end stays an end. `is:unknown` finds every row
+    /// whose track is not known, an ended one too. A plain term also finds
+    /// an issue's fix by its number.
+    #[test]
+    fn followed_rows_filter_by_where_they_stand() {
+        use crate::followed::{FollowedRow, What};
+        use crate::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+        let row = |n: u64, author: &str, at: Option<(Stage, Track)>| {
+            let mut p = pr("org/api", n, "Split it", author, &[]);
+            p.author_kind = AuthorKind::User;
+            FollowedRow {
+                what: What::Pr(p.id.clone(), Some(Box::new(p))),
+                repo: "org/api".into(),
+                follow: Follow::Auto,
+                standing: at.map(|(stage, track)| Standing {
+                    stage,
+                    track,
+                    ci: MainCi::Passed,
+                    since_ms: None,
+                    as_of_ms: None,
+                    old_ms: None,
+                    release: None,
+                }),
+            }
+        };
+        let red = || Track::Off(Off::MainRedSince);
+        let hidden = || Track::Unknown(Unknown::Hidden);
+        let mut rows = vec![
+            row(1, "lena", Some((Stage::Unreleased, red()))),
+            row(2, "ana", Some((Stage::Review, Track::On))),
+            row(3, "ana", Some((Stage::Review, hidden()))),
+            row(4, "ana", Some((Stage::Released, Track::On))),
+            // An end stays an end, its track not known (#821: whether a
+            // commit reverted it later); off track it is not arrived.
+            row(
+                5,
+                "ana",
+                Some((Stage::Released, Track::Unknown(Unknown::RevertNotKnown))),
+            ),
+            row(6, "ana", Some((Stage::Released, red()))),
+            row(7, "ana", None),
+        ];
+        // Not in the cache: no author, no title.
+        rows[6].what = What::Pr(pr("org/api", 7, "", "", &[]).id, None);
+        rows[6].repo = "org/web".into();
+        let ids = |line: &str| query(&rows, line, FollowedRow::number);
+        assert_eq!(ids("is:off"), [1, 6]);
+        assert_eq!(ids("-is:off"), [2, 4], "not known: on neither side");
+        assert_eq!(ids("is:arrived"), [4, 5]);
+        assert_eq!(ids("-is:arrived"), [1, 2, 6]);
+        assert_eq!(ids("-is:off -is:arrived"), [2], "on the way");
+        assert_eq!(ids("is:unknown"), [3, 5, 7], "the track not known");
+        assert_eq!(ids("is:arrived is:unknown"), [5], "ended, track not known");
+        assert_eq!(ids("is:off is:unknown"), [] as [u64; 0]);
+        assert_eq!(ids("-is:unknown"), [1, 2, 4, 6]);
+        assert_eq!(ids("-is:off -is:arrived -is:unknown"), [2]);
+        assert_eq!(ids("@lena"), [1]);
+        assert_eq!(ids("-author:lena"), [2, 3, 4, 5, 6], "7 has no author");
+        assert_eq!(ids("author-kind:user"), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(ids("repo:org/web"), [7]);
+        assert_eq!(ids("split"), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(ids("#7"), [7]);
+        let facets = Facets::for_rows(&rows, NOW);
+        let is: Vec<_> = facets.field("is").to_vec();
+        let want = [("off", 2), ("arrived", 2), ("unknown", 3)];
+        assert_eq!(is, want.map(|(v, n)| (v.to_owned(), n)));
+        assert_eq!(facets.field("author")[0], ("ana".to_owned(), 5));
     }
 
     /// #676: `is:unreviewed` keeps a PR no person reviewed, and a change

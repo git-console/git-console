@@ -144,6 +144,12 @@ impl FollowedRow {
         }
     }
 
+    /// It went off track: a fact says so. What is not known is not off.
+    pub fn off(&self) -> bool {
+        use crate::standing::Track;
+        (self.standing.as_ref()).is_some_and(|s| matches!(s.track, Track::Off(_)))
+    }
+
     /// Where it stands is not known. An issue that no PR closes is no such
     /// one: its own state says where it stands.
     pub fn not_known(&self) -> bool {

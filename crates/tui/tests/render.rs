@@ -54255,7 +54255,7 @@ mod following_tab {
         )));
         let mut h = on("#4812 ");
         let before = h.screen(200, 50);
-        for key in ['/', 'f', 'z', 'l', 'h', 'i', 'n', 'x', '*'] {
+        for key in ['z', 'l', 'h', 'i', 'n', 'x', '*'] {
             h.press(KeyCode::Char(key));
             assert_eq!(commands_of(&mut h), [], "{key}");
             assert_eq!(h.screen(200, 50), before, "{key}");
@@ -54347,6 +54347,24 @@ mod following_tab {
         let screen = h.screen(120, 34);
         assert!(screen.contains("1 in, 6 outside"), "{screen}");
         h.press(KeyCode::Esc);
+        // Of the rows that its filter passes; a repo that the filter asks
+        // for by its whole name shows under any scope.
+        for (filter, says) in [("is:off", "2 shown"), ("repo:org/infra", "1 shown")] {
+            h.press(KeyCode::Char('/'));
+            type_text(&mut h, filter);
+            h.press(KeyCode::Enter);
+            h.press(KeyCode::Char('S'));
+            let screen = h.screen(120, 34);
+            assert!(screen.contains(says), "{filter}: {screen}");
+            if filter.starts_with("repo:") {
+                type_text(&mut h, "org/web-app");
+                let screen = h.screen(120, 34);
+                assert!(screen.contains("1 in, 0 outside"), "{screen}");
+            }
+            // The picker, then the filter.
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Esc);
+        }
         let before = h.screen(120, 34);
         h.press(KeyCode::Char('1'));
         h.press(KeyCode::Char('/'));
@@ -54357,6 +54375,267 @@ mod following_tab {
         // Its Esc is the app's: back.
         h.press(KeyCode::Esc);
         assert_eq!(h.app.view_name(), "PR list");
+    }
+
+    /// Review of #827: `is:unknown` finds as many rows as the
+    /// track fact's `?` says, also those that ended with their track not
+    /// known (#821: a revert not known); they stay in `is:arrived`.
+    #[test]
+    fn is_unknown_finds_what_the_track_counts() {
+        // #821: ended, and whether a commit reverted it later is not known.
+        let revert = || Track::Unknown(Unknown::RevertNotKnown);
+        let mut rows = rows();
+        rows.push(row(
+            "infra",
+            312,
+            "Pin the runner image",
+            at(Stage::Released, revert(), 90 * MIN),
+        ));
+        rows.push(row(
+            "infra",
+            313,
+            "Drop the old runner",
+            at(Stage::Landed, revert(), 80 * MIN),
+        ));
+        let all = rows.len();
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut h, rows, Some(NOW - 3 * MIN));
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let _ = commands_of(&mut h);
+        let fact = |h: &Harness, head: &str| {
+            let screen = h.screen(200, 50);
+            let line = screen.lines().find_map(|l| {
+                let at = l.find(head)?;
+                Some(l[at + head.len()..].split("  ").next()?.trim().to_owned())
+            });
+            line.unwrap_or_else(|| panic!("no `{head}` in\n{screen}"))
+        };
+        let track = fact(&h, "track    ");
+        let unknown: usize = track
+            .split(", ")
+            .find_map(|p| p.strip_suffix(" ?")?.parse().ok())
+            .unwrap_or_else(|| panic!("no `?` in `{track}`"));
+        for (filter, want) in [("is:unknown", unknown), ("is:arrived is:unknown", 2)] {
+            h.press(KeyCode::Char('/'));
+            type_text(&mut h, filter);
+            h.press(KeyCode::Enter);
+            assert_eq!(
+                fact(&h, "showing  "),
+                format!("{want} of {all} followed"),
+                "{filter}; track {track}"
+            );
+            let screen = h.screen(200, 50);
+            assert!(
+                screen.contains("#312") && screen.contains("#313"),
+                "{filter}"
+            );
+            h.press(KeyCode::Esc);
+        }
+    }
+
+    fn filtered(icons: IconSet, filter: &str) -> Harness {
+        let mut h = shown(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, filter);
+        h
+    }
+
+    #[test]
+    fn following_filtered_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode, "is:off").screen(80, 24));
+    }
+
+    #[test]
+    fn following_filtered_200x50() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode, "is:off").screen(200, 50));
+    }
+
+    #[test]
+    fn following_filtered_ascii_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Ascii, "is:off").screen(80, 24));
+    }
+
+    #[test]
+    fn following_facets_80x24() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// `/` narrows the tab, counts what it hides and moves no column; the
+    /// tab's number stays what is followed. Esc clears it, the next Esc
+    /// goes back. The queue's filter is another one.
+    #[test]
+    fn the_tab_filters_its_rows() {
+        let mut h = filtered(IconSet::Unicode, "is:off");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("2 of 7"), "{screen}");
+        assert!(screen.contains("showing  2 of 7 followed"), "{screen}");
+        assert!(screen.contains("filter   is:off"), "{screen}");
+        assert!(screen.contains("3 Following 7"), "{screen}");
+        assert!(!screen.contains("ON THE WAY"), "{screen}");
+        assert!(cursor(&h).contains("#9921"), "{screen}");
+        let heads = |s: &str| {
+            let line = s.lines().find(|l| l.contains("SINCE"));
+            let line = line.unwrap_or_else(|| panic!("{s}"));
+            line.split('│').next().unwrap_or_default().to_owned()
+        };
+        let all = shown(IconSet::Unicode).screen(200, 50);
+        assert_eq!(heads(&screen), heads(&all), "no column moves");
+        // A new read keeps it.
+        send(&mut h);
+        assert_eq!(h.screen(200, 50), screen);
+        // The queue has its own.
+        h.press(KeyCode::Char('1'));
+        let queue = h.screen(200, 50);
+        assert!(!queue.contains("is:off"), "{queue}");
+        h.press(KeyCode::Char('3'));
+        assert!(h.screen(200, 50).contains("filter   is:off"));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("showing  7 followed"), "{screen}");
+        assert!(screen.contains("filter   none"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "PR list");
+    }
+
+    /// No row passes: the tab says so, and Esc shows the rows again. The
+    /// arrows move while `/` has the keys; a paste goes to it.
+    #[test]
+    fn a_filter_with_no_match_says_so() {
+        let mut h = filtered(IconSet::Unicode, "nothing");
+        let screen = h.screen(120, 35);
+        assert!(
+            screen.contains("No followed change matches /nothing"),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        assert!(h.screen(120, 35).contains("#9921"));
+        // The first match, not the place of the row that went.
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("is:off");
+        assert!(cursor(&h).contains("#9921"), "{}", cursor(&h));
+        h.press(KeyCode::Esc);
+        // An issue's fix, by its number.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "#4829");
+        assert!(cursor(&h).contains("#802"), "{}", cursor(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('/'));
+        h.press(KeyCode::Down);
+        assert!(cursor(&h).contains("#1204"), "{}", cursor(&h));
+        h.app.handle_paste("author:lena #311");
+        assert!(cursor(&h).contains("#311"), "{}", cursor(&h));
+    }
+
+    /// `f` offers the values of the rows that show, and Enter writes the
+    /// word into `/`; a new read counts again while it is open.
+    #[test]
+    fn f_writes_into_the_tabs_filter() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        type_text(&mut h, "arrived");
+        let screen = h.screen(120, 35);
+        assert!(screen.contains("arrived"), "{screen}");
+        sent(&mut h, rows()[..6].to_vec(), Some(NOW));
+        let screen = h.screen(120, 35);
+        assert!(
+            screen.contains("Nothing to filter by."),
+            "read again: {screen}"
+        );
+        send(&mut h);
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("filter   is:arrived"), "{screen}");
+        assert!(cursor(&h).contains("#311"), "{screen}");
+        assert!(screen.contains("1 of 7"), "{screen}");
+    }
+
+    /// A repo outside the scope, asked for by its whole name, shows; `F`
+    /// on a change that the filter hides clears the filter.
+    #[test]
+    fn a_filter_can_ask_outside_the_scope_and_never_hides_what_f_asks() {
+        let s = ngt_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::Scope(ngt_core::scope::Active::On(
+            std::sync::Arc::new(s),
+        )));
+        assert!(!h.screen(200, 50).contains("billing#1204"));
+        // Of what it hides, what the filter passes.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "is:off");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("1 more followed (1 off track) outside scope"),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:org/billing");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("billing#1204"), "{screen}");
+        assert!(screen.contains("outside scope"), "{screen}");
+        assert!(!screen.contains("more followed"), "{screen}");
+
+        let mut h = filtered(IconSet::Unicode, "is:arrived");
+        h.press(KeyCode::Enter);
+        assert!(cursor(&h).contains("#311"));
+        // The list's cursor is on #4812.
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.view_name(), "PR list");
+        h.press(KeyCode::Char('F'));
+        assert!(cursor(&h).contains("#4812"), "{}", cursor(&h));
+        assert!(h.screen(200, 50).contains("filter   none"));
+    }
+
+    /// #774: while not connected, a filter keeps its rows, its count and
+    /// its row, under the app's banner; the cause shows once.
+    #[test]
+    fn the_filter_holds_while_not_connected() {
+        let mut h = filtered(IconSet::Unicode, "is:off");
+        h.press(KeyCode::Enter);
+        h.app.update(&super::not_logged_in());
+        for (w, rows) in [(80, 24), (200, 50)] {
+            let screen = h.screen(w, rows);
+            assert_eq!(screen.matches("gh is not logged in").count(), 1, "{screen}");
+            assert!(screen.contains("#9921"), "{w}: {screen}");
+            assert!(screen.contains("2 of 7"), "{w}: {screen}");
+            assert!(!screen.contains("Reading"), "{w}: {screen}");
+        }
+        // No row passes: the words say what the filter does, not "not read".
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste(" nothing");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 35);
+        assert!(screen.contains("No followed change matches"), "{screen}");
+        assert!(!screen.contains("Not read yet"), "{screen}");
+    }
+
+    /// #774: the tab is there, but nothing followed was read: a filter
+    /// does not claim no match. The tab says that nothing was read, once.
+    #[test]
+    fn a_filter_of_nothing_read_says_not_read() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut h, Vec::new(), None);
+        h.press(KeyCode::Char('F'));
+        h.app.update(&super::not_logged_in());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "is:off");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 35);
+        assert_eq!(
+            screen.matches("Not read yet · r retries").count(),
+            1,
+            "{screen}"
+        );
+        assert!(!screen.contains("matches /"), "{screen}");
+        assert_eq!(screen.matches("gh is not logged in").count(), 1, "{screen}");
     }
 
     /// Not connected, with no account and no Following data: the queue says

@@ -9,9 +9,9 @@ use std::sync::Arc;
 use crossterm::event::KeyCode;
 use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
 use ngt_core::issues::Fix;
-use ngt_core::scope::{Active, People, Who};
+use ngt_core::scope::{Active, People, Scope, Who};
 use ngt_core::session::PrNumber;
-use ngt_core::standing::{Follow, Track};
+use ngt_core::standing::Follow;
 use ngt_proto::{IssueId, PrId};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -19,6 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::columns::{self, Repos};
+use super::filter_line::{self, FilterLine};
 use super::follow::{self, CELLS};
 use super::preview::{self, Below};
 use super::rows::{Gone, Kind, Rows};
@@ -75,8 +76,7 @@ impl Group {
 /// known after it does not undo it. All else that is not known is on the
 /// way, and says that it is not known.
 fn group(row: &FollowedRow) -> Group {
-    let off = |s: &ngt_core::standing::Standing| matches!(s.track, Track::Off(_));
-    if row.standing.as_ref().is_some_and(off) {
+    if row.off() {
         Group::OffTrack
     } else if row.ended() {
         Group::Arrived
@@ -291,8 +291,7 @@ impl Columns {
 
 /// The rows that show, and those that the scope hides. A muted change is
 /// not followed.
-fn held(view: &FollowedView, scope: &Active) -> (Vec<usize>, Vec<usize>) {
-    let scope = scope.scope();
+fn held(view: &FollowedView, scope: Option<&Scope>) -> (Vec<usize>, Vec<usize>) {
     (0..view.rows.len())
         .filter(|&i| view.rows[i].follow != Follow::Muted)
         .partition(|&i| scope.is_none_or(|s| view.rows[i].in_scope(s)))
@@ -335,7 +334,7 @@ pub const NO_AGE: &str = "age not known";
 /// the tab. `None`: no pass has read all of it yet.
 pub fn note(view: &FollowedView, now_ms: i64, scope: &Active) -> Option<String> {
     view.read_at_ms?;
-    let (shown, hidden) = held(view, scope);
+    let (shown, hidden) = held(view, scope.scope());
     let (here, out) = (Counts::of(view, &shown), Counts::of(view, &hidden));
     let mut parts = vec![format!("{} off track", here.off)];
     if here.not_known > 0 {
@@ -353,12 +352,17 @@ pub struct Following {
     view: Arc<FollowedView>,
     /// What the scope narrows the rows to.
     scope: Active,
-    /// The rows that show, and those that the scope hides.
+    /// The `/` filter, and the rows that pass it and the scope.
+    query: Option<FilterLine<FollowedRow>>,
+    passing: Vec<usize>,
+    /// What `/` may show, and what of its matches the scope hides.
     here: Counts,
     outside: Counts,
     age: Option<i64>,
     /// A row shown leads to a PR.
     any_pr: bool,
+    /// The rows that `/` may show.
+    held: Vec<usize>,
     layout: Vec<Place>,
     list: Rows<Key>,
     /// Rows that a read put off track, not chosen since.
@@ -374,17 +378,20 @@ impl Following {
         let mut out = Self {
             view,
             scope: scope.clone(),
+            query: None,
+            passing: Vec::new(),
             here: Counts::default(),
             outside: Counts::default(),
             age: None,
             any_pr: false,
+            held: Vec::new(),
             layout: Vec::new(),
             list: Rows::default(),
             marks: HashSet::new(),
             repos: Repos::default(),
             widest: Cell::new(None),
         };
-        out.rebuild();
+        out.rebuild(Gone::Place);
         out
     }
 
@@ -405,29 +412,43 @@ impl Following {
         }
         self.marks.retain(|k| new.contains(k));
         self.view = view;
-        self.rebuild();
+        self.rebuild(Gone::Place);
     }
 
     pub fn set_scope(&mut self, scope: &Active) {
         self.scope = scope.clone();
-        self.rebuild();
+        self.rebuild(Gone::Place);
     }
 
-    fn rebuild(&mut self) {
+    /// The rows again; `gone` says where the cursor goes when its row
+    /// went. The scope does not hold under a filter that asks for a repo
+    /// outside it (NEX-321).
+    fn rebuild(&mut self, gone: Gone) {
         let rows = &self.view.rows;
-        let (shown, hidden) = held(&self.view, &self.scope);
+        let filter = self.query.as_ref().map(FilterLine::applied);
+        let scope = match filter {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        };
+        // No term reads the clock.
+        let passes = |i: &usize| filter.is_none_or(|f| f.matches(&rows[*i], 0));
+        let (shown, hidden) = held(&self.view, scope);
+        let hidden: Vec<usize> = hidden.into_iter().filter(passes).collect();
         self.here = Counts::of(&self.view, &shown);
         self.outside = Counts::of(&self.view, &hidden);
         self.age = age(&self.view, &shown);
-        self.any_pr = shown.iter().any(|&i| rows[i].pr().is_some());
-        self.layout = layout(rows, &shown);
+        self.passing = shown.iter().copied().filter(passes).collect();
+        self.any_pr = (self.passing.iter()).any(|&i| rows[i].pr().is_some());
+        self.layout = layout(rows, &self.passing);
+        // The columns fit what the tab holds, not what `/` shows of it.
         self.repos = Repos::of(shown.iter().map(|&i| rows[i].repo.as_str()));
+        self.held = shown;
         self.widest.set(None);
         let kind = |i: usize| self.layout[i].kind();
         let find = |key: &Key| {
             (self.layout.iter()).position(|p| matches!(*p, Place::Row(i) if key.is(&rows[i])))
         };
-        let at = (self.list).placed(Gone::Place, self.layout.len(), kind, find);
+        let at = (self.list).placed(gone, self.layout.len(), kind, find);
         self.go(at);
     }
 
@@ -459,13 +480,30 @@ impl Following {
         }
     }
 
-    /// The cursor on this PR or issue; `false` when no row shows it.
+    /// The cursor on this PR or issue; `false` when no row shows it. A
+    /// filter that hides it goes: it was asked for by itself. Not when the
+    /// scope hides it without the filter: the filter stays, and so does the
+    /// cursor (review of #827).
     pub fn show(&mut self, repo: &str, number: u64) -> bool {
-        let at = self.layout.iter().position(|p| {
-            let Place::Row(i) = *p else { return false };
-            let row = &self.view.rows[i];
-            row.number() == number && row.repo.eq_ignore_ascii_case(repo)
-        });
+        let find = |f: &Self| {
+            f.layout.iter().position(|p| {
+                let Place::Row(i) = *p else { return false };
+                let row = &f.view.rows[i];
+                row.number() == number && row.repo.eq_ignore_ascii_case(repo)
+            })
+        };
+        let mut at = find(self);
+        let scope = self.scope.scope();
+        let hidden = |i: &usize| {
+            let row = &self.view.rows[*i];
+            row.number() == number
+                && row.repo.eq_ignore_ascii_case(repo)
+                && scope.is_none_or(|s| row.in_scope(s))
+        };
+        if at.is_none() && self.held.iter().any(hidden) {
+            self.clear();
+            at = find(self);
+        }
         if at.is_some() {
             self.go(at);
         }
@@ -516,10 +554,60 @@ impl Following {
         self.view.problem.as_deref()
     }
 
-    /// The followed changes' repos and authors, in the scope or not.
+    pub fn query(&self) -> Option<&FilterLine<FollowedRow>> {
+        self.query.as_ref()
+    }
+
+    /// The filter that has the keys.
+    pub fn editing(&mut self) -> Option<&mut FilterLine<FollowedRow>> {
+        self.query.as_mut().filter(|q| q.editing())
+    }
+
+    /// `/`: the keys to the filter.
+    pub fn filter(&mut self) {
+        self.query.get_or_insert_with(FilterLine::new).edit();
+    }
+
+    /// No filter.
+    pub fn clear(&mut self) {
+        self.query = None;
+        self.rebuild(Gone::Place);
+    }
+
+    /// A word of the facet picker, in or out of the filter.
+    pub fn toggle(&mut self, word: &str) {
+        let step = filter_line::toggle(&mut self.query, word);
+        self.step(step);
+    }
+
+    /// What a key did to the filter.
+    pub fn step(&mut self, step: filter_line::Step) {
+        match step {
+            filter_line::Step::Changed => self.rebuild(Gone::First),
+            filter_line::Step::Cleared => self.clear(),
+            filter_line::Step::Move(code) => self.moves(code),
+            filter_line::Step::Kept => {}
+        }
+    }
+
+    /// The values of the rows that show, for the picker.
+    pub fn facets(&self) -> ngt_core::filter::Facets {
+        let rows = self.passing.iter().map(|&i| &self.view.rows[i]);
+        ngt_core::filter::Facets::for_rows(rows, 0)
+    }
+
+    /// How many rows `/` shows, of how many.
+    pub fn matched(&self) -> (usize, usize) {
+        (self.passing.len(), self.here.rows)
+    }
+
+    /// The repos and authors of the followed changes that pass the filter,
+    /// in the scope or not.
     pub fn all(&self) -> impl Iterator<Item = (&str, Who<'_>)> {
+        let filter = self.query.as_ref().map(FilterLine::applied);
         (self.view.rows.iter())
             .filter(|r| r.follow != Follow::Muted)
+            .filter(move |r| filter.is_none_or(|f| f.matches(r, 0)))
             .map(|r| (r.repo.as_str(), r.who()))
     }
 
@@ -533,14 +621,19 @@ impl Following {
         })
     }
 
-    /// `7 followed`. With a scope, what it hides first: the header cuts
-    /// the end. `None` until a pass read all of them.
+    /// `7 followed`, filtered `3 of 7 followed`. With a scope, what it
+    /// hides first: the header cuts the end. `None` until a pass read all
+    /// of them.
     pub fn showing(&self) -> Option<String> {
         self.view.read_at_ms?;
+        let here = match self.matched() {
+            (n, all) if n == all => all.to_string(),
+            (n, all) => format!("{n} of {all}"),
+        };
         Some(match (self.outside.rows, self.outside.off) {
-            (0, _) => format!("{} followed", self.here.rows),
-            (n, 0) => format!("{n} outside, {} here", self.here.rows),
-            (n, off) => format!("{n} outside ({off} off), {} here", self.here.rows),
+            (0, _) => format!("{here} followed"),
+            (n, 0) => format!("{n} outside, {here} here"),
+            (n, off) => format!("{n} outside ({off} off), {here} here"),
         })
     }
 
@@ -559,9 +652,8 @@ impl Following {
 
     /// What the scope hides is never silent, and what of it is off track.
     fn outside_line(&self, cols: usize, t: &Theme) -> Option<Line<'static>> {
-        let scope = self.scope.scope();
         let Counts { rows, off, .. } = self.outside;
-        let hidden = scope.filter(|_| rows > 0).map(|s| {
+        let hidden = self.scope.scope().filter(|_| rows > 0).map(|s| {
             let off = match off {
                 0 => String::new(),
                 n => format!(" ({n} off track)"),
@@ -569,6 +661,10 @@ impl Following {
             let label = clean(s.label());
             format!("{rows} more followed{off} outside scope {label}")
         });
+        let scope = match self.query.as_ref().map(FilterLine::applied) {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        };
         super::scope_line("   ", hidden, scope, People::PRS, cols, t)
     }
 
@@ -629,10 +725,7 @@ impl Following {
         if let Some(w) = self.widest.get() {
             return w;
         }
-        let rows = (self.layout.iter()).filter_map(|p| match *p {
-            Place::Row(i) => Some(&self.view.rows[i]),
-            Place::Head(..) => None,
-        });
+        let rows = self.held.iter().map(|&i| &self.view.rows[i]);
         let mut w = (0, 0);
         for r in rows {
             let reference = columns::cells(self.repos.shown(&r.repo)) + columns::number(r.number());
@@ -645,11 +738,18 @@ impl Following {
 
     pub fn render(&self, frame: &mut Frame, body: Rect, ctx: &Ctx<'_>, pane: &preview::Pane) {
         let t = ctx.theme;
+        let within = match self.scope.scope().filter(|_| self.outside.rows > 0) {
+            Some(s) => format!(" in scope {}", clean(s.label())),
+            None => String::new(),
+        };
+        if self.passing.is_empty() && self.here.rows > 0 {
+            let query = self.query.as_ref().map_or("", FilterLine::text);
+            let line = form::no_match("followed change", query, &within, &[], t);
+            let outside = self.outside_line(usize::MAX, t);
+            form::draw(frame, body, std::iter::once(line).chain(outside).collect());
+            return;
+        }
         if self.here.rows == 0 {
-            let within = match self.scope.scope().filter(|_| self.outside.rows > 0) {
-                Some(s) => format!(" in scope {}", clean(s.label())),
-                None => String::new(),
-            };
             let says = match self.view.read_at_ms {
                 Some(_) => format!("Nothing is followed{within}"),
                 None => "What is followed is not read yet".to_owned(),
@@ -805,7 +905,7 @@ mod tests {
     use ngt_core::cache::{PrSummary, StoredIssue};
     use ngt_core::config::IconSet;
     use ngt_core::issues::{FixPr, Fixes, IssueRecord, Ship, StateReason};
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Unknown};
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
     use ngt_proto::{AuthorKind, Host, IssueState, PrRef, PrState};
 
     const NOW: i64 = 1_800_000_000_000;
@@ -1271,6 +1371,29 @@ mod tests {
         assert_eq!(chosen(&f), Some(("org/infra".to_owned(), 311)));
         f.set_scope(&scope("repo:org/none"));
         assert_eq!(chosen(&f), None);
+    }
+
+    /// Review of #827: `F` on a change that the filter hides clears the
+    /// filter, but not when only a filter that asks for its repo brought it
+    /// into the scope. Then the filter and the cursor stay.
+    #[test]
+    fn show_keeps_a_filter_that_widened_the_scope() {
+        let mut f = Following::new(view(rows()), &scope("repo:org/web-app"));
+        f.toggle("repo:org/billing");
+        f.toggle("-is:off");
+        let text = |f: &Following| f.query().map(|q| q.text().to_owned());
+        let asked = Some("repo:org/billing -is:off".to_owned());
+        assert_eq!(text(&f), asked);
+        let chosen = |f: &Following| f.chosen().map(|r| (r.repo.clone(), r.number()));
+        let before = chosen(&f);
+        assert!(!f.show("org/billing", 1204));
+        assert_eq!(text(&f), asked);
+        assert_eq!(chosen(&f), before);
+        // In the scope, the filter goes.
+        let mut f = Following::new(view(rows()), &scope("repo:org/web-app"));
+        f.toggle("-is:off");
+        assert!(f.show("org/web-app", 9921));
+        assert_eq!(text(&f), None);
     }
 
     /// A row that a read put off track is marked until it is chosen; the

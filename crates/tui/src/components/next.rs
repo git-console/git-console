@@ -802,9 +802,22 @@ impl NextView {
         }
         if self.facets.is_open() {
             if let Some(word) = self.facets.key(key) {
+                if let Some(f) = self.following_mut() {
+                    f.toggle(&word);
+                    return Action::Consumed;
+                }
                 let step = filter_line::toggle(&mut self.query, &word);
                 return self.filter_step(step);
             }
+            return Action::Consumed;
+        }
+        let values = Arc::clone(&self.values);
+        if let Some(f) = self.following_mut() {
+            let Some(q) = f.editing() else {
+                return crate::keys::dispatch(self, key);
+            };
+            let step = q.key(key, &values);
+            f.step(step);
             return Action::Consumed;
         }
         match self.query.as_mut().filter(|q| q.editing()) {
@@ -1123,6 +1136,9 @@ impl NextView {
 
     /// The values count the folded rows too: the term keeps them.
     fn facet_data(&self) -> ngt_core::filter::Facets {
+        if let Some(f) = self.following() {
+            return f.facets();
+        }
         let all = self.tab_rows();
         let rows = self
             .passing
@@ -1158,6 +1174,27 @@ impl NextView {
             .filter(|_| self.tab == Tab::Following)
     }
 
+    fn following_mut(&mut self) -> Option<&mut Following> {
+        self.followed
+            .as_mut()
+            .filter(|_| self.tab == Tab::Following)
+    }
+
+    /// The `/` text of the tab on screen, and whether it has the keys.
+    fn filter_text(&self) -> &str {
+        match self.following() {
+            Some(f) => f.query().map_or("", FilterLine::text),
+            None => self.query.as_ref().map_or("", FilterLine::text),
+        }
+    }
+
+    fn editing(&self) -> bool {
+        match self.following() {
+            Some(f) => f.query().is_some_and(FilterLine::editing),
+            None => self.query.as_ref().is_some_and(FilterLine::editing),
+        }
+    }
+
     /// The tab beside the one on screen, of those that are there.
     fn beside(&self, next: bool) -> Tab {
         let n = if self.followed.is_some() { 3 } else { 2 };
@@ -1168,10 +1205,18 @@ impl NextView {
     /// A key of the Following tab; `None`: it is the same in each tab.
     fn run_following(&mut self, index: usize, code: KeyCode) -> Option<Action> {
         let f = self.followed.as_mut()?;
-        if matches!(index, MOVE | ENDS | PAGE) {
-            f.moves(code);
-            return Some(Action::Consumed);
+        match index {
+            MOVE | ENDS | PAGE => f.moves(code),
+            FILTER => f.filter(),
+            CLEAR => f.clear(),
+            _ => return self.run_followed_row(index),
         }
+        Some(Action::Consumed)
+    }
+
+    /// A key of the chosen row of the Following tab.
+    fn run_followed_row(&mut self, index: usize) -> Option<Action> {
+        let f = self.followed.as_ref()?;
         let row = f.chosen()?;
         Some(match index {
             OPEN => match &row.what {
@@ -2340,17 +2385,16 @@ impl Component for NextView {
     }
 
     fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
-        // The `/` filter is of the other tabs.
-        self.tab != Tab::Following
-            && self
-                .query
-                .as_ref()
-                .is_some_and(|q| scope.asked_outside(q.applied()))
+        if let Some(f) = self.following() {
+            return (f.query()).is_some_and(|q| scope.asked_outside(q.applied()));
+        }
+        (self.query.as_ref()).is_some_and(|q| scope.asked_outside(q.applied()))
     }
 
     fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
         if let Some(f) = self.following() {
-            let mut tally = ngt_core::scope::Tally::new(std::iter::empty());
+            let asked = f.query().into_iter().flat_map(|q| q.applied().full_repos());
+            let mut tally = ngt_core::scope::Tally::new(asked.map(str::to_owned));
             f.all().for_each(|(repo, who)| tally.add(repo, who));
             return Some(tally);
         }
@@ -2452,6 +2496,7 @@ impl Component for NextView {
             return vec![
                 Fact::new("showing", known(f.showing())),
                 Fact::new("track", known(f.track())),
+                Fact::new("filter", filter_fact(f.query().map(FilterLine::text))),
             ];
         }
         let filter = filter_fact(self.query.as_ref().map(FilterLine::text));
@@ -2593,11 +2638,12 @@ impl Component for NextView {
     fn available(&self, index: usize) -> bool {
         if let Some(f) = self.following() {
             return match index {
-                SYNC | TABS | SWITCH => true,
+                SYNC | TABS | SWITCH | FILTER | FACETS => true,
+                CLEAR => f.query().is_some(),
                 PREVIEW => self.pane.room(),
                 SCROLL_PREVIEW => self.pane.on() && f.chosen().is_some(),
                 MOVE | ENDS | PAGE | OPEN | BROWSE | COPY => f.chosen().is_some(),
-                // A filter, a snooze and a fold are of the queue's rows.
+                // A snooze and a fold are of the queue's rows.
                 _ => false,
             };
         }
@@ -2622,6 +2668,10 @@ impl Component for NextView {
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        if let Some(f) = self.following() {
+            let q = f.query().filter(|q| q.editing());
+            return q.map(FilterLine::typing_hints);
+        }
         self.query
             .as_ref()
             .filter(|q| q.editing())
@@ -2629,9 +2679,7 @@ impl Component for NextView {
     }
 
     fn typing(&self) -> bool {
-        self.popup.is_some()
-            || self.facets.is_open()
-            || self.query.as_ref().is_some_and(FilterLine::editing)
+        self.popup.is_some() || self.facets.is_open() || self.editing()
     }
 
     /// A group's popup is a menu: no input line.
@@ -2679,6 +2727,14 @@ impl Component for NextView {
     fn handle_paste(&mut self, text: &str) -> Action {
         if self.facets.is_open() {
             self.facets.paste(text);
+            return Action::Consumed;
+        }
+        if let Some(f) = self.following_mut() {
+            let Some(q) = f.editing() else {
+                return Action::None;
+            };
+            let step = q.paste(text);
+            f.step(step);
             return Action::Consumed;
         }
         match self.query.as_mut().filter(|q| q.editing()) {
@@ -2800,10 +2856,10 @@ impl Component for NextView {
             (FOLD, code) => self.fold(code == KeyCode::Char('l')),
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
-            (FACETS, _) => self.facets.open(
-                self.facet_data(),
-                self.query.as_ref().map_or("", FilterLine::text),
-            ),
+            (FACETS, _) => {
+                let text = self.filter_text().to_owned();
+                self.facets.open(self.facet_data(), &text);
+            }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
@@ -2892,11 +2948,9 @@ impl Component for NextView {
             self.syncing = false;
             self.problem = Some(problem.clone());
         }
-        if self.facets.is_open() && matches!(event, Update::Next { .. }) {
-            self.facets.refresh(
-                self.facet_data(),
-                self.query.as_ref().map_or("", FilterLine::text),
-            );
+        if self.facets.is_open() && matches!(event, Update::Next { .. } | Update::Followed(_)) {
+            let text = self.filter_text().to_owned();
+            self.facets.refresh(self.facet_data(), &text);
         }
         self.pane.update(event);
     }
@@ -2918,19 +2972,18 @@ impl Component for NextView {
             self.render_popup(frame, area, ctx, p);
             return;
         }
-        if let Some(q) = self.query.as_ref().filter(|_| self.shown.is_some()) {
-            let above = Rect {
-                height: area.height.saturating_sub(1),
-                ..area
-            };
+        let above = Rect {
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        if let Some(f) = self.following() {
+            if let Some(q) = f.query() {
+                q.render_popup(frame, above, ctx.theme, &self.values);
+            }
+        } else if let Some(q) = self.query.as_ref().filter(|_| self.shown.is_some()) {
             q.render_popup(frame, above, ctx.theme, &self.values);
         }
-        self.facets.render(
-            frame,
-            area,
-            ctx.theme,
-            self.query.as_ref().map_or("", FilterLine::text),
-        );
+        (self.facets).render(frame, area, ctx.theme, self.filter_text());
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -2950,6 +3003,15 @@ impl Component for NextView {
         frame.render_widget(Paragraph::new(head), top);
         self.now_ms.set(ctx.now_ms);
         if let Some(f) = self.following() {
+            let body = match f.query().filter(|q| q.shown()) {
+                Some(q) => {
+                    let [body, row] =
+                        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                    q.render_row(frame, row, t, &self.values, f.matched());
+                    body
+                }
+                None => body,
+            };
             f.render(frame, body, ctx, &self.pane);
             return;
         }

@@ -240,7 +240,14 @@ with none it says what the issues view says (`no PR that GitHub links as
 closing it was read`), which is no unknown, or how it was closed.
 
 `d`, `C` and `T` act on the PR, or on the issue's fix; Enter opens the PR
-or the issue. `/`, `f` and `z` are of tabs 1 and 2. `F` from a followed row
+or the issue. `/` and `f`
+filter the tab as the others (`is:off`, `is:arrived`, `is:unknown`, people, repos, words
+of the title; cli.md has the fields). The tab has its own filter: tabs 1
+and 2 share theirs. A row whose standing is not known is on neither side of
+`is:off` and `is:arrived`, but one that ended is arrived: an end stays an
+end. `is:unknown` finds every row whose track is not known, as many as the
+tab's `?` count; one that ended is still arrived. `F` on a change that the filter hides clears the filter. `z` is of
+tabs 1 and 2. `F` from a followed row
 opens on that row: the issue, else its PR. `F` is a place of its own: Esc
 and `-` leave it as `L` and `M`, and `Q` opens the tab that the user chose
 last by a digit or Tab.
