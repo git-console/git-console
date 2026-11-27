@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 19553,
+    "bytes": 19701,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -30,7 +30,7 @@ expression: v
       "reviewed_by_me": false,
       "sections": [
         {
-          "bytes": 2130,
+          "bytes": 2278,
           "listed": null,
           "name": "status",
           "read_at_ms": "[time]",
@@ -107,7 +107,7 @@ expression: v
       "why": "body"
     },
     {
-      "bytes": 2130,
+      "bytes": 2278,
       "listed": null,
       "name": "status",
       "read_at_ms": "[time]",
@@ -238,6 +238,16 @@ expression: v
         "additions": 125,
         "changed_files": 6,
         "deletions": 17
+      },
+      "standing": {
+        "as_of_ms": "[time]",
+        "ci": "not_known",
+        "old_ms": null,
+        "release": null,
+        "since_ms": null,
+        "stage": "review",
+        "track": "off",
+        "why": "conflict"
       },
       "state": "open",
       "summary": "blocked: conflicts with the base branch, 1 required check not reported yet (required), 4 unresolved threads",

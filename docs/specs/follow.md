@@ -1,11 +1,12 @@
 # Follow and Shipped
 
 Status: plan (NEX-438, NEX-440; ADRs 0036 and 0037). Each build step
-changes this page to what it built. Built: the types of section 1
-(`ngt_core::standing`, no `of` yet), and the star, cells and words of
-section 4 (`components/follow.rs`); the Following tab, which no view offers
-until core sends `Update::Followed`; the PR view's Path block, which waits
-for `PrView::standing`.
+changes this page to what it built. Built: section 1 (`ngt_core::standing`:
+the types and `of`; `pr status` gives it as `standing`, and the cache fills
+`PrView::standing` in the read of the PR), and the star, cells and words of
+section 4 (`components/follow.rs`); the Following tab and the PR view's Path
+block. Only `ngt demo` sends `Update::Followed` so far: the pass of
+section 2 comes with the log.
 
 ## 1. Standing
 
@@ -32,6 +33,7 @@ a meaning from `unreleased` on.
 | `queue` | in the merge queue, or auto-merge is on |
 | `main_ci` | merged; CI on its commit has not settled |
 | `unreleased` | merged, CI settled, no release holds it |
+| `landed` | merged, CI settled, and a complete read of the repo's tags found none: it makes no releases (end; a first release later makes it `released`). Words: "landed; this repo makes no releases", short "landed" |
 | `released` | a release holds it (end) |
 | `closed` | closed without a merge (end) |
 | `merged_elsewhere` | merged into a branch that is not the default (end) |
@@ -55,7 +57,9 @@ the first that holds, in this order.
 | `not_read` | not read yet |
 | `not_synced`, `not_landed`, `cut` | as the journey says |
 | `hidden` | hidden from this token |
-| `release_not_known` | release not known; the placement's five reasons: `not_placed`, `revert_not_known`, `revert_reverted`, `revert_undone_not_known`, `revert_release_not_known` |
+| `release_not_known` | release not known (the stage stays `unreleased`: read it as not known); the placement's reasons: `not_placed`, `revert_reverted`, `revert_undone_not_known`, `revert_release_not_known` |
+| `revert_not_known` | released, or landed in a repo with no releases; whether a commit reverted it later is not known: "released in v1 · revert not known" |
+| `ci_not_known` | merged, and its CI on main was read and is not known (it can have expired, or its runs were not read whole): "its CI on main is not known" |
 
 Rules
 - A released change that is reverted later keeps its release:
@@ -66,6 +70,52 @@ Rules
 - Unknown never alerts and never replaces a known end.
 - No word says who or what broke main, that a change was not reverted,
   or when something will happen.
+- `of` reads the stored facts by the rules that the views read them by:
+  the PR's row and its CI as of now (`PrDetailsView::ci`), the detail of
+  the row's head (a detail of another head is no fact of this one), the
+  journey (`journey::of`), and the landing's tip (`LandedRow::ci_at`,
+  `placement`, `red`). Its stage, in order: `closed`; merged: no landing
+  read is `main_ci` and not read, no landed commit is as the journey says
+  (`merged_elsewhere`, not synced, not landed), else `released` (a release
+  is placed, also when a later revert is not known), `landed`,
+  `unreleased` (CI settled: passed, failed, cancelled or no run), else
+  `main_ci`; open: `queue` (in it now, by the detail of this head),
+  `draft`, else `review`.
+- Off, the first that holds: open `left_queue` (detail of this head),
+  `checks_fail` (the row's CI failure or error, not of a draft; the count
+  from the detail of this head when it holds every check),
+  `changes_requested` (GitHub's decision), `conflict` (the newest
+  `mergeable`); merged `reverted` (a stored commit, placed `Reverted` or
+  after the release), `main_red_since` (failed, not released, a red
+  workflow turned red here with a green one before and is still red),
+  `main_failing` (failed, and not green again on each red workflow).
+  A failure on main of a released change is no `off`: `ci` says it.
+- On needs every fact that could be off to be known: for an open PR its
+  CI (not of a draft), its review and its `mergeable`, and a detail of
+  this head whose queue events are whole.
+- `since_ms`: the first "ready" (else the opening), the newest turn to a
+  draft, the queue entry, the merge, a release's publish time. Off: since
+  when the off fact holds, where a stored fact says so: the queue removal
+  (`left_queue`), the end of the first failing check of the head
+  (`checks_fail`), the landing (`main_red_since`); else none. A view
+  never shows the stage's start after the off words.
+- An unknown track keeps the stage that its known facts give, and that
+  stage is no answer of its own: `unreleased` with `why:
+  release_not_known` means that the release is not known, not that no
+  release holds it. An unknown never gives an end that the known facts
+  do not give.
+- `checks_fail` counts from a detail of the head within its limit (1
+  hour); that read joins `as_of_ms`. An older detail gives no count.
+- GitHub's `mergeable` `UNKNOWN` (it still checks for conflicts) is not
+  known: no `on`. "No run" on main is settled only when GitHub's rollup
+  says that the commit has no check; with the rollup not read, it is
+  `main_ci`, `not_read`. Landed commits that no landed sync read (an old
+  copy's) are `not_synced`.
+- `as_of_ms` is the oldest read among the facts the answer rests on: an
+  off reason's own fact and the row, every fact for on (the row, its CI,
+  its `mergeable`, the detail). A fact is old past
+  its limit: a list row (state, CI, review, `mergeable`) 2 x `FOCUSED`;
+  the landing, its CI and release 2 x `alert::EVERY`; the detail 1 hour.
 - `old_ms`: a fact is older than its view's stale limit, and this is the
   last standing, as of this time. It is no reason of its own: the track and
   its reason stay, so an off change stays off track, and the words add

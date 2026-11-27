@@ -1062,7 +1062,9 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
                 ..Default::default()
             }),
             reviews: all,
-            ..Default::default()
+            // A merged PR's merge, as GitHub gives it.
+            merged_at_ms: (p.state == PrState::Merged).then(|| now - p.upd),
+            closed_at_ms: (p.state == PrState::Merged).then(|| now - p.upd),
         }),
     }
 }
@@ -1106,6 +1108,23 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
         not_known: 0,
         complete: true,
     });
+    // A merged PR's landing, as the landed store holds it: the world holds
+    // the last 24 hours.
+    let landing = (p.state == PrState::Merged).then(|| {
+        let at = LANDINGS.iter().position(|n| *n == number);
+        crate::landed::PrLanding {
+            commits: at.map(|at| landed_row(now, at)).into_iter().collect(),
+            branch: Some("main".into()),
+            synced: true,
+            read_ms: Some(now.read(MIN)),
+            // The cache reads a rollup with a landed commit only.
+            rollup: match (at, red(number)) {
+                (None, _) => crate::landed::Rollup::NotRead,
+                (Some(_), true) => crate::landed::Rollup::Failure,
+                (Some(_), false) => crate::landed::Rollup::Success,
+            },
+        }
+    });
     PrView {
         drift: None,
         standing: None,
@@ -1114,12 +1133,14 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
         body,
         node_id: format!("PR_kwDO{number}"),
         since_review: None,
-        landing: None,
+        landing,
         detail: Some(detail),
         files,
         overlap,
         summary: summary(now, p),
     }
+    // Where it stands, by the one rule of the real cache (NEX-438).
+    .with_standing(now.ms())
 }
 
 // ---- :next ----
@@ -1700,6 +1721,44 @@ pub fn xray(now: Time) -> crate::xray::Stored {
         files,
     }
 }
+
+// ---- followed ----
+
+/// What the demo follows (NEX-438): my open PRs, by themselves, and a
+/// merged PR that I chose, with where each stands.
+pub fn followed(now: Time) -> crate::followed::FollowedView {
+    use crate::followed::{FollowedRow, What};
+    use crate::standing::Follow;
+    let rows = PRS
+        .iter()
+        .filter(|p| p.author == ME || FOLLOWED.contains(&p.number))
+        .map(|p| {
+            let view = pr_view(now, p.number);
+            FollowedRow {
+                what: What::Pr(
+                    view.summary.id.clone(),
+                    Some(Box::new(view.summary.clone())),
+                ),
+                repo: full(p.repo),
+                follow: match p.author == ME {
+                    true => Follow::Auto,
+                    false => Follow::Chosen,
+                },
+                standing: view.standing,
+            }
+        })
+        .collect();
+    crate::followed::FollowedView {
+        rows,
+        read_at_ms: Some(now.read(MIN)),
+        held_out: Some(0),
+        problem: None,
+    }
+}
+
+/// The others' PRs that the demo's user follows: one released, one whose
+/// CI on main failed, one in review.
+const FOLLOWED: [u64; 3] = [9914, 4790, 4812];
 
 // ---- landed ----
 
@@ -2515,5 +2574,34 @@ pub fn context() -> crate::review::WriteContext {
         reviewers: vec![],
         state: Some(PrState::Open),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A merged PR's landing is as the cache holds it: the cache reads a
+    /// rollup with a landed commit only, so one with no landed commit has
+    /// none, and its standing cannot rest on it.
+    #[test]
+    fn a_landing_with_no_commit_has_no_rollup() {
+        let now = Time::live(1_800_000_000_000);
+        let mut none = 0;
+        for p in PRS.iter().filter(|p| p.state == PrState::Merged) {
+            let landing = pr_view(now, p.number)
+                .landing
+                .expect("a merged PR's landing");
+            if landing.commits.is_empty() {
+                none += 1;
+                assert_eq!(
+                    landing.rollup,
+                    crate::landed::Rollup::NotRead,
+                    "#{}",
+                    p.number
+                );
+            }
+        }
+        assert!(none > 0, "no merged PR without a landed commit");
     }
 }

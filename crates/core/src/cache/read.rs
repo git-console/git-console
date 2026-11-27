@@ -2380,7 +2380,12 @@ pub(super) fn prefetch_plan(
     Ok(plan)
 }
 
-pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
+pub(super) fn get_pr(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+    now_ms: i64,
+) -> Result<Option<PrView>> {
     if &id.host != host {
         return Ok(None);
     }
@@ -2389,7 +2394,8 @@ pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let view = get_pr_in(&tx, host, id)?;
+    // The cache fills its standing in the read of the PR (NEX-438).
+    let view = get_pr_in(&tx, host, id)?.map(|v| v.with_standing(now_ms));
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
 }
@@ -2525,7 +2531,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 files: files.map(std::sync::Arc::new),
                 overlap,
                 drift,
-                // With the log (NEX-438).
+                // `get_pr` fills it; `ci_board` keeps only the detail.
                 standing: None,
             }))
         }
@@ -2557,19 +2563,34 @@ pub(super) fn pr_landing(
         &mut RowFacts::default(),
         Streaks::All,
     )?;
-    let (branch, synced) = conn
+    let (branch, read_ms) = conn
         .query_row(
-            "SELECT branch, last_success_ms IS NOT NULL FROM landed_sync WHERE repo_db_id = ?1",
+            "SELECT branch, last_success_ms FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(|e| Error::cache("read landed sync", e))?
-        .unwrap_or((None, false));
+        .unwrap_or((None, None));
+    // The newest commit's rollup: no landed row holds it.
+    let rollup = match commits.first() {
+        Some(tip) => conn
+            .query_row(
+                "SELECT rollup_read_ms IS NOT NULL, rollup_state FROM landed_commits
+                 WHERE repo_db_id = ?1 AND oid = ?2",
+                params![repo, tip.oid],
+                |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .map_err(|e| Error::cache("read a landing's rollup", e))
+            .map(|(read, state)| crate::landed::Rollup::of(read, state.as_deref()))?,
+        None => crate::landed::Rollup::NotRead,
+    };
     Ok(crate::landed::PrLanding {
         commits,
         branch,
-        synced,
+        synced: read_ms.is_some(),
+        read_ms,
+        rollup,
     })
 }
 

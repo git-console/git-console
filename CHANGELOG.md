@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Where a PR stands (NEX-438): `ngt pr status` gives `standing` (stage,
+  on or off its path and why, CI on main, release, and how old its facts
+  are), and the PR view's Path shows it. `ngt demo` follows its PRs: the
+  Following tab shows where each stands. A repo that makes no releases ends
+  at `landed`.
 - `:next` says when you have an unsent review on a PR (#676):
   `your unsent review · 3 comments`, from the PR's stored detail, in
   YOUR MOVE (a PR that asks your review stays in WAITING ON ME), and

@@ -429,7 +429,9 @@ Controls:
 - A PR's journey (NEX-384) adds host text to the `pr status` record
   and the stored detail: who merged (a login), GitHub's reason for a
   removal from the merge queue, and a release's tag. The record cleans
-  them and names `journey` in `untrusted_fields`. Test
+  them and names `journey` in `untrusted_fields`. The record's
+  `standing.release` is a tag name: cleaned, and `standing` is named
+  too. Test
   `every_record_shape_is_golden` (escape and bidi characters in each).
   The detail read gains no request and no write.
 - Base drift (NEX-387) sends the PR's base branch name in a REST compare

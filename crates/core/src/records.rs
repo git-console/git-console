@@ -870,6 +870,9 @@ pub struct PrStatus {
     /// Each stage of the PR from opened to its first release, with its
     /// time and wait, or why ngt does not know it (NEX-384).
     pub journey: Journey,
+    /// Where it stands (NEX-438, `docs/specs/follow.md`): the one answer
+    /// that the views show too.
+    pub standing: Standing,
     /// What landed on the PR's base branch since its merge base
     /// (NEX-387): `"unknown"` until read for its head and base (`--sync`).
     pub drift: OrUnknown<Drift>,
@@ -962,6 +965,40 @@ pub struct Journey {
     /// The first release that holds the landed commit. Its wait counts
     /// from the merge (`wait_from: merged`), not from CI's end.
     pub release: ReleaseStage,
+}
+
+/// Where a change stands (NEX-438).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Standing {
+    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,
+    /// CI settled, and the repo makes no releases), `released`, `closed` or
+    /// `merged_elsewhere`.
+    pub stage: &'static str,
+    /// `on` its path, `off` it, or `unknown`.
+    pub track: &'static str,
+    /// With `off`: `reverted`, `main_red_since`, `main_failing`,
+    /// `left_queue`, `checks_fail`, `changes_requested`, `conflict` or
+    /// `blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,
+    /// `cut`, `hidden`, `release_not_known`, `revert_not_known` (released;
+    /// whether a commit reverted it later is not known) or `ci_not_known`.
+    /// `null` with `on`.
+    pub why: Option<&'static str>,
+    /// When it came to this stage. With `off`: since when its off fact
+    /// holds (the queue removal, the end of the first failing check, the
+    /// landing that turned main red), else `null`. `null`: not known.
+    pub since_ms: Option<i64>,
+    /// When the oldest fact this rests on was read from GitHub; `null`:
+    /// one was not read.
+    pub as_of_ms: Option<i64>,
+    /// Set when a fact is older than its limit: this is the last standing,
+    /// as of this time. `null`: not old.
+    pub old_ms: Option<i64>,
+    /// How CI on its commit on the default branch ended: `passed`,
+    /// `failed`, `no_checks` (GitHub's rollup has none) or `not_known`.
+    /// From `unreleased` on; before, `not_known`.
+    pub ci: &'static str,
+    /// The first release that holds it, with `released`; else `null`.
+    pub release: Option<String>,
 }
 
 /// One stage of the journey.

@@ -7,6 +7,7 @@ review on                           >...  in review                             
 queue on                            o>..  in the merge queue                        in the merge queue
 main_ci on                          oo>.  CI on main runs                           CI on main runs
 unreleased on                       ooo>  not released                              not released
+landed on                           ooo.  landed; this repo makes no releases       landed
 released on                         oooo  released in v6.14.0                       in v6.14.0
 closed on                           ....  closed without a merge                    closed
 merged_elsewhere on                 oo..  merged into another branch                other branch
@@ -20,6 +21,10 @@ review left_queue                   >x..  left the queue: failed checks         
 review left_queue                   >x..  left the queue                            left the queue
 review checks_fail                  x...  1 check fails                             1 check fails
 review checks_fail                  x...  2 checks fail                             2 checks fail
+review checks_fail                  x...  checks fail                               checks fail
+landed main_red_since               oox.  main is red since it landed               main red since
+released revert_not_known           oooo  released in v6.14.0 · revert not known    in v6.14.0 ?
+main_ci ci_not_known                oo??  its CI on main is not known               main CI unknown
 review changes_requested            x...  changes requested                         changes requested
 review conflict                     x...  conflicts                                 conflicts
 queue blocked                       x...  waits: behind the base branch             waits: blocked

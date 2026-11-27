@@ -2350,6 +2350,9 @@ mod agent {
             v["items"][0]["ci_at_ms"] = "[time]".into();
         }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
+        if !v["items"][0]["standing"]["as_of_ms"].is_null() {
+            v["items"][0]["standing"]["as_of_ms"] = "[time]".into();
+        }
         insta::assert_json_snapshot!(v);
         // NDJSON: meta, the record, end; a stable ID names the same PR.
         let id = v["items"][0]["id"].as_str().unwrap().to_owned();
@@ -2552,6 +2555,9 @@ mod agent {
             v["items"][0]["ci_at_ms"] = "[time]".into();
         }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
+        if !v["items"][0]["standing"]["as_of_ms"].is_null() {
+            v["items"][0]["standing"]["as_of_ms"] = "[time]".into();
+        }
         let pr = &v["items"][0];
         assert_eq!(
             (&pr["review"], &pr["approvals"], &pr["changes_requested"]),
@@ -2614,6 +2620,9 @@ mod agent {
             v["items"][0]["ci_at_ms"] = "[time]".into();
         }
         v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
+        if !v["items"][0]["standing"]["as_of_ms"].is_null() {
+            v["items"][0]["standing"]["as_of_ms"] = "[time]".into();
+        }
         let pr = &v["items"][0];
         assert_eq!(
             (
@@ -3509,12 +3518,12 @@ mod agent {
         insta::assert_json_snapshot!(v);
     }
 
-    /// Every `*_at_ms` number becomes `[time]`.
+    /// Every `*_at_ms` number becomes `[time]`, and a standing's `as_of_ms`.
     fn mask_times(v: &mut serde_json::Value) {
         match v {
             serde_json::Value::Object(map) => {
                 for (k, x) in map.iter_mut() {
-                    if k.ends_with("_at_ms") && x.is_i64() {
+                    if (k.ends_with("_at_ms") || k == "as_of_ms") && x.is_i64() {
                         *x = "[time]".into();
                     } else {
                         mask_times(x);
@@ -6706,6 +6715,9 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
                 v["items"][0]["ci_at_ms"] = "[time]".into();
             }
             v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
+            if !v["items"][0]["standing"]["as_of_ms"].is_null() {
+                v["items"][0]["standing"]["as_of_ms"] = "[time]".into();
+            }
             v
         };
         assert_eq!(times(&fresh), times(&before), "the rows are unchanged");

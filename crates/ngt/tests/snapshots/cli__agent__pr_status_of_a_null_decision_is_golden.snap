@@ -127,6 +127,16 @@ expression: v
       ],
       "review": "unknown",
       "size": "unknown",
+      "standing": {
+        "as_of_ms": "[time]",
+        "ci": "not_known",
+        "old_ms": null,
+        "release": null,
+        "since_ms": null,
+        "stage": "review",
+        "track": "unknown",
+        "why": "not_read"
+      },
       "state": "open",
       "summary": "blocked: 2 unresolved threads",
       "trust": {
@@ -155,6 +165,7 @@ expression: v
       "required_checks",
       "areas",
       "journey",
+      "standing",
       "drift"
     ]
   }

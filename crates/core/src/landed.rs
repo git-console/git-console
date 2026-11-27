@@ -655,8 +655,9 @@ pub fn failed<R: Ran, E>(
 /// GitHub's rollup of all checks on a commit, as stored (NEX-333): check
 /// runs of every app and commit statuses. `statusCheckRollup { state }`
 /// asked alone counts the newest run of each check, as the merge box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Rollup {
+    #[default]
     NotRead,
     /// Read: the commit has no check and no status.
     NoChecks,
@@ -1828,6 +1829,12 @@ pub struct PrLanding {
     pub branch: Option<String>,
     /// A landed sync of the repo succeeded at least once.
     pub synced: bool,
+    /// When the last landed sync of the repo that ended well started: how
+    /// old the landing, its CI and its release are. `None`: never.
+    pub read_ms: Option<i64>,
+    /// GitHub's rollup of its newest commit (NEX-333): "no checks" is read
+    /// only here, as the runs list alone cannot say it.
+    pub rollup: Rollup,
 }
 
 /// What the view's summary says of a whole window (NEX-262).

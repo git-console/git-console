@@ -576,6 +576,7 @@ mod tests {
             }],
             branch: Some("main".into()),
             synced: true,
+            ..Default::default()
         }
     }
 
@@ -857,6 +858,7 @@ mod tests {
             commits: Vec::new(),
             branch: None,
             synced: false,
+            ..Default::default()
         };
         let j = journey(&i, None, Some(&unsynced));
         assert_eq!(

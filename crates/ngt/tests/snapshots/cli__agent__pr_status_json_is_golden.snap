@@ -134,6 +134,16 @@ expression: v
       ],
       "review": "review_required",
       "size": "unknown",
+      "standing": {
+        "as_of_ms": "[time]",
+        "ci": "not_known",
+        "old_ms": null,
+        "release": null,
+        "since_ms": null,
+        "stage": "review",
+        "track": "unknown",
+        "why": "not_read"
+      },
       "state": "open",
       "summary": "blocked: 3 required checks not reported yet (build (macos-latest), build (ubuntu-latest), +1 more), 1 workflow waits for approval, review required (1 approval)",
       "trust": {
@@ -162,6 +172,7 @@ expression: v
       "required_checks",
       "areas",
       "journey",
+      "standing",
       "drift"
     ]
   }

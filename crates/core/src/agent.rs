@@ -833,6 +833,7 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "required_checks",
     "areas",
     "journey",
+    "standing",
     "drift",
 ];
 
@@ -1773,6 +1774,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         ci_at_ms: ci_at(row),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         journey: journey_record(pr, now_ms),
+        standing: standing_record(pr, now_ms),
         drift: drift_record(pr),
         drift_error: match &pr.drift {
             Some(crate::drift::Drift::NotRead { failed: Some(f) }) => Some(clean(&f.code)),
@@ -1794,6 +1796,30 @@ fn pending_review_record(
             updated_at_ms: p.updated_at_ms,
         })
     }))
+}
+
+/// The PR's standing: as its read gave it, else as of `now_ms`.
+fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
+    use crate::standing::Track;
+    let s = pr
+        .standing
+        .clone()
+        .unwrap_or_else(|| crate::standing::of_view(pr, now_ms));
+    let (track, why) = match &s.track {
+        Track::On => ("on", None),
+        Track::Off(why) => ("off", Some(why.as_str())),
+        Track::Unknown(why) => ("unknown", Some(why.as_str())),
+    };
+    r::Standing {
+        stage: s.stage.as_str(),
+        track,
+        why,
+        since_ms: s.since_ms,
+        as_of_ms: s.as_of_ms,
+        old_ms: s.old_ms,
+        ci: s.ci.as_str(),
+        release: s.release.as_deref().map(clean),
+    }
 }
 
 fn known_or<T>(v: Option<T>) -> OrUnknown<T> {
@@ -7300,7 +7326,10 @@ mod golden {
             journey.landing = Some(crate::landed::PrLanding {
                 commits: vec![tip],
                 branch: Some("main".into()),
+                // As the cache reads it: synced is a sync time.
                 synced: true,
+                read_ms: Some(4_000),
+                ..Default::default()
             });
             out.push(pr_status(&journey, 5_000, &vis));
             // Run again: CI's stage is done, with no time (#663).

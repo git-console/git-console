@@ -145,6 +145,16 @@ expression: v
         "changed_files": 6,
         "deletions": 26
       },
+      "standing": {
+        "as_of_ms": "[time]",
+        "ci": "not_known",
+        "old_ms": null,
+        "release": null,
+        "since_ms": null,
+        "stage": "review",
+        "track": "off",
+        "why": "checks_fail"
+      },
       "state": "open",
       "summary": "blocked: 1 required check failing (Verify codegen (code)), 1 required check running (Unit tests)",
       "trust": {
@@ -173,6 +183,7 @@ expression: v
       "required_checks",
       "areas",
       "journey",
+      "standing",
       "drift"
     ]
   }

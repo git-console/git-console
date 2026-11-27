@@ -1,9 +1,16 @@
 //! Where a change stands (NEX-438, ADR 0036, `docs/specs/follow.md`): the
 //! one answer that every view, the JSON, the alerts and the log read.
-//! Only the types so far: `of` comes with the log.
+//! `of` is a pure function of stored facts: no SQL and no clock.
 
+use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
+
+use crate::cache::{PrDetailView, PrSummary, PrView};
+use crate::checks::{self, Outcome};
+use crate::ci::CiNow;
 use crate::journey;
-use crate::merge::Blocker;
+use crate::landed::{Ci, LandedRow, Placement, PrLanding, PrLink, Release, Rollup};
+use crate::merge::{self, Blocker};
+use crate::review::ReviewNow;
 
 /// A change's stage and whether it is on its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,7 +20,11 @@ pub struct Standing {
     /// How CI on its commit on the default branch ended. It has a meaning
     /// from `Unreleased` on; before, it is `NotKnown`.
     pub ci: MainCi,
-    /// When it came to this stage, or left its path. `None`: not known.
+    /// On its path or not known: when it came to this stage. Off it: since
+    /// when its off fact holds, where a stored fact says so (the queue
+    /// removal, the end of the first failing check of the head, the
+    /// landing that turned main red), else `None`: a view never shows the
+    /// stage's start after the off words. `None`: not known.
     pub since_ms: Option<i64>,
     /// When the oldest fact this rests on was read from the host. `None`:
     /// not read.
@@ -38,6 +49,10 @@ pub enum Stage {
     MainCi,
     /// Merged, CI settled, no release holds it.
     Unreleased,
+    /// Merged, CI settled, and the repo makes no releases: a complete read
+    /// of its tags found none (end). A first release later makes it
+    /// `Released`.
+    Landed,
     /// A release holds it (end).
     Released,
     /// Closed without a merge (end).
@@ -47,12 +62,13 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Draft,
         Self::Review,
         Self::Queue,
         Self::MainCi,
         Self::Unreleased,
+        Self::Landed,
         Self::Released,
         Self::Closed,
         Self::MergedElsewhere,
@@ -61,7 +77,7 @@ impl Stage {
     /// The change's path ends here.
     pub fn ended(self) -> bool {
         match self {
-            Self::Released | Self::Closed | Self::MergedElsewhere => true,
+            Self::Released | Self::Landed | Self::Closed | Self::MergedElsewhere => true,
             Self::Draft | Self::Review | Self::Queue | Self::MainCi | Self::Unreleased => false,
         }
     }
@@ -73,6 +89,7 @@ impl Stage {
             Self::Queue => "queue",
             Self::MainCi => "main_ci",
             Self::Unreleased => "unreleased",
+            Self::Landed => "landed",
             Self::Released => "released",
             Self::Closed => "closed",
             Self::MergedElsewhere => "merged_elsewhere",
@@ -125,8 +142,9 @@ pub enum Off {
     MainFailing,
     /// With GitHub's reason, when it gave one.
     LeftQueue(Option<String>),
-    /// This many checks fail on the head.
-    ChecksFail(u64),
+    /// This many checks fail on the head. `None`: not all of them are
+    /// stored, or the detail is not of this head.
+    ChecksFail(Option<u64>),
     ChangesRequested,
     Conflict,
     /// Auto-merge is on, and this holds it.
@@ -160,6 +178,11 @@ pub enum Unknown {
     /// Hidden from this token.
     Hidden,
     ReleaseNotKnown,
+    /// Released; whether a commit reverted it later is not known.
+    RevertNotKnown,
+    /// Its CI on main was read and is not known: it can have expired, or
+    /// its runs were not read whole.
+    CiNotKnown,
 }
 
 impl Unknown {
@@ -172,6 +195,8 @@ impl Unknown {
             Self::Cut => journey::Why::Cut.as_str(),
             Self::Hidden => "hidden",
             Self::ReleaseNotKnown => "release_not_known",
+            Self::RevertNotKnown => "revert_not_known",
+            Self::CiNotKnown => "ci_not_known",
         }
     }
 }
@@ -185,9 +210,1378 @@ pub enum Follow {
     Muted,
 }
 
+/// The stored facts of a PR that its standing rests on, with no rule of
+/// their own: each is read by the function that the views read it by.
+pub struct Facts<'a> {
+    pub summary: &'a PrSummary,
+    pub detail: Option<&'a PrDetailView>,
+    /// `None`: not merged, or not read.
+    pub landing: Option<&'a PrLanding>,
+    pub now_ms: i64,
+}
+
+/// How old a fact may be before its standing is old: what the lists, the
+/// landed views and, for a detail, a row that nobody has open allow.
+pub const LIST_OLD_MS: i64 = 2 * crate::session::schedule::FOCUSED.as_millis() as i64;
+pub const LANDED_OLD_MS: i64 = 2 * crate::alert::EVERY.as_millis() as i64;
+pub const DETAIL_OLD_MS: i64 = 60 * 60 * 1000;
+
+/// When the facts that an answer rests on were read, and how old each may be.
+#[derive(Default)]
+struct Ages(Vec<(Option<i64>, i64)>);
+
+impl Ages {
+    fn list(mut self, at: Option<i64>) -> Self {
+        self.0.push((at, LIST_OLD_MS));
+        self
+    }
+    fn detail(mut self, at: Option<i64>) -> Self {
+        self.0.push((at, DETAIL_OLD_MS));
+        self
+    }
+    fn landed(mut self, at: Option<i64>) -> Self {
+        self.0.push((at, LANDED_OLD_MS));
+        self
+    }
+    /// The oldest read; `None`: one was not read.
+    fn as_of_ms(&self) -> Option<i64> {
+        (self.0.iter().map(|(at, _)| *at).collect::<Option<Vec<_>>>())?
+            .into_iter()
+            .min()
+    }
+    fn old(&self, now_ms: i64) -> bool {
+        (self.0.iter()).any(|(at, limit)| at.is_some_and(|at| now_ms - at > *limit))
+    }
+}
+
+impl PrView {
+    /// With its standing as of `now_ms`, from the facts read with it: the
+    /// cache fills it in the read of the PR.
+    pub fn with_standing(mut self, now_ms: i64) -> Self {
+        self.standing = Some(of_view(&self, now_ms));
+        self
+    }
+}
+
+/// The standing of a stored PR (`docs/specs/follow.md`, section 1).
+pub fn of_view(pr: &PrView, now_ms: i64) -> Standing {
+    of(&Facts {
+        summary: &pr.summary,
+        detail: pr.detail.as_ref(),
+        landing: pr.landing.as_ref(),
+        now_ms,
+    })
+}
+
+pub fn of(f: &Facts<'_>) -> Standing {
+    let journey = journey::of(&journey::Input {
+        created_at_ms: f.summary.created_at_ms,
+        state: f.summary.state,
+        author: f.summary.author_login.as_deref(),
+        life: f.detail.and_then(|d| d.life.as_ref()),
+        landing: f.landing,
+        base: (f.summary.details.as_ref()).and_then(|d| d.base_ref.as_deref()),
+        now_ms: f.now_ms,
+    });
+    let end = End::default();
+    let (stage, track, ages, end) = match f.summary.state {
+        PrState::Open => {
+            let (stage, track, ages, since_ms) = open(f, &journey);
+            (stage, track, ages, End { since_ms, ..end })
+        }
+        PrState::Closed => {
+            let since_ms = f.detail.and_then(|d| d.life.as_ref()?.closed_at_ms);
+            // It can be opened again: its state is as old as its row.
+            let ages = Ages::default().list(Some(f.summary.fetched_at_ms));
+            (Stage::Closed, Track::On, ages, End { since_ms, ..end })
+        }
+        PrState::Merged => merged(f, &journey),
+    };
+    let as_of_ms = ages.as_of_ms();
+    Standing {
+        stage,
+        ci: end.ci,
+        since_ms: end.since_ms,
+        as_of_ms,
+        old_ms: as_of_ms.filter(|_| ages.old(f.now_ms)),
+        release: end.release,
+        track,
+    }
+}
+
+/// What only some stages have.
+struct End {
+    ci: MainCi,
+    since_ms: Option<i64>,
+    release: Option<String>,
+}
+
+impl Default for End {
+    fn default() -> Self {
+        Self {
+            ci: MainCi::NotKnown,
+            since_ms: None,
+            release: None,
+        }
+    }
+}
+
+fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>) {
+    let s = f.summary;
+    let row = s.details.as_ref();
+    let head = row.and_then(|r| r.head_sha.as_deref());
+    // The detail of this head: the facts of another are not this one's.
+    let detail = (f.detail).filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head);
+    let stage = match j.in_queue_since_ms {
+        Some(Some(_)) if detail.is_some() => Stage::Queue,
+        _ if s.is_draft => Stage::Draft,
+        _ => Stage::Review,
+    };
+    let since_ms = match stage {
+        Stage::Queue => j.in_queue_since_ms.flatten(),
+        Stage::Draft => drafted_at(s, f.detail),
+        _ => match j.stage(journey::Kind::Ready) {
+            journey::Stage {
+                state: journey::State::Done,
+                at_ms,
+                ..
+            } => *at_ms,
+            journey::Stage {
+                state: journey::State::None,
+                ..
+            } => Some(s.created_at_ms),
+            _ => None,
+        },
+    };
+    let list = || Ages::default().list(Some(s.fetched_at_ms));
+    let detail_at = detail.map(|d| d.fetched_at_ms);
+    // Off: since when its own fact holds, where a stored fact says so.
+    let off = |why, ages, since| (stage, Track::Off(why), ages, since);
+    if let Some(left) = detail.and_then(|_| j.left_queue(true)) {
+        return off(
+            Off::LeftQueue(left.reason.clone()),
+            list().detail(detail_at),
+            Some(left.at_ms),
+        );
+    }
+    if let Some(r) = row
+        && !s.is_draft
+        && let CiNow::Known(Some(CiState::Failure | CiState::Error)) = r.ci(f.now_ms)
+    {
+        // The count and its time come from a detail of this head that is
+        // not old: an old one can count what failed hours ago.
+        let counted = detail.filter(|d| f.now_ms - d.fetched_at_ms <= DETAIL_OLD_MS);
+        let failed = counted.and_then(failing);
+        let ages = list().list(Some(r.ci_at_ms));
+        let ages = match failed {
+            Some(_) => ages.detail(detail_at),
+            None => ages,
+        };
+        return off(
+            Off::ChecksFail(failed.map(|(n, _)| n)),
+            ages,
+            failed.and_then(|(_, at)| at),
+        );
+    }
+    if let Some(r) = row
+        && r.review_now() == ReviewNow::Decision(ReviewDecision::ChangesRequested)
+    {
+        return off(
+            Off::ChangesRequested,
+            list().list(Some(r.fetched_at_ms)),
+            None,
+        );
+    }
+    let mergeable = merge::mergeable(s, f.detail);
+    if let Some((Mergeable::Conflicting, at)) = mergeable {
+        return off(Off::Conflict, list().list(Some(at)), None);
+    }
+    let (Some(r), Some(_)) = (row, detail) else {
+        return (stage, Track::Unknown(Unknown::NotRead), list(), since_ms);
+    };
+    let unknown = |why, ages| (stage, Track::Unknown(why), ages, since_ms);
+    // On the path: each of the facts above is known, and none holds. The
+    // age is that of every fact it rests on.
+    let ages = list().list(Some(r.fetched_at_ms)).detail(detail_at);
+    match j.stage(journey::Kind::Queued).state {
+        journey::State::Unknown(journey::Why::Cut) => return unknown(Unknown::Cut, ages),
+        journey::State::Unknown(_) => return unknown(Unknown::NotRead, ages),
+        _ => {}
+    }
+    let ci_known = matches!(r.ci(f.now_ms), CiNow::Known(_)) || s.is_draft;
+    // GitHub's `UNKNOWN` is no answer: it still checks for conflicts.
+    let Some((Mergeable::Mergeable, mergeable_at)) = mergeable else {
+        return unknown(Unknown::NotRead, ages);
+    };
+    if !ci_known || matches!(r.review_now(), ReviewNow::Unknown) {
+        return unknown(Unknown::NotRead, ages);
+    }
+    let ages = ages.list(Some(mergeable_at));
+    let ages = match s.is_draft {
+        true => ages,
+        false => ages.list(Some(r.ci_at_ms)),
+    };
+    (stage, Track::On, ages, since_ms)
+}
+
+/// When it last became a draft: opened as one, or turned back. `None`: the
+/// detail's events are not read, or cut.
+fn drafted_at(s: &PrSummary, detail: Option<&PrDetailView>) -> Option<i64> {
+    let facts = detail?.life.as_ref()?.journey.as_ref()?;
+    if facts.items_total > facts.items.len() as u64 {
+        return None;
+    }
+    let back = (facts.items.iter())
+        .filter(|i| i.kind == crate::life::ItemKind::Draft)
+        .map(|i| i.at_ms)
+        .max();
+    // Opened as a draft: no "ready" came before the first event of it.
+    let opened = (facts.items.iter())
+        .find(|i| {
+            matches!(
+                i.kind,
+                crate::life::ItemKind::Ready | crate::life::ItemKind::Draft
+            )
+        })
+        .is_none_or(|i| i.kind == crate::life::ItemKind::Ready);
+    back.or(opened.then_some(s.created_at_ms))
+}
+
+/// How many checks of the head fail, the newest run of each, and when the
+/// first of them ended (`None`: one has no end time). `None`: not all of
+/// them are stored, or none fails.
+fn failing(d: &PrDetailView) -> Option<(u64, Option<i64>)> {
+    if d.checks.len() as u64 != d.checks_total {
+        return None;
+    }
+    let (newest, _) = checks::newest(&d.checks, d.events_known);
+    let failed: Vec<_> = (newest.iter())
+        .filter(|c| checks::outcome(c) == Outcome::Failed)
+        .collect();
+    let first = (failed.iter())
+        .map(|c| c.completed_at_ms)
+        .collect::<Option<Vec<_>>>()
+        .and_then(|at| at.into_iter().min());
+    (!failed.is_empty()).then_some((failed.len() as u64, first))
+}
+
+fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
+    let merged_at = j.stage(journey::Kind::Merged).at_ms;
+    let end = End {
+        since_ms: merged_at,
+        ..End::default()
+    };
+    let read = f.landing.and_then(|l| l.read_ms);
+    let ages = || Ages::default().landed(read);
+    let unknown = |why, ages| (Stage::MainCi, Track::Unknown(why), ages, End::default());
+    let Some(landing) = f.landing else {
+        return unknown(Unknown::NotRead, Ages::default().landed(None));
+    };
+    use journey::State;
+    let Some(tip) = landing.commits.first() else {
+        let why = match j.stage(journey::Kind::CiOnBase).state {
+            State::NotOnDefaultBranch => {
+                // A merge does not move: what says so cannot go old.
+                let ages = Ages::default().landed(read);
+                return (Stage::MergedElsewhere, Track::On, ages, end);
+            }
+            State::Unknown(journey::Why::NotSynced) => Unknown::NotSynced,
+            State::Unknown(journey::Why::NotLanded) => Unknown::NotLanded,
+            _ => Unknown::NotRead,
+        };
+        return unknown(why, ages());
+    };
+    // Landed commits that no landed sync read whole: an old copy's.
+    if read.is_none() {
+        return unknown(Unknown::NotSynced, ages());
+    }
+    let now = match tip.ci_at(f.now_ms) {
+        // "No run" alone is not settled: another app's check can exist, or
+        // run still. Only GitHub's rollup says that there is none.
+        Ci::NoRuns if landing.rollup != Rollup::NoChecks => Ci::Unknown,
+        ci => ci,
+    };
+    let ci = match now {
+        Ci::Pass => MainCi::Passed,
+        Ci::Fail => MainCi::Failed,
+        Ci::NoRuns => MainCi::NoChecks,
+        Ci::Running | Ci::Cancelled | Ci::Unknown => MainCi::NotKnown,
+    };
+    let placement = tip.placement();
+    // Its release is known, and at most what came after is not.
+    let release = match (&placement, &tip.release) {
+        (
+            Placement::Release(Release::Tag { .. }) | Placement::RevertNotKnown,
+            Release::Tag { name, .. },
+        ) => Some(name.clone()),
+        _ => None,
+    };
+    let settled = !matches!(now, Ci::Running | Ci::Unknown);
+    let stage = match (&placement, &release) {
+        (_, Some(_)) => Stage::Released,
+        (Placement::Release(Release::NoReleases), _) if settled => Stage::Landed,
+        _ if settled => Stage::Unreleased,
+        _ => Stage::MainCi,
+    };
+    let end = End {
+        // Not settled, `ci` is not known by its own rule.
+        ci,
+        since_ms: match stage {
+            Stage::Released => tip.released_after_ms.map(|after| tip.landed_at_ms + after),
+            _ => merged_at,
+        },
+        release,
+    };
+    let track = match () {
+        _ if matches!(
+            placement,
+            Placement::Reverted | Placement::Release(Release::Tag { .. })
+        ) && j.reverted_by.is_some() =>
+        {
+            let by = match j.reverted_by.as_ref().map(|(_, pr)| *pr) {
+                Some(PrLink::Pr(n)) => Some(n),
+                _ => None,
+            };
+            Track::Off(Off::Reverted(by))
+        }
+        _ if now == Ci::Fail && end.release.is_none() && !green_again(tip) => {
+            let here = (tip.red.iter())
+                .any(|w| w.red_since.is_none() && w.last_green.is_some() && w.still_red);
+            Track::Off(match here {
+                true => Off::MainRedSince,
+                false => Off::MainFailing,
+            })
+        }
+        // An end, and whether a commit reverted it later is not known.
+        _ if (end.release.is_some() || stage == Stage::Landed)
+            && (placement == Placement::RevertNotKnown || j.reverted_by_unknown) =>
+        {
+            Track::Unknown(Unknown::RevertNotKnown)
+        }
+        // A revert is known, and what came of it is not.
+        _ if placement.unknown().is_some() => Track::Unknown(Unknown::ReleaseNotKnown),
+        _ if now == Ci::Unknown && end.release.is_none() => Track::Unknown(match landing.rollup {
+            Rollup::NotRead => Unknown::NotRead,
+            _ => Unknown::CiNotKnown,
+        }),
+        _ => Track::On,
+    };
+    let since_ms = match &track {
+        // Red here: since it landed, as the words say.
+        Track::Off(Off::MainRedSince) => Some(tip.landed_at_ms),
+        // No stored fact says when the revert or the failure came.
+        Track::Off(_) => None,
+        _ => end.since_ms,
+    };
+    (stage, track, ages(), End { since_ms, ..end })
+}
+
+/// Each workflow that failed on it passed on a later commit.
+fn green_again(tip: &LandedRow) -> bool {
+    !tip.red.is_empty()
+        && tip
+            .red
+            .iter()
+            .all(|w| w.green_again.is_some() && !w.still_red)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::demo::world::{self, Time};
+    use crate::landed::RevertLink;
+    use crate::life::{Item, ItemKind};
+
+    const NOW: i64 = 1_800_000_000_000;
+    const MIN: i64 = 60_000;
+    const HOUR: i64 = 60 * MIN;
+
+    /// A PR of the demo's world, read a minute ago: real facts of each
+    /// kind, which a case changes one at a time.
+    fn view(number: u64) -> PrView {
+        world::pr_view(Time::live(NOW - MIN), number)
+    }
+
+    fn says(v: &PrView) -> (Stage, String, MainCi) {
+        let s = of_view(v, NOW);
+        let track = match &s.track {
+            Track::On => "on".to_owned(),
+            Track::Off(Off::ChecksFail(n)) => match n {
+                Some(n) => format!("off checks_fail {n}"),
+                None => "off checks_fail ?".to_owned(),
+            },
+            Track::Off(Off::Reverted(Some(n))) => format!("off reverted #{n}"),
+            Track::Off(why) => format!("off {}", why.as_str()),
+            Track::Unknown(why) => format!("unknown {}", why.as_str()),
+        };
+        (s.stage, track, s.ci)
+    }
+
+    fn tip(v: &mut PrView) -> &mut LandedRow {
+        &mut v.landing.as_mut().unwrap().commits[0]
+    }
+
+    fn row(v: &mut PrView) -> &mut crate::cache::PrDetailsView {
+        v.summary.details.as_mut().unwrap()
+    }
+
+    fn items(v: &mut PrView) -> &mut Vec<Item> {
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        &mut life.journey.as_mut().unwrap().items
+    }
+
+    /// Each stage and each reason, as `docs/specs/follow.md` section 1 says,
+    /// from the stored facts; each case changes the facts of a PR of the
+    /// demo's world.
+    #[test]
+    fn each_stage_and_reason_comes_from_its_fact() {
+        use MainCi::{Failed, NoChecks, NotKnown, Passed};
+        type Case = (
+            &'static str,
+            u64,
+            fn(&mut PrView),
+            Stage,
+            &'static str,
+            MainCi,
+        );
+        let cases: Vec<Case> = vec![
+            // Open.
+            (
+                "checks fail",
+                4812,
+                |_| {},
+                Stage::Review,
+                "off checks_fail 1",
+                NotKnown,
+            ),
+            (
+                "checks error",
+                4812,
+                |v| row(v).ci_state = Some(CiState::Error),
+                Stage::Review,
+                "off checks_fail 1",
+                NotKnown,
+            ),
+            (
+                "the count of another head",
+                4812,
+                |v| row(v).head_sha = Some("f".repeat(40)),
+                Stage::Review,
+                "off checks_fail ?",
+                NotKnown,
+            ),
+            (
+                "the count of a cut list",
+                4812,
+                |v| v.detail.as_mut().unwrap().checks_total += 1,
+                Stage::Review,
+                "off checks_fail ?",
+                NotKnown,
+            ),
+            (
+                "review not read",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    (row(v).review_known, row(v).opinions) = (false, None);
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "queue events cut",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+                    life.journey.as_mut().unwrap().items_total = 99;
+                },
+                Stage::Review,
+                "unknown cut",
+                NotKnown,
+            ),
+            (
+                "a draft in the queue",
+                4812,
+                |v| {
+                    v.summary.is_draft = true;
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                },
+                Stage::Queue,
+                "on",
+                NotKnown,
+            ),
+            (
+                "in the queue, by a detail of another head",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                    row(v).head_sha = Some("f".repeat(40));
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "it left the queue, by a detail of another head",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                    let reason = Some("CI_FAILED".into());
+                    items(v).push(Item {
+                        kind: ItemKind::Unqueued { reason },
+                        at_ms: NOW - MIN,
+                    });
+                    row(v).head_sha = Some("f".repeat(40));
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "on its path",
+                4812,
+                |v| row(v).ci_state = Some(CiState::Success),
+                Stage::Review,
+                "on",
+                NotKnown,
+            ),
+            (
+                "a draft's checks are not its path",
+                4812,
+                |v| v.summary.is_draft = true,
+                Stage::Draft,
+                "on",
+                NotKnown,
+            ),
+            (
+                "changes requested",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).review_decision = Some(ReviewDecision::ChangesRequested);
+                },
+                Stage::Review,
+                "off changes_requested",
+                NotKnown,
+            ),
+            (
+                "conflicts",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).mergeable = Some((Mergeable::Conflicting, NOW - MIN));
+                },
+                Stage::Review,
+                "off conflict",
+                NotKnown,
+            ),
+            (
+                "mergeable not read",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).mergeable = None;
+                    v.detail.as_mut().unwrap().merge = None;
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "GitHub still checks for conflicts",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).mergeable = Some((Mergeable::Unknown, NOW - MIN));
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "the count of an old detail",
+                4812,
+                |v| v.detail.as_mut().unwrap().fetched_at_ms = NOW - 2 * HOUR,
+                Stage::Review,
+                "off checks_fail ?",
+                NotKnown,
+            ),
+            (
+                "CI not read",
+                4812,
+                |v| row(v).ci_known = false,
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "no detail of this head",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).head_sha = Some("f".repeat(40));
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "in the queue",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                },
+                Stage::Queue,
+                "on",
+                NotKnown,
+            ),
+            (
+                "it left the queue",
+                4812,
+                |v| {
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                    let reason = Some("CI_FAILED".into());
+                    items(v).push(Item {
+                        kind: ItemKind::Unqueued { reason },
+                        at_ms: NOW - MIN,
+                    });
+                },
+                Stage::Review,
+                "off left_queue",
+                NotKnown,
+            ),
+            (
+                "closed",
+                4812,
+                |v| v.summary.state = PrState::Closed,
+                Stage::Closed,
+                "on",
+                NotKnown,
+            ),
+            // Merged.
+            ("released", 9914, |_| {}, Stage::Released, "on", Passed),
+            ("no releases", 316, |_| {}, Stage::Landed, "on", Passed),
+            (
+                "not released",
+                9918,
+                |_| {},
+                Stage::Unreleased,
+                "on",
+                Passed,
+            ),
+            (
+                "main red since it landed",
+                4790,
+                |_| {},
+                Stage::Unreleased,
+                "off main_red_since",
+                Failed,
+            ),
+            (
+                "main failing, red before it",
+                4809,
+                |_| {},
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "red with no green before",
+                4790,
+                |v| tip(v).red[0].last_green = None,
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "red here, green since",
+                4790,
+                |v| tip(v).red[0].still_red = false,
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "failed, its red not read",
+                4790,
+                |v| tip(v).red.clear(),
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "no releases, CI runs",
+                316,
+                |v| tip(v).ci = Ci::Running,
+                Stage::MainCi,
+                "on",
+                NotKnown,
+            ),
+            (
+                "no run, history may be gone",
+                9918,
+                |v| {
+                    tip(v).ci = Ci::NoRuns;
+                    tip(v).retention = crate::ci::Retention { days: Some(1) };
+                    tip(v).landed_at_ms = NOW - 3 * 24 * HOUR;
+                },
+                Stage::MainCi,
+                "unknown ci_not_known",
+                NotKnown,
+            ),
+            (
+                "a released change, revert reverted",
+                9914,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::RevertReverted;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::None,
+                    };
+                },
+                Stage::Unreleased,
+                "unknown release_not_known",
+                Passed,
+            ),
+            (
+                "revert not known, not released",
+                9918,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::NotKnown;
+                    tip(v).reverted_by = RevertLink::Unknown;
+                },
+                Stage::Unreleased,
+                "unknown release_not_known",
+                Passed,
+            ),
+            (
+                "green again",
+                4790,
+                |v| {
+                    for w in &mut tip(v).red {
+                        (w.green_again, w.still_red) = (Some("e".repeat(40)), false);
+                    }
+                },
+                Stage::Unreleased,
+                "on",
+                Failed,
+            ),
+            (
+                "a released change whose CI failed",
+                9914,
+                |v| tip(v).ci = Ci::Fail,
+                Stage::Released,
+                "on",
+                Failed,
+            ),
+            (
+                "CI runs",
+                9918,
+                |v| tip(v).ci = Ci::Running,
+                Stage::MainCi,
+                "on",
+                NotKnown,
+            ),
+            (
+                "CI not read",
+                9918,
+                |v| {
+                    tip(v).ci = Ci::Unknown;
+                    v.landing.as_mut().unwrap().rollup = Rollup::NotRead;
+                },
+                Stage::MainCi,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "CI not known",
+                9918,
+                |v| tip(v).ci = Ci::Unknown,
+                Stage::MainCi,
+                "unknown ci_not_known",
+                NotKnown,
+            ),
+            (
+                "cancelled",
+                9918,
+                |v| tip(v).ci = Ci::Cancelled,
+                Stage::Unreleased,
+                "on",
+                NotKnown,
+            ),
+            (
+                "no checks",
+                9918,
+                |v| {
+                    tip(v).ci = Ci::NoRuns;
+                    v.landing.as_mut().unwrap().rollup = Rollup::NoChecks;
+                },
+                Stage::Unreleased,
+                "on",
+                NoChecks,
+            ),
+            (
+                "no run, rollup not read",
+                9918,
+                |v| {
+                    tip(v).ci = Ci::NoRuns;
+                    v.landing.as_mut().unwrap().rollup = Rollup::NotRead;
+                },
+                Stage::MainCi,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "no run, no releases, rollup not read",
+                316,
+                |v| {
+                    tip(v).ci = Ci::NoRuns;
+                    v.landing.as_mut().unwrap().rollup = Rollup::NotRead;
+                },
+                Stage::MainCi,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "no releases, revert not known",
+                316,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::NotKnown;
+                    tip(v).reverted_by = RevertLink::Unknown;
+                },
+                Stage::Landed,
+                "unknown revert_not_known",
+                Passed,
+            ),
+            (
+                "landed commits that no sync read",
+                9918,
+                |v| {
+                    let l = v.landing.as_mut().unwrap();
+                    (l.synced, l.read_ms) = (false, None);
+                },
+                Stage::MainCi,
+                "unknown not_synced",
+                NotKnown,
+            ),
+            (
+                "reverted",
+                9918,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::Reverted;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::Pr(9930),
+                    };
+                },
+                Stage::Unreleased,
+                "off reverted #9930",
+                Passed,
+            ),
+            (
+                "reverted after its release",
+                9914,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::AfterRelease;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::None,
+                    };
+                },
+                Stage::Released,
+                "off reverted",
+                Passed,
+            ),
+            (
+                "revert not known",
+                9914,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::NotKnown;
+                    tip(v).reverted_by = RevertLink::Unknown;
+                },
+                Stage::Released,
+                "unknown revert_not_known",
+                Passed,
+            ),
+            (
+                "revert reverted",
+                9918,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::RevertReverted;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::None,
+                    };
+                },
+                Stage::Unreleased,
+                "unknown release_not_known",
+                Passed,
+            ),
+            (
+                "release not placed",
+                9918,
+                |v| tip(v).release = Release::Unknown,
+                Stage::Unreleased,
+                "unknown release_not_known",
+                Passed,
+            ),
+            (
+                "not landed",
+                9918,
+                |v| v.landing.as_mut().unwrap().commits.clear(),
+                Stage::MainCi,
+                "unknown not_landed",
+                NotKnown,
+            ),
+            (
+                "not synced",
+                9918,
+                |v| {
+                    let l = v.landing.as_mut().unwrap();
+                    (l.commits, l.synced, l.read_ms) = (vec![], false, None);
+                },
+                Stage::MainCi,
+                "unknown not_synced",
+                NotKnown,
+            ),
+            (
+                "merged into another branch",
+                9918,
+                |v| {
+                    v.landing.as_mut().unwrap().commits.clear();
+                    row(v).base_ref = Some("release-1".into());
+                },
+                Stage::MergedElsewhere,
+                "on",
+                NotKnown,
+            ),
+            (
+                "no landing read",
+                9918,
+                |v| v.landing = None,
+                Stage::MainCi,
+                "unknown not_read",
+                NotKnown,
+            ),
+        ];
+        for (name, number, change, stage, track, ci) in cases {
+            let mut v = view(number);
+            change(&mut v);
+            assert_eq!(says(&v), (stage, track.to_owned(), ci), "{name}");
+        }
+    }
+
+    /// When it came to its stage, and how old the facts it rests on are:
+    /// the oldest read of them; past its limit, old. Each fact alone.
+    #[test]
+    fn its_age_is_that_of_the_facts_it_rests_on() {
+        type Case = (&'static str, u64, fn(&mut PrView), Option<i64>, bool);
+        let a_min = NOW - MIN;
+        let cases: Vec<Case> = vec![
+            // On: every fact. The detail may be 1 hour old, a row 2 polls.
+            (
+                "all fresh",
+                4812,
+                |v| row(v).ci_state = Some(CiState::Success),
+                Some(a_min),
+                false,
+            ),
+            (
+                "the detail 50 min",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    v.detail.as_mut().unwrap().fetched_at_ms = NOW - 50 * MIN;
+                },
+                Some(NOW - 50 * MIN),
+                false,
+            ),
+            (
+                "the detail 2 h",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    v.detail.as_mut().unwrap().fetched_at_ms = NOW - 2 * HOUR;
+                },
+                Some(NOW - 2 * HOUR),
+                true,
+            ),
+            (
+                "the row 10 min",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).fetched_at_ms = NOW - 10 * MIN;
+                },
+                Some(NOW - 10 * MIN),
+                true,
+            ),
+            // Off: its own fact and the row, not the detail.
+            (
+                "checks fail, the detail 2 h",
+                4812,
+                |v| {
+                    v.detail.as_mut().unwrap().fetched_at_ms = NOW - 2 * HOUR;
+                },
+                Some(a_min),
+                false,
+            ),
+            (
+                "checks fail, read 10 min ago",
+                4812,
+                |v| row(v).ci_at_ms = NOW - 10 * MIN,
+                Some(NOW - 10 * MIN),
+                true,
+            ),
+            (
+                "checks fail, the detail 50 min",
+                4812,
+                |v| {
+                    v.detail.as_mut().unwrap().fetched_at_ms = NOW - 50 * MIN;
+                },
+                Some(NOW - 50 * MIN),
+                false,
+            ),
+            // On rests on the CI and the mergeable read too.
+            (
+                "on, CI read 10 min ago",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).ci_at_ms = NOW - 10 * MIN;
+                },
+                Some(NOW - 10 * MIN),
+                true,
+            ),
+            (
+                "on, mergeable read 10 min ago",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).mergeable = Some((Mergeable::Mergeable, NOW - 10 * MIN));
+                },
+                Some(NOW - 10 * MIN),
+                true,
+            ),
+            (
+                "closed, its row 10 min",
+                4812,
+                |v| {
+                    v.summary.state = PrState::Closed;
+                    v.summary.fetched_at_ms = NOW - 10 * MIN;
+                },
+                Some(NOW - 10 * MIN),
+                true,
+            ),
+            // Merged: the landing's read.
+            ("released", 9914, |_| {}, Some(a_min), false),
+            (
+                "released, read 1 h ago",
+                9914,
+                |v| v.landing.as_mut().unwrap().read_ms = Some(NOW - HOUR),
+                Some(NOW - HOUR),
+                true,
+            ),
+            (
+                "released, never read",
+                9914,
+                |v| v.landing.as_mut().unwrap().read_ms = None,
+                None,
+                false,
+            ),
+        ];
+        for (name, number, change, as_of, old) in cases {
+            let mut v = view(number);
+            change(&mut v);
+            let s = of_view(&v, NOW);
+            assert_eq!(
+                (s.as_of_ms, s.old_ms.is_some()),
+                (as_of, old),
+                "{name}: {s:?}"
+            );
+        }
+        // Since: the release's publish, else the merge.
+        let mut v = view(9914);
+        tip(&mut v).released_after_ms = Some(HOUR);
+        let landed = tip(&mut v).landed_at_ms;
+        assert_eq!(of_view(&v, NOW).since_ms, Some(landed + HOUR));
+        let mut merged = view(9918);
+        let life = merged.detail.as_mut().unwrap().life.as_mut().unwrap();
+        life.merged_at_ms = Some(NOW - 2 * HOUR);
+        assert_eq!(of_view(&merged, NOW).since_ms, Some(NOW - 2 * HOUR));
+    }
+
+    /// Off its path, the time is that of its off fact, where a stored fact
+    /// says so; never the stage's start, which the words would misname.
+    #[test]
+    fn off_says_since_when_its_own_fact_holds() {
+        type Case = (
+            &'static str,
+            u64,
+            fn(&mut PrView),
+            &'static str,
+            fn(&PrView) -> Option<i64>,
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "checks fail: the first failing check's end",
+                4812,
+                |v| {
+                    for c in &mut v.detail.as_mut().unwrap().checks {
+                        c.completed_at_ms = c.completed_at_ms.map(|_| NOW - 7 * MIN);
+                    }
+                },
+                "checks_fail",
+                |_| Some(NOW - 7 * MIN),
+            ),
+            (
+                "checks fail, a failing check has no end time",
+                4812,
+                |v| {
+                    for c in &mut v.detail.as_mut().unwrap().checks {
+                        c.completed_at_ms = None;
+                    }
+                },
+                "checks_fail",
+                |_| None,
+            ),
+            (
+                "checks fail, not counted",
+                4812,
+                |v| v.detail.as_mut().unwrap().checks_total += 1,
+                "checks_fail",
+                |_| None,
+            ),
+            (
+                "left the queue: the removal",
+                4812,
+                |v| {
+                    items(v).push(Item {
+                        kind: ItemKind::Queued,
+                        at_ms: NOW - HOUR,
+                    });
+                    items(v).push(Item {
+                        kind: ItemKind::Unqueued { reason: None },
+                        at_ms: NOW - 3 * MIN,
+                    });
+                },
+                "left_queue",
+                |_| Some(NOW - 3 * MIN),
+            ),
+            (
+                "changes requested",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).review_decision = Some(ReviewDecision::ChangesRequested);
+                },
+                "changes_requested",
+                |_| None,
+            ),
+            (
+                "conflicts",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    row(v).mergeable = Some((Mergeable::Conflicting, NOW - MIN));
+                },
+                "conflict",
+                |_| None,
+            ),
+            (
+                "main red since it landed: the landing",
+                4790,
+                |_| {},
+                "main_red_since",
+                |v| v.landing.as_ref().map(|l| l.commits[0].landed_at_ms),
+            ),
+            ("main failing", 4809, |_| {}, "main_failing", |_| None),
+            (
+                "reverted after its release",
+                9914,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::AfterRelease;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::Pr(9930),
+                    };
+                    tip(v).released_after_ms = Some(HOUR);
+                },
+                "reverted",
+                |_| None,
+            ),
+        ];
+        for (name, number, change, why, since) in cases {
+            let mut v = view(number);
+            change(&mut v);
+            let s = of_view(&v, NOW);
+            let Track::Off(off) = &s.track else {
+                panic!("{name}: {s:?}");
+            };
+            assert_eq!((off.as_str(), s.since_ms), (why, since(&v)), "{name}");
+        }
+    }
+
+    /// Off needs a stored fact that holds; a fact not known, missing or
+    /// old never gives `off`, `passed` or `no_checks` of its own (decision
+    /// 2026-11-25). Each fact of each PR of the world in turn. An old fact
+    /// keeps the last standing, with its age.
+    #[test]
+    fn nothing_unknown_is_off_and_old_keeps_the_last_standing() {
+        type Change = (&'static str, fn(&mut PrView));
+        let unknown: [Change; 9] = [
+            ("no row", |v| v.summary.details = None),
+            ("no detail", |v| v.detail = None),
+            ("no landing", |v| v.landing = None),
+            ("no CI of the head", |v| {
+                if let Some(r) = v.summary.details.as_mut() {
+                    r.ci_known = false;
+                }
+            }),
+            ("no review", |v| {
+                if let Some(r) = v.summary.details.as_mut() {
+                    (r.review_known, r.opinions) = (false, None);
+                }
+            }),
+            ("no CI of main", |v| {
+                if let Some(l) = v.landing.as_mut() {
+                    l.rollup = Rollup::NotRead;
+                    for c in &mut l.commits {
+                        (c.ci, c.red) = (Ci::Unknown, vec![]);
+                    }
+                }
+            }),
+            ("no release", |v| {
+                for c in v.landing.iter_mut().flat_map(|l| &mut l.commits) {
+                    c.release = Release::Unknown;
+                }
+            }),
+            ("no revert read", |v| {
+                for c in v.landing.iter_mut().flat_map(|l| &mut l.commits) {
+                    (c.revert, c.reverted_by) =
+                        (crate::landed::RevertState::NotKnown, RevertLink::Unknown);
+                }
+            }),
+            ("no landing read", |v| {
+                if let Some(l) = v.landing.as_mut() {
+                    (l.read_ms, l.synced) = (None, false);
+                }
+            }),
+        ];
+        // What each change leaves no fact for.
+        let rests_on = |change: &str, why: &str| match change {
+            "no row" => ["checks_fail", "changes_requested", "conflict"].contains(&why),
+            "no detail" => why == "left_queue",
+            "no landing" | "no CI of main" => {
+                ["main_red_since", "main_failing", "reverted"].contains(&why)
+                    && (change == "no landing" || why != "reverted")
+            }
+            "no CI of the head" => why == "checks_fail",
+            "no review" => why == "changes_requested",
+            "no revert read" => why == "reverted",
+            _ => false,
+        };
+        // What on needs each change to leave: then it is not on. CI on
+        // main is no fact of a released change's path.
+        let on_needs = |change: &str, v: &PrView, fresh: &Standing| match v.summary.state {
+            PrState::Open => match change {
+                "no row" | "no detail" | "no review" => true,
+                "no CI of the head" => !v.summary.is_draft,
+                _ => false,
+            },
+            PrState::Merged => match change {
+                "no landing" | "no release" | "no revert read" | "no landing read" => true,
+                "no CI of main" => fresh.stage != Stage::Released,
+                _ => false,
+            },
+            PrState::Closed => false,
+        };
+        for number in [4812, 4815, 1204, 9918, 9914, 316, 4790, 4809, 4772] {
+            let fresh = of_view(&view(number), NOW);
+            for (name, change) in &unknown {
+                let mut v = view(number);
+                change(&mut v);
+                let s = of_view(&v, NOW);
+                if let Track::Off(why) = &s.track {
+                    assert!(!rests_on(name, why.as_str()), "#{number}, {name}: {s:?}");
+                }
+                if on_needs(name, &v, &fresh) {
+                    assert_ne!(s.track, Track::On, "#{number}, {name}: {s:?}");
+                    assert!(
+                        !s.stage.ended() || s.stage == fresh.stage,
+                        "#{number}, {name}: an end of an unknown: {s:?}"
+                    );
+                }
+                let tip = v.landing.as_ref().and_then(|l| l.commits.first());
+                if s.ci == MainCi::Passed {
+                    assert_eq!(
+                        tip.map(|t| t.ci_at(NOW)),
+                        Some(Ci::Pass),
+                        "#{number}, {name}"
+                    );
+                }
+                if s.ci == MainCi::NoChecks {
+                    let rollup = v.landing.as_ref().map(|l| l.rollup);
+                    assert_eq!(rollup, Some(Rollup::NoChecks), "#{number}, {name}");
+                }
+            }
+            // Every fact read two hours ago: the same answer, marked old.
+            let mut v = view(number);
+            v.summary.fetched_at_ms -= 2 * HOUR;
+            if let Some(r) = v.summary.details.as_mut() {
+                (r.fetched_at_ms, r.ci_at_ms) = (r.fetched_at_ms - 2 * HOUR, r.ci_at_ms - 2 * HOUR);
+                if let Some((m, at)) = r.mergeable.as_mut() {
+                    let _ = m;
+                    *at -= 2 * HOUR;
+                }
+            }
+            if let Some(d) = v.detail.as_mut() {
+                d.fetched_at_ms -= 2 * HOUR;
+            }
+            if let Some(l) = v.landing.as_mut() {
+                l.read_ms = l.read_ms.map(|at| at - 2 * HOUR);
+            }
+            let old = of_view(&v, NOW);
+            // The same why; a count from a detail past its limit goes.
+            let why = |s: &Standing| match &s.track {
+                Track::On => "on",
+                Track::Off(why) => why.as_str(),
+                Track::Unknown(why) => why.as_str(),
+            };
+            assert_eq!(
+                (old.stage, why(&old)),
+                (fresh.stage, why(&fresh)),
+                "#{number}"
+            );
+            assert_eq!(old.old_ms, old.as_of_ms, "#{number}");
+            assert!(
+                old.old_ms.is_some_and(|at| at < NOW - HOUR),
+                "#{number}: {old:?}"
+            );
+            assert_eq!(fresh.old_ms, None, "#{number}");
+        }
+    }
 
     /// The ends are the spec's.
     #[test]
@@ -195,7 +1589,12 @@ mod tests {
         let ends: Vec<_> = Stage::ALL.into_iter().filter(|s| s.ended()).collect();
         assert_eq!(
             ends,
-            [Stage::Released, Stage::Closed, Stage::MergedElsewhere]
+            [
+                Stage::Landed,
+                Stage::Released,
+                Stage::Closed,
+                Stage::MergedElsewhere
+            ]
         );
     }
 
@@ -210,6 +1609,7 @@ mod tests {
                 "queue",
                 "main_ci",
                 "unreleased",
+                "landed",
                 "released",
                 "closed",
                 "merged_elsewhere"
@@ -224,7 +1624,7 @@ mod tests {
             Off::MainRedSince,
             Off::MainFailing,
             Off::LeftQueue(None),
-            Off::ChecksFail(1),
+            Off::ChecksFail(Some(1)),
             Off::ChangesRequested,
             Off::Conflict,
             Off::Blocked(Blocker::Unexplained),
@@ -249,6 +1649,8 @@ mod tests {
             Unknown::Cut,
             Unknown::Hidden,
             Unknown::ReleaseNotKnown,
+            Unknown::RevertNotKnown,
+            Unknown::CiNotKnown,
         ];
         assert_eq!(
             unknown.map(Unknown::as_str),
@@ -258,7 +1660,9 @@ mod tests {
                 "not_landed",
                 "cut",
                 "hidden",
-                "release_not_known"
+                "release_not_known",
+                "revert_not_known",
+                "ci_not_known"
             ]
         );
     }

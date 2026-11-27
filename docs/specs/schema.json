@@ -2197,6 +2197,10 @@
               "$ref": "#/$defs/OrUnknown4",
               "description": "Lines added and removed, and files changed, for `head` (NEX-160)."
             },
+            "standing": {
+              "$ref": "#/$defs/Standing",
+              "description": "Where it stands (NEX-438, `docs/specs/follow.md`): the one answer\nthat the views show too."
+            },
             "state": {
               "description": "`open`, `closed` or `merged`.",
               "type": "string"
@@ -2243,6 +2247,7 @@
             "ci_at_ms",
             "checked_at_ms",
             "journey",
+            "standing",
             "drift",
             "drift_error",
             "trust"
@@ -2775,6 +2780,72 @@
             "wait_ms",
             "wait_from",
             "unknown_reason"
+          ],
+          "type": "object"
+        },
+        "Standing": {
+          "description": "Where a change stands (NEX-438).",
+          "properties": {
+            "as_of_ms": {
+              "description": "When the oldest fact this rests on was read from GitHub; `null`:\none was not read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
+              "type": "string"
+            },
+            "old_ms": {
+              "description": "Set when a fact is older than its limit: this is the last standing,\nas of this time. `null`: not old.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "release": {
+              "description": "The first release that holds it, with `released`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since_ms": {
+              "description": "When it came to this stage. With `off`: since when its off fact\nholds (the queue removal, the end of the first failing check, the\nlanding that turned main red), else `null`. `null`: not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stage": {
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,\nCI settled, and the repo makes no releases), `released`, `closed` or\n`merged_elsewhere`.",
+              "type": "string"
+            },
+            "track": {
+              "description": "`on` its path, `off` it, or `unknown`.",
+              "type": "string"
+            },
+            "why": {
+              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known) or `ci_not_known`.\n`null` with `on`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "stage",
+            "track",
+            "why",
+            "since_ms",
+            "as_of_ms",
+            "old_ms",
+            "ci",
+            "release"
           ],
           "type": "object"
         },
@@ -12763,6 +12834,10 @@
               "$ref": "#/$defs/OrUnknown2",
               "description": "Lines added and removed, and files changed, for `head` (NEX-160)."
             },
+            "standing": {
+              "$ref": "#/$defs/Standing",
+              "description": "Where it stands (NEX-438, `docs/specs/follow.md`): the one answer\nthat the views show too."
+            },
             "state": {
               "description": "`open`, `closed` or `merged`.",
               "type": "string"
@@ -12809,6 +12884,7 @@
             "ci_at_ms",
             "checked_at_ms",
             "journey",
+            "standing",
             "drift",
             "drift_error",
             "trust"
@@ -13183,6 +13259,72 @@
             "wait_ms",
             "wait_from",
             "unknown_reason"
+          ],
+          "type": "object"
+        },
+        "Standing": {
+          "description": "Where a change stands (NEX-438).",
+          "properties": {
+            "as_of_ms": {
+              "description": "When the oldest fact this rests on was read from GitHub; `null`:\none was not read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
+              "type": "string"
+            },
+            "old_ms": {
+              "description": "Set when a fact is older than its limit: this is the last standing,\nas of this time. `null`: not old.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "release": {
+              "description": "The first release that holds it, with `released`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since_ms": {
+              "description": "When it came to this stage. With `off`: since when its off fact\nholds (the queue removal, the end of the first failing check, the\nlanding that turned main red), else `null`. `null`: not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stage": {
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,\nCI settled, and the repo makes no releases), `released`, `closed` or\n`merged_elsewhere`.",
+              "type": "string"
+            },
+            "track": {
+              "description": "`on` its path, `off` it, or `unknown`.",
+              "type": "string"
+            },
+            "why": {
+              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known) or `ci_not_known`.\n`null` with `on`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "stage",
+            "track",
+            "why",
+            "since_ms",
+            "as_of_ms",
+            "old_ms",
+            "ci",
+            "release"
           ],
           "type": "object"
         },

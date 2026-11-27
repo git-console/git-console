@@ -146,6 +146,7 @@ impl Demo {
     pub fn poll(&mut self, now_ms: i64) -> Vec<Update> {
         self.now = self.now.at(second(now_ms));
         let mut updates = self.section();
+        updates.push(self.followed());
         // An open feed reads again.
         updates.push(Update::EventsChanged);
         let again = [
@@ -162,8 +163,15 @@ impl Demo {
         updates
     }
 
+    /// What is followed, and where each stands (NEX-438): people meet
+    /// Follow first here.
+    fn followed(&self) -> Update {
+        Update::Followed(Arc::new(world::followed(self.now)))
+    }
+
     /// What the session sends before any request: the account, an empty
-    /// history, the first section and every section's size.
+    /// history, the first section and every section's size, and what is
+    /// followed.
     pub fn start(&self) -> Vec<Update> {
         let mut updates = vec![
             Update::Account {
@@ -173,6 +181,7 @@ impl Demo {
             Update::History(Vec::new()),
         ];
         updates.extend(self.section());
+        updates.push(self.followed());
         updates
     }
 

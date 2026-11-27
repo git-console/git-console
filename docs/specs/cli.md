@@ -930,6 +930,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `tests`, `docs`, `generated` (lock and generated files), `ci`
   (`.github/workflows`). `complete: false`: the list is cut, and the
   areas count only its first `listed` files.
+  `standing` (NEX-438, `follow.md` section 1) is where the PR stands, as
+  the TUI's Path says it: `stage` (`draft`, `review`, `queue`, `main_ci`,
+  `unreleased`, `landed`, `released`, `closed`, `merged_elsewhere`),
+  `track` (`on`, `off`, `unknown`), `why` (`null` with `on`), `since_ms`,
+  `as_of_ms` (the oldest read the answer rests on; `null`: one was not
+  read), `old_ms` (set when a fact is past its limit: the last standing),
+  `ci` (how CI on main ended: `passed`, `failed`, `no_checks`,
+  `not_known`) and `release`. Never a guess: what was not read is
+  `unknown` or `null`.
   `journey` (NEX-384) gives each stage of the PR in order: `opened`,
   `ready`, `first_review`, `approved`, `queued`, `merged`, `ci_on_base`,
   `release`. Each stage has `state` (`done`; `none`: it did not happen,

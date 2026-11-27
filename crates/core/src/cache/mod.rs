@@ -1956,7 +1956,10 @@ impl Cache {
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
-        self.read(move |conn| read::get_pr(conn, &host, &id)).await
+        // Its standing is as of the read (NEX-438).
+        let now_ms = crate::time::now_ms();
+        self.read(move |conn| read::get_pr(conn, &host, &id, now_ms))
+            .await
     }
 
     /// One stored summary, without its body or full-view data.
@@ -2044,9 +2047,10 @@ impl Cache {
     /// newer selection can skip it while it waits.
     pub async fn get_pr_by_number(&self, full_name: String, number: u64) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
+        let now_ms = crate::time::now_ms();
         self.read(
             move |conn| match read::find_pr(conn, &host, &full_name, number)? {
-                Some(id) => read::get_pr(conn, &host, &id),
+                Some(id) => read::get_pr(conn, &host, &id, now_ms),
                 None => Ok(None),
             },
         )

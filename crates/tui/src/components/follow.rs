@@ -44,7 +44,8 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
         Stage::Draft | Stage::Review => 0,
         Stage::Queue => 1,
         Stage::MainCi => 2,
-        Stage::Unreleased => 3,
+        // An end with no release: the release is later, for good.
+        Stage::Unreleased | Stage::Landed => 3,
         Stage::Released => CELLS,
     };
     let off = match &s.track {
@@ -75,6 +76,7 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
     };
     std::array::from_fn(|i| match (off, ci) {
         (Some(off), _) if i == off => Cell::Off,
+        _ if s.stage == Stage::Landed && i == 3 => Cell::Later,
         (_, Some(ci)) if i == 2 => ci,
         // A release that came first stays.
         (Some(off), _) if i > off && i >= now => Cell::Later,
@@ -149,6 +151,7 @@ fn both(standing: Option<&Standing>) -> (String, String) {
         (Stage::Queue, _) => pair("in the merge queue", "in queue"),
         (Stage::MainCi, _) => pair("CI on main runs", "main CI"),
         (Stage::Unreleased, _) => same("not released"),
+        (Stage::Landed, _) => pair("landed; this repo makes no releases", "landed"),
         (Stage::Released, Some(tag)) => {
             let tag = clean(tag);
             pair(&format!("released in {tag}"), &format!("in {tag}"))
@@ -168,6 +171,11 @@ fn both(standing: Option<&Standing>) -> (String, String) {
                 Unknown::Cut => pair(journey::Why::Cut.words(), "not all read"),
                 Unknown::Hidden => pair("hidden from this token", "hidden"),
                 Unknown::ReleaseNotKnown => same("release not known"),
+                Unknown::RevertNotKnown => pair(
+                    "whether it was reverted later is not known",
+                    "revert not known",
+                ),
+                Unknown::CiNotKnown => pair("its CI on main is not known", "main CI unknown"),
             };
             // A release that is known stays: the rest of it is not.
             match (s.stage, &s.release) {
@@ -206,11 +214,12 @@ fn off(why: &Off, s: &Standing, stage: (String, String)) -> (String, String) {
             let reason = clean(reason);
             (format!("left the queue: {reason}"), "left queue".into())
         }
-        Off::ChecksFail(n) => {
+        Off::ChecksFail(Some(n)) => {
             let checks = count(*n, "check", "checks");
             let verb = if *n == 1 { "fails" } else { "fail" };
             (format!("{checks} {verb}"), format!("{n} failing"))
         }
+        Off::ChecksFail(None) => ("checks fail".into(), "failing".into()),
         Off::ChangesRequested => ("changes requested".into(), "changes asked".into()),
         Off::Conflict => same("conflicts".into()),
         Off::Blocked(b) => (format!("waits: {}", b.words()), "waits: blocked".into()),
@@ -343,8 +352,12 @@ mod tests {
             off(Stage::Unreleased, Off::MainFailing),
             off(Stage::Review, Off::LeftQueue(Some("failed checks".into()))),
             off(Stage::Review, Off::LeftQueue(None)),
-            off(Stage::Review, Off::ChecksFail(1)),
-            off(Stage::Review, Off::ChecksFail(2)),
+            off(Stage::Review, Off::ChecksFail(Some(1))),
+            off(Stage::Review, Off::ChecksFail(Some(2))),
+            off(Stage::Review, Off::ChecksFail(None)),
+            off(Stage::Landed, Off::MainRedSince),
+            unknown(Stage::Released, Unknown::RevertNotKnown),
+            unknown(Stage::MainCi, Unknown::CiNotKnown),
             off(Stage::Review, Off::ChangesRequested),
             off(Stage::Review, Off::Conflict),
             off(Stage::Queue, Off::Blocked(Blocker::BehindBase)),

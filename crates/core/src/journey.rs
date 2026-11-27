@@ -1061,6 +1061,7 @@ mod tests {
             commits,
             branch: Some(branch.into()),
             synced,
+            ..Default::default()
         };
         let mut i = input(PrState::Merged, Some(&life));
         let away = landing(vec![], "trunk", true);

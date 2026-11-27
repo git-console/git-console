@@ -89,6 +89,7 @@ fn pr_view(icons: IconSet) -> Harness {
         commits: vec![f.rows[1].clone()],
         branch: Some("main".into()),
         synced: true,
+        ..Default::default()
     });
     let mut h = Harness::new(icons).with(normal());
     h.press(KeyCode::Enter);
@@ -200,6 +201,7 @@ fn issue_with(landing: Vec<ngt_core::landed::LandedRow>) -> Harness {
         commits: landing,
         branch: Some("main".into()),
         synced: true,
+        ..Default::default()
     });
     open(super::issue_view::opened(IconSet::Unicode, p))
 }

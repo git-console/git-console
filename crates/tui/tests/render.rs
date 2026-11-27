@@ -1866,6 +1866,7 @@ mod merged_pr {
             commits,
             branch: Some("trunk".into()),
             synced: true,
+            ..Default::default()
         });
         v
     }
@@ -2227,6 +2228,7 @@ mod journey_line {
             commits: vec![tip],
             branch: Some("main".into()),
             synced: true,
+            ..Default::default()
         });
         v
     }
@@ -2264,6 +2266,7 @@ mod journey_line {
             commits: vec![tip],
             branch: Some("main".into()),
             synced: true,
+            ..Default::default()
         });
         v
     }
@@ -2573,6 +2576,7 @@ mod journey_line {
             commits: vec![],
             branch: None,
             synced: false,
+            ..Default::default()
         });
         let words = words(&v, 120);
         assert!(
@@ -51324,6 +51328,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             )],
             branch: Some("main".into()),
             synced: true,
+            ..Default::default()
         });
         p
     }
