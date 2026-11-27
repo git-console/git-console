@@ -23348,6 +23348,20 @@ async fn overlap_of_a_thousand_prs_reads_fast() {
     );
 }
 
+/// #722: the reader keeps a 16 MB page cache for the large window reads;
+/// the writer keeps SQLite's default.
+#[tokio::test]
+async fn the_reader_keeps_a_larger_page_cache() {
+    let dir = Dir::new("reader-page-cache");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let size = |c: &mut Connection| {
+        c.query_row("PRAGMA cache_size", [], |r| r.get::<_, i64>(0))
+            .map_err(|e| Error::cache("cache_size", e))
+    };
+    assert_eq!(cache.read(size).await.unwrap(), -16_000);
+    assert_eq!(cache.call(size).await.unwrap(), -2_000);
+}
+
 /// NEX-187: a read never waits behind a write. While a long write holds
 /// the writer thread, a search answers; the write still finishes. A read
 /// job cannot write: its connection is `query_only`.

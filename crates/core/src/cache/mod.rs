@@ -2456,6 +2456,14 @@ fn connect(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// The reader's page cache, in KiB (#722). SQLite's default is 2 MB. On a
+/// 48 MB cache (`an_old_busy_cache_reads_fast`, quiet machine, best of
+/// 20, two rounds) 16 MB made most reads 4 to 17 % faster (activity of
+/// one day 12.1 → 10.1 ms, CI board 36 → 32 ms) and the process 19 MB
+/// larger; 64 MB gave little more for 47 MB. Only the reader: it does the
+/// large window reads, and each connection has its own page cache.
+const READER_CACHE_KIB: u32 = 16_000;
+
 /// The reader's connection (NEX-187): it refuses writes (`query_only`), so
 /// a read job that writes fails instead of racing the writer. In WAL mode
 /// it reads the last committed state and never blocks the writer.
@@ -2465,7 +2473,8 @@ fn connect_reader(path: &Path) -> Result<Connection> {
     conn.execute_batch(&format!(
         "PRAGMA query_only = ON;
          {DURABLE_CHECKPOINTS}
-         PRAGMA temp_store = MEMORY;"
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -{READER_CACHE_KIB};"
     ))
     .map_err(|e| Error::cache("set reader pragmas", e))?;
     Ok(conn)

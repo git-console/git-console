@@ -1525,6 +1525,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Large reads of the cache are faster (#722): the reader keeps a 16 MB page
+  cache, not SQLite's 2 MB. Activity, CI board and completion reads of a
+  48 MB cache took 4 to 17 % less time; ngt uses up to 16 MB more memory.
 - Landed over many days opens faster (#704): the window's counts, Actions
   times, releases, Health and red streaks come from one read (36% fewer
   instructions for 30 days of 30 repos, 15% for one day).
