@@ -1157,8 +1157,9 @@ actionable.
   `Releases::first`. A second path once said `v1.0.0` for a reverted
   fix and for an open issue's merged fix. Every claim there goes
   through `RepoReverts::state` (#662): it checks the chain for commits
-  whose message was not read (`main_chain.reverts_known`, never "has no
-  landing": GitHub lists no event for some merges) up to the claim's
+  whose message was not read (`main_chain.reverts_known <> 1`, never
+  "has no landing": GitHub lists no event for some merges; 2 is also a
+  message that names a revert ngt cannot read, #726) up to the claim's
   end, and compares each revert's number with the release's place. A
   revert above it leaves the change in that release. A not-known landing
   stops

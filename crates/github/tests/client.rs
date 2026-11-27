@@ -3032,7 +3032,7 @@ mod landed {
                 parent: Some(GRAND.into()),
                 headline: "Merge pull request #14517 from cli/bagtoad/readme-seo".into(),
                 author_login: None,
-                reverts: None,
+                reverts: ngt_core::landed::RevertRead::None,
                 committed_at_ms: None,
             }
         );
@@ -3057,7 +3057,7 @@ mod landed {
         let reverts: Vec<(&str, Option<&str>)> = h
             .commits
             .iter()
-            .map(|c| (&c.oid[..7], c.reverts.as_deref()))
+            .map(|c| (&c.oid[..7], c.reverts.oid()))
             .collect();
         let reverted = Some("38316c1c4f275030e3df6666382922e75410d68b");
         assert_eq!(
@@ -3068,11 +3068,53 @@ mod landed {
                 ("9eb4db2", None)
             ]
         );
+        assert_eq!(h.commits[2].reverts, ngt_core::landed::RevertRead::None);
         // The merge's first parent stays its first parent.
         assert_eq!(
             h.commits[0].parent.as_deref(),
             Some("9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b")
         );
+    }
+
+    /// #726: a revert that ngt cannot read for sure is not known, never
+    /// "reverts nothing" or only its first commit. Real commits, read
+    /// with `object(expression:)` on 2026-11-26, each alone on a page:
+    /// cli/cli 5a46c1c names an abbreviated ID, microsoft/vscode 503e5dc
+    /// only "Reverts microsoft/vscode#332904." (the revert button's PR
+    /// body), and vscode 9269826 is a squash of three reverts.
+    #[tokio::test]
+    async fn a_revert_ngt_cannot_read_is_not_known() {
+        use ngt_core::landed::RevertRead;
+        for (fixture, oid) in [
+            (
+                include_str!("fixtures/history_revert_short_id.json"),
+                "5a46c1cab601a3394caa8de85adb14f909b811e9",
+            ),
+            (
+                include_str!("fixtures/history_revert_pr_body.json"),
+                "503e5dc624989121ba1328cc055ae6d360ef7bc8",
+            ),
+            (
+                include_str!("fixtures/history_revert_squash.json"),
+                "926982696e5076805ed790713fe2417a6eb2c7c2",
+            ),
+        ] {
+            let (server, gh) = setup().await;
+            let answer: Value = serde_json::from_str(fixture).unwrap();
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(answer);
+                })
+                .await;
+            let h = gh.main_history("R_1", None).await.unwrap();
+            let read: Vec<(&str, &RevertRead)> = h
+                .commits
+                .iter()
+                .map(|c| (c.oid.as_str(), &c.reverts))
+                .collect();
+            assert_eq!(read, [(oid, &RevertRead::NotKnown)]);
+        }
     }
 
     /// NEX-175: the history from a stored commit down, with each commit's

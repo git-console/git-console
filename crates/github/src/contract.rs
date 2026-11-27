@@ -30,6 +30,18 @@ struct Case {
 /// Fixtures the weekly job cannot replay, and why.
 const SKIPPED: &[(&str, &str)] = &[
     (
+        "history_revert_short_id.json",
+        "one real commit (cli/cli 5a46c1c, #726) read with object(expression:), put alone on a history page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
+        "history_revert_pr_body.json",
+        "one real commit (microsoft/vscode 503e5dc, #726) read with object(expression:), put alone on a history page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
+        "history_revert_squash.json",
+        "one real commit (microsoft/vscode 9269826, #726) read with object(expression:), put alone on a history page; the page is not GitHub's, and history_cli_revert.json replays its shape",
+    ),
+    (
         "issue_fields_forbidden.json",
         "GitHub's answer for a field the token may not read (#614, organization.auditLog on github.com, 2026-11-26, the login cut); no replay can make GitHub refuse the issue fields",
     ),

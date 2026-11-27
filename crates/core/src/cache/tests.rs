@@ -10965,7 +10965,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                     author_login: None,
                     pr: PrLink::None,
                     pr_facts: None,
-                    reverts: None,
+                    reverts: crate::landed::RevertRead::None,
                 }],
                 events: vec![("activity:1".into(), EventState::Done)],
                 runs: vec![WorkflowRun {
@@ -11350,7 +11350,7 @@ mod search_more {
                     author_login: Some("lena".into()),
                     pr: *pr,
                     pr_facts: None,
-                    reverts: None,
+                    reverts: crate::landed::RevertRead::None,
                 })
                 .collect(),
             events: commits
@@ -13678,7 +13678,10 @@ async fn an_old_busy_cache_reads_fast() {
                             author_login: Some(format!("dev{}", i % 25)),
                             pr: PrLink::Pr(i as u64 + 1),
                             pr_facts: None,
-                            reverts: (i % 200 == 0).then(|| sha(i + 4)),
+                            reverts: (i % 200 == 0).then(|| sha(i + 4)).map_or(
+                                crate::landed::RevertRead::None,
+                                crate::landed::RevertRead::Commit,
+                            ),
                         })
                         .collect(),
                     events: landed.iter().map(|&i| (id(i), EventState::Done)).collect(),
@@ -14626,7 +14629,7 @@ mod flow_rows {
                 author_kind: ngt_proto::AuthorKind::User,
                 person_reviewed: None,
             }),
-            reverts: None,
+            reverts: crate::landed::RevertRead::None,
         }
     }
 
@@ -15451,10 +15454,10 @@ mod flow_rows {
                 // The last commit reverts the one before it; the second
                 // reverts a commit not stored, which counts for nothing.
                 if i == count - 1 {
-                    c.reverts = Some(sha(i - 1));
+                    c.reverts = crate::landed::RevertRead::Commit(sha(i - 1));
                 }
                 if i == 1 {
-                    c.reverts = Some("f".repeat(40));
+                    c.reverts = crate::landed::RevertRead::Commit("f".repeat(40));
                 }
                 c
             })
@@ -16316,7 +16319,7 @@ mod flow_rows {
         .await;
         // `d` reverts `c` (review of NEX-422: a reverted fix never ships).
         let revert = LandedCommit {
-            reverts: Some(oid('c')),
+            reverts: crate::landed::RevertRead::Commit(oid('c')),
             ..commit(7, 'd', 0, PrLink::None, None)
         };
         let mut read = landed(
@@ -16568,7 +16571,7 @@ mod flow_rows {
         // `a` merges PR #5; `b` reverts it; `c` merges PR #6, the fix
         // again. `d` merges PR #7; `e` reverts it; `f` reverts `e`.
         let reverts = |id: u64, c: char, of: char| LandedCommit {
-            reverts: Some(oid(of)),
+            reverts: crate::landed::RevertRead::Commit(oid(of)),
             ..commit(id, c, 0, PrLink::None, None)
         };
         let mut read = landed(
@@ -16660,7 +16663,7 @@ mod flow_rows {
         // with no landing. `d` merges PR #7 and `e` reverts it; `f`
         // merges PR #6 and is in v1.0.0.
         let reverts = |id: u64, c: char, of: char| LandedCommit {
-            reverts: Some(oid(of)),
+            reverts: crate::landed::RevertRead::Commit(oid(of)),
             ..commit(id, c, 0, PrLink::None, None)
         };
         let mut read = landed(
@@ -16743,6 +16746,63 @@ mod flow_rows {
             let found = rows.issues.iter().find(|i| i.record.number == 52);
             assert_eq!(found.unwrap().ship, want, "{c}");
         }
+    }
+
+    /// #726: push `a` names a revert ngt cannot read; PR #7 merges as `b`
+    /// above it and is in v1.1.0. `a` could revert only what came before
+    /// it: #7's standing is not "revert not known", in every reader.
+    #[tokio::test]
+    async fn a_revert_ngt_cannot_read_leaves_a_pr_above_it_known() {
+        use crate::landed::{ChainUpdate, ReleasesRead, RevertRead, StoredTag, Tag, TagSource};
+        use crate::standing::{Track, Unknown};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-revert-not-known-standing",
+            vec![ev(20, "push", main, 'a'), ev(21, "push", main, 'b')],
+        )
+        .await;
+        let mut read = landed(
+            vec![
+                LandedCommit {
+                    reverts: RevertRead::NotKnown,
+                    ..commit(20, 'a', 0, PrLink::None, None)
+                },
+                commit(21, 'b', 0, PrLink::Pr(7), Some("Land")),
+            ],
+            &[20, 21],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 2), (oid('a'), 1)],
+        });
+        read.reverts.read = vec![
+            (oid('a'), RevertRead::NotKnown),
+            (oid('b'), RevertRead::None),
+        ];
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.1.0".into(),
+                    commit_oid: oid('b'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(2),
+            }],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        let view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        let standing = crate::standing::of_view(&view, T);
+        assert_ne!(standing.track, Track::Unknown(Unknown::RevertNotKnown));
+        assert!(!crate::journey::of_view(&view, T).reverted_by_unknown);
+        let said = said(&cache, 7, 'b').await;
+        assert_eq!(said.journey, "v1.1.0 false");
     }
 
     /// Second review of NEX-422: a release claimed for a fix holds only
@@ -17516,7 +17576,9 @@ mod flow_rows {
             let (_dir, cache) = setup(&format!("placed-{n}"), events).await;
             let reverts = |c: char| {
                 let to = case.reverts.iter().find(|(by, _)| *by == c);
-                to.map(|(_, of)| oid(*of))
+                to.map_or(crate::landed::RevertRead::None, |(_, of)| {
+                    crate::landed::RevertRead::Commit(oid(*of))
+                })
             };
             let commits = landed_by
                 .iter()
@@ -17679,7 +17741,7 @@ mod flow_rows {
                 commit(30, 'b', 0, link, Some("Land")),
                 commit(30, 'a', 1, link, Some("Land")),
                 LandedCommit {
-                    reverts: Some(oid('a')),
+                    reverts: crate::landed::RevertRead::Commit(oid('a')),
                     ..commit(29, 'c', 0, PrLink::None, None)
                 },
             ],
@@ -17812,7 +17874,10 @@ mod flow_rows {
         cache.record_landed(read, T, T).await.unwrap();
         let store = async |read: &[char], gone: Option<char>| {
             let mut l = landed(vec![], &[], vec![]);
-            l.reverts.read = read.iter().map(|c| (oid(*c), None)).collect();
+            l.reverts.read = read
+                .iter()
+                .map(|c| (oid(*c), crate::landed::RevertRead::None))
+                .collect();
             l.reverts.gone = gone.map(oid);
             cache.record_landed(l, T, T).await.unwrap();
             let work = cache.landed_work(1, 0, T).await.unwrap();
@@ -17836,7 +17901,7 @@ mod flow_rows {
             vec![
                 commit(30, 'a', 0, PrLink::None, None),
                 LandedCommit {
-                    reverts: Some(oid('a')),
+                    reverts: crate::landed::RevertRead::Commit(oid('a')),
                     ..commit(29, 'c', 0, PrLink::None, None)
                 },
             ],
@@ -17899,7 +17964,7 @@ mod flow_rows {
             )
         };
         let reverts = |n: usize, of: char| LandedCommit {
-            reverts: Some(oid(of)),
+            reverts: crate::landed::RevertRead::Commit(oid(of)),
             ..commit(30 - landings[n].0, landings[n].1, 0, PrLink::None, None)
         };
         let mut read = landed(
@@ -20598,7 +20663,7 @@ mod flow_rows {
         commits[3].author_login = Some("renovate-bot".into());
         commits[4].author_login = None;
         // The bot's landing failed: main is red. It reverts Lena's.
-        commits[0].reverts = Some(oid('c'));
+        commits[0].reverts = crate::landed::RevertRead::Commit(oid('c'));
         // After the landings, as a push's runs are (#663).
         let after = |id: u64, c: char, end: &str| {
             let mut r = run(id, 1, "CI", c, end, 1);
@@ -26042,7 +26107,7 @@ mod landed_new {
                 author_login: None,
                 pr: PrLink::None,
                 pr_facts: None,
-                reverts: None,
+                reverts: crate::landed::RevertRead::None,
             }],
             events: vec![(key, EventState::Done)],
             runs: vec![],

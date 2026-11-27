@@ -358,7 +358,7 @@ impl Events {
                     author_login: Some("lena".into()),
                     pr: links[(id - 1) as usize],
                     pr_facts: None,
-                    reverts: None,
+                    reverts: ngt_core::landed::RevertRead::None,
                 })
                 .collect(),
             events: (1..=3)
@@ -683,7 +683,7 @@ impl Events {
                     author_login: Some("lena".into()),
                     pr: ngt_core::landed::PrLink::Pr(id + 10),
                     pr_facts: None,
-                    reverts: None,
+                    reverts: ngt_core::landed::RevertRead::None,
                 })
                 .collect(),
             events: (1..=2)
@@ -970,7 +970,9 @@ impl Events {
                         author_login: Some("lena".into()),
                         pr: ngt_core::landed::PrLink::None,
                         pr_facts: None,
-                        reverts: reverts.map(oid),
+                        reverts: reverts.map_or(ngt_core::landed::RevertRead::None, |r| {
+                            ngt_core::landed::RevertRead::Commit(oid(r))
+                        }),
                     })
                     .collect(),
                 events: commits

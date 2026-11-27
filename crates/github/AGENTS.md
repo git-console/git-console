@@ -131,6 +131,10 @@ actionable.
 - A revert merged with a merge commit names the reverted commit only in
   its merged branch tip, not in the merge's own message (cli/cli#14462).
   The history query asks for both bodies at the same cost.
+  `landed::revert_read` takes both as one message. A revert it cannot
+  read for sure is `RevertRead::NotKnown`, never `None` (#726): an
+  abbreviated ID, "Reverts owner/repo#12" alone, or two IDs. Fixtures:
+  `history_revert_*.json`.
 - SAML SSO and OAuth-app restrictions (NEX-63): GraphQL answers HTTP 200
   with a `null` per blocked node and a FORBIDDEN error each
   (`extensions.saml_failure` for SAML). Only `Client::graphql_partial`

@@ -6275,9 +6275,14 @@ pub(super) fn pushes_to_read(
 
 /// The repos that hold a landing whose revert link was not read (rule 23),
 /// from its own index (rule 90): the rows that say so, never every landing.
+/// A landing with a chain row is left out: the chain row says it (read, or
+/// a gap that makes only the changes below it not known, #726). Else one
+/// such landing made "reverted by" unknown on every row of its repo.
 pub(super) const REVERTS_UNREAD_SQL: &str = "
-SELECT DISTINCT repo_db_id FROM landed_commits INDEXED BY landed_reverts_unread
-WHERE reverts_known = 0";
+SELECT DISTINCT c.repo_db_id FROM landed_commits c INDEXED BY landed_reverts_unread
+WHERE c.reverts_known = 0
+  AND NOT EXISTS (SELECT 1 FROM main_chain m
+                  WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)";
 
 /// The order of landed rows: newest landing first. The row ID last:
 /// `Reach::branch_rows` picks by the same order (NEX-378).

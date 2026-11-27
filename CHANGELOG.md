@@ -2413,6 +2413,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A revert that ngt cannot read from a commit message no longer makes a
+  reverted change read as released or not released (#726). A message
+  with an abbreviated ID (`This reverts commit 85d0447.`), with only
+  `Reverts owner/repo#12` (GitHub's revert button, squashed), or with
+  two or more reverted commits (a squash of several reverts) now makes
+  the commit not known: the changes below it up to their release read
+  "not known", and their "reverted by" is unknown. A line is read only
+  where git and GitHub write a revert: a quote, a list item or a sentence
+  that names one is not a revert.
 - `ngt next` and MCP `next` say when the snooze file cannot be read
   (#822): `meta.snoozes_error` gives the reason, with no path, and human
   output has a line `cannot read the snooze file: …`. Every PR is

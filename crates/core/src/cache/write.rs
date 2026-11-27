@@ -23,6 +23,7 @@ use std::sync::LazyLock;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+use crate::landed::RevertRead;
 use crate::{Error, Result};
 
 /// PRs in no section are deleted after this long without a fetch or open.
@@ -4405,12 +4406,12 @@ pub(super) fn record_landed(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
                    author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
                    pr_author, pr_author_kind, mapped_seq, pr_person_reviewed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?15, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
                    pr_state = excluded.pr_state, pr_number = excluded.pr_number,
-                   reverts_known = 1, reverts_oid = excluded.reverts_oid,
+                   reverts_known = excluded.reverts_known, reverts_oid = excluded.reverts_oid,
                    pr_title = excluded.pr_title, pr_author = excluded.pr_author,
                    pr_author_kind = excluded.pr_author_kind,
                    pr_person_reviewed = excluded.pr_person_reviewed,
@@ -4445,12 +4446,15 @@ pub(super) fn record_landed(
                         c.author_login,
                         state,
                         number,
-                        c.reverts,
+                        c.reverts.oid(),
                         facts.map(|f| f.title.as_str()),
                         facts.and_then(|f| f.author_login.as_deref()),
                         facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind)),
                         mapped + 1,
-                        facts.and_then(|f| f.person_reviewed)
+                        facts.and_then(|f| f.person_reviewed),
+                        // #726: a revert the message names but ngt cannot
+                        // read stays not known (rule 23).
+                        c.reverts != RevertRead::NotKnown
                     ],
                     |r| r.get(0),
                 )
@@ -5075,7 +5079,9 @@ fn record_chain_below(
 
 /// Store the commit each chain commit reverts (#662, rule 90): from the
 /// messages the sync read, then from stored landings (a chain row can come
-/// after its landing, and a landing after its row).
+/// after its landing, and a landing after its row). A message that names
+/// a revert ngt cannot read (#726) leaves its row not known, and not
+/// asked again: its message does not change.
 fn record_chain_reverts(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
@@ -5087,17 +5093,23 @@ fn record_chain_reverts(
              WHERE repo_db_id = ?1 AND oid = ?2 AND reverts_known <> 1",
         )
         .map_err(|e| Error::cache("prepare the chain's reverts", e))?;
-    if let Some(gone) = &reverts.gone {
-        tx.execute(
+    let mut not_known = tx
+        .prepare_cached(
             "UPDATE main_chain SET reverts_known = 2
              WHERE repo_db_id = ?1 AND oid = ?2 AND reverts_known = 0",
-            params![repo, gone],
         )
-        .map_err(|e| Error::cache("store a chain commit that is gone", e))?;
+        .map_err(|e| Error::cache("prepare the chain's unread reverts", e))?;
+    if let Some(gone) = &reverts.gone {
+        not_known
+            .execute(params![repo, gone])
+            .map_err(|e| Error::cache("store a chain commit that is gone", e))?;
     }
     for (oid, reverts) in &reverts.read {
-        set.execute(params![repo, oid, reverts])
-            .map_err(|e| Error::cache(format!("store what chain commit {oid} reverts"), e))?;
+        match reverts {
+            RevertRead::NotKnown => not_known.execute(params![repo, oid]),
+            r => set.execute(params![repo, oid, r.oid()]),
+        }
+        .map_err(|e| Error::cache(format!("store what chain commit {oid} reverts"), e))?;
     }
     tx.execute(
         "UPDATE main_chain SET reverts_known = 1, reverts_oid = c.reverts_oid

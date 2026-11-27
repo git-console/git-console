@@ -13113,7 +13113,7 @@ mod landed {
             parent: Some(o(parent)),
             headline: format!("commit {oid}"),
             author_login: Some("lena".into()),
-            reverts: None,
+            reverts: crate::landed::RevertRead::None,
             committed_at_ms: None,
         }
     }
@@ -13254,7 +13254,7 @@ mod landed {
                 author_login: Some("lena".into()),
                 pr: PrLink::None,
                 pr_facts: None,
-                reverts: None,
+                reverts: crate::landed::RevertRead::None,
             }],
             events: vec![(key, crate::landed::EventState::Done)],
             runs: vec![],
@@ -15165,7 +15165,7 @@ mod landed {
                 author_login: None,
                 pr: PrLink::None,
                 pr_facts: None,
-                reverts: None,
+                reverts: crate::landed::RevertRead::None,
             })
             .collect();
         cache
@@ -15430,7 +15430,7 @@ mod landed {
                         author_login: None,
                         pr: PrLink::None,
                         pr_facts: None,
-                        reverts: None,
+                        reverts: crate::landed::RevertRead::None,
                     }],
                     events: vec![(key, crate::landed::EventState::Done)],
                     runs: vec![main_run],
@@ -15670,7 +15670,7 @@ mod landed {
                 commit('b', 'a'),
                 commit('a', '9'),
             ];
-            page.commits[1].reverts = Some(o('b'));
+            page.commits[1].reverts = crate::landed::RevertRead::Commit(o('b'));
         }
         let sync = async || {
             crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
@@ -15727,7 +15727,7 @@ mod landed {
         assert!(!chain().await[1].1);
         assert_eq!(feed(&cache).await.failing, 0);
         let mut e = commit('e', 'b');
-        e.reverts = Some(o('b'));
+        e.reverts = crate::landed::RevertRead::Commit(o('b'));
         state
             .below
             .lock()
@@ -15775,9 +15775,9 @@ mod landed {
         {
             let mut h = state.history.lock().unwrap();
             let page = h.front_mut().unwrap().as_mut().unwrap();
-            page.commits[0].reverts = Some(o('b'));
+            page.commits[0].reverts = crate::landed::RevertRead::Commit(o('b'));
             // `d` is on the feature branch, not the default branch.
-            page.commits[2].reverts = Some(o('d'));
+            page.commits[2].reverts = crate::landed::RevertRead::Commit(o('d'));
         }
         crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
             .await
@@ -15846,6 +15846,147 @@ mod landed {
         .unwrap();
         let f = feed(&cache).await;
         assert_eq!(f.rows[1].reverted_by, RevertLink::Unknown);
+        drop(dir);
+    }
+
+    /// #726: the merge `c` names a revert ngt cannot read (an abbreviated
+    /// ID, a PR, or two commits). Its links are not known, never "none":
+    /// `b` may be reverted. The landing's own link is unread, the chain
+    /// row is a gap that is not asked again (its message does not change),
+    /// and the release that holds both does not make `b` released.
+    #[tokio::test(start_paused = true)]
+    async fn a_revert_ngt_cannot_read_is_not_known() {
+        use crate::landed::{RevertLink, RevertRead, RevertState};
+        fresh_clock();
+        let (dir, cache, state) = setup("landed-revert-not-known").await;
+        first_sync(&state);
+        {
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            page.commits[0].reverts = RevertRead::NotKnown;
+        }
+        // v1.0.0 holds `c` and `b`: `c` may revert `b` in it.
+        let v1 = releases(vec![tag("v1.0.0", 'c', 30 * MIN)]);
+        state.tags.lock().unwrap().push_back(v1);
+        let sync = async || {
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+        };
+        sync().await;
+        let stored = async || {
+            let path = cache.path().to_owned();
+            tokio::task::spawn_blocking(move || {
+                let conn = rusqlite::Connection::open(path).unwrap();
+                let q = |sql: &str| -> (i64, bool) {
+                    conn.query_row(sql, [o('c')], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .unwrap()
+                };
+                (
+                    q(
+                        "SELECT reverts_known, reverts_oid IS NULL FROM landed_commits
+                       WHERE oid = ?1",
+                    ),
+                    q("SELECT reverts_known, reverts_oid IS NULL FROM main_chain
+                       WHERE oid = ?1"),
+                )
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(stored().await, ((0, true), (2, true)));
+        let f = feed(&cache).await;
+        let links: Vec<(char, RevertLink, RevertLink)> = f
+            .rows
+            .iter()
+            .map(|r| {
+                let first = r.oid.chars().next().unwrap();
+                (first, r.reverts.clone(), r.reverted_by.clone())
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                // Nothing above `c` could revert it.
+                ('c', RevertLink::Unknown, RevertLink::None),
+                ('b', RevertLink::None, RevertLink::Unknown),
+            ]
+        );
+        let placed: Vec<(crate::landed::Release, RevertState)> = f
+            .rows
+            .iter()
+            .map(|r| (r.release.clone(), r.revert))
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                (released("v1.0.0"), RevertState::None),
+                (released("v1.0.0"), RevertState::NotKnown),
+            ]
+        );
+        // The next sync asks no history for it.
+        tokio::time::sleep(HOUR_AGO).await;
+        let same = Ok(ActivityPage::NotModified);
+        state.activity.lock().unwrap().push_back(same);
+        quiet_runs(&state);
+        sync().await;
+        assert_eq!(state.below_calls.lock().unwrap().len(), 0);
+        assert_eq!(stored().await, ((0, true), (2, true)));
+        drop(dir);
+    }
+
+    /// #726: the push `b` names a revert ngt cannot read. Only the changes
+    /// below it may be reverted: the merge `c` above it keeps "reverted by
+    /// none". A landing without a chain row says nothing of its place: then
+    /// every row's "reverted by" is unknown.
+    #[tokio::test(start_paused = true)]
+    async fn a_revert_ngt_cannot_read_leaves_the_commits_above_it_known() {
+        use crate::landed::{RevertLink, RevertRead};
+        fresh_clock();
+        let (dir, cache, state) = setup("landed-revert-not-known-above").await;
+        first_sync(&state);
+        {
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            assert_eq!(page.commits[2].oid, o('b'));
+            page.commits[2].reverts = RevertRead::NotKnown;
+        }
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let links = async || {
+            let f = feed(&cache).await;
+            f.rows
+                .iter()
+                .map(|r| {
+                    let first = r.oid.chars().next().unwrap();
+                    (first, r.reverts.clone(), r.reverted_by.clone())
+                })
+                .collect::<Vec<(char, RevertLink, RevertLink)>>()
+        };
+        assert_eq!(
+            links().await,
+            [
+                ('c', RevertLink::None, RevertLink::None),
+                ('b', RevertLink::Unknown, RevertLink::None),
+            ]
+        );
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute("DELETE FROM main_chain", [])
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            links().await,
+            [
+                ('c', RevertLink::None, RevertLink::Unknown),
+                ('b', RevertLink::Unknown, RevertLink::Unknown),
+            ]
+        );
         drop(dir);
     }
 
@@ -19346,7 +19487,7 @@ mod landing_runs {
                 author_login: Some("lena".into()),
                 pr: PrLink::None,
                 pr_facts: None,
-                reverts: None,
+                reverts: crate::landed::RevertRead::None,
             }],
             events: vec![("activity:1".into(), EventState::Done)],
             runs: vec![WorkflowRun {

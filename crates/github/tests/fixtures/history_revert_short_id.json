@@ -1,0 +1,40 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "defaultBranchRef": {
+    "name": "trunk",
+    "target": {
+     "oid": "5a46c1cab601a3394caa8de85adb14f909b811e9",
+     "history": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "oid": "5a46c1cab601a3394caa8de85adb14f909b811e9",
+        "committedDate": "2021-07-28T19:07:29Z",
+        "messageHeadline": "Merge pull request #4043 from cli/upgrade-goreleaser",
+        "messageBody": "This reverts commit 85d0447.",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "4b499be96bc3564fa270bfef3b7b3b341868c5df",
+           "messageBody": "Allow auto-completing the `--repo` values"
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "mislav"
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,40 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "defaultBranchRef": {
+    "name": "main",
+    "target": {
+     "oid": "503e5dc624989121ba1328cc055ae6d360ef7bc8",
+     "history": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "oid": "503e5dc624989121ba1328cc055ae6d360ef7bc8",
+        "committedDate": "2026-08-27T23:10:18Z",
+        "messageHeadline": "Revert multi-diff editor layout refactor",
+        "messageBody": "Reverts microsoft/vscode#332904.\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>\n\nCopilot-Session: 628b1c91-5489-4cfc-baf3-ca556c6e50bc",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "75247a3bc3414c5468e80adf1f2dde1f6cb0f673",
+           "messageBody": "* agentHost: inherit isolation in created sessions\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>\n\n* agentHost: cover inherited worktree isolation\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "hediet"
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

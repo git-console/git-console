@@ -1,0 +1,40 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "defaultBranchRef": {
+    "name": "main",
+    "target": {
+     "oid": "926982696e5076805ed790713fe2417a6eb2c7c2",
+     "history": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "oid": "926982696e5076805ed790713fe2417a6eb2c7c2",
+        "committedDate": "2026-07-08T07:16:29Z",
+        "messageHeadline": "Revert \"feat: restore asar for node_modules\" (#324875)",
+        "messageBody": "* Revert \"fix: builtin resolution of electron modules via asar hook (#324861)\"\n\nThis reverts commit 5928613aa161553aa4a1beb17a3850da89d17169.\n\n* Revert \"fix: restrict asar esm hook resolution to app resources (#324851)\"\n\nThis reverts commit 89bc3825bd604f9afb1215bd1ae66990b0463bca.\n\n* Revert \"feat: restore asar for node_modules (#324084)\"\n\nThis reverts commit c9dda3b36af0c2ccd7e7692500910421dc683c67.",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "1a91b4555b3024849866eff1f8e721d85f9f29a9",
+           "messageBody": "- Add ClaudeSonnet5Prompt (Sonnet 4.6 base + scope/interface/effort append) via new renderAppendedInstructions hook, gated behind chat.claudeSonnet5Prompt.enabled\n- Rename Claude 4.7 Opus prompt/config to 4.8, add completionDiscipline, plan/explain restraint, tool triggering and terminal run-once guidance; gated behind chat.claude48OpusPrompt.enabled\n- Opus 4.7 now falls through to the generic optimized Opus prompt"
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "deepak1556"
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

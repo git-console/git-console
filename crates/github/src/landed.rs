@@ -16,7 +16,7 @@
 use ngt_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use ngt_core::landed::{
     ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrCloses,
-    PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, reverted_oid,
+    PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, revert_read,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -491,8 +491,8 @@ fn page(client: &Client, h: History) -> Result<HistoryPage> {
             };
             let parents: Vec<Parent> = c.parents.nodes.into_iter().flatten().collect();
             // A merge's revert is on its merged branch tip (cli/cli#14462).
-            let reverts = reverted_oid(&c.message_body)
-                .or_else(|| parents.get(1).and_then(|p| reverted_oid(&p.message_body)));
+            let tip = parents.get(1).map_or("", |p| p.message_body.as_str());
+            let reverts = revert_read(&[&c.message_body, tip]);
             Ok(MainCommit {
                 parent: parents.into_iter().next().map(|p| p.oid),
                 reverts,

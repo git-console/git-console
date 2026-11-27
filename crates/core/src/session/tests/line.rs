@@ -518,7 +518,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
                 author_kind: ngt_proto::AuthorKind::User,
                 person_reviewed: None,
             }),
-            reverts: None,
+            reverts: crate::landed::RevertRead::None,
         }],
         events: vec![(event.key.clone(), EventState::Done)],
         runs: vec![],

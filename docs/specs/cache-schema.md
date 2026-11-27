@@ -1179,9 +1179,28 @@ only when the stored field of its own direction is 0.
     merged branch tip's (cli/cli#14462 was merged with a merge commit whose
     own message names nothing). Only the ID is stored, never the message.
     A link shows only to a commit on the stored branch (a landed row or the
-    main chain). `reverts_known = 0` marks rows from before the step: their
-    link is unknown, and while one is stored, "reverted by" is unknown too,
-    never "none". So it is for a commit below one of the chain whose
+    main chain). `reverts_known = 0` marks rows from before the step, and
+    rows whose message names a revert that ngt cannot read for sure (#726,
+    `landed::revert_read`). Their own link is unknown.
+    - A line is read only where git and GitHub write a revert: at indent
+      0, after the squash body's `* ` bullet, or at the bullet's indent of
+      2 spaces. There, "This reverts commit " at the line's start and one
+      whole 40/64-hex ID is the link. Each other revert at such a place is
+      not known: an ID that is not whole (`This reverts commit 85d0447.`,
+      cli/cli 5a46c1c; also one in backticks), "Reverts owner/repo#12" or
+      "Reverts #12" (GitHub's revert button writes it in the PR body, and
+      a squash can take only that, microsoft/vscode 503e5dc), and two or
+      more IDs (a squash of several reverts, vscode 9269826): a row keeps
+      one link. A line elsewhere (`- `, `> `, a deeper indent, a tab, or
+      the words inside a sentence) names no revert.
+    - For a merge, its own message and its merged branch tip's count as
+      one. A revert-button PR merged with a merge commit whose message
+      holds the PR description ("Reverts o/r#11" in the merge, the whole
+      ID on the tip) is not known: before #726 it read the tip's ID.
+    - While a landing with an unknown link and no chain row is stored,
+      "reverted by" is unknown on every row of its repo, never "none": its
+      place is not known. A landing with a chain row leaves that to the
+      chain (rule 90): its gap makes only the changes below it not known. So it is for a commit below one of the chain whose
     message was not read (rule 90).
     One placement says where a landed change stands (#662,
     `LandedRow::placement`, `landed::RepoReverts::state`): its first
@@ -3432,8 +3451,9 @@ No CLI or MCP command starts this optional work.
     - `jobs` 0 takes only a cancelled run out of a landing's CI and the
       window's counts (rule 64). A failed run with no job failed.
 90. What each commit of the stored chain reverts (schema step 90, #662).
-    `main_chain.reverts_known` (0: not read; 1; 2: not read, and the host's
-    repo has no such commit: not asked again) and `reverts_oid`, as for
+    `main_chain.reverts_known` (0: not read; 1; 2: not known, and not
+    asked again: the host's repo has no such commit, or its message names
+    a revert that ngt cannot read, rule 23, #726) and `reverts_oid`, as for
     landings (rule 23): the sync's walks read the message of every first parent, also of
     one no event landed. GitHub sends no event for some merges (cli/cli
     #14837), a force push lands only its tip, and a commit can land
@@ -3447,15 +3467,19 @@ No CLI or MCP command starts this optional work.
       row stays unread until a walk passes it; each sync also reads one
       page of history from the highest unread commit
       (`LandedWork::chain_unread`; 1 point), and a failure fails no sync.
-    - Not read from a message: an abbreviated ID, "Reverts owner/repo#12"
-      alone, and the second ID of a squash of several reverts. Such a
-      commit counts as one that reverts nothing (or only the first ID):
-      a change it reverts reads as released or not released (#726).
+    - A message that names a revert ngt cannot read (rule 23) makes its
+      row 2: a gap, so a change below it up to the claim's end is not
+      known, never released or not released (#726). Its landing's row is
+      0. A sync does not ask its history again: the message does not
+      change. Rows stored before #726 keep what was read then (only the
+      first ID, or none) until they leave the store, also when a chain
+      row takes a landing's link: an old landing (1, the first ID) can
+      fill a new chain gap in the same write.
     - `main_chain_unread` (`repo_db_id, seq` WHERE `reverts_known <> 1`)
       holds the gaps, `main_chain_reverts` the reverts.
       `landed_reverts_unread` on `landed_commits (repo_db_id) WHERE
       reverts_known = 0`: the repos with a landing whose own link is
-      unread. One read takes the reverts, the gaps and these repos for
+      unread and that has no chain row (#726). One read takes the reverts, the gaps and these repos for
       every repo (`all_reverts`). Before, whether a repo holds an unread
       link read every landed row of it.
 
